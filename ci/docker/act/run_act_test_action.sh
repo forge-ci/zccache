@@ -6,9 +6,11 @@
 # label contract: every job container this run creates carries a unique
 # `zccache.act-run` label, and the EXIT trap removes exactly those.
 #
-# Repeatable, cache-free reruns (#1777; the owner decided no local cache
-# layer is checked in, see #1760):
-#   - The job runs as a pull_request, as on origin/main: nothing is saved.
+# Warm reruns are the point of this script:
+#   - The job runs as a push to main. The workflow saves its caches only for a
+#     main push and setup-soldr skips saves on pull_request, so a pull_request
+#     run restored but never saved and every local run was fully cold.
+#     ACT_EVENT=pull_request still reproduces the PR restore-only path.
 #   - act reads github.sha from git, and a worktree's .git points outside the
 #     /work mount. The tree is snapshotted into a throwaway repo with a pinned
 #     author/date, so the sha is a pure function of the file contents and the
@@ -20,6 +22,8 @@
 #     A lock serializes concurrent runs on that path.
 #   - The runner image and cached action checkouts are reused (--pull=false,
 #     --action-offline-mode); both are fetched only when missing.
+#   - The Actions cache server lives in the machine-scoped act-cache volume and
+#     is capped by ACT_CACHE_SERVER_MAX_MIB (see below).
 #
 # Two local-only adaptations are applied to the snapshot *after* its sha is
 # taken, so they never reach the cache keys or the real checkout:
@@ -35,7 +39,7 @@ set -euo pipefail
 SRC=/work
 RUN_ID="act-test-action-$(date +%s)-$$"
 RUNNER_IMAGE="${ACT_RUNNER_IMAGE:-catthehacker/ubuntu:act-24.04}"
-EVENT=pull_request
+EVENT="${ACT_EVENT:-push}"
 SCRATCH=/tmp/act-test-action
 WORK="${SCRATCH}/src"
 exec 9>/tmp/act-test-action.lock
@@ -44,8 +48,13 @@ if ! flock -n 9; then
     flock 9
 fi
 rm -rf "${SCRATCH}"
-# Cached action checkouts (not an Actions cache) for --action-offline-mode.
+# Both live in the machine-scoped `act-cache` volume (bosn.toml `act` stack).
 ACTION_CACHE=/root/.cache/act
+SERVER_CACHE=/root/.cache/actcache
+# Each source revision saves a new compilation-cache generation (~250 MiB).
+# act only collects generations unused for 7 days, so wipe the cache server
+# when it outgrows this cap; the next run reseeds it from cold.
+SERVER_CACHE_MAX_MIB="${ACT_CACHE_SERVER_MAX_MIB:-4096}"
 
 cleanup() {
     local ids
@@ -60,6 +69,14 @@ cleanup() {
     rm -rf "${SCRATCH}"
 }
 trap cleanup EXIT
+
+if [ -d "${SERVER_CACHE}" ]; then
+    used_mib="$(du -sm "${SERVER_CACHE}" | cut -f1)"
+    if [ "${used_mib}" -gt "${SERVER_CACHE_MAX_MIB}" ]; then
+        echo "[act-test-action] cache server ${used_mib} MiB > ${SERVER_CACHE_MAX_MIB} MiB cap; clearing it"
+        rm -rf "${SERVER_CACHE:?}"/*
+    fi
+fi
 
 # Snapshot the working tree, uncommitted edits included. The excludes are the
 # large ignored build/cache directories; act drops anything else .gitignore
@@ -130,11 +147,20 @@ else
     soldr_tag="latest (GitHub API)"
 fi
 
+cat > "${SCRATCH}/event.json" <<EOF
+{"ref": "refs/heads/main", "after": "${SHA}",
+ "repository": {"full_name": "zackees/zccache", "default_branch": "main"}}
+EOF
+
 # GITHUB_TOKEN is optional (see the soldr adaptation above). Forward it only
 # when the container environment already has it; never write a token to disk.
 secret_args=()
 if [ -n "${GITHUB_TOKEN:-}" ]; then
     secret_args=(-s GITHUB_TOKEN)
+fi
+event_args=()
+if [ "${EVENT}" != pull_request ]; then
+    event_args=(-e "${SCRATCH}/event.json")
 fi
 
 echo "[act-test-action] run id ${RUN_ID}, event ${EVENT}, snapshot ${SHA}, soldr ${soldr_tag}, runner image ${RUNNER_IMAGE}"
@@ -142,6 +168,7 @@ act --version
 
 cd "${WORK}"
 act "${EVENT}" \
+    "${event_args[@]}" \
     -W .github/workflows/test-action.yml \
     -j test-action \
     --matrix os:ubuntu-24.04 \
@@ -151,6 +178,7 @@ act "${EVENT}" \
     --pull=false \
     --action-offline-mode \
     --action-cache-path "${ACTION_CACHE}" \
+    --cache-server-path "${SERVER_CACHE}" \
     --container-options "--label zccache.act-run=${RUN_ID}" \
     --rm \
     "${secret_args[@]}" \

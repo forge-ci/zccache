@@ -17,20 +17,23 @@ bosn gc --dry-run --json
   static Docker CLI, both downloaded from their official release URLs and
   checked against pinned SHA-256 digests (amd64 and arm64).
 - `run_act_test_action.sh`: the `act-test-action` task. It runs
-  `act pull_request -W .github/workflows/test-action.yml -j test-action`
+  `act push -W .github/workflows/test-action.yml -j test-action`
   with `--matrix os:ubuntu-24.04 --matrix target:x86_64-unknown-linux-gnu`
   on `catthehacker/ubuntu:act-24.04`. Set `ACT_RUNNER_IMAGE` in the stack env
   to try another runner image. Extra arguments are passed through to `act`.
 
-## Repeatable reruns
+## Warm reruns
 
-No local cache layer is checked in (#1777 owner decision; see #1760): the job
-runs as a `pull_request`, and every setup-soldr cache input is off, so nothing is
-saved between runs. What the runner does keep stable:
+The runner is set up so a second run reuses the first run's work:
 
+- **Push to main.** The workflow saves its caches only for a main push, and
+  setup-soldr (`save-cache: auto`) skips saves on `pull_request`. Under
+  `pull_request` every local run restored nothing and rebuilt cold.
+  `ACT_EVENT=pull_request` still reproduces the PR restore-only path.
 - **Content-addressed sha.** The tree, including uncommitted edits, is
   snapshotted into a throwaway git repo with a pinned author and date. That
-  gives `github.sha` a value even from a worktree.
+  gives `github.sha` a value even from a worktree, and cache keys advance
+  exactly when the source changes.
 - **Fixed workspace path.** act copies the workspace into the job container
   at the same absolute path, so the snapshot always lives at
   `/tmp/act-test-action/src`, just as a GitHub runner's workspace path never
@@ -54,6 +57,10 @@ saved between runs. What the runner does keep stable:
     soldr tag, resolved through the web `releases/latest` redirect. Once that
     version's soldr is in setup-soldr's cache, warm runs make no GitHub API
     calls.
+- **Bounded cache server.** Each source revision adds a compilation-cache
+  generation, and act collects only generations unused for 7 days. When
+  `actcache/` exceeds `ACT_CACHE_SERVER_MAX_MIB` (default 4096), the runner
+  clears it and the next run reseeds from cold.
 
 ## Mounts and volumes
 
