@@ -1,30 +1,12 @@
 name: Perf Guard
 
 on:
+  workflow_call:
+    inputs:
+      candidate_sha:
+        required: true
+        type: string
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - "Cargo.lock"
-      - "Cargo.toml"
-      - "action.yml"
-      - "action/**"
-      - "ci/**"
-      - "crates/**"
-      - ".github/workflows/perf-guard.yml"
-  pull_request:
-    branches: [main]
-    paths:
-      - "Cargo.lock"
-      - "Cargo.toml"
-      - "ci/**"
-      - "crates/**"
-      - ".github/workflows/perf-guard.yml"
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
-
 permissions:
   actions: read
   contents: read
@@ -45,10 +27,13 @@ jobs:
 
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.candidate_sha || github.sha }}
+          persist-credentials: false
       - name: Wait for current-main cache pre-prune
         uses: ./.github/actions/wait-cache-pre-prune
 
-      - uses: zackees/setup-soldr@v0 # v0.9.82 or later (floating major)
+      - uses: zackees/setup-soldr@a07bab94f16124b5c6857b137a237a53a61e06d1 # reviewed v0.9.82
         with:
           cook-delta: false # per-commit delta layer off (setup-soldr#528)
           # Local act runs (bosn; pull_request events) save fully; GitHub keeps
@@ -75,16 +60,19 @@ jobs:
   build-perf-benchmark:
     name: Build perf benchmark binary
     needs: cache-pre-prune
-    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    if: inputs.candidate_sha != '' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
 
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.candidate_sha || github.sha }}
+          persist-credentials: false
       - name: Wait for current-main cache pre-prune
         uses: ./.github/actions/wait-cache-pre-prune
 
-      - uses: zackees/setup-soldr@v0 # v0.9.82 or later (floating major)
+      - uses: zackees/setup-soldr@a07bab94f16124b5c6857b137a237a53a61e06d1 # reviewed v0.9.82
         with:
           cook-delta: false # per-commit delta layer off (setup-soldr#528)
           save-cache: ${{ env.ACT && 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main' && 'auto' || 'false') }}
@@ -129,7 +117,7 @@ jobs:
 
   perf-guard:
     name: ${{ matrix.label }} speed floor
-    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    if: inputs.candidate_sha != '' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
     needs: [build-perf-benchmark, cache-pre-prune]
     runs-on: ubuntu-24.04
     # The watchdog terminates one command at 75 minutes. Leave room for job
@@ -156,11 +144,14 @@ jobs:
 
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.candidate_sha || github.sha }}
+          persist-credentials: false
       - name: Wait for current-main cache pre-prune
         uses: ./.github/actions/wait-cache-pre-prune
       - uses: astral-sh/setup-uv@v6
 
-      - uses: zackees/setup-soldr@v0 # v0.9.82 or later (floating major)
+      - uses: zackees/setup-soldr@a07bab94f16124b5c6857b137a237a53a61e06d1 # reviewed v0.9.82
         with:
           cook-delta: false # per-commit delta layer off (setup-soldr#528)
           save-cache: ${{ env.ACT && 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main' && 'auto' || 'false') }}
@@ -553,3 +544,33 @@ jobs:
             exit 1
           fi
           echo "All per-test perf guards passed."
+
+  required-cells:
+    name: Required reusable cells
+    if: always()
+    needs: [cow-materialization-budget, build-perf-benchmark, perf-guard]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.candidate_sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: zackees/soldr
+          ref: b37cd64ffd25802794984051b9f7fe23cbc41f99
+          path: .fleet
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+      - name: Verify all declared reusable test jobs executed
+        env:
+          CI_NEEDS_JSON: ${{ toJSON(needs) }}
+          EXPECTED_SHA: ${{ inputs.candidate_sha || github.sha }}
+          SELECTED_SHA: ${{ inputs.candidate_sha || github.sha }}
+        run: uv run --no-project python ci/fleet_adapter.py --workflow perf-guard --shared-root .fleet --report required-cells-perf-guard.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: required-cells-perf-guard-${{ github.job }}-default
+          path: required-cells-perf-guard.json

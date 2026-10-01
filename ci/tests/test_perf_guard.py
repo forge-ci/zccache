@@ -945,7 +945,9 @@ def test_perf_workflow_has_dedicated_cow_materialization_gate():
         encoding="utf-8"
     )
 
-    assert "\n  pull_request:\n" in workflow
+    assert "\n  workflow_call:\n" in workflow
+    central = (perf_guard.REPO_ROOT / ".github/workflows/ci.yml").read_text()
+    assert "uses: ./.github/workflows/perf-guard.yml" in central
     job = workflow.split("\n  cow-materialization-budget:\n", 1)[1].split(
         "\n  build-perf-benchmark:\n", 1
     )[0]
@@ -954,8 +956,8 @@ def test_perf_workflow_has_dedicated_cow_materialization_gate():
     )[0]
     speed_floor_job = workflow.split("\n  perf-guard:\n", 1)[1]
     assert not any(line.startswith("    if:") for line in job.splitlines())
-    assert "    if: github.ref == 'refs/heads/main'" in build_job
-    assert "    if: github.ref == 'refs/heads/main'" in speed_floor_job
+    assert "    if: inputs.candidate_sha != ''" in build_job
+    assert "    if: inputs.candidate_sha != ''" in speed_floor_job
     assert "name: COW materialization hit budget" in job
     assert (
         "soldr cargo test -p zccache-daemon-core "

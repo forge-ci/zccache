@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "minimal_jobs": [
+    "fmt",
+    "feature-matrix",
+    "wire-stability",
+    "clippy-full"
+  ],
+  "docs_jobs": [
+    "fmt",
+    "feature-matrix",
+    "wire-stability",
+    "clippy-full"
+  ],
+  "test_jobs": [
+    "integration-full",
+    "python-full"
+  ]
+}

@@ -1,42 +1,14 @@
 name: Windows
 
 on:
-  push:
-    branches: [main]
-    paths-ignore:
-      - "**/*.md"
-      - "LICENSE*"
-      - "NOTICE*"
-      - "AUTHORS*"
-      - "CODEOWNERS"
-      - "CONTRIBUTING*"
-      - ".gitignore"
-      - ".gitattributes"
-      - ".editorconfig"
-      - "tasks/**"
-  pull_request:
-    branches: [main]
-    paths-ignore:
-      - "**/*.md"
-      - "LICENSE*"
-      - "NOTICE*"
-      - "AUTHORS*"
-      - "CODEOWNERS"
-      - "CONTRIBUTING*"
-      - ".gitignore"
-      - ".gitattributes"
-      - ".editorconfig"
-      - "tasks/**"
-
+  workflow_call:
+    inputs:
+      candidate_sha:
+        required: true
+        type: string
 permissions:
   actions: read
   contents: read
-
-concurrency:
-  # run_id fallback on non-PR events: GitHub keeps at most ONE pending run
-  # per group, so a ref-only group silently cancels queued main-push SHAs.
-  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   cache-pre-prune:
@@ -50,6 +22,7 @@ jobs:
     needs: cache-pre-prune
     uses: ./.github/workflows/ci-check.yml
     with:
+      candidate_sha: ${{ inputs.candidate_sha || github.sha }}
       os: windows-latest
       run_check: false
 
@@ -57,5 +30,36 @@ jobs:
     needs: cache-pre-prune
     uses: ./.github/workflows/ci-check.yml
     with:
+      candidate_sha: ${{ inputs.candidate_sha || github.sha }}
       os: windows-11-arm
       run_check: false
+
+  required-cells:
+    name: Required reusable cells
+    if: always()
+    needs: [x86, arm]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.candidate_sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: zackees/soldr
+          ref: b37cd64ffd25802794984051b9f7fe23cbc41f99
+          path: .fleet
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+      - name: Verify all declared reusable test jobs executed
+        env:
+          CI_NEEDS_JSON: ${{ toJSON(needs) }}
+          EXPECTED_SHA: ${{ inputs.candidate_sha || github.sha }}
+          SELECTED_SHA: ${{ inputs.candidate_sha || github.sha }}
+        run: uv run --no-project python ci/fleet_adapter.py --workflow ci-windows --shared-root .fleet --report required-cells-ci-windows.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: required-cells-ci-windows-${{ github.job }}-default
+          path: required-cells-ci-windows.json

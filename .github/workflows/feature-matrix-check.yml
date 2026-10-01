@@ -1,32 +1,14 @@
 name: Feature Matrix Check
 
-# The main `ci.yml` workflow ignores `**/*.md`, so README/feature-matrix
-# edits do not trigger it. This dedicated workflow runs whenever the
-# feature-matrix source-of-truth YAML, the renderer, or one of the rendered
-# outputs changes, and fails if the rendered outputs are stale relative to
-# `docs/feature-matrix.yaml`.
-#
-# Re-run locally with:
-#   uv run --with pyyaml python ci/render_feature_matrix.py
+# Reusable feature-matrix drift check, called on every CI event including docs edits.
+# Local: uv run --no-project --with pyyaml python ci/render_feature_matrix.py
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "docs/feature-matrix.yaml"
-      - "docs/FEATURE-MATRIX.md"
-      - "ci/render_feature_matrix.py"
-      - "README.md"
-      - ".github/workflows/feature-matrix-check.yml"
-  pull_request:
-    branches: [main]
-    paths:
-      - "docs/feature-matrix.yaml"
-      - "docs/FEATURE-MATRIX.md"
-      - "ci/render_feature_matrix.py"
-      - "README.md"
-      - ".github/workflows/feature-matrix-check.yml"
-
+  workflow_call:
+    inputs:
+      candidate_sha:
+        required: true
+        type: string
 # Auto-cancel superseded PR runs: pushing again to a feature branch
 # supersedes the in-flight run instead of queueing behind it. Non-PR events
 # key on run_id so each gets its own group -- GitHub keeps only ONE pending
@@ -34,10 +16,6 @@ on:
 permissions:
   actions: read
   contents: read
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   cache-pre-prune:
@@ -54,6 +32,9 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.candidate_sha || github.sha }}
+          persist-credentials: false
       - name: Wait for current-main cache pre-prune
         uses: ./.github/actions/wait-cache-pre-prune
 
@@ -68,3 +49,33 @@ jobs:
 
       - name: Verify rendered outputs match YAML source of truth
         run: uv run --with pyyaml python ci/render_feature_matrix.py --check
+
+  required-cells:
+    name: Required reusable cells
+    if: always()
+    needs: [check]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.candidate_sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: zackees/soldr
+          ref: b37cd64ffd25802794984051b9f7fe23cbc41f99
+          path: .fleet
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+      - name: Verify all declared reusable test jobs executed
+        env:
+          CI_NEEDS_JSON: ${{ toJSON(needs) }}
+          EXPECTED_SHA: ${{ inputs.candidate_sha || github.sha }}
+          SELECTED_SHA: ${{ inputs.candidate_sha || github.sha }}
+        run: uv run --no-project python ci/fleet_adapter.py --workflow feature-matrix-check --shared-root .fleet --report required-cells-feature-matrix-check.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: required-cells-feature-matrix-check-${{ github.job }}-default
+          path: required-cells-feature-matrix-check.json

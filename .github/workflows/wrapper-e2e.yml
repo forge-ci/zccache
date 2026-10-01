@@ -10,42 +10,14 @@ name: Wrapper end-to-end
 # swallowed — is fixed.
 
 on:
-  push:
-    branches: [main]
-    paths-ignore:
-      - "**/*.md"
-      - "LICENSE*"
-      - "NOTICE*"
-      - "AUTHORS*"
-      - "CODEOWNERS"
-      - "CONTRIBUTING*"
-      - ".gitignore"
-      - ".gitattributes"
-      - ".editorconfig"
-      - "tasks/**"
-  pull_request:
-    branches: [main]
-    paths-ignore:
-      - "**/*.md"
-      - "LICENSE*"
-      - "NOTICE*"
-      - "AUTHORS*"
-      - "CODEOWNERS"
-      - "CONTRIBUTING*"
-      - ".gitignore"
-      - ".gitattributes"
-      - ".editorconfig"
-      - "tasks/**"
-
+  workflow_call:
+    inputs:
+      candidate_sha:
+        required: true
+        type: string
 permissions:
   actions: read
   contents: read
-
-concurrency:
-  # run_id fallback on non-PR events: GitHub keeps at most ONE pending run
-  # per group, so a ref-only group silently cancels queued main-push SHAs.
-  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   cache-pre-prune:
@@ -74,12 +46,15 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.candidate_sha || github.sha }}
+          persist-credentials: false
       - name: Wait for current-main cache pre-prune
         uses: ./.github/actions/wait-cache-pre-prune
 
       - name: setup soldr with cook prebuild (Unix)
         if: runner.os != 'Windows'
-        uses: zackees/setup-soldr@v0 # v0.9.82 or later (floating major)
+        uses: zackees/setup-soldr@a07bab94f16124b5c6857b137a237a53a61e06d1 # reviewed v0.9.82
         with:
           cook-delta: false # per-commit delta layer off (setup-soldr#528)
           # Local act runs (bosn; pull_request events) save fully; GitHub keeps
@@ -105,7 +80,7 @@ jobs:
 
       - name: setup soldr without cook prebuild (Windows)
         if: runner.os == 'Windows'
-        uses: zackees/setup-soldr@v0 # v0.9.82 or later (floating major)
+        uses: zackees/setup-soldr@a07bab94f16124b5c6857b137a237a53a61e06d1 # reviewed v0.9.82
         with:
           cook-delta: false # per-commit delta layer off (setup-soldr#528)
           save-cache: ${{ env.ACT && 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main' && 'auto' || 'false') }}
@@ -246,7 +221,7 @@ jobs:
           Add-Content $env:GITHUB_PATH $installDir
 
       - name: Stop setup-soldr builder cache before wrapper smoke test
-        uses: zackees/setup-soldr/cleanup@v0 # v0.9.82 or later (floating major)
+        uses: zackees/setup-soldr/cleanup@a07bab94f16124b5c6857b137a237a53a61e06d1 # reviewed v0.9.82
 
       - name: smoke compile through wrapper (Unix)
         if: runner.os != 'Windows'
@@ -364,6 +339,9 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.candidate_sha || github.sha }}
+          persist-credentials: false
       - uses: astral-sh/setup-uv@v6
       - name: Bound macOS queue starvation
         env:
@@ -372,3 +350,33 @@ jobs:
           uv run --no-project --python 3.13 python ci/observe_runner_queue.py
           --repository "${{ github.repository }}" --run-id "${{ github.run_id }}"
           --runner macos-15 --job "wrapper-e2e (macos-15)" --token "$GITHUB_TOKEN"
+
+  required-cells:
+    name: Required reusable cells
+    if: always()
+    needs: [wrapper-e2e]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.candidate_sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: zackees/soldr
+          ref: b37cd64ffd25802794984051b9f7fe23cbc41f99
+          path: .fleet
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+      - name: Verify all declared reusable test jobs executed
+        env:
+          CI_NEEDS_JSON: ${{ toJSON(needs) }}
+          EXPECTED_SHA: ${{ inputs.candidate_sha || github.sha }}
+          SELECTED_SHA: ${{ inputs.candidate_sha || github.sha }}
+        run: uv run --no-project python ci/fleet_adapter.py --workflow wrapper-e2e --shared-root .fleet --report required-cells-wrapper-e2e.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: required-cells-wrapper-e2e-${{ github.job }}-default
+          path: required-cells-wrapper-e2e.json

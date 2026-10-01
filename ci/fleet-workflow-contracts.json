@@ -1,0 +1,137 @@
+{
+  "schema_version": 1,
+  "workflows": {
+    "broker-stress": {
+      "schema_version": 1,
+      "required_jobs": [
+        "broker-stress"
+      ],
+      "targets": []
+    },
+    "ci-check-cross": {
+      "schema_version": 1,
+      "required_jobs": [
+        "check"
+      ],
+      "targets": []
+    },
+    "ci-check": {
+      "schema_version": 1,
+      "required_jobs": [
+        "test"
+      ],
+      "targets": []
+    },
+    "ci-linux": {
+      "schema_version": 1,
+      "required_jobs": [
+        "x86",
+        "arm",
+        "x86-musl",
+        "arm-musl"
+      ],
+      "targets": []
+    },
+    "ci-macos": {
+      "schema_version": 1,
+      "required_jobs": [
+        "macos",
+        "intel"
+      ],
+      "targets": []
+    },
+    "ci-windows": {
+      "schema_version": 1,
+      "required_jobs": [
+        "x86",
+        "arm"
+      ],
+      "targets": []
+    },
+    "clippy": {
+      "schema_version": 1,
+      "required_jobs": [
+        "clippy"
+      ],
+      "targets": []
+    },
+    "coverage": {
+      "schema_version": 1,
+      "required_jobs": [
+        "coverage"
+      ],
+      "targets": []
+    },
+    "feature-matrix-check": {
+      "schema_version": 1,
+      "required_jobs": [
+        "check"
+      ],
+      "targets": []
+    },
+    "fs-matrix": {
+      "schema_version": 1,
+      "required_jobs": [
+        "matrix",
+        "large-cow"
+      ],
+      "targets": []
+    },
+    "integration": {
+      "schema_version": 1,
+      "required_jobs": [
+        "integration"
+      ],
+      "targets": []
+    },
+    "perf-guard": {
+      "schema_version": 1,
+      "required_jobs": [
+        "cow-materialization-budget",
+        "build-perf-benchmark",
+        "perf-guard"
+      ],
+      "targets": []
+    },
+    "python-tests": {
+      "schema_version": 1,
+      "required_jobs": [
+        "pytest",
+        "native-pytest"
+      ],
+      "targets": []
+    },
+    "reflink-e2e": {
+      "schema_version": 1,
+      "required_jobs": [
+        "btrfs"
+      ],
+      "targets": []
+    },
+    "test-action": {
+      "schema_version": 1,
+      "required_jobs": [
+        "target-snapshot-gc",
+        "test-action",
+        "test-no-save",
+        "test-cargo-registry",
+        "test-gha-cache"
+      ],
+      "targets": []
+    },
+    "wire-stability": {
+      "schema_version": 1,
+      "required_jobs": [
+        "check"
+      ],
+      "targets": []
+    },
+    "wrapper-e2e": {
+      "schema_version": 1,
+      "required_jobs": [
+        "wrapper-e2e"
+      ],
+      "targets": []
+    }
+  }
+}

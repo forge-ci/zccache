@@ -2,13 +2,6 @@ name: Benchmark - zccache vs sccache vs bare
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - "action.yml"
-      - "action/**"
-      - ".github/workflows/bench-action.yml"
-
 permissions:
   contents: read
 

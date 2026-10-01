@@ -54,7 +54,7 @@ pytestmark = pytest.mark.skipif(
 
 def _detect_bump_script() -> str:
     """The `run: |` body of the detect-bump step, dedented to column 0."""
-    lines = WORKFLOW.read_text(encoding="utf-8").splitlines()
+    lines = WORKFLOW.read_text(encoding="utf-8").split("\n  detect-bump:\n", 1)[1].splitlines()
     start = next(i for i, line in enumerate(lines) if line.strip() == "run: |")
     body: list[str] = []
     for line in lines[start + 1 :]:
@@ -126,6 +126,8 @@ def _run(
     github_output.write_text("", encoding="utf-8")
 
     env = dict(os.environ)
+    # Host shell startup must not prepend command shims ahead of this fixture.
+    env.pop("BASH_ENV", None)
     env["PATH"] = f"{stub_dir}{os.pathsep}{env['PATH']}"
     env.update(
         EVENT_NAME=event_name,

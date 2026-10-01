@@ -213,7 +213,7 @@ def test_release_workflow_uses_bootstrap_zccache_for_cross_builds() -> None:
         )
         if "runs-on: ${{ matrix.os }}" in body
     }
-    assert matrix_os_jobs == {"test-wheels", "test-wheels-ungated"}, f"only the wheel smoke jobs may run on a per-target matrix runner; got {sorted(matrix_os_jobs)}"
+    assert matrix_os_jobs == {"test-wheels", "test-wheels-intel"}, f"only the wheel smoke jobs may run on a per-target matrix runner; got {sorted(matrix_os_jobs)}"
     assert "if: inputs.use_soldr == 'true'" in action
     assert "Use setup-soldr for setup and caching" in action
 
@@ -241,7 +241,7 @@ def test_release_tests_exec_cached_in_every_native_wheel_family() -> None:
     assert "python ci/test_exec_cached_wheel.py" in workflow
     assert "musllinux" not in workflow
     assert "alpine" not in workflow
-    assert "needs: [preflight, publish-release, build-wheels, test-wheels]" in workflow
+    assert "needs: [full-ci-gate, preflight, publish-release, build-wheels, test-wheels, test-wheels-intel]" in workflow
     assert "needs.test-wheels.result == 'success'" in workflow
 
 

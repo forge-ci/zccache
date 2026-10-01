@@ -3,6 +3,9 @@ name: CI Check
 on:
   workflow_call:
     inputs:
+      candidate_sha:
+        type: string
+        required: true
       os:
         required: true
         type: string
@@ -33,9 +36,12 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.candidate_sha || github.sha }}
+          persist-credentials: false
       - name: Wait for current-main cache pre-prune
         uses: ./.github/actions/wait-cache-pre-prune
-      - uses: zackees/setup-soldr@v0 # v0.9.82 or later (floating major)
+      - uses: zackees/setup-soldr@a07bab94f16124b5c6857b137a237a53a61e06d1 # reviewed v0.9.82
         with:
           cook-delta: false # per-commit delta layer off (setup-soldr#528)
           # Local act runs (bosn; pull_request events) save fully; GitHub keeps
@@ -72,6 +78,9 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.candidate_sha || github.sha }}
+          persist-credentials: false
       - name: Wait for current-main cache pre-prune
         uses: ./.github/actions/wait-cache-pre-prune
       # pyo3-build-config's build script registers `rerun-if-env-changed=PATH`
@@ -85,7 +94,7 @@ jobs:
         if: startsWith(inputs.os, 'ubuntu')
         shell: bash
         run: echo "PYO3_PYTHON=python3" >> "$GITHUB_ENV"
-      - uses: zackees/setup-soldr@v0 # v0.9.82 or later (floating major)
+      - uses: zackees/setup-soldr@a07bab94f16124b5c6857b137a237a53a61e06d1 # reviewed v0.9.82
         with:
           cook-delta: false # per-commit delta layer off (setup-soldr#528)
           save-cache: ${{ env.ACT && 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main' && 'auto' || 'false') }}
@@ -132,7 +141,7 @@ jobs:
       # pushed the lock-transition forecast over the 9.2 GB pre-prune target.
       - name: Cook test dependencies
         if: inputs.os == 'ubuntu-latest'
-        uses: zackees/setup-soldr/cook@v0 # v0.9.82 or later (floating major)
+        uses: zackees/setup-soldr/cook@a07bab94f16124b5c6857b137a237a53a61e06d1 # reviewed v0.9.82
         env:
           SOLDR_CACHE_DIR: ${{ runner.temp }}/zccache-self-tests/test-${{ inputs.os }}
           SOLDR_BROKER_FIRST_RESPONSE_MS: "30000"
@@ -223,3 +232,33 @@ jobs:
         run: |
           unset ZCCACHE_CACHE_DIR
           soldr cache shutdown --archive-logs "$SOLDR_CACHE_DIR/cache/zccache/logs/archive" || true
+
+  required-cells:
+    name: Required reusable cells
+    if: always()
+    needs: [test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.candidate_sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: zackees/soldr
+          ref: b37cd64ffd25802794984051b9f7fe23cbc41f99
+          path: .fleet
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+      - name: Verify all declared reusable test jobs executed
+        env:
+          CI_NEEDS_JSON: ${{ toJSON(needs) }}
+          EXPECTED_SHA: ${{ inputs.candidate_sha || github.sha }}
+          SELECTED_SHA: ${{ inputs.candidate_sha || github.sha }}
+        run: uv run --no-project python ci/fleet_adapter.py --workflow ci-check --shared-root .fleet --report required-cells-ci-check.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: required-cells-ci-check-${{ github.job }}-${{ inputs.os }}
+          path: required-cells-ci-check.json

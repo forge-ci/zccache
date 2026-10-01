@@ -1,44 +1,16 @@
 name: Linux
 
 on:
+  workflow_call:
+    inputs:
+      candidate_sha:
+        required: true
+        type: string
   # Manual full run (includes native arm64); see the `arm` job.
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths-ignore:
-      - "**/*.md"
-      - "LICENSE*"
-      - "NOTICE*"
-      - "AUTHORS*"
-      - "CODEOWNERS"
-      - "CONTRIBUTING*"
-      - ".gitignore"
-      - ".gitattributes"
-      - ".editorconfig"
-      - "tasks/**"
-  pull_request:
-    branches: [main]
-    paths-ignore:
-      - "**/*.md"
-      - "LICENSE*"
-      - "NOTICE*"
-      - "AUTHORS*"
-      - "CODEOWNERS"
-      - "CONTRIBUTING*"
-      - ".gitignore"
-      - ".gitattributes"
-      - ".editorconfig"
-      - "tasks/**"
-
 permissions:
   actions: read
   contents: read
-
-concurrency:
-  # run_id fallback on non-PR events: GitHub keeps at most ONE pending run
-  # per group, so a ref-only group silently cancels queued main-push SHAs.
-  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   # GEN-021 verified reuse, SHADOW mode only (zackees/ci.yml#162). It records
@@ -90,24 +62,23 @@ jobs:
     needs: cache-pre-prune
     uses: ./.github/workflows/ci-check.yml
     with:
+      candidate_sha: ${{ inputs.candidate_sha || github.sha }}
       os: ubuntu-latest
 
   arm:
     needs: cache-pre-prune
-    # Native arm64 is off the PR and main-push paths: its cook/registry/build
-    # caches were ~1 GB of the repo's 10 GB on main. It runs only on a manual
-    # dispatch (ci-full equivalent), which never saves caches (save-cache is
-    # main-push-only). The arm64 musl cross check below still runs on every
-    # PR and push (cheap, compiles the aarch64 target from the x64 runner).
-    if: github.event_name == 'workflow_dispatch'
+    # Native ARM is full-only through the central selector; manual runs remain full.
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' || github.event_name == 'push'
     uses: ./.github/workflows/ci-check.yml
     with:
+      candidate_sha: ${{ inputs.candidate_sha || github.sha }}
       os: ubuntu-24.04-arm
 
   x86-musl:
     needs: cache-pre-prune
     uses: ./.github/workflows/ci-check-cross.yml
     with:
+      candidate_sha: ${{ inputs.candidate_sha || github.sha }}
       os: ubuntu-latest
       target: x86_64-unknown-linux-musl
       label: linux-x86-musl
@@ -116,8 +87,38 @@ jobs:
     needs: cache-pre-prune
     uses: ./.github/workflows/ci-check-cross.yml
     with:
-      # setup-soldr's aarch64-musl cross compiler is an x86_64 host tool.
-      # Native ARM coverage remains in the separate arm job above.
-      os: ubuntu-latest
+      candidate_sha: ${{ inputs.candidate_sha || github.sha }}
+      # ARM musl execution needs the native ARM runner.
+      os: ubuntu-24.04-arm
       target: aarch64-unknown-linux-musl
       label: linux-arm-musl
+
+  required-cells:
+    name: Required reusable cells
+    if: always()
+    needs: [x86, arm, x86-musl, arm-musl]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.candidate_sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: zackees/soldr
+          ref: b37cd64ffd25802794984051b9f7fe23cbc41f99
+          path: .fleet
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+      - name: Verify all declared reusable test jobs executed
+        env:
+          CI_NEEDS_JSON: ${{ toJSON(needs) }}
+          EXPECTED_SHA: ${{ inputs.candidate_sha || github.sha }}
+          SELECTED_SHA: ${{ inputs.candidate_sha || github.sha }}
+        run: uv run --no-project python ci/fleet_adapter.py --workflow ci-linux --shared-root .fleet --report required-cells-ci-linux.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: required-cells-ci-linux-${{ github.job }}-default
+          path: required-cells-ci-linux.json

@@ -1,30 +1,16 @@
 name: Test zccache-action
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "action.yml"
-      - "action/**"
-      - "crates/zccache-cli/**"
-      - "crates/zccache/**"
-      - ".github/workflows/test-action.yml"
-  pull_request:
-    paths:
-      - "action.yml"
-      - "action/**"
-      - "crates/zccache-cli/**"
-      - "crates/zccache/**"
-      - ".github/workflows/test-action.yml"
+  workflow_call:
+    inputs:
+      candidate_sha:
+        required: true
+        type: string
   workflow_dispatch:
 
 permissions:
   actions: read
   contents: read
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   cache-pre-prune:
@@ -40,6 +26,9 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.candidate_sha || github.sha }}
+          persist-credentials: false
 
       - name: Run target snapshot GC unit tests
         shell: bash
@@ -74,6 +63,9 @@ jobs:
             target: aarch64-pc-windows-msvc
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.candidate_sha || github.sha }}
+          persist-credentials: false
       - name: Wait for current-main cache pre-prune
         uses: ./.github/actions/wait-cache-pre-prune
 
@@ -81,7 +73,7 @@ jobs:
       # stays off: the action under test owns RUSTC_WRAPPER and the
       # compilation/registry caches, and #1677 retired the toolchain archive.
       - name: Install Rust toolchain
-        uses: zackees/setup-soldr@v0 # v0.9.82 or later (floating major)
+        uses: zackees/setup-soldr@a07bab94f16124b5c6857b137a237a53a61e06d1 # reviewed v0.9.82
         with:
           cook-delta: false # per-commit delta layer off (setup-soldr#528)
           save-cache: "false"
@@ -222,6 +214,9 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.candidate_sha || github.sha }}
+          persist-credentials: false
       - uses: astral-sh/setup-uv@v6
       - name: Bound macOS queue starvation
         env:
@@ -239,9 +234,12 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.candidate_sha || github.sha }}
+          persist-credentials: false
 
       - name: Install Rust toolchain
-        uses: zackees/setup-soldr@v0 # v0.9.82 or later (floating major)
+        uses: zackees/setup-soldr@a07bab94f16124b5c6857b137a237a53a61e06d1 # reviewed v0.9.82
         with:
           cook-delta: false # per-commit delta layer off (setup-soldr#528)
           save-cache: "false"
@@ -286,9 +284,12 @@ jobs:
         os: [ubuntu-24.04, macos-15, windows-2025]
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.candidate_sha || github.sha }}
+          persist-credentials: false
 
       - name: Install Rust toolchain
-        uses: zackees/setup-soldr@v0 # v0.9.82 or later (floating major)
+        uses: zackees/setup-soldr@a07bab94f16124b5c6857b137a237a53a61e06d1 # reviewed v0.9.82
         with:
           cook-delta: false # per-commit delta layer off (setup-soldr#528)
           save-cache: "false"
@@ -393,11 +394,14 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.candidate_sha || github.sha }}
+          persist-credentials: false
       - name: Wait for current-main cache pre-prune
         uses: ./.github/actions/wait-cache-pre-prune
 
       - name: Install Rust toolchain
-        uses: zackees/setup-soldr@v0 # v0.9.82 or later (floating major)
+        uses: zackees/setup-soldr@a07bab94f16124b5c6857b137a237a53a61e06d1 # reviewed v0.9.82
         with:
           cook-delta: false # per-commit delta layer off (setup-soldr#528)
           save-cache: "false"
@@ -505,3 +509,33 @@ jobs:
             echo "FAIL: should report not available"
             exit 1
           fi
+
+  required-cells:
+    name: Required reusable cells
+    if: always()
+    needs: [target-snapshot-gc, test-action, test-no-save, test-cargo-registry, test-gha-cache]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.candidate_sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: zackees/soldr
+          ref: b37cd64ffd25802794984051b9f7fe23cbc41f99
+          path: .fleet
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+      - name: Verify all declared reusable test jobs executed
+        env:
+          CI_NEEDS_JSON: ${{ toJSON(needs) }}
+          EXPECTED_SHA: ${{ inputs.candidate_sha || github.sha }}
+          SELECTED_SHA: ${{ inputs.candidate_sha || github.sha }}
+        run: uv run --no-project python ci/fleet_adapter.py --workflow test-action --shared-root .fleet --report required-cells-test-action.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: required-cells-test-action-${{ github.job }}-default
+          path: required-cells-test-action.json

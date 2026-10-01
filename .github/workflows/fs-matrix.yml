@@ -1,45 +1,17 @@
 name: Filesystem Matrix
 
 on:
+  workflow_call:
+    inputs:
+      candidate_sha:
+        required: true
+        type: string
   workflow_dispatch:
   schedule:
     - cron: "17 6 * * 0"
-  push:
-    branches: [main]
-    paths-ignore:
-      - "**/*.md"
-      - "LICENSE*"
-      - "NOTICE*"
-      - "AUTHORS*"
-      - "CODEOWNERS"
-      - "CONTRIBUTING*"
-      - ".gitignore"
-      - ".gitattributes"
-      - ".editorconfig"
-      - "tasks/**"
-  pull_request:
-    branches: [main]
-    paths-ignore:
-      - "**/*.md"
-      - "LICENSE*"
-      - "NOTICE*"
-      - "AUTHORS*"
-      - "CODEOWNERS"
-      - "CONTRIBUTING*"
-      - ".gitignore"
-      - ".gitattributes"
-      - ".editorconfig"
-      - "tasks/**"
-
 permissions:
   actions: read
   contents: read
-
-concurrency:
-  # run_id fallback on non-PR events: GitHub keeps at most ONE pending run
-  # per group, so a ref-only group silently cancels queued main-push SHAs.
-  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   cache-pre-prune:
@@ -59,9 +31,12 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.candidate_sha || github.sha }}
+          persist-credentials: false
       - name: Wait for current-main cache pre-prune
         uses: ./.github/actions/wait-cache-pre-prune
-      - uses: zackees/setup-soldr@v0 # v0.9.82 or later (floating major)
+      - uses: zackees/setup-soldr@a07bab94f16124b5c6857b137a237a53a61e06d1 # reviewed v0.9.82
         if: matrix.os != 'windows-latest'
         with:
           cook-delta: false # per-commit delta layer off (setup-soldr#528)
@@ -78,7 +53,7 @@ jobs:
           # Cook bases run on Linux only (zackees/ci.yml#5 RUST-010, #1758).
           prebuild-deps: ${{ startsWith(matrix.os, 'ubuntu') && 'soldr-cook' || 'none' }}
           linker: fast
-      - uses: zackees/setup-soldr@v0 # v0.9.82 or later (floating major)
+      - uses: zackees/setup-soldr@a07bab94f16124b5c6857b137a237a53a61e06d1 # reviewed v0.9.82
         if: matrix.os == 'windows-latest'
         with:
           cook-delta: false # per-commit delta layer off (setup-soldr#528)
@@ -141,6 +116,9 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.candidate_sha || github.sha }}
+          persist-credentials: false
       - uses: astral-sh/setup-uv@v6
       - name: Bound macOS queue starvation
         env:
@@ -152,7 +130,7 @@ jobs:
 
   large-cow:
     needs: cache-pre-prune
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
+    if: inputs.candidate_sha != '' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
     timeout-minutes: 15
     strategy:
       fail-fast: false
@@ -161,9 +139,12 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.candidate_sha || github.sha }}
+          persist-credentials: false
       - name: Wait for current-main cache pre-prune
         uses: ./.github/actions/wait-cache-pre-prune
-      - uses: zackees/setup-soldr@v0 # v0.9.82 or later (floating major)
+      - uses: zackees/setup-soldr@a07bab94f16124b5c6857b137a237a53a61e06d1 # reviewed v0.9.82
         with:
           cook-delta: false # per-commit delta layer off (setup-soldr#528)
           save-cache: ${{ env.ACT && 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main' && 'auto' || 'false') }}
@@ -188,3 +169,33 @@ jobs:
         run: >-
           soldr cargo test -p zccache-daemon-core --features test-support
           reflink_larger_than_four_gib_uses_chunked_clone -- --nocapture --test-threads=1
+
+  required-cells:
+    name: Required reusable cells
+    if: always()
+    needs: [matrix, large-cow]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.candidate_sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: zackees/soldr
+          ref: b37cd64ffd25802794984051b9f7fe23cbc41f99
+          path: .fleet
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+      - name: Verify all declared reusable test jobs executed
+        env:
+          CI_NEEDS_JSON: ${{ toJSON(needs) }}
+          EXPECTED_SHA: ${{ inputs.candidate_sha || github.sha }}
+          SELECTED_SHA: ${{ inputs.candidate_sha || github.sha }}
+        run: uv run --no-project python ci/fleet_adapter.py --workflow fs-matrix --shared-root .fleet --report required-cells-fs-matrix.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: required-cells-fs-matrix-${{ github.job }}-default
+          path: required-cells-fs-matrix.json

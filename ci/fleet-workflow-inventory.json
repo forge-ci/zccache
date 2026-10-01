@@ -1,0 +1,810 @@
+{
+  "schema_version": 1,
+  "baseline_sha": "34c4cd27",
+  "workflows": [
+    {
+      "workflow": "bench-action.yml",
+      "events": {
+        "workflow_dispatch": null,
+        "push": {
+          "branches": [
+            "main"
+          ],
+          "paths": [
+            "action.yml",
+            "action/**",
+            ".github/workflows/bench-action.yml"
+          ]
+        }
+      },
+      "jobs": [
+        "bare",
+        "sccache",
+        "zccache",
+        "zccache-cached",
+        "report"
+      ]
+    },
+    {
+      "workflow": "bench-fingerprint.yml",
+      "events": {
+        "workflow_dispatch": null
+      },
+      "jobs": [
+        "control-bare",
+        "control-sccache",
+        "h1-zccache-hardlink",
+        "h2-remove-wrapper",
+        "h3-different-wrapper-binary",
+        "h4-touch-mtimes",
+        "h5-touch-outputs-only",
+        "h6-break-hardlink",
+        "h7-cargo-trace",
+        "summary"
+      ]
+    },
+    {
+      "workflow": "benchmark-stats.yml",
+      "events": {
+        "workflow_dispatch": null,
+        "schedule": [
+          {
+            "cron": "17 9 * * *"
+          }
+        ]
+      },
+      "jobs": [
+        "benchmark",
+        "deploy-pages"
+      ]
+    },
+    {
+      "workflow": "broker-stress.yml",
+      "events": {
+        "push": {
+          "branches": [
+            "main"
+          ],
+          "paths": [
+            "Cargo.lock",
+            "Cargo.toml",
+            ".cargo/**",
+            ".rustup/**",
+            ".github/workflows/broker-stress.yml",
+            "crates/**"
+          ]
+        },
+        "pull_request": {
+          "paths": [
+            "Cargo.lock",
+            "Cargo.toml",
+            ".cargo/**",
+            ".rustup/**",
+            ".github/workflows/broker-stress.yml",
+            "crates/**"
+          ]
+        },
+        "schedule": [
+          {
+            "cron": "23 4 * * 1"
+          }
+        ],
+        "workflow_dispatch": null
+      },
+      "jobs": [
+        "cache-pre-prune",
+        "broker-stress"
+      ]
+    },
+    {
+      "workflow": "build.yml",
+      "events": {
+        "workflow_dispatch": {
+          "inputs": {
+            "ref": {
+              "description": "Git ref to build (branch, tag, or SHA)",
+              "required": false,
+              "default": "main"
+            }
+          }
+        }
+      },
+      "jobs": [
+        "bootstrap-zccache",
+        "build"
+      ]
+    },
+    {
+      "workflow": "cache-budget.yml",
+      "events": {
+        "schedule": [
+          {
+            "cron": "17 6 * * *"
+          }
+        ],
+        "workflow_dispatch": null
+      },
+      "jobs": [
+        "budget"
+      ]
+    },
+    {
+      "workflow": "cache-cleanup.yml",
+      "events": {
+        "schedule": [
+          {
+            "cron": "0 6 * * *"
+          }
+        ],
+        "workflow_dispatch": {
+          "inputs": {
+            "dry-run": {
+              "description": "List exact cache targets without deleting them",
+              "type": "boolean",
+              "required": true,
+              "default": true
+            }
+          }
+        },
+        "workflow_run": {
+          "workflows": [
+            "Integration"
+          ],
+          "types": [
+            "completed"
+          ]
+        }
+      },
+      "jobs": [
+        "prune-per-commit-caches"
+      ]
+    },
+    {
+      "workflow": "cache-pre-prune.yml",
+      "events": {
+        "push": {
+          "branches": [
+            "main"
+          ]
+        }
+      },
+      "jobs": [
+        "pre-prune"
+      ]
+    },
+    {
+      "workflow": "ci-check-cross.yml",
+      "events": {
+        "workflow_call": {
+          "inputs": {
+            "os": {
+              "required": true,
+              "type": "string"
+            },
+            "target": {
+              "required": true,
+              "type": "string"
+            },
+            "label": {
+              "required": true,
+              "type": "string"
+            }
+          }
+        }
+      },
+      "jobs": [
+        "check"
+      ]
+    },
+    {
+      "workflow": "ci-check.yml",
+      "events": {
+        "workflow_call": {
+          "inputs": {
+            "os": {
+              "required": true,
+              "type": "string"
+            },
+            "run_check": {
+              "required": false,
+              "type": "boolean",
+              "default": true
+            }
+          }
+        }
+      },
+      "jobs": [
+        "check",
+        "test"
+      ]
+    },
+    {
+      "workflow": "ci-linux.yml",
+      "events": {
+        "workflow_dispatch": null,
+        "push": {
+          "branches": [
+            "main"
+          ],
+          "paths-ignore": [
+            "**/*.md",
+            "LICENSE*",
+            "NOTICE*",
+            "AUTHORS*",
+            "CODEOWNERS",
+            "CONTRIBUTING*",
+            ".gitignore",
+            ".gitattributes",
+            ".editorconfig",
+            "tasks/**"
+          ]
+        },
+        "pull_request": {
+          "branches": [
+            "main"
+          ],
+          "paths-ignore": [
+            "**/*.md",
+            "LICENSE*",
+            "NOTICE*",
+            "AUTHORS*",
+            "CODEOWNERS",
+            "CONTRIBUTING*",
+            ".gitignore",
+            ".gitattributes",
+            ".editorconfig",
+            "tasks/**"
+          ]
+        }
+      },
+      "jobs": [
+        "reuse-shadow",
+        "cache-pre-prune",
+        "x86",
+        "arm",
+        "x86-musl",
+        "arm-musl"
+      ]
+    },
+    {
+      "workflow": "ci-macos.yml",
+      "events": {
+        "push": {
+          "branches": [
+            "main"
+          ],
+          "paths-ignore": [
+            "**/*.md",
+            "LICENSE*",
+            "NOTICE*",
+            "AUTHORS*",
+            "CODEOWNERS",
+            "CONTRIBUTING*",
+            ".gitignore",
+            ".gitattributes",
+            ".editorconfig",
+            "tasks/**"
+          ]
+        },
+        "pull_request": {
+          "branches": [
+            "main"
+          ],
+          "paths-ignore": [
+            "**/*.md",
+            "LICENSE*",
+            "NOTICE*",
+            "AUTHORS*",
+            "CODEOWNERS",
+            "CONTRIBUTING*",
+            ".gitignore",
+            ".gitattributes",
+            ".editorconfig",
+            "tasks/**"
+          ]
+        }
+      },
+      "jobs": [
+        "cache-pre-prune",
+        "macos",
+        "observe-macos-queue"
+      ]
+    },
+    {
+      "workflow": "ci-windows.yml",
+      "events": {
+        "push": {
+          "branches": [
+            "main"
+          ],
+          "paths-ignore": [
+            "**/*.md",
+            "LICENSE*",
+            "NOTICE*",
+            "AUTHORS*",
+            "CODEOWNERS",
+            "CONTRIBUTING*",
+            ".gitignore",
+            ".gitattributes",
+            ".editorconfig",
+            "tasks/**"
+          ]
+        },
+        "pull_request": {
+          "branches": [
+            "main"
+          ],
+          "paths-ignore": [
+            "**/*.md",
+            "LICENSE*",
+            "NOTICE*",
+            "AUTHORS*",
+            "CODEOWNERS",
+            "CONTRIBUTING*",
+            ".gitignore",
+            ".gitattributes",
+            ".editorconfig",
+            "tasks/**"
+          ]
+        }
+      },
+      "jobs": [
+        "cache-pre-prune",
+        "x86",
+        "arm"
+      ]
+    },
+    {
+      "workflow": "ci.yml",
+      "events": {
+        "push": {
+          "branches": [
+            "main"
+          ],
+          "paths-ignore": [
+            "**/*.md",
+            "LICENSE*",
+            "NOTICE*",
+            "AUTHORS*",
+            "CODEOWNERS",
+            "CONTRIBUTING*",
+            ".gitignore",
+            ".gitattributes",
+            ".editorconfig",
+            "tasks/**"
+          ]
+        },
+        "pull_request": {
+          "branches": [
+            "main"
+          ],
+          "paths-ignore": [
+            "**/*.md",
+            "LICENSE*",
+            "NOTICE*",
+            "AUTHORS*",
+            "CODEOWNERS",
+            "CONTRIBUTING*",
+            ".gitignore",
+            ".gitattributes",
+            ".editorconfig",
+            "tasks/**"
+          ]
+        }
+      },
+      "jobs": [
+        "cache-pre-prune",
+        "fmt",
+        "dylint",
+        "msrv",
+        "reflink-e2e",
+        "docs",
+        "miss-overhead"
+      ]
+    },
+    {
+      "workflow": "clippy.yml",
+      "events": {
+        "push": {
+          "branches": [
+            "main"
+          ],
+          "paths-ignore": [
+            "**/*.md",
+            "LICENSE*",
+            "NOTICE*",
+            "AUTHORS*",
+            "CODEOWNERS",
+            "CONTRIBUTING*",
+            ".gitignore",
+            ".gitattributes",
+            ".editorconfig",
+            "tasks/**"
+          ]
+        }
+      },
+      "jobs": [
+        "cache-pre-prune",
+        "clippy"
+      ]
+    },
+    {
+      "workflow": "coverage.yml",
+      "events": {
+        "push": {
+          "branches": [
+            "main"
+          ],
+          "paths-ignore": [
+            "**/*.md",
+            "LICENSE*",
+            "NOTICE*",
+            "AUTHORS*",
+            "CODEOWNERS",
+            "CONTRIBUTING*",
+            ".gitignore",
+            ".gitattributes",
+            ".editorconfig",
+            "tasks/**"
+          ]
+        }
+      },
+      "jobs": [
+        "cache-pre-prune",
+        "coverage"
+      ]
+    },
+    {
+      "workflow": "feature-matrix-check.yml",
+      "events": {
+        "push": {
+          "branches": [
+            "main"
+          ],
+          "paths": [
+            "docs/feature-matrix.yaml",
+            "docs/FEATURE-MATRIX.md",
+            "ci/render_feature_matrix.py",
+            "README.md",
+            ".github/workflows/feature-matrix-check.yml"
+          ]
+        },
+        "pull_request": {
+          "branches": [
+            "main"
+          ],
+          "paths": [
+            "docs/feature-matrix.yaml",
+            "docs/FEATURE-MATRIX.md",
+            "ci/render_feature_matrix.py",
+            "README.md",
+            ".github/workflows/feature-matrix-check.yml"
+          ]
+        }
+      },
+      "jobs": [
+        "cache-pre-prune",
+        "check"
+      ]
+    },
+    {
+      "workflow": "fs-matrix.yml",
+      "events": {
+        "workflow_dispatch": null,
+        "schedule": [
+          {
+            "cron": "17 6 * * 0"
+          }
+        ],
+        "push": {
+          "branches": [
+            "main"
+          ],
+          "paths-ignore": [
+            "**/*.md",
+            "LICENSE*",
+            "NOTICE*",
+            "AUTHORS*",
+            "CODEOWNERS",
+            "CONTRIBUTING*",
+            ".gitignore",
+            ".gitattributes",
+            ".editorconfig",
+            "tasks/**"
+          ]
+        },
+        "pull_request": {
+          "branches": [
+            "main"
+          ],
+          "paths-ignore": [
+            "**/*.md",
+            "LICENSE*",
+            "NOTICE*",
+            "AUTHORS*",
+            "CODEOWNERS",
+            "CONTRIBUTING*",
+            ".gitignore",
+            ".gitattributes",
+            ".editorconfig",
+            "tasks/**"
+          ]
+        }
+      },
+      "jobs": [
+        "cache-pre-prune",
+        "matrix",
+        "observe-macos-queue",
+        "large-cow"
+      ]
+    },
+    {
+      "workflow": "integration.yml",
+      "events": {
+        "workflow_dispatch": null,
+        "schedule": [
+          {
+            "cron": "43 5 * * 0"
+          }
+        ],
+        "push": {
+          "branches": [
+            "main"
+          ],
+          "paths-ignore": [
+            "**/*.md",
+            "LICENSE*",
+            "NOTICE*",
+            "AUTHORS*",
+            "CODEOWNERS",
+            "CONTRIBUTING*",
+            ".gitignore",
+            ".gitattributes",
+            ".editorconfig",
+            "tasks/**"
+          ]
+        },
+        "pull_request": {
+          "paths-ignore": [
+            "**/*.md",
+            "LICENSE*",
+            "NOTICE*",
+            "AUTHORS*",
+            "CODEOWNERS",
+            "CONTRIBUTING*",
+            ".gitignore",
+            ".gitattributes",
+            ".editorconfig",
+            "tasks/**"
+          ]
+        }
+      },
+      "jobs": [
+        "cache-pre-prune",
+        "integration"
+      ]
+    },
+    {
+      "workflow": "perf-guard.yml",
+      "events": {
+        "workflow_dispatch": null,
+        "push": {
+          "branches": [
+            "main"
+          ],
+          "paths": [
+            "Cargo.lock",
+            "Cargo.toml",
+            "action.yml",
+            "action/**",
+            "ci/**",
+            "crates/**",
+            ".github/workflows/perf-guard.yml"
+          ]
+        },
+        "pull_request": {
+          "branches": [
+            "main"
+          ],
+          "paths": [
+            "Cargo.lock",
+            "Cargo.toml",
+            "ci/**",
+            "crates/**",
+            ".github/workflows/perf-guard.yml"
+          ]
+        }
+      },
+      "jobs": [
+        "cache-pre-prune",
+        "cow-materialization-budget",
+        "build-perf-benchmark",
+        "perf-guard"
+      ]
+    },
+    {
+      "workflow": "python-tests.yml",
+      "events": {
+        "push": {
+          "branches": [
+            "main"
+          ]
+        },
+        "pull_request": {
+          "branches": [
+            "main"
+          ]
+        }
+      },
+      "jobs": [
+        "cache-pre-prune",
+        "pytest",
+        "native-pytest"
+      ]
+    },
+    {
+      "workflow": "reflink-e2e.yml",
+      "events": {
+        "workflow_call": null
+      },
+      "jobs": [
+        "btrfs"
+      ]
+    },
+    {
+      "workflow": "release-auto.yml",
+      "events": {
+        "push": {
+          "branches": [
+            "main"
+          ],
+          "tags": [
+            "[0-9]*",
+            "v*"
+          ]
+        },
+        "workflow_dispatch": {
+          "inputs": {
+            "tag": {
+              "description": "Optional tag to publish, for example 1.3.0 or v1.3.0. Leave empty to use the current workspace version.",
+              "required": false,
+              "type": "string"
+            },
+            "dry-run": {
+              "description": "Build and package every release target without publishing.",
+              "required": false,
+              "default": true,
+              "type": "boolean"
+            }
+          }
+        }
+      },
+      "jobs": [
+        "cache-pre-prune",
+        "detect-bump",
+        "preflight",
+        "bootstrap-zccache",
+        "build",
+        "publish-release",
+        "build-wheels",
+        "test-wheels",
+        "test-wheels-ungated",
+        "observe-macos-queue",
+        "publish-pypi",
+        "publish-crates"
+      ]
+    },
+    {
+      "workflow": "test-action.yml",
+      "events": {
+        "push": {
+          "branches": [
+            "main"
+          ],
+          "paths": [
+            "action.yml",
+            "action/**",
+            "crates/zccache-cli/**",
+            "crates/zccache/**",
+            ".github/workflows/test-action.yml"
+          ]
+        },
+        "pull_request": {
+          "paths": [
+            "action.yml",
+            "action/**",
+            "crates/zccache-cli/**",
+            "crates/zccache/**",
+            ".github/workflows/test-action.yml"
+          ]
+        },
+        "workflow_dispatch": null
+      },
+      "jobs": [
+        "cache-pre-prune",
+        "target-snapshot-gc",
+        "test-action",
+        "observe-macos-queue",
+        "test-no-save",
+        "test-cargo-registry",
+        "test-gha-cache"
+      ]
+    },
+    {
+      "workflow": "wait-cache-pre-prune.yml",
+      "events": {
+        "workflow_call": null
+      },
+      "jobs": [
+        "wait"
+      ]
+    },
+    {
+      "workflow": "wire-stability.yml",
+      "events": {
+        "pull_request": {
+          "paths": [
+            "crates/zccache-protocol/proto/**",
+            "crates/zccache-artifact/src/rust_plan_manifest.proto",
+            "ci/check_wire_stability.py",
+            "ci/wire_stability_snapshot.txt",
+            "docs/WIRE_STABILITY.md",
+            ".github/workflows/wire-stability.yml"
+          ]
+        },
+        "push": {
+          "branches": [
+            "main"
+          ]
+        }
+      },
+      "jobs": [
+        "check"
+      ]
+    },
+    {
+      "workflow": "wrapper-e2e.yml",
+      "events": {
+        "push": {
+          "branches": [
+            "main"
+          ],
+          "paths-ignore": [
+            "**/*.md",
+            "LICENSE*",
+            "NOTICE*",
+            "AUTHORS*",
+            "CODEOWNERS",
+            "CONTRIBUTING*",
+            ".gitignore",
+            ".gitattributes",
+            ".editorconfig",
+            "tasks/**"
+          ]
+        },
+        "pull_request": {
+          "branches": [
+            "main"
+          ],
+          "paths-ignore": [
+            "**/*.md",
+            "LICENSE*",
+            "NOTICE*",
+            "AUTHORS*",
+            "CODEOWNERS",
+            "CONTRIBUTING*",
+            ".gitignore",
+            ".gitattributes",
+            ".editorconfig",
+            "tasks/**"
+          ]
+        }
+      },
+      "jobs": [
+        "cache-pre-prune",
+        "wrapper-e2e",
+        "observe-macos-queue"
+      ]
+    }
+  ]
+}

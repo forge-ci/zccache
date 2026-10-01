@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "repository": "zackees/soldr",
+  "revision": "b37cd64ffd25802794984051b9f7fe23cbc41f99",
+  "status": "provisional-unmerged",
+  "setup_soldr_revision": "a07bab94f16124b5c6857b137a237a53a61e06d1",
+  "selector": "fleet-ci-mode/v1",
+  "summary": "fleet-ci-summary/v1",
+  "coverage": "fleet-ci-coverage/v1"
+}

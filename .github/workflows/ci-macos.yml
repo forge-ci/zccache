@@ -1,33 +1,11 @@
 name: macOS
 
 on:
-  push:
-    branches: [main]
-    paths-ignore:
-      - "**/*.md"
-      - "LICENSE*"
-      - "NOTICE*"
-      - "AUTHORS*"
-      - "CODEOWNERS"
-      - "CONTRIBUTING*"
-      - ".gitignore"
-      - ".gitattributes"
-      - ".editorconfig"
-      - "tasks/**"
-  pull_request:
-    branches: [main]
-    paths-ignore:
-      - "**/*.md"
-      - "LICENSE*"
-      - "NOTICE*"
-      - "AUTHORS*"
-      - "CODEOWNERS"
-      - "CONTRIBUTING*"
-      - ".gitignore"
-      - ".gitattributes"
-      - ".editorconfig"
-      - "tasks/**"
-
+  workflow_call:
+    inputs:
+      candidate_sha:
+        required: true
+        type: string
 # Superseded PR runs used to keep holding macOS slots while a fresh run
 # queued behind them. Against GitHub's 5-concurrent-job macOS cap that is
 # what produced the 16 -> 32 -> 49 -> 59 minute queue staircase. Pushes to
@@ -37,12 +15,6 @@ permissions:
   actions: read
   contents: read
 
-concurrency:
-  # run_id fallback on non-PR events: GitHub keeps at most ONE pending run
-  # per group, so a ref-only group silently cancels queued main-push SHAs.
-  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
-
 jobs:
   cache-pre-prune:
     name: Cache pre-prune barrier
@@ -51,16 +23,21 @@ jobs:
       actions: read
       contents: read
 
-  # macos-15 is Apple Silicon. This was previously two jobs, `x86` and `arm`,
-  # both pinned to the same arm64 image, byte-identical duplicates that also derived the
-  # same cache-key-suffix and so raced each other on cache save. Real Intel
-  # coverage would mean macos-13, which is deliberately avoided: see
-  # wrapper-e2e.yml, where that pool cost 15+ minutes of queue wait per run.
+  # Full mode runs both Apple Silicon and Intel tests on native runners.
   macos:
     needs: cache-pre-prune
     uses: ./.github/workflows/ci-check.yml
     with:
+      candidate_sha: ${{ inputs.candidate_sha || github.sha }}
       os: macos-15
+      run_check: false
+
+  intel:
+    needs: cache-pre-prune
+    uses: ./.github/workflows/ci-check.yml
+    with:
+      candidate_sha: ${{ inputs.candidate_sha || github.sha }}
+      os: macos-15-intel
       run_check: false
 
   observe-macos-queue:
@@ -69,6 +46,9 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.candidate_sha || github.sha }}
+          persist-credentials: false
       - uses: astral-sh/setup-uv@v6
       - name: Bound macOS queue starvation
         env:
@@ -77,3 +57,33 @@ jobs:
           uv run --no-project --python 3.13 python ci/observe_runner_queue.py
           --repository "${{ github.repository }}" --run-id "${{ github.run_id }}"
           --runner macos-15 --job "macos / Test" --token "$GITHUB_TOKEN"
+
+  required-cells:
+    name: Required reusable cells
+    if: always()
+    needs: [macos, intel]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.candidate_sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: zackees/soldr
+          ref: b37cd64ffd25802794984051b9f7fe23cbc41f99
+          path: .fleet
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+      - name: Verify all declared reusable test jobs executed
+        env:
+          CI_NEEDS_JSON: ${{ toJSON(needs) }}
+          EXPECTED_SHA: ${{ inputs.candidate_sha || github.sha }}
+          SELECTED_SHA: ${{ inputs.candidate_sha || github.sha }}
+        run: uv run --no-project python ci/fleet_adapter.py --workflow ci-macos --shared-root .fleet --report required-cells-ci-macos.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: required-cells-ci-macos-${{ github.job }}-default
+          path: required-cells-ci-macos.json

@@ -1,32 +1,18 @@
 name: CI
+run-name: ${{ github.event_name == 'workflow_dispatch' && format('CI full {0}', inputs.candidate_sha) || format('CI {0}', github.event.pull_request.head.sha || github.sha) }}
 
 on:
   push:
     branches: [main]
-    paths-ignore:
-      - "**/*.md"
-      - "LICENSE*"
-      - "NOTICE*"
-      - "AUTHORS*"
-      - "CODEOWNERS"
-      - "CONTRIBUTING*"
-      - ".gitignore"
-      - ".gitattributes"
-      - ".editorconfig"
-      - "tasks/**"
   pull_request:
     branches: [main]
-    paths-ignore:
-      - "**/*.md"
-      - "LICENSE*"
-      - "NOTICE*"
-      - "AUTHORS*"
-      - "CODEOWNERS"
-      - "CONTRIBUTING*"
-      - ".gitignore"
-      - ".gitattributes"
-      - ".editorconfig"
-      - "tasks/**"
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
+  workflow_dispatch:
+    inputs:
+      candidate_sha:
+        description: Exact candidate SHA for nonpublishing full validation
+        type: string
+        required: true
 
 # Auto-cancel superseded PR runs: pushing again to a feature branch
 # supersedes the in-flight run instead of queueing behind it. Non-PR events
@@ -38,6 +24,7 @@ on:
 permissions:
   actions: read
   contents: read
+  pull-requests: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
@@ -48,6 +35,42 @@ env:
   RUSTFLAGS: "-D warnings"
 
 jobs:
+  ci-mode:
+    name: CI mode
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      mode: ${{ steps.mode.outputs.mode }}
+      source_sha: ${{ steps.mode.outputs.checkout_sha }}
+      author_permission: ${{ steps.mode.outputs.author_permission }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha || inputs.candidate_sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: zackees/soldr
+          ref: b37cd64ffd25802794984051b9f7fe23cbc41f99 # provisional; coordinator supplies merged pin
+          path: .fleet
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+      - id: mode
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+        run: uv run --no-project python .fleet/.github/scripts/ci_mode.py --candidate-sha "$CANDIDATE_SHA" --checked-out-sha "$(git rev-parse HEAD)"
+
+  path-selection:
+    needs: ci-mode
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      docs_only: ${{ steps.paths.outputs.docs_only }}
+    steps:
+      - id: paths
+        run: echo "docs_only=false" >> "$GITHUB_OUTPUT"
+
   cache-pre-prune:
     name: Cache pre-prune barrier
     uses: ./.github/workflows/wait-cache-pre-prune.yml
@@ -57,15 +80,18 @@ jobs:
 
   fmt:
     name: Formatting
-    needs: cache-pre-prune
+    needs: [cache-pre-prune, ci-mode]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.ci-mode.outputs.source_sha }}
+          persist-credentials: false
       - uses: astral-sh/setup-uv@v6
       - name: Wait for current-main cache pre-prune
         uses: ./.github/actions/wait-cache-pre-prune
-      - uses: zackees/setup-soldr@v0 # v0.9.82 or later (floating major)
+      - uses: zackees/setup-soldr@a07bab94f16124b5c6857b137a237a53a61e06d1 # reviewed v0.9.82
         with:
           cook-delta: false # per-commit delta layer off (setup-soldr#528)
           # Local act runs (bosn; pull_request events) save fully; GitHub keeps
@@ -84,6 +110,17 @@ jobs:
         run: soldr cargo fmt --all -- --check
       - name: Strict benchmark metric type check
         run: uvx --from pyright==1.1.411 pyright
+      - uses: actions/checkout@v6
+        with:
+          repository: zackees/soldr
+          ref: b37cd64ffd25802794984051b9f7fe23cbc41f99
+          path: .fleet
+          persist-credentials: false
+      - name: Fleet adapter conformance
+        env:
+          FLEET_SHARED_ROOT: .fleet
+          PYTHONPATH: .
+        run: uv run --no-project --with pytest --with pyyaml --with pillow pytest -q ci/tests
       - name: Benchmark report contract tests
         run: |
           PYTHONPATH=. uv run --no-project --python 3.13 \
@@ -97,8 +134,9 @@ jobs:
         run: uv run --no-project python ci/check_kernal_api_baseline.py
 
   dylint:
+    if: needs.ci-mode.outputs.mode == 'full'
     name: Dylint
-    needs: cache-pre-prune
+    needs: [cache-pre-prune, ci-mode]
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
@@ -108,11 +146,14 @@ jobs:
       CARGO_ENV_RUSTUP_TOOLCHAIN: nightly-2026-05-28
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.ci-mode.outputs.source_sha }}
+          persist-credentials: false
       - uses: astral-sh/setup-uv@v6
       - name: Wait for current-main cache pre-prune
         uses: ./.github/actions/wait-cache-pre-prune
       - id: setup-soldr
-        uses: zackees/setup-soldr@v0 # v0.9.82 or later (floating major)
+        uses: zackees/setup-soldr@a07bab94f16124b5c6857b137a237a53a61e06d1 # reviewed v0.9.82
         with:
           cook-delta: false # per-commit delta layer off (setup-soldr#528)
           save-cache: ${{ env.ACT && 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main' && 'auto' || 'false') }}
@@ -277,24 +318,28 @@ jobs:
           done
 
   msrv:
+    if: needs.ci-mode.outputs.mode == 'full'
     name: MSRV (1.95.0)
-    needs: cache-pre-prune
+    needs: [cache-pre-prune, ci-mode]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # setup-soldr#347: opt this job into post-step cache eviction.
-    # actions: write is required for cache.deleteActionsCacheById.
+    # actions: read is required for cache.deleteActionsCacheById.
     # contents: read is needed for actions/checkout. Scoping to this
     # one job (vs workflow-level) keeps the permission narrow — only
     # MSRV is the smoke-test surface; other jobs use default
     # permissions and `cache-eviction-policy: disabled` (the default).
     permissions:
       contents: read
-      actions: write
+      actions: read
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.ci-mode.outputs.source_sha }}
+          persist-credentials: false
       - name: Wait for current-main cache pre-prune
         uses: ./.github/actions/wait-cache-pre-prune
-      - uses: zackees/setup-soldr@v0 # v0.9.82 or later (floating major)
+      - uses: zackees/setup-soldr@a07bab94f16124b5c6857b137a237a53a61e06d1 # reviewed v0.9.82
         with:
           cook-delta: false # per-commit delta layer off (setup-soldr#528)
           save-cache: ${{ env.ACT && 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main' && 'auto' || 'false') }}
@@ -312,31 +357,38 @@ jobs:
           # This post-step prune stays limited to non-foundation cache
           # families; cache-cleanup.yml retires the disabled solo-toolchain
           # family through its explicit main-only policy.
-          cache-eviction-policy: protect-foundations
+          cache-eviction-policy: disabled
       - name: Check MSRV
         run: soldr cargo check --workspace
       - name: Verify nested Dylint cache contract
         run: "soldr cargo test -p zccache --test cache_rust daemon_dylint_cache_test:: -- --ignored"
 
   reflink-e2e:
+    if: needs.ci-mode.outputs.mode == 'full'
     name: Reflink e2e
-    needs: cache-pre-prune
+    needs: [cache-pre-prune, ci-mode]
     # ZCCACHE_MODE on a real btrfs volume: parent/child worktree hits per
     # mode, extent-sharing evidence, cross-device fallback (#1683).
     uses: ./.github/workflows/reflink-e2e.yml
 
+    with:
+      candidate_sha: ${{ needs.ci-mode.outputs.source_sha }}
   docs:
+    if: needs.ci-mode.outputs.mode == 'full'
     name: Documentation
-    needs: cache-pre-prune
+    needs: [cache-pre-prune, ci-mode]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
       RUSTDOCFLAGS: "-D warnings"
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.ci-mode.outputs.source_sha }}
+          persist-credentials: false
       - name: Wait for current-main cache pre-prune
         uses: ./.github/actions/wait-cache-pre-prune
-      - uses: zackees/setup-soldr@v0 # v0.9.82 or later (floating major)
+      - uses: zackees/setup-soldr@a07bab94f16124b5c6857b137a237a53a61e06d1 # reviewed v0.9.82
         with:
           cook-delta: false # per-commit delta layer off (setup-soldr#528)
           save-cache: ${{ env.ACT && 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main' && 'auto' || 'false') }}
@@ -353,8 +405,9 @@ jobs:
         run: soldr cargo doc --workspace --no-deps
 
   miss-overhead:
+    if: needs.ci-mode.outputs.mode == 'full'
     name: Miss overhead budget
-    needs: cache-pre-prune
+    needs: [cache-pre-prune, ci-mode]
     # zccache#1670: gate per-TU cache-miss overhead (request wall time minus
     # the compiler child's run time). The test needs clang++, which the
     # hosted Ubuntu image provides; the same fixture backs the
@@ -363,9 +416,12 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.ci-mode.outputs.source_sha }}
+          persist-credentials: false
       - name: Wait for current-main cache pre-prune
         uses: ./.github/actions/wait-cache-pre-prune
-      - uses: zackees/setup-soldr@v0 # v0.9.82 or later (floating major)
+      - uses: zackees/setup-soldr@a07bab94f16124b5c6857b137a237a53a61e06d1 # reviewed v0.9.82
         with:
           cook-delta: false # per-commit delta layer off (setup-soldr#528)
           save-cache: ${{ env.ACT && 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main' && 'auto' || 'false') }}
@@ -384,3 +440,165 @@ jobs:
           CARGO_BUILD_JOBS: "1"
           SOLDR_JOBS: "1"
         run: soldr cargo test -p zccache-daemon-core --features test-support --lib miss_overhead_budget -- --ignored --nocapture
+
+  linux-full:
+    needs: [ci-mode, cache-pre-prune]
+    if: needs.ci-mode.outputs.mode == 'full'
+    uses: ./.github/workflows/ci-linux.yml
+    with:
+      candidate_sha: ${{ needs.ci-mode.outputs.source_sha }}
+
+  macos-full:
+    needs: [ci-mode, cache-pre-prune]
+    if: needs.ci-mode.outputs.mode == 'full'
+    uses: ./.github/workflows/ci-macos.yml
+    with:
+      candidate_sha: ${{ needs.ci-mode.outputs.source_sha }}
+
+  windows-full:
+    needs: [ci-mode, cache-pre-prune]
+    if: needs.ci-mode.outputs.mode == 'full'
+    uses: ./.github/workflows/ci-windows.yml
+    with:
+      candidate_sha: ${{ needs.ci-mode.outputs.source_sha }}
+
+  clippy-full:
+    needs: [ci-mode, cache-pre-prune]
+    uses: ./.github/workflows/clippy.yml
+    with:
+      candidate_sha: ${{ needs.ci-mode.outputs.source_sha }}
+
+  coverage-full:
+    needs: [ci-mode, cache-pre-prune]
+    if: needs.ci-mode.outputs.mode == 'full'
+    uses: ./.github/workflows/coverage.yml
+    with:
+      candidate_sha: ${{ needs.ci-mode.outputs.source_sha }}
+
+  fs-full:
+    needs: [ci-mode, cache-pre-prune]
+    if: needs.ci-mode.outputs.mode == 'full'
+    uses: ./.github/workflows/fs-matrix.yml
+    with:
+      candidate_sha: ${{ needs.ci-mode.outputs.source_sha }}
+
+  integration-full:
+    needs: [ci-mode, cache-pre-prune]
+    if: needs.ci-mode.outputs.mode != 'minimal'
+    uses: ./.github/workflows/integration.yml
+    with:
+      candidate_sha: ${{ needs.ci-mode.outputs.source_sha }}
+
+  perf-full:
+    needs: [ci-mode, cache-pre-prune]
+    if: needs.ci-mode.outputs.mode == 'full'
+    uses: ./.github/workflows/perf-guard.yml
+    with:
+      candidate_sha: ${{ needs.ci-mode.outputs.source_sha }}
+
+  python-full:
+    needs: [ci-mode, cache-pre-prune]
+    if: needs.ci-mode.outputs.mode != 'minimal'
+    uses: ./.github/workflows/python-tests.yml
+    with:
+      candidate_sha: ${{ needs.ci-mode.outputs.source_sha }}
+
+  broker-full:
+    needs: [ci-mode, cache-pre-prune]
+    if: needs.ci-mode.outputs.mode == 'full'
+    uses: ./.github/workflows/broker-stress.yml
+    with:
+      candidate_sha: ${{ needs.ci-mode.outputs.source_sha }}
+
+  action-full:
+    needs: [ci-mode, cache-pre-prune]
+    if: needs.ci-mode.outputs.mode == 'full'
+    uses: ./.github/workflows/test-action.yml
+    with:
+      candidate_sha: ${{ needs.ci-mode.outputs.source_sha }}
+
+  wrapper-full:
+    needs: [ci-mode, cache-pre-prune]
+    if: needs.ci-mode.outputs.mode == 'full'
+    uses: ./.github/workflows/wrapper-e2e.yml
+    with:
+      candidate_sha: ${{ needs.ci-mode.outputs.source_sha }}
+
+  feature-matrix:
+    needs: [ci-mode, cache-pre-prune]
+    uses: ./.github/workflows/feature-matrix-check.yml
+    with:
+      candidate_sha: ${{ needs.ci-mode.outputs.source_sha }}
+
+  wire-stability:
+    needs: [ci-mode, cache-pre-prune]
+    uses: ./.github/workflows/wire-stability.yml
+    with:
+      candidate_sha: ${{ needs.ci-mode.outputs.source_sha }}
+
+  full-coverage:
+    name: Full coverage
+    if: always() && needs.ci-mode.outputs.mode == 'full'
+    needs: [ci-mode, fmt, dylint, msrv, reflink-e2e, docs, miss-overhead, linux-full, macos-full, windows-full, clippy-full, coverage-full, fs-full, integration-full, perf-full, python-full, broker-full, action-full, wrapper-full, feature-matrix, wire-stability]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.ci-mode.outputs.source_sha }}
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: zackees/soldr
+          ref: b37cd64ffd25802794984051b9f7fe23cbc41f99
+          path: .fleet
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+      - name: Require complete candidate-bound coverage
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          CI_NEEDS_JSON: ${{ toJSON(needs) }}
+          CI_MODE: ${{ needs.ci-mode.outputs.mode }}
+          AUTHOR_PERMISSION: ${{ needs.ci-mode.outputs.author_permission }}
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || inputs.candidate_sha || github.sha }}
+          SELECTED_SHA: ${{ needs.ci-mode.outputs.source_sha }}
+        run: uv run --no-project python .fleet/.github/scripts/ci_full_coverage.py --contract ci/fleet-full.json --report full-coverage.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: full-coverage
+          path: full-coverage.json
+
+  summary:
+    name: CI summary
+    if: always()
+    needs: [ci-mode, path-selection, full-coverage, fmt, dylint, msrv, reflink-e2e, docs, miss-overhead, linux-full, macos-full, windows-full, clippy-full, coverage-full, fs-full, integration-full, perf-full, python-full, broker-full, action-full, wrapper-full, feature-matrix, wire-stability]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.ci-mode.outputs.source_sha }}
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: zackees/soldr
+          ref: b37cd64ffd25802794984051b9f7fe23cbc41f99
+          path: .fleet
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+      - name: Require complete candidate-bound coverage
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          CI_NEEDS_JSON: ${{ toJSON(needs) }}
+          CI_MODE: ${{ needs.ci-mode.outputs.mode }}
+          DOCS_ONLY: ${{ needs.path-selection.outputs.docs_only }}
+          AUTHOR_PERMISSION: ${{ needs.ci-mode.outputs.author_permission }}
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || inputs.candidate_sha || github.sha }}
+          SELECTED_SHA: ${{ needs.ci-mode.outputs.source_sha }}
+        run: uv run --no-project python .fleet/.github/scripts/ci_summary.py --adapter ci/fleet-tiers.json --full-contract ci/fleet-full.json --report summary.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: summary
+          path: summary.json

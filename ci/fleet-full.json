@@ -1,0 +1,107 @@
+{
+  "schema_version": 1,
+  "required_jobs": [
+    "fmt",
+    "dylint",
+    "msrv",
+    "reflink-e2e",
+    "docs",
+    "miss-overhead",
+    "linux-full",
+    "macos-full",
+    "windows-full",
+    "clippy-full",
+    "coverage-full",
+    "fs-full",
+    "integration-full",
+    "perf-full",
+    "python-full",
+    "broker-full",
+    "action-full",
+    "wrapper-full",
+    "feature-matrix",
+    "wire-stability"
+  ],
+  "targets": [
+    {
+      "triple": "x86_64-unknown-linux-gnu",
+      "toolchain": "1.95.0",
+      "execution": "native",
+      "runner": "ubuntu-latest",
+      "ci": {
+        "build_job": "linux-full",
+        "run_job": "linux-full"
+      }
+    },
+    {
+      "triple": "aarch64-unknown-linux-gnu",
+      "toolchain": "1.95.0",
+      "execution": "native",
+      "runner": "ubuntu-24.04-arm",
+      "ci": {
+        "build_job": "linux-full",
+        "run_job": "linux-full"
+      }
+    },
+    {
+      "triple": "x86_64-unknown-linux-musl",
+      "toolchain": "1.95.0",
+      "execution": "native",
+      "runner": "ubuntu-latest",
+      "ci": {
+        "build_job": "linux-full",
+        "run_job": "linux-full"
+      }
+    },
+    {
+      "triple": "aarch64-unknown-linux-musl",
+      "toolchain": "1.95.0",
+      "execution": "native",
+      "runner": "ubuntu-24.04-arm",
+      "ci": {
+        "build_job": "linux-full",
+        "run_job": "linux-full"
+      }
+    },
+    {
+      "triple": "x86_64-apple-darwin",
+      "toolchain": "1.95.0",
+      "execution": "native",
+      "runner": "macos-15-intel",
+      "ci": {
+        "build_job": "macos-full",
+        "run_job": "macos-full"
+      }
+    },
+    {
+      "triple": "aarch64-apple-darwin",
+      "toolchain": "1.95.0",
+      "execution": "native",
+      "runner": "macos-15",
+      "ci": {
+        "build_job": "macos-full",
+        "run_job": "macos-full"
+      }
+    },
+    {
+      "triple": "x86_64-pc-windows-msvc",
+      "toolchain": "1.95.0",
+      "execution": "native",
+      "runner": "windows-latest",
+      "ci": {
+        "build_job": "windows-full",
+        "run_job": "windows-full"
+      }
+    },
+    {
+      "triple": "aarch64-pc-windows-msvc",
+      "toolchain": "1.95.0",
+      "execution": "native",
+      "runner": "windows-11-arm",
+      "ci": {
+        "build_job": "windows-full",
+        "run_job": "windows-full"
+      }
+    }
+  ]
+}

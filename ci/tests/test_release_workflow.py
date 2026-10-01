@@ -178,15 +178,12 @@ def _release_workflow_job(job: str) -> str:
 def _smoke_legs() -> list[str]:
     """Every `wheel_plat` leg across both smoke jobs, in file order.
 
-    #1535 split the smoke matrix in two: `test-wheels` gates the publish
-    chain, `test-wheels-ungated` carries families whose runner cannot be
-    relied on to schedule and which therefore must not sit on a `needs:`
-    edge. Coverage is a property of the union -- checking only the gating job
-    would let a family lose its smoke test simply by being moved.
+    Both native smoke aggregates gate tagging and publication. Coverage is
+    a property of their union, so moving a family cannot remove its proof.
     """
     return [
         tag
-        for job in ("test-wheels", "test-wheels-ungated")
+        for job in ("test-wheels", "test-wheels-intel")
         for tag in re.findall(
             r"^\s+wheel_plat:\s*(\S+)$", _release_workflow_job(job), re.M
         )
@@ -224,31 +221,12 @@ def test_wheel_smoke_matrix_has_one_leg_per_wheel() -> None:
     )
 
 
-def test_no_job_depends_on_the_ungated_wheel_smoke() -> None:
-    """`test-wheels-ungated` must not sit on any `needs:` edge.
-
-    This is the entire point of #1535 and it is one word away from being
-    undone. `continue-on-error` was the first attempt and does not help: it
-    neutralizes a job that runs and fails, while the observed failure is a
-    job that never starts, which has no result for `needs:` to evaluate and
-    so blocks until the 24h queue limit. Taking it off the dependency edge is
-    what makes it non-blocking, so the edge is what has to be guarded.
-    """
-    path = (
-        Path(__file__).resolve().parents[2]
-        / ".github"
-        / "workflows"
-        / "release-auto.yml"
-    )
-    text = path.read_text(encoding="utf-8")
-
-    offenders = [
-        line.strip()
-        for line in text.splitlines()
-        if re.match(r"^\s+needs:", line) and "test-wheels-ungated" in line
-    ]
-
-    assert not offenders, (
-        "a job now needs test-wheels-ungated, which restores the #1535 "
-        f"deadlock -- an unschedulable runner blocks the release again: {offenders}"
-    )
+def test_every_native_wheel_smoke_gates_tag_creation() -> None:
+    """Absent or unschedulable native execution must block a complete release."""
+    block = _release_workflow_job("publish-release")
+    for job in ("test-wheels", "test-wheels-intel"):
+        assert job in block
+        assert f"needs.{job}.result == 'success'" in block
+    build = _release_workflow_job("build-wheels")
+    needs = next(line for line in build.splitlines() if line.strip().startswith("needs:"))
+    assert "publish-release" not in needs

@@ -13,12 +13,15 @@ def _job(workflow: str, name: str, next_name: str | None = None) -> str:
     return workflow[start:end]
 
 
-def test_aarch64_musl_cross_check_uses_compatible_x86_host() -> None:
+def test_aarch64_musl_executes_tests_on_native_arm_host() -> None:
     workflow = WORKFLOW.read_text(encoding="utf-8")
 
     native_arm = _job(workflow, "arm", "x86-musl")
     arm_musl = _job(workflow, "arm-musl")
 
     assert "os: ubuntu-24.04-arm" in native_arm
-    assert "os: ubuntu-latest" in arm_musl
+    assert "os: ubuntu-24.04-arm" in arm_musl
     assert "target: aarch64-unknown-linux-musl" in arm_musl
+
+    cross = (ROOT / ".github/workflows/ci-check-cross.yml").read_text()
+    assert "soldr cargo test --workspace --lib --bins --target ${{ inputs.target }}" in cross

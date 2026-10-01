@@ -606,7 +606,7 @@ def test_writer_matrix_gates_main_push_and_disables_other_main_ref_saves() -> No
             if (
                 isinstance(job, dict)
                 and str(job.get("uses", "")).startswith("./.github/workflows/ci-check")
-                and triggers.get("push", {}).get("branches") == ["main"]
+                and (triggers.get("push", {}).get("branches") == ["main"] or "workflow_call" in triggers)
             ):
                 observed_push_writers.add(str(workflow["name"]))
                 assert workflow_permissions.get("actions") in {"read", "write"}
@@ -653,7 +653,7 @@ def test_writer_matrix_gates_main_push_and_disables_other_main_ref_saves() -> No
                         ), f"{path.name} does not grant actions:read to its pre-prune waiter"
                     if writes_uv and triggers.get("push", {}).get("branches") == ["main"]:
                         observed_push_writers.add(str(workflow["name"]))
-                    if triggers.get("push", {}).get("branches") == ["main"]:
+                    if triggers.get("push", {}).get("branches") == ["main"] or "workflow_call" in triggers:
                         observed_push_writers.add(str(workflow["name"]))
                 if writes_composite and triggers.get("push", {}).get("branches") == ["main"]:
                     observed_push_writers.add(str(workflow["name"]))

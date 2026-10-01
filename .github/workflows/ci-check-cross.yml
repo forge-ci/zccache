@@ -1,24 +1,15 @@
 name: CI Check Cross
 
-# Rust-only cross-compile check, used by the musl matrix entries in
-# ci-linux.yml. Simpler than ci-check.yml because:
-#   - No `cargo test` phase: musl tests would need host-arch + glibc
-#     runtime accommodations beyond the matrix coverage goal.
-#   - No isolated SOLDR_CACHE_DIR: there's no self-test phase to
-#     daemon-isolate against.
-#
-# The point of the musl lanes is to prove the workspace COMPILES
-# cleanly against the musl target. Tests + integration coverage live
-# in the native-glibc Linux lanes.
-#
-# setup-soldr owns target installation and validation through its
-# cross-targets input. The action installs and probes the target in its
-# managed toolchain, so this workflow does not mutate toolchain state.
-# We still install musl-tools because the native musl linker is required.
+# Native musl ABI validation. Each target runs on its matching Linux CPU:
+# compile the complete workspace, then execute its lib/bin tests with musl.
+# setup-soldr prepares the target std/compiler; this is not cross-build-only proof.
 
 on:
   workflow_call:
     inputs:
+      candidate_sha:
+        type: string
+        required: true
       os:
         required: true
         type: string
@@ -44,12 +35,15 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.candidate_sha || github.sha }}
+          persist-credentials: false
       - name: Wait for current-main cache pre-prune
         uses: ./.github/actions/wait-cache-pre-prune
       # The newer action revision regresses native ARM-musl compiler selection
       # (GNU std paired with a musl linker). Keep this unrelated cross-only
       # lane on its last known-good action while ci-test consumers use v0.
-      - uses: zackees/setup-soldr@v0 # v0.9.82 or later (floating major)
+      - uses: zackees/setup-soldr@a07bab94f16124b5c6857b137a237a53a61e06d1 # reviewed v0.9.82
         with:
           cook-delta: false # per-commit delta layer off (setup-soldr#528)
           # Local act runs (bosn; pull_request events) save fully; GitHub keeps
@@ -77,3 +71,36 @@ jobs:
           dur=$((SECONDS - start))
           echo "- **${{ inputs.label }} / Check**: ${dur}s" >> "$GITHUB_STEP_SUMMARY"
           exit $status
+      - name: Execute musl target tests natively
+        shell: bash
+        run: soldr cargo test --workspace --lib --bins --target ${{ inputs.target }} --no-fail-fast
+
+  required-cells:
+    name: Required reusable cells
+    if: always()
+    needs: [check]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.candidate_sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: zackees/soldr
+          ref: b37cd64ffd25802794984051b9f7fe23cbc41f99
+          path: .fleet
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+      - name: Verify all declared reusable test jobs executed
+        env:
+          CI_NEEDS_JSON: ${{ toJSON(needs) }}
+          EXPECTED_SHA: ${{ inputs.candidate_sha || github.sha }}
+          SELECTED_SHA: ${{ inputs.candidate_sha || github.sha }}
+        run: uv run --no-project python ci/fleet_adapter.py --workflow ci-check-cross --shared-root .fleet --report required-cells-ci-check-cross.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: required-cells-ci-check-cross-${{ github.job }}-${{ inputs.label }}
+          path: required-cells-ci-check-cross.json

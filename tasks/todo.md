@@ -1286,3 +1286,16 @@ Issue: https://github.com/zackees/zccache/issues/1578
 - [x] Validate a complete run before publication; preserve legacy Markdown consumers and historical schema compatibility.
 - [x] Render warm-only and methodologically distinct rows honestly, retain per-mode cache sizes, and prove legible final-resolution images.
 - [ ] Run targeted and broad tests, review, rebase onto origin/main, push a PR, wait for CI, merge, and remove this worktree/branch leftovers.
+
+# Soldr fleet #3345 — normalized CI consumer
+
+- [x] Isolated checkout from origin/main; inventory all 27 workflows before migration.
+- [x] RED: five focused wiring failures; GREEN: selector/tier/SHA/summary failure injection.
+- [x] Consolidate ordinary validation into CI with reusable full matrices and read-only external execution.
+- [x] Add native Intel macOS and matching-CPU musl test execution; never claim cross-check-only proof.
+- [x] Require shared exact-SHA full gate before explicit release publication; preserve destination retries.
+- [x] Pin reviewed setup-soldr revision; run Actions syntax, cache footprint, Python lint and CI-script suite.
+- [ ] Coordinator: replace provisional Soldr shared-policy pin with merged revision.
+- [ ] Coordinator: pin actual Bosn adapter interface and execute actual Linux workflow locally.
+- [ ] Coordinator: same-SHA label/external/full-dispatch proofs and separately measured PR/main runner-minute budgets.
+- [ ] Coordinator: stable required-check migration and issue-driven release control-record integration.

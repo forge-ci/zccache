@@ -34,11 +34,11 @@ name: Python Tests
 #     --with pyyaml python -m pytest ci/tests
 
 on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
-
+  workflow_call:
+    inputs:
+      candidate_sha:
+        required: true
+        type: string
 permissions:
   actions: read
   contents: read
@@ -47,10 +47,6 @@ permissions:
 # supersedes the in-flight run instead of queueing behind it. Non-PR events
 # key on run_id so each gets its own group -- GitHub keeps only ONE pending
 # run per group, so a shared group silently drops queued main-push SHAs.
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
-
 jobs:
   cache-pre-prune:
     name: Cache pre-prune barrier
@@ -69,6 +65,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.candidate_sha || github.sha }}
+          persist-credentials: false
       - name: Wait for current-main cache pre-prune
         uses: ./.github/actions/wait-cache-pre-prune
 
@@ -101,6 +100,9 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.candidate_sha || github.sha }}
+          persist-credentials: false
       - name: Wait for current-main cache pre-prune
         uses: ./.github/actions/wait-cache-pre-prune
 
@@ -116,7 +118,7 @@ jobs:
           enable-cache: true
           cache-dependency-glob: ".github/workflows/python-tests.yml"
 
-      - uses: zackees/setup-soldr@v0 # v0.9.82 or later (floating major)
+      - uses: zackees/setup-soldr@a07bab94f16124b5c6857b137a237a53a61e06d1 # reviewed v0.9.82
         with:
           cook-delta: false # per-commit delta layer off (setup-soldr#528)
           # Local act runs (bosn; pull_request events) save fully; GitHub keeps
@@ -207,3 +209,33 @@ jobs:
         run: |
           target/release/zccache stop || true
           rm -rf "$ZCCACHE_CACHE_DIR"
+
+  required-cells:
+    name: Required reusable cells
+    if: always()
+    needs: [pytest, native-pytest]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.candidate_sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: zackees/soldr
+          ref: b37cd64ffd25802794984051b9f7fe23cbc41f99
+          path: .fleet
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+      - name: Verify all declared reusable test jobs executed
+        env:
+          CI_NEEDS_JSON: ${{ toJSON(needs) }}
+          EXPECTED_SHA: ${{ inputs.candidate_sha || github.sha }}
+          SELECTED_SHA: ${{ inputs.candidate_sha || github.sha }}
+        run: uv run --no-project python ci/fleet_adapter.py --workflow python-tests --shared-root .fleet --report required-cells-python-tests.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: required-cells-python-tests-${{ github.job }}-default
+          path: required-cells-python-tests.json
