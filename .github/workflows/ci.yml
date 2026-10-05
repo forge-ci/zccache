@@ -65,6 +65,16 @@ jobs:
       skip_fmt: ${{ steps.gate.outputs.skip_fmt }}
       skip_docs: ${{ steps.gate.outputs.skip_docs }}
       skip_msrv: ${{ steps.gate.outputs.skip_msrv }}
+      # zackees/ci.yml#157 (GEN-021): byte-identical merged-tree reuse.
+      reuse: ${{ steps.reuse.outputs.reuse }}
+      would_reuse: ${{ steps.reuse.outputs.would_reuse }}
+      reuse_reason: ${{ steps.reuse.outputs.reason }}
+      reuse_pr: ${{ steps.reuse.outputs.pr }}
+      reuse_run_url: ${{ steps.reuse.outputs.run_url }}
+      reuse_tree: ${{ steps.reuse.outputs.tree }}
+      # The skip itself is decided in a separate step so an unset output can
+      # never be read as "not true" by accident -- see reuse_skip below.
+      skip_reflink_e2e: ${{ steps.gate.outputs.skip_reflink_e2e || steps.reuse_skip.outputs.skip_reflink_e2e }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -83,6 +93,61 @@ jobs:
       - name: Local gate attestation
         id: gate
         run: PYTHONPATH=.ci-lint python3 -m ci_lint local-gate verify --repo . --trust --github-output
+      # zackees/ci.yml#157 (GEN-021): skip a main-push job whose work a
+      # pull_request run already proved on a byte-identical tree.
+      #
+      # Measured with `ci-lint reuse-report --required-job 'Reflink e2e /
+      # Reflink e2e (btrfs)' --since 2026-09-20 --limit 20`: 18/20 decisive
+      # runs reuse (0.90), 17 safe skips, 0 false-reuse candidates, verdict
+      # promotable. 10.4 main pushes/day, so ~3.3 runner-min/day.
+      #
+      # WHY ONLY THIS ONE JOB. Every setup-soldr job here (fmt, dylint, msrv,
+      # docs, miss-overhead) is a main-push *cache writer*, gated on
+      # `save-cache-remote` + `ZCCACHE_CACHE_WRITES`. Dylint in particular
+      # writes dylint-output-cache and dylint-foundation-cache and is the most
+      # expensive job at 5.9 of 20.0 runner-min -- so it must keep running.
+      # Skipping a writer would leave main green while its caches silently
+      # stopped refreshing: the CACHE-022 shape (zackees/ci.yml#153). Reflink
+      # e2e calls no setup-soldr and writes nothing, so it is pure validation
+      # and the only meaningful skip target.
+      #
+      # Fail-closed by construction: reuse-check emits reuse=true only after
+      # exactly one merged PR, an identical tree, and a green per-job proving
+      # run. Every other reason is reuse=false and no job is skipped.
+      #
+      # No nightly drift backstop, unlike the design's suggestion: at 10.4
+      # pushes/day and 0.90 reuse the ~10% must-run pushes refresh everything
+      # themselves, and --max-age-hours 24 bounds the drift window. A nightly
+      # here would cost more than it protects.
+      - name: Default-branch reuse (enforce)
+        id: reuse
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: >-
+          PYTHONPATH=.ci-lint python3 -m ci_lint reuse-check
+          --workflow ci.yml --mode enforce --github-output --out reuse-check.json
+          --max-age-hours 24
+          --required-job 'Reflink e2e / Reflink e2e (btrfs)'
+      # GEN-021 strategy (i), docs/designs/default-branch-verified-reuse.md
+      # section 8: on a reused push skip the VALIDATION job and keep every
+      # CACHE WRITER, so each main push still refreshes the caches PRs restore
+      # from. Nothing is emitted unless reuse=true above.
+      - name: Select jobs to skip on a verified reuse
+        id: reuse_skip
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          REUSE: ${{ steps.reuse.outputs.reuse }}
+        run: |
+          set -euo pipefail
+          if [ "$REUSE" != "true" ]; then
+            echo "reuse is '$REUSE' -- no job is skipped"
+            exit 0
+          fi
+          # Validation only. fmt, dylint, msrv, docs and miss-overhead are
+          # deliberately absent: they are the main-push cache writers.
+          echo "skip_reflink_e2e=true" >> "$GITHUB_OUTPUT"
+          echo "skipping Reflink e2e on a verified byte-identical merge"
 
   cache-pre-prune:
     name: Cache pre-prune barrier
@@ -356,6 +421,9 @@ jobs:
   reflink-e2e:
     name: Reflink e2e
     needs: [cache-pre-prune, ci-mode]
+    # GEN-021: skipped only on a push to main that reuse-check proved a PR
+    # already validated on a byte-identical tree. Never on a PR.
+    if: ${{ needs.ci-mode.outputs.skip_reflink_e2e != 'true' }}
     # ZCCACHE_MODE on a real btrfs volume: parent/child worktree hits per
     # mode, extent-sharing evidence, cross-device fallback (#1683).
     uses: ./.github/workflows/reflink-e2e.yml
@@ -425,3 +493,104 @@ jobs:
           CARGO_BUILD_JOBS: "1"
           SOLDR_JOBS: "1"
         run: soldr cargo test -p zccache-daemon-core --features test-support --lib miss_overhead_budget -- --ignored --nocapture
+
+  # ---------------------------------------------------------------- gate ----
+  # Single required status check. Branch protection points here, so adding or
+  # removing a job never requires touching branch-protection settings.
+  #
+  # This is the consumer GEN-021 needs: without an aggregator there is nowhere
+  # for a reuse decision to land, and reuse-check would compute a correct
+  # answer that saves nothing (zackees/ci.yml#162).
+  ci-ok:
+    name: CI OK
+    if: always()
+    needs:
+      - ci-mode
+      - cache-pre-prune
+      - fmt
+      - dylint
+      - msrv
+      - reflink-e2e
+      - docs
+      - miss-overhead
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # `always()` plus explicit result inspection is required: a failing
+      # `needs` would otherwise skip this job and leave the check pending
+      # forever rather than reporting red.
+      #
+      # A skipped job counts as success ONLY when GEN-021 proved it: the skip
+      # came from ci-mode's reuse output on a main push, never on a PR. Every
+      # other skip -- an attestation skip, a path filter -- is reported
+      # rather than assumed, so a green CI OK always names its provenance.
+      - name: Evaluate required cells
+        env:
+          # GEN-021 provenance, present only on a push to main.
+          REUSE: ${{ needs.ci-mode.outputs.reuse }}
+          WOULD_REUSE: ${{ needs.ci-mode.outputs.would_reuse }}
+          REUSE_REASON: ${{ needs.ci-mode.outputs.reuse_reason }}
+          REUSE_PR: ${{ needs.ci-mode.outputs.reuse_pr }}
+          REUSE_RUN: ${{ needs.ci-mode.outputs.reuse_run_url }}
+          REUSE_TREE: ${{ needs.ci-mode.outputs.reuse_tree }}
+          SKIP_REFLINK: ${{ needs.ci-mode.outputs.skip_reflink_e2e }}
+          REF_LINK_RESULT: ${{ needs.reflink-e2e.result }}
+          FMT_RESULT: ${{ needs.fmt.result }}
+          DYLINT_RESULT: ${{ needs.dylint.result }}
+          MSRV_RESULT: ${{ needs.msrv.result }}
+          DOCS_RESULT: ${{ needs.docs.result }}
+          MISS_RESULT: ${{ needs.miss-overhead.result }}
+          PRUNE_RESULT: ${{ needs.cache-pre-prune.result }}
+          MODE_RESULT: ${{ needs.ci-mode.result }}
+        run: |
+          set -euo pipefail
+          {
+            echo '### CI OK'
+            printf '\nReuse: %s\n\nWould reuse: %s\n\nReason: %s\n\nPR: %s\n\nProving run: %s\n\nTree: %s\n' \
+              "$REUSE" "$WOULD_REUSE" "$REUSE_REASON" "$REUSE_PR" "$REUSE_RUN" "$REUSE_TREE"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          failed=0
+
+          # Every writer must actually have run. On a reused push the
+          # validation job is skipped but the writers must be green, so a
+          # reused main push still refreshes the caches PRs restore from.
+          for cell in "CI mode:$MODE_RESULT" "Cache pre-prune:$PRUNE_RESULT" \
+                      "Formatting:$FMT_RESULT" "Dylint:$DYLINT_RESULT" \
+                      "MSRV:$MSRV_RESULT" "Documentation:$DOCS_RESULT" \
+                      "Miss overhead:$MISS_RESULT"; do
+            name="${cell%%:*}"; result="${cell##*:}"
+            if [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
+              echo "::error::$name did not succeed (result: $result)"
+              failed=1
+            fi
+          done
+
+          # A writer that skipped is a cache-refresh failure, not a pass:
+          # the whole point of keeping writers running on a reused push.
+          for cell in "Formatting:$FMT_RESULT" "Dylint:$DYLINT_RESULT" \
+                      "MSRV:$MSRV_RESULT" "Documentation:$DOCS_RESULT" \
+                      "Miss overhead:$MISS_RESULT"; do
+            name="${cell%%:*}"; result="${cell##*:}"
+            if [ "$result" = "skipped" ]; then
+              echo "::error::$name is a main-push cache writer and must not skip (result: $result)"
+              failed=1
+            fi
+          done
+
+          # Reflink e2e is the one pure-validation job reuse may skip, and
+          # only with a reuse decision behind it. An unexplained skip is a
+          # failure, not a pass.
+          if [ "$REF_LINK_RESULT" = "skipped" ]; then
+            if [ "$REUSE" = "true" ] && [ "$SKIP_REFLINK" = "true" ]; then
+              echo "Reflink e2e skipped on a verified byte-identical merge (PR $REUSE_PR)"
+            else
+              echo "::error::Reflink e2e skipped without a verified reuse decision"
+              failed=1
+            fi
+          elif [ "$REF_LINK_RESULT" != "success" ]; then
+            echo "::error::Reflink e2e did not succeed (result: $REF_LINK_RESULT)"
+            failed=1
+          fi
+
+          exit "$failed"
