@@ -72,7 +72,8 @@ pub(crate) mod fs {
         /// (#1791).
         pub(crate) fn seal_cache_blob(path: &std::path::Path) -> std::io::Result<()> {
             if kernal_api::platform::host::target_is_windows() {
-                return kernal_api::platform::fs::deny_in_place_writes(path);
+                let native_path = std::fs::canonicalize(path)?;
+                return kernal_api::platform::fs::deny_in_place_writes(&native_path);
             }
             let current = mode(&std::fs::metadata(path)?);
             apply_mode(path, (current & !ANY_WRITE) | GROUP_WRITE)
@@ -100,7 +101,8 @@ pub(crate) mod fs {
         /// legacy `READONLY`-attribute seal. Follows symbolic links.
         pub(crate) fn is_sealed(path: &std::path::Path) -> std::io::Result<bool> {
             if kernal_api::platform::host::target_is_windows() {
-                return kernal_api::platform::fs::in_place_writes_denied(path);
+                let native_path = std::fs::canonicalize(path)?;
+                return kernal_api::platform::fs::in_place_writes_denied(&native_path);
             }
             Ok(mode(&std::fs::metadata(path)?) & OWNER_WRITE == 0)
         }
@@ -115,7 +117,12 @@ pub(crate) mod fs {
                 // Removes the deny ACE and clears any legacy `READONLY`
                 // attribute. A missing destination is the historical Windows
                 // no-op (`ZCCACHE_MODE=COPY` writes unlink then rewrite).
-                return match kernal_api::platform::fs::allow_in_place_writes(path) {
+                // Supply native separators to the named security APIs and
+                // retain the extended-length prefix needed by staged
+                // generations beyond MAX_PATH.
+                return match std::fs::canonicalize(path).and_then(|native_path| {
+                    kernal_api::platform::fs::allow_in_place_writes(&native_path)
+                }) {
                     Ok(()) => Ok(()),
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
                     Err(error) => Err(error),
