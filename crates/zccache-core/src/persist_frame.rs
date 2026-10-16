@@ -92,7 +92,7 @@ pub fn decode_framed<T: DecodeOwned>(
     decode_body(open_frame(magic, version, bytes)?)
 }
 
-/// Split a [`SystemTime`] into `(secs, nanos)` since the Unix epoch.
+/// Split a [`std::time::SystemTime`] into `(secs, nanos)` since the Unix epoch.
 /// Pre-epoch times clamp to the epoch; every persisted mtime is re-verified
 /// against the live file before use, so a clamped value merely misses.
 #[must_use]
