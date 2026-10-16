@@ -24,8 +24,9 @@ const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
 /// Let start-up work (index load, first maintenance tick) finish first.
 const SETTLE: Duration = Duration::from_millis(1500);
 const WINDOW: Duration = Duration::from_secs(3);
-/// An idle daemon should be asleep in epoll. 15% of one core leaves room for
-/// periodic maintenance on a slow runner; the sampler alone used 85-90%.
+/// An idle daemon should be asleep in epoll. 15% of the CPU a busy thread can
+/// get leaves room for periodic maintenance on a slow runner; the sampler
+/// alone used 85-90%.
 const IDLE_CPU_BUDGET: f64 = 0.15;
 
 struct Daemon {
@@ -50,6 +51,29 @@ fn cpu_ns(pid: u32) -> u64 {
         .filter_map(|task| std::fs::read_to_string(task.path().join("schedstat")).ok())
         .filter_map(|stat| stat.split_whitespace().next()?.parse::<u64>().ok())
         .sum()
+}
+
+/// On-CPU nanoseconds of the calling thread.
+fn thread_cpu_ns() -> u64 {
+    std::fs::read_to_string("/proc/thread-self/schedstat")
+        .ok()
+        .and_then(|stat| stat.split_whitespace().next()?.parse().ok())
+        .unwrap_or(0)
+}
+
+/// Spin one thread for `window` and report the fraction of a core it got:
+/// what a CPU-bound thread can get on this host right now.
+fn reference_share(window: Duration) -> std::thread::JoinHandle<f64> {
+    std::thread::spawn(move || {
+        let started = Instant::now();
+        let before = thread_cpu_ns();
+        let mut spin = 0u64;
+        while started.elapsed() < window {
+            spin = std::hint::black_box(spin.wrapping_add(1));
+        }
+        let used = thread_cpu_ns().saturating_sub(before);
+        used as f64 / started.elapsed().as_nanos() as f64
+    })
 }
 
 fn wait_for_listening(log_file: &Path) {
@@ -102,43 +126,64 @@ fn idle_daemon_stays_within_cpu_budget() {
     std::thread::sleep(SETTLE);
 
     // Startup work (worker-pool spin-up, journal scan, first maintenance
-    // tick) is spread across the first seconds after `listening` and under
-    // CPU contention on a shared runner can still be executing inside the
-    // first window — measuring it reports 27-56% of a core for a daemon
-    // whose steady state is a few percent. Observed 2026-10-05: five local
-    // gate runs failed exactly this test (0.275 and 0.559 of a core), one
-    // passed, and host-side runs of the same binary always passed — the
-    // variance tracks host load, not the code under test.
+    // tick) is spread across the first seconds after `listening`; under the
+    // shared gate host's contention (load 60-200 on 16 cores) it stretches
+    // over tens of seconds of wall time, and measuring it reported 27-56% of
+    // a core for a daemon whose steady state is a few percent (5 of 6 local
+    // gate runs failed on 2026-10-05 with unchanged code).
     //
-    // Take up to MAX_WINDOWS windows and pass on the first within budget:
-    // the early windows absorb startup drain, later ones measure steady
-    // state. A genuine steady-state regression (the #1649 sampler burned
-    // 85-90% continuously) fails every window until the final panic, which
-    // reports the last measurement — the guard keeps its teeth.
-    const MAX_WINDOWS: u32 = 4;
-    let mut fraction = f64::INFINITY;
-    let mut wall = WINDOW;
-    for window in 0..MAX_WINDOWS {
+    // Budget choice (flaky-gate fix): each window is judged *relative to a
+    // reference spin loop* measured over the same window in this process.
+    // The loop's share is what a CPU-bound thread can get on this host right
+    // now (about 1.0 on a quiet host, 0.1-0.3 measured under the gate's
+    // load). Contention scales a busy daemon's share by the same factor, so
+    // `daemon share / reference share` is the load-independent number: a
+    // #1649-style sampler stays near 0.85 of what it could get, while an idle
+    // daemon asleep in epoll stays near 0 however loaded the host is. A plain
+    // CPU-fraction budget cannot tell the two apart under load, because a
+    // starved busy thread drops below 15% of a core. (Runqueue wait does not
+    // work either: cgroup CPU-quota throttling shows up as wait even for an
+    // idle daemon.)
+    //
+    // Windows repeat until one is idle, up to STEADY_STATE_DEADLINE, so the
+    // stretched startup drain is absorbed. A genuine steady-state regression
+    // fails every window until the deadline, which reports the last one.
+    const STEADY_STATE_DEADLINE: Duration = Duration::from_secs(120);
+    /// Floor for the reference share, so a momentarily starved reference
+    /// thread cannot inflate the relative figure without bound.
+    const MIN_REFERENCE_SHARE: f64 = 0.02;
+    let deadline = Instant::now() + STEADY_STATE_DEADLINE;
+    let mut window = 0u32;
+    loop {
+        let reference = reference_share(WINDOW);
         let started = Instant::now();
         let before = cpu_ns(pid);
         std::thread::sleep(WINDOW);
         let used = cpu_ns(pid).saturating_sub(before);
-        wall = started.elapsed();
-        fraction = used as f64 / wall.as_nanos() as f64;
+        let wall = started.elapsed();
+        let reference = reference.join().expect("reference spin thread");
+        let fraction = used as f64 / wall.as_nanos() as f64;
+        let relative = fraction / reference.max(MIN_REFERENCE_SHARE);
         eprintln!(
-            "idle daemon window {window}/{MAX_WINDOWS}: used {used} ns over {wall:?} \
-             ({fraction:.3} of a core)"
+            "idle daemon window {window}: used {used} ns over {wall:?} ({fraction:.3} of a \
+             core; reference spin got {reference:.3}, relative {relative:.3})"
         );
-        if fraction <= IDLE_CPU_BUDGET {
+        if relative <= IDLE_CPU_BUDGET {
             return;
         }
+        assert!(
+            Instant::now() < deadline,
+            "idle daemon never reached an idle window within {STEADY_STATE_DEADLINE:?}: \
+             last window used {:.0}% of a core while a spin loop got {:.0}%, i.e. {:.0}% \
+             of the CPU available (budget {:.0}%): a steady background cost is back in \
+             the daemon (#1649)",
+            fraction * 100.0,
+            reference * 100.0,
+            relative * 100.0,
+            IDLE_CPU_BUDGET * 100.0
+        );
+        window += 1;
     }
-    panic!(
-        "idle daemon used {:.0}% of a core over {wall:?} in {MAX_WINDOWS} consecutive \
-         windows (budget {:.0}%): a steady background cost is back in the daemon (#1649)",
-        fraction * 100.0,
-        IDLE_CPU_BUDGET * 100.0
-    );
 }
 
 #[test]

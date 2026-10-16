@@ -51,7 +51,13 @@ async fn shutdown_wait_observes_atomic_request_without_notify_edge() {
     tokio::task::yield_now().await;
     shutdown_requested.store(true, Ordering::Release);
 
-    assert!(tokio::time::timeout(Duration::from_millis(100), waiter)
+    // Bound choice (flaky-gate fix): the property is "the waiter does not
+    // sleep out the 5-minute maintenance interval", so the bound only has to
+    // sit well below 5 minutes. It used to be 100 ms, which a loaded host
+    // (load 60-200 on 16 cores) exceeded just scheduling the waiter's 1 ms
+    // poll, failing with unchanged code. 60 s keeps a 5x margin under the
+    // interval: a waiter that ignores the atomic still fails.
+    assert!(tokio::time::timeout(Duration::from_secs(60), waiter)
         .await
         .expect("shutdown waiter should not sleep until the maintenance interval")
         .expect("shutdown waiter task should complete"));

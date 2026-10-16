@@ -16,6 +16,43 @@ use std::time::{Duration, Instant};
 use super::super::{JournalContext, JournalEntry};
 use super::make_ctx;
 
+/// Signal choice (flaky-gate fix). These budgets guard *work per call* (an
+/// added syscall or allocation), so they measure this thread's on-CPU time
+/// from `/proc/thread-self/schedstat` where the kernel provides it, falling
+/// back to wall time elsewhere. Wall time also counts preemption, which on the
+/// shared gate host (load 60-200 on 16 cores) alone exceeded the budgets with
+/// unchanged code. Each budget is checked against the fastest of [`BATCHES`]
+/// batches, so a one-off stall cannot fail it while a per-call regression,
+/// which slows every batch, still does.
+const BATCHES: usize = 5;
+
+/// On-CPU nanoseconds of the calling thread, if the kernel reports them.
+fn thread_cpu_ns() -> Option<u64> {
+    std::fs::read_to_string("/proc/thread-self/schedstat")
+        .ok()?
+        .split_whitespace()
+        .next()?
+        .parse()
+        .ok()
+}
+
+/// Fastest of [`BATCHES`] runs of `batch`, in thread CPU time when available.
+fn fastest_batch(mut batch: impl FnMut()) -> Duration {
+    (0..BATCHES)
+        .map(|_| {
+            let cpu_before = thread_cpu_ns();
+            let started = Instant::now();
+            batch();
+            let wall = started.elapsed();
+            match (cpu_before, thread_cpu_ns()) {
+                (Some(before), Some(after)) => Duration::from_nanos(after.saturating_sub(before)),
+                _ => wall,
+            }
+        })
+        .min()
+        .unwrap_or_default()
+}
+
 /// Building a `JournalEntry` should stay allocation-bounded. The old
 /// implementation paid `SystemTime::now()` + a 24-byte `format!` heap alloc
 /// per call. Any future change that adds a fresh syscall or string
@@ -23,12 +60,12 @@ use super::make_ctx;
 #[test]
 fn journal_entry_new_stays_under_budget() {
     let iterations = 10_000;
-    let start = Instant::now();
-    for _ in 0..iterations {
-        let ctx = make_ctx(vec!["--crate-name", "x", "--crate-type", "lib"]);
-        let _e = JournalEntry::new(ctx, "hit", 0, 1_000_000, None);
-    }
-    let elapsed = start.elapsed();
+    let elapsed = fastest_batch(|| {
+        for _ in 0..iterations {
+            let ctx = make_ctx(vec!["--crate-name", "x", "--crate-type", "lib"]);
+            let _e = JournalEntry::new(ctx, "hit", 0, 1_000_000, None);
+        }
+    });
     // Budget: 10,000 calls < 100 ms (avg ≤ 10 µs / call). The pre-fix path
     // measured ~3–4 µs / call on Windows; ~0.3 µs / call on Linux. Setting
     // the budget here at ~3× the worst-case observed pre-fix cost catches
@@ -58,19 +95,19 @@ fn env_sanitization_and_serialization_stay_under_budget() {
         .extend((0..32).map(|index| (format!("UNRELATED_{index}"), format!("ordinary-{index}"))));
 
     let iterations = 2_000;
-    let start = Instant::now();
-    for _ in 0..iterations {
-        let ctx = JournalContext::new(
-            "rustc".to_string(),
-            vec!["--crate-name".to_string(), "demo".to_string()],
-            "/project".to_string(),
-            Some(request_env.clone()),
-            None,
-        );
-        let entry = JournalEntry::new(ctx, "hit", 0, 1_000_000, None);
-        let _json = serde_json::to_vec(&entry).unwrap();
-    }
-    let elapsed = start.elapsed();
+    let elapsed = fastest_batch(|| {
+        for _ in 0..iterations {
+            let ctx = JournalContext::new(
+                "rustc".to_string(),
+                vec!["--crate-name".to_string(), "demo".to_string()],
+                "/project".to_string(),
+                Some(request_env.clone()),
+                None,
+            );
+            let entry = JournalEntry::new(ctx, "hit", 0, 1_000_000, None);
+            let _json = serde_json::to_vec(&entry).unwrap();
+        }
+    });
     assert!(
         elapsed < Duration::from_millis(750),
         "env-present journal path regressed beyond budget: {elapsed:?} for {iterations} \

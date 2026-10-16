@@ -113,6 +113,15 @@ impl OverflowRecovery {
                 }
             }
 
+            // Clear `pending` *before* the rescan, not after it. The rescan
+            // reads the filesystem afresh, so it covers every overflow
+            // signalled up to this point. An overflow that lands while it runs
+            // sets `pending` again and leaves a `notify_one` permit, so the
+            // loop runs another cycle and `on_build_event` can expedite it.
+            // Clearing after the rescan erased that newer overflow's flag:
+            // the queued cycle then ran with `pending == false`, so a build
+            // event was ignored and the rescan waited out the full delay.
+            self.pending.store(false, Ordering::Release);
             let promoted = match cache.rescan_entries_async().await {
                 Ok(promoted) => promoted,
                 Err(e) => {
@@ -120,7 +129,6 @@ impl OverflowRecovery {
                     0
                 }
             };
-            self.pending.store(false, Ordering::Release);
 
             tracing::info!(
                 promoted,
@@ -268,8 +276,21 @@ mod tests {
         recovery.on_overflow();
         assert!(recovery.is_pending());
 
-        // Wait for rescan to complete.
-        tokio::time::sleep(Duration::from_millis(150)).await;
+        // Wait for the deferred rescan, observing the state it produces
+        // rather than sleeping. This used to sleep a fixed 150 ms against a
+        // 50 ms delay and then assert `!is_pending()`; on a loaded host the
+        // spawned task had not finished (the rescan runs on the blocking
+        // pool), so the assertion raced the rescan and failed. The rescan's
+        // completion is observable as the entry's confidence returning to
+        // High, which happens after `pending` is cleared.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        while cache.metadata().get(&path).unwrap().confidence != Confidence::High {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "deferred rescan never completed"
+            );
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
         assert!(!recovery.is_pending());
 
         handle.abort();

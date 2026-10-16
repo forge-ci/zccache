@@ -10,6 +10,28 @@ const HASH_PREFIX_BYTES: usize = 8;
 const MEMO_DIR_NAME: &str = "dev-identity";
 const MEMO_HEADER: &str = "zccache-dev-identity v1";
 
+/// Test probe: when set to a path, every full executable hash appends one
+/// line to that file. The startup-budget integration test counts the lines to
+/// prove the memo holds across processes, a signal host load cannot skew the
+/// way the wall-clock comparison it replaced was skewed.
+const HASH_LOG_ENV: &str = "ZCCACHE_DEV_IDENTITY_HASH_LOG";
+
+/// Append one line to the [`HASH_LOG_ENV`] probe file, when it is set.
+fn record_full_hash(exe: &Path) {
+    use std::io::Write;
+
+    let Some(log) = std::env::var_os(HASH_LOG_ENV) else {
+        return;
+    };
+    let appended = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log)
+        .and_then(|mut file| writeln!(file, "{}", exe.display()));
+    // A diagnostic probe only: failing to record must not fail the wrapper.
+    drop(appended);
+}
+
 /// Hash `exe`, reusing an earlier result while the file is unchanged (#1649).
 ///
 /// Cargo starts `RUSTC_WRAPPER` with its own environment, so a development
@@ -160,6 +182,7 @@ pub fn initialize() -> io::Result<()> {
     let memo_dir = crate::core::config::default_cache_dir().join(MEMO_DIR_NAME);
     let namespace = namespace_for_process(inherited, release_build, || {
         memoized_exe_hash(&current_exe, memo_dir.as_path(), || {
+            record_full_hash(&current_exe);
             kernal_api::hash::blake3_file(&current_exe, kernal_api::hash::Blake3ReadOptions::new())
                 .map(|hash| *hash.as_bytes())
                 .map_err(|error| {
