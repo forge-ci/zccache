@@ -173,14 +173,15 @@ fn garbage_payload_is_err_not_panic() {
     }
 }
 
-/// A pre-v9 snapshot is classified stale: one-time cold start. v9 added the
-/// per-context `undefines` list (#1899); v8 predates it, v7 was rkyv.
+/// A pre-v10 snapshot is classified stale: one-time cold start. v10 switched
+/// the payload to bitcode (#1948); v9 added the per-context `undefines` list
+/// (#1899), v8 predates it, v7 was rkyv.
 #[test]
-fn pre_v9_header_is_version_mismatch() {
-    assert_eq!(DEPGRAPH_VERSION, 9);
+fn pre_v10_header_is_version_mismatch() {
+    assert_eq!(DEPGRAPH_VERSION, 10);
     let dir = TempDir::new().unwrap();
     let path = test_path(&dir);
-    for stale in [7u32, 8u32] {
+    for stale in [7u32, 8u32, 9u32] {
         let mut data = Vec::new();
         data.extend_from_slice(&DEPGRAPH_MAGIC);
         data.extend_from_slice(&stale.to_le_bytes());
@@ -191,7 +192,7 @@ fn pre_v9_header_is_version_mismatch() {
         match classify_load(&path) {
             DepGraphLoadOutcome::VersionMismatch {
                 file_version,
-                expected_version: 9,
+                expected_version: 10,
             } => assert_eq!(file_version, stale),
             other => panic!("expected VersionMismatch v{stale}, got {other:?}"),
         }
