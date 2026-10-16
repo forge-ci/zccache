@@ -208,6 +208,7 @@ mod index_reconcile;
 mod inner_trace;
 mod keyed_locks;
 mod keys;
+mod legacy_meta;
 mod lifecycle;
 mod link_hash;
 mod link_helpers;

@@ -144,7 +144,7 @@ pub(super) fn new_shared_state(
 
     // Issue #784 phase 2d: open the artifact-index store EMPTY
     // here so the readiness lockfile fires before reading +
-    // decoding the bincode blob. The on-disk entries are merged
+    // decoding the index blob. The on-disk entries are merged
     // into the live `DashMap` by `artifact_store_loader()` in a
     // `tokio::task::spawn_blocking` after the lockfile. The
     // existing on-disk-fallback contract in

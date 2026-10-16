@@ -14,6 +14,7 @@ pub mod key_env;
 pub mod lifecycle;
 pub mod mtime;
 pub mod path;
+pub mod persist_frame;
 pub mod version;
 
 pub use error::{Error, Result};

@@ -1,4 +1,4 @@
-//! Output-mode persistence and migration from pre-mode index snapshots.
+//! Output-mode and multi-row verdict persistence across index reopen.
 
 use super::*;
 
@@ -25,35 +25,29 @@ fn output_modes_survive_index_roundtrip() {
 }
 
 #[test]
-fn pre_mode_index_preserves_verdicts_and_multiple_rows() {
+fn multiple_rows_keep_their_verdicts_and_modes_across_reopen() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("index.bin");
-    let rows: Vec<_> = ["first", "second"]
-        .into_iter()
-        .map(|key| {
-            (
-                key.to_string(),
-                LegacyVerdictArtifactIndex {
-                    output_names: Arc::from(vec!["foo.o".to_string()]),
-                    output_sizes: vec![4],
-                    stdout: Arc::new(Vec::new()),
-                    stderr: Arc::new(Vec::new()),
-                    exit_code: 0,
-                    total_size: 4,
-                    stored_at_secs: 42,
-                    rustc_verdicts: BTreeMap::from([(
-                        "lint".to_string(),
-                        ArtifactVerdict {
-                            stdout: Arc::new(Vec::new()),
-                            stderr: Arc::new(b"lint diagnostic".to_vec()),
-                            exit_code: 1,
-                        },
-                    )]),
-                },
-            )
-        })
-        .collect();
-    std::fs::write(&path, bincode::serialize(&rows).unwrap()).unwrap();
+    let store = ArtifactStore::open(&path).unwrap();
+    for key in ["first", "second"] {
+        let mut meta = ArtifactIndex::new(
+            vec!["foo.o".to_string()],
+            vec![4],
+            Vec::new(),
+            Vec::new(),
+            0,
+        );
+        meta.rustc_verdicts.insert(
+            "lint".to_string(),
+            ArtifactVerdict {
+                stdout: Arc::new(Vec::new()),
+                stderr: Arc::new(b"lint diagnostic".to_vec()),
+                exit_code: 1,
+            },
+        );
+        store.insert(key, &meta);
+    }
+    store.flush().unwrap();
     let store = ArtifactStore::open(&path).unwrap();
     for key in ["first", "second"] {
         let meta = store.get(key).unwrap();

@@ -377,6 +377,32 @@ fn exercise_compatibility_resolver(root: &Path) {
     }
 }
 
+/// Hand-encode the frozen pre-index `.meta` layout (bincode 1, fixint LE) that
+/// `migrate_meta_files` still upgrades. The tests no longer link bincode
+/// (zccache#1948); only inline `Bytes` payloads are needed here.
+fn legacy_meta_bytes(artifact: &ArtifactData) -> Vec<u8> {
+    fn put(out: &mut Vec<u8>, bytes: &[u8]) {
+        out.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+        out.extend_from_slice(bytes);
+    }
+    let mut out = Vec::new();
+    out.extend_from_slice(&(artifact.outputs.len() as u64).to_le_bytes());
+    for output in &artifact.outputs {
+        put(&mut out, output.name.as_bytes());
+        match &output.payload {
+            ArtifactPayload::Bytes(bytes) => {
+                out.extend_from_slice(&0u32.to_le_bytes());
+                put(&mut out, bytes);
+            }
+            ArtifactPayload::Path(_) => unreachable!("fixture only uses inline bytes"),
+        }
+    }
+    put(&mut out, &artifact.stdout);
+    put(&mut out, &artifact.stderr);
+    out.extend_from_slice(&artifact.exit_code.to_le_bytes());
+    out
+}
+
 fn artifact(bytes: &[u8]) -> ArtifactData {
     ArtifactData {
         outputs: vec![ArtifactOutput {
@@ -627,7 +653,7 @@ async fn strict_layout_validation_aggregates_all_runtime_flows() {
     let migration_key = "3".repeat(64);
     std::fs::write(
         artifact_dir.join(format!("{migration_key}.meta")),
-        bincode::serialize(&artifact(b"migrated")).unwrap(),
+        legacy_meta_bytes(&artifact(b"migrated")),
     )
     .unwrap();
 

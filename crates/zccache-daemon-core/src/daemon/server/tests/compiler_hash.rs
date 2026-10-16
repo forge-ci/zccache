@@ -405,6 +405,46 @@ fn compiler_hash_cache_load_missing_file_returns_empty() {
     assert_eq!(cache.len(), 0);
 }
 
+/// zccache#1948: the previous (v2) snapshot was a bare bincode blob. It has
+/// no `ZCCH` magic, so it must be refused up front and treated as a cold
+/// cache by the caller, never decoded into garbage entries.
+#[test]
+fn compiler_hash_cache_load_rejects_legacy_bincode_snapshot() {
+    let tmp = tempfile::tempdir().unwrap();
+    let snapshot = tmp.path().join("compiler_hash.bin");
+    // bincode 1 for `{ version: 2u32, entries: [] }`.
+    std::fs::write(&snapshot, [2u8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]).unwrap();
+
+    let err = CompilerHashCache::load_from_disk(&snapshot)
+        .err()
+        .expect("legacy snapshot must be rejected");
+    assert!(err.to_string().contains("bad magic"), "{err}");
+}
+
+#[test]
+fn compiler_hash_cache_load_rejects_other_versions_and_corruption() {
+    let tmp = tempfile::tempdir().unwrap();
+    let snapshot = tmp.path().join("compiler_hash.bin");
+    let mut other_version = b"ZCCH".to_vec();
+    other_version.extend_from_slice(&(compiler_hash::FORMAT_VERSION + 1).to_le_bytes());
+    std::fs::write(&snapshot, &other_version).unwrap();
+    let err = CompilerHashCache::load_from_disk(&snapshot)
+        .err()
+        .expect("other version must be rejected");
+    assert!(err.to_string().contains("version mismatch"), "{err}");
+
+    // A valid file with its tail cut off is a decode error, not a panic.
+    let compiler = tmp.path().join("rustc.exe");
+    std::fs::write(&compiler, b"fake rustc").unwrap();
+    let cache = CompilerHashCache::new();
+    cache.get_or_hash_with(&compiler, |_| Some(ContentHash::from_bytes([5; 32])));
+    cache.save_to_disk(&snapshot).unwrap();
+    let mut bytes = std::fs::read(&snapshot).unwrap();
+    bytes.truncate(bytes.len() - 3);
+    std::fs::write(&snapshot, &bytes).unwrap();
+    assert!(CompilerHashCache::load_from_disk(&snapshot).is_err());
+}
+
 #[test]
 fn compiler_hash_cache_save_empty_cache_does_not_create_file() {
     let tmp = tempfile::tempdir().unwrap();

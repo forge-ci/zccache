@@ -1,7 +1,8 @@
-//! Disk persistence for the dependency graph via bincode 1 (serde) streaming
-//! serialization (zccache#1661 — rkyv was dropped: its 32-bit relative
-//! pointers capped a snapshot at 2 GiB and overflow panicked instead of
-//! returning an error).
+//! Disk persistence for the dependency graph via bitcode (zccache#1948 —
+//! replaced bincode 1, RUSTSEC-2025-0141; zccache#1661 dropped rkyv before
+//! that: its 32-bit relative pointers capped a snapshot at 2 GiB and
+//! overflow panicked instead of returning an error). Codec choice and
+//! measurements: `bench/persist-formats`.
 //!
 //! Saves/loads the graph to `~/.zccache/depgraph/depgraph.bin` so warm contexts
 //! survive daemon restarts and cache hits resume immediately.
@@ -21,7 +22,6 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use dashmap::DashMap;
 use rayon::prelude::*;
-use serde::{Deserialize, Serialize};
 use zccache_core::NormalizedPath;
 use zccache_hash::ContentHash;
 
@@ -43,13 +43,18 @@ pub use persistence::{
 
 /// On-disk format version. Bump when snapshot layout changes.
 ///
+/// v10 (zccache#1948): payload switched from bincode 1 to bitcode. bitcode
+/// is positional and not wire-stable across its own releases, so this must
+/// also be bumped when the pinned bitcode version changes. An older file is
+/// a version mismatch, i.e. a one-time cold depgraph.
+///
 /// v9 (zccache#1899): each context gained a persisted `undefines` list so a
 /// reloaded context carries the same key inputs it was registered under.
 /// v8 (zccache#1661): payload switched from rkyv to bincode 1 and each
 /// context gained a persisted wall-clock `last_accessed_unix_ms`. An older
 /// file is classified as a version mismatch, so the first start after
 /// upgrade is a one-time cold depgraph.
-pub const DEPGRAPH_VERSION: u32 = 9;
+pub const DEPGRAPH_VERSION: u32 = 10;
 
 /// Magic bytes identifying a depgraph snapshot file ("ZCDG").
 pub const DEPGRAPH_MAGIC: [u8; 4] = [0x5A, 0x43, 0x44, 0x47];
@@ -58,23 +63,23 @@ pub const DEPGRAPH_MAGIC: [u8; 4] = [0x5A, 0x43, 0x44, 0x47];
 pub(crate) const HEADER_SIZE: usize = 16;
 
 // ---------------------------------------------------------------------------
-// Snapshot types (serde/bincode-serializable mirrors of the in-memory types)
+// Snapshot types (bitcode-serializable mirrors of the in-memory types)
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, bitcode::Encode, bitcode::Decode)]
 pub struct DepGraphSnapshot {
     pub files: Vec<FileEntrySnapshot>,
     pub contexts: Vec<ContextEntrySnapshot>,
     pub stats: SnapshotStats,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, bitcode::Encode, bitcode::Decode)]
 pub struct FileEntrySnapshot {
     pub path: String,
     pub includes: Vec<IncludeDirectiveSnapshot>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, bitcode::Encode, bitcode::Decode)]
 pub struct IncludeDirectiveSnapshot {
     /// 0=Quoted, 1=AngleBracket, 2=Computed, 3=QuotedNext, 4=AngleBracketNext
     pub kind: u8,
@@ -82,7 +87,7 @@ pub struct IncludeDirectiveSnapshot {
     pub line: u32,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, bitcode::Encode, bitcode::Decode)]
 pub struct ContextEntrySnapshot {
     /// Checkout-specific map key for mutable graph state.
     pub context_key: [u8; 32],
@@ -120,19 +125,19 @@ pub struct ContextEntrySnapshot {
     pub last_accessed_unix_ms: u64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, bitcode::Encode, bitcode::Decode)]
 pub struct RustcExternSnapshot {
     pub name: String,
     pub path: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, bitcode::Encode, bitcode::Decode)]
 pub struct RustcEnvDepSnapshot {
     pub name: String,
     pub value_hash: Option<[u8; 32]>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, bitcode::Encode, bitcode::Decode)]
 pub struct SnapshotStats {
     pub saved_at_epoch_secs: u64,
     pub file_count: u64,

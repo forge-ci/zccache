@@ -1,6 +1,6 @@
-//! Guard for #1661: the depgraph snapshot is bincode 1 via serde, and
-//! `rkyv` is gone from the workspace. Re-adding it (directly or as a
-//! transitive dependency) fails here.
+//! Guard for #1661 / #1948: the depgraph snapshot is bitcode, and `rkyv` and
+//! `bincode` (RUSTSEC-2025-0141, unmaintained) are gone from the workspace.
+//! Re-adding either (directly or as a transitive dependency) fails here.
 
 use std::path::{Path, PathBuf};
 
@@ -21,7 +21,7 @@ fn cargo_lock_has_no_rkyv_package() {
     assert!(
         offenders.is_empty(),
         "Cargo.lock still contains rkyv packages {offenders:?}; the depgraph \
-         snapshot uses bincode 1 (#1661)"
+         snapshot uses bitcode (#1661, #1948)"
     );
 }
 
@@ -64,5 +64,22 @@ fn no_manifest_mentions_rkyv() {
     assert!(
         offenders.is_empty(),
         "manifests still mention rkyv: {offenders:?} (#1661)"
+    );
+}
+
+#[test]
+fn cargo_lock_has_no_bincode_package() {
+    let lock_path = workspace_root().join("Cargo.lock");
+    let lock = std::fs::read_to_string(&lock_path)
+        .unwrap_or_else(|e| panic!("read {}: {e}", lock_path.display()));
+    let offenders: Vec<&str> = lock
+        .lines()
+        .map(str::trim)
+        .filter(|l| *l == "name = \"bincode\"")
+        .collect();
+    assert!(
+        offenders.is_empty(),
+        "Cargo.lock still contains bincode ({offenders:?}); it is unmaintained \
+         (RUSTSEC-2025-0141) and persisted formats use bitcode (#1948)"
     );
 }

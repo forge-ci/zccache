@@ -91,8 +91,8 @@ fn perf_artifact_store_index_bin_is_durable_across_process_boundary() {
 
 #[test]
 fn perf_artifact_store_empty_flush_does_not_create_file() {
-    // Flushing an empty store should be a no-op write (the bincode of an
-    // empty Vec is small but non-zero, ~8 bytes — current impl writes it
+    // Flushing an empty store should be a no-op write (the encoding of an
+    // empty index is small but non-zero (the frame header) — current impl writes it
     // anyway and that's fine). What matters: re-open sees 0 entries.
     let tmp = tempfile::TempDir::new().unwrap();
     let index_path = tmp.path().join("index.bin");

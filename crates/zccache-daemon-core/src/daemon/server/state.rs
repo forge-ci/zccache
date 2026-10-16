@@ -255,7 +255,7 @@ pub(super) struct SharedState {
     /// its own gauge. Always present, even when the cap is disabled — an
     /// uncapped daemon still reports in-flight compiles.
     pub(super) compile_queue: Arc<super::compile_progress::CompileQueueGauge>,
-    /// In-memory artifact index (bincode blob-backed) for fast startup and
+    /// In-memory artifact index (bitcode blob-backed) for fast startup and
     /// persistence. Hot-path reads and writes go through `state.artifacts`;
     /// this store holds the same data and snapshots it to disk periodically.
     ///

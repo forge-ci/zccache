@@ -1,4 +1,4 @@
-//! In-memory artifact index, snapshotted to a bincode blob.
+//! In-memory artifact index, snapshotted to a bitcode blob.
 //!
 //! Stores lightweight metadata (`ArtifactIndex`) for each cached artifact in
 //! a `DashMap` for O(1) sharded concurrent access. The map is periodically
@@ -13,11 +13,11 @@
 //! redb's MVCC + per-txn fsync is overkill for this use case: the daemon
 //! already keeps a complete authoritative copy of the index in memory
 //! (`SharedState::artifacts`), so the on-disk file is only consulted at
-//! startup and only persists the runtime DashMap. A bincode blob is:
+//! startup and only persists the runtime DashMap. A bitcode blob is:
 //!
 //!   * faster to write (one sequential write per flush instead of one fsync
 //!     per commit), and
-//!   * trivial to read at startup (single `fs::read` + `bincode::deserialize`).
+//!   * trivial to read at startup (single `fs::read` + `bitcode::decode`).
 //!
 //! The tradeoff is that a crash *between* flushes can lose the whole delta
 //! (whereas redb could recover up to the last committed txn). The artifact
@@ -30,13 +30,26 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use bincode::Options;
 use dashmap::DashMap;
-use serde::{Deserialize, Serialize};
+use zccache_core::persist_frame::{decode_framed, encode_framed, FrameError};
 use zccache_core::NormalizedPath;
 
+/// On-disk format version of `index.bin`.
+///
+/// v2 (zccache#1948): `ZCIX | version | bitcode body` replaced the bare
+/// bincode 1 blob (RUSTSEC-2025-0141). bitcode is positional, so any change
+/// to [`PersistedRow`]/[`PersistedVerdict`] or to the pinned bitcode release
+/// must bump this. The bincode-era legacy row shapes are no longer decoded:
+/// an old `index.bin` fails the magic check and takes the existing
+/// corrupt-blob path (start empty, then reconcile from the payloads on disk,
+/// #1157), which recovers what it safely can.
+pub const INDEX_FORMAT_VERSION: u32 = 2;
+
+/// Magic bytes ("ZCIX") that open `index.bin`.
+const INDEX_MAGIC: [u8; 4] = *b"ZCIX";
+
 /// Compiler result associated with one rustc/Dylint verdict identity.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct ArtifactVerdict {
     /// Captured compiler stdout.
     pub stdout: Arc<Vec<u8>>,
@@ -51,7 +64,7 @@ pub struct ArtifactVerdict {
 /// Contains everything needed to serve a cache hit response EXCEPT the output
 /// file bytes (which are loaded lazily through the shared staged/pack/flat
 /// layout resolver).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct ArtifactIndex {
     /// Output filenames, e.g. `["foo.o"]`.
     /// Arc-wrapped so cache-hit clones are O(1) refcount bumps.
@@ -81,93 +94,107 @@ pub struct ArtifactIndex {
     pub output_modes: Vec<u32>,
 }
 
-/// Index shape before linker output modes were retained.
-#[derive(Debug, Serialize, Deserialize)]
-struct LegacyVerdictArtifactIndex {
-    output_names: Arc<[String]>,
+/// Persisted form of an [`ArtifactVerdict`] (`Arc`s flattened to owned bytes).
+#[derive(Debug, Clone, PartialEq, bitcode::Encode, bitcode::Decode)]
+struct PersistedVerdict {
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+    exit_code: i32,
+}
+
+/// Persisted form of one `(key, ArtifactIndex)` row.
+#[derive(Debug, Clone, PartialEq, bitcode::Encode, bitcode::Decode)]
+struct PersistedRow {
+    key: String,
+    output_names: Vec<String>,
     output_sizes: Vec<u64>,
-    stdout: Arc<Vec<u8>>,
-    stderr: Arc<Vec<u8>>,
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
     exit_code: i32,
     total_size: u64,
     stored_at_secs: u64,
-    rustc_verdicts: BTreeMap<String, ArtifactVerdict>,
+    rustc_verdicts: Vec<(String, PersistedVerdict)>,
+    output_modes: Vec<u32>,
 }
 
-impl From<LegacyVerdictArtifactIndex> for ArtifactIndex {
-    fn from(legacy: LegacyVerdictArtifactIndex) -> Self {
+/// Whole-file body of `index.bin`.
+#[derive(Debug, Default, bitcode::Encode, bitcode::Decode)]
+struct PersistedIndex {
+    rows: Vec<PersistedRow>,
+}
+
+impl PersistedRow {
+    fn from_entry(key: &str, meta: &ArtifactIndex) -> Self {
         Self {
-            output_names: legacy.output_names,
-            output_sizes: legacy.output_sizes,
-            stdout: legacy.stdout,
-            stderr: legacy.stderr,
-            exit_code: legacy.exit_code,
-            total_size: legacy.total_size,
-            stored_at_secs: legacy.stored_at_secs,
-            rustc_verdicts: legacy.rustc_verdicts,
-            output_modes: Vec::new(),
+            key: key.to_owned(),
+            output_names: meta.output_names.to_vec(),
+            output_sizes: meta.output_sizes.clone(),
+            stdout: meta.stdout.as_ref().clone(),
+            stderr: meta.stderr.as_ref().clone(),
+            exit_code: meta.exit_code,
+            total_size: meta.total_size,
+            stored_at_secs: meta.stored_at_secs,
+            rustc_verdicts: meta
+                .rustc_verdicts
+                .iter()
+                .map(|(name, verdict)| {
+                    (
+                        name.clone(),
+                        PersistedVerdict {
+                            stdout: verdict.stdout.as_ref().clone(),
+                            stderr: verdict.stderr.as_ref().clone(),
+                            exit_code: verdict.exit_code,
+                        },
+                    )
+                })
+                .collect(),
+            output_modes: meta.output_modes.clone(),
         }
     }
-}
 
-/// Artifact-index row written before verdicts became a second cache layer.
-///
-/// Bincode encodes structs positionally, so `#[serde(default)]` cannot append
-/// a field compatibly. Decode the exact legacy shape and migrate it instead.
-#[derive(Debug, Serialize, Deserialize)]
-struct LegacyArtifactIndex {
-    output_names: Arc<[String]>,
-    output_sizes: Vec<u64>,
-    stdout: Arc<Vec<u8>>,
-    stderr: Arc<Vec<u8>>,
-    exit_code: i32,
-    total_size: u64,
-    stored_at_secs: u64,
-}
-
-impl From<LegacyArtifactIndex> for ArtifactIndex {
-    fn from(legacy: LegacyArtifactIndex) -> Self {
-        Self {
-            output_names: legacy.output_names,
-            output_sizes: legacy.output_sizes,
-            stdout: legacy.stdout,
-            stderr: legacy.stderr,
-            exit_code: legacy.exit_code,
-            total_size: legacy.total_size,
-            stored_at_secs: legacy.stored_at_secs,
-            rustc_verdicts: BTreeMap::new(),
-            output_modes: Vec::new(),
-        }
-    }
-}
-
-fn decode_index_rows(bytes: &[u8]) -> bincode::Result<Vec<(String, ArtifactIndex)>> {
-    match bincode::deserialize(bytes) {
-        Ok(rows) => Ok(rows),
-        Err(current_error) => {
-            let legacy_options = bincode::DefaultOptions::new()
-                .with_fixint_encoding()
-                .reject_trailing_bytes();
-            if let Ok(rows) =
-                legacy_options.deserialize::<Vec<(String, LegacyVerdictArtifactIndex)>>(bytes)
-            {
-                return Ok(rows
+    fn into_entry(self) -> (String, ArtifactIndex) {
+        (
+            self.key,
+            ArtifactIndex {
+                output_names: Arc::from(self.output_names),
+                output_sizes: self.output_sizes,
+                stdout: Arc::new(self.stdout),
+                stderr: Arc::new(self.stderr),
+                exit_code: self.exit_code,
+                total_size: self.total_size,
+                stored_at_secs: self.stored_at_secs,
+                rustc_verdicts: self
+                    .rustc_verdicts
                     .into_iter()
-                    .map(|(key, meta)| (key, meta.into()))
-                    .collect());
-            }
-            let legacy_options = bincode::DefaultOptions::new()
-                .with_fixint_encoding()
-                .reject_trailing_bytes();
-            match legacy_options.deserialize::<Vec<(String, LegacyArtifactIndex)>>(bytes) {
-                Ok(rows) => Ok(rows
-                    .into_iter()
-                    .map(|(key, meta)| (key, meta.into()))
-                    .collect()),
-                Err(_) => Err(current_error),
-            }
-        }
+                    .map(|(name, verdict)| {
+                        (
+                            name,
+                            ArtifactVerdict {
+                                stdout: Arc::new(verdict.stdout),
+                                stderr: Arc::new(verdict.stderr),
+                                exit_code: verdict.exit_code,
+                            },
+                        )
+                    })
+                    .collect(),
+                output_modes: self.output_modes,
+            },
+        )
     }
+}
+
+/// Encode `index.bin` contents from already-converted rows.
+fn encode_index_rows(rows: Vec<PersistedRow>) -> Vec<u8> {
+    encode_framed(INDEX_MAGIC, INDEX_FORMAT_VERSION, &PersistedIndex { rows })
+}
+
+fn decode_index_rows(bytes: &[u8]) -> Result<Vec<(String, ArtifactIndex)>, FrameError> {
+    let index: PersistedIndex = decode_framed(INDEX_MAGIC, INDEX_FORMAT_VERSION, bytes)?;
+    Ok(index
+        .rows
+        .into_iter()
+        .map(PersistedRow::into_entry)
+        .collect())
 }
 
 impl ArtifactIndex {
@@ -198,7 +225,7 @@ impl ArtifactIndex {
     }
 }
 
-/// In-memory artifact index backed by a periodic bincode blob on disk.
+/// In-memory artifact index backed by a periodic bitcode blob on disk.
 ///
 /// All mutation methods (`insert`, `insert_many`, `remove`, `remove_batch`,
 /// `clear`) are infallible — they only touch the in-memory DashMap. Disk
@@ -508,13 +535,16 @@ impl ArtifactStore {
     /// The actual write, called with [`Self::flush_lock`] held and the dirty
     /// flag already cleared by [`Self::flush`].
     fn flush_locked(&self) -> std::io::Result<()> {
-        let snapshot: Vec<(String, ArtifactIndex)> = self
+        // Convert while iterating so each shard lock is held only for its own
+        // step (the fuzzy-snapshot contract above); encoding happens after
+        // every guard is released.
+        let rows: Vec<PersistedRow> = self
             .entries
             .iter()
-            .map(|e| (e.key().clone(), e.value().clone()))
+            .map(|e| PersistedRow::from_entry(e.key(), e.value()))
             .collect();
-        let bytes = bincode::serialize(&snapshot)
-            .map_err(|e| std::io::Error::other(format!("bincode serialize: {e}")))?;
+        let count = rows.len();
+        let bytes = encode_index_rows(rows);
         if let Some(parent) = self.path.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -535,7 +565,7 @@ impl ArtifactStore {
         if result.is_ok() {
             tracing::info!(
                 path = %self.path.display(),
-                count = snapshot.len(),
+                count,
                 bytes = bytes.len(),
                 "artifact index flushed to disk"
             );
@@ -620,29 +650,76 @@ mod tests {
         assert!(store.is_empty());
     }
 
+    /// bincode-era `index.bin` bytes (zccache#1948): `Vec<(String, row)>` with a
+    /// u64 length prefix. They carry no `ZCIX` magic, so they must be refused
+    /// deterministically and take the corrupt path (start empty, flag for
+    /// reconciliation) rather than being decoded as garbage.
     #[test]
-    fn legacy_index_snapshot_defaults_to_no_rustc_verdicts() {
+    fn legacy_bincode_index_is_rejected_and_flagged_for_reconciliation() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("index.bin");
-        let legacy = LegacyArtifactIndex {
-            output_names: Arc::from(vec!["foo.o".to_string()]),
-            output_sizes: vec![4],
-            stdout: Arc::new(Vec::new()),
-            stderr: Arc::new(Vec::new()),
-            exit_code: 0,
-            total_size: 4,
-            stored_at_secs: 42,
-        };
-        std::fs::write(
-            &path,
-            bincode::serialize(&vec![("legacy".to_string(), legacy)]).unwrap(),
-        )
-        .unwrap();
+        // One legacy row: key "legacy", one output "foo.o", no stdio.
+        let mut legacy = Vec::new();
+        legacy.extend_from_slice(&1u64.to_le_bytes()); // rows
+        legacy.extend_from_slice(&6u64.to_le_bytes());
+        legacy.extend_from_slice(b"legacy");
+        legacy.extend_from_slice(&1u64.to_le_bytes()); // output_names
+        legacy.extend_from_slice(&5u64.to_le_bytes());
+        legacy.extend_from_slice(b"foo.o");
+        legacy.extend_from_slice(&1u64.to_le_bytes()); // output_sizes
+        legacy.extend_from_slice(&4u64.to_le_bytes());
+        legacy.extend_from_slice(&[0; 16]); // stdout, stderr (empty vecs)
+        legacy.extend_from_slice(&0i32.to_le_bytes()); // exit_code
+        legacy.extend_from_slice(&4u64.to_le_bytes()); // total_size
+        legacy.extend_from_slice(&42u64.to_le_bytes()); // stored_at_secs
+        std::fs::write(&path, &legacy).unwrap();
 
+        assert!(decode_index_rows(&legacy).is_err());
         let store = ArtifactStore::open(&path).unwrap();
-        let loaded = store.get("legacy").expect("legacy index row should decode");
-        assert!(loaded.rustc_verdicts.is_empty());
-        assert_eq!(loaded.total_size, 4);
+        assert_eq!(store.len(), 0);
+        assert!(store.take_started_corrupt());
+    }
+
+    #[test]
+    fn index_with_a_different_format_version_is_rejected() {
+        let bytes = encode_framed(
+            INDEX_MAGIC,
+            INDEX_FORMAT_VERSION + 1,
+            &PersistedIndex::default(),
+        );
+        assert!(matches!(
+            decode_index_rows(&bytes),
+            Err(FrameError::VersionMismatch { .. })
+        ));
+    }
+
+    #[test]
+    fn every_index_field_survives_an_encode_decode_round_trip() {
+        let mut meta = sample_meta();
+        meta.output_modes = vec![0o755];
+        meta.rustc_verdicts.insert(
+            "lint".to_string(),
+            ArtifactVerdict {
+                stdout: Arc::new(b"o".to_vec()),
+                stderr: Arc::new(b"e".to_vec()),
+                exit_code: -3,
+            },
+        );
+        let bytes = encode_index_rows(vec![PersistedRow::from_entry("k", &meta)]);
+        let rows = decode_index_rows(&bytes).unwrap();
+        assert_eq!(rows.len(), 1);
+        let (key, got) = &rows[0];
+        assert_eq!(key, "k");
+        assert_eq!(got.output_names, meta.output_names);
+        assert_eq!(got.output_sizes, meta.output_sizes);
+        assert_eq!(got.stdout, meta.stdout);
+        assert_eq!(got.stderr, meta.stderr);
+        assert_eq!(got.exit_code, meta.exit_code);
+        assert_eq!(got.total_size, meta.total_size);
+        assert_eq!(got.stored_at_secs, meta.stored_at_secs);
+        assert_eq!(got.output_modes, vec![0o755]);
+        assert_eq!(got.rustc_verdicts["lint"].exit_code, -3);
+        assert_eq!(got.rustc_verdicts["lint"].stderr.as_slice(), b"e");
     }
 
     #[test]
@@ -674,17 +751,9 @@ mod tests {
     }
 
     #[test]
-    fn corrupted_current_snapshot_is_not_accepted_as_legacy() {
-        let mut meta = sample_meta();
-        meta.rustc_verdicts.insert(
-            "dylint-hash".to_string(),
-            ArtifactVerdict {
-                stdout: Arc::new(Vec::new()),
-                stderr: Arc::new(b"lint diagnostic".to_vec()),
-                exit_code: 1,
-            },
-        );
-        let mut bytes = bincode::serialize(&vec![("artifact".to_string(), meta)]).unwrap();
+    fn truncated_current_snapshot_is_rejected() {
+        let mut bytes =
+            encode_index_rows(vec![PersistedRow::from_entry("artifact", &sample_meta())]);
         bytes.pop();
 
         assert!(decode_index_rows(&bytes).is_err());
@@ -799,7 +868,7 @@ mod tests {
     fn open_corrupt_file_starts_empty_but_flags_itself_for_reconciliation() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("index.bin");
-        std::fs::write(&path, b"not valid bincode").unwrap();
+        std::fs::write(&path, b"not a valid index").unwrap();
 
         let store = ArtifactStore::open(&path).unwrap();
         assert_eq!(store.len(), 0, "the unreadable blob still yields no rows");
@@ -837,7 +906,7 @@ mod tests {
     fn a_corrupt_index_records_a_durable_event_beside_it() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("index.bin");
-        std::fs::write(&path, b"not valid bincode").unwrap();
+        std::fs::write(&path, b"not a valid index").unwrap();
 
         let store = ArtifactStore::open(&path).unwrap();
         assert_eq!(store.len(), 0, "a corrupt blob still starts empty");
@@ -857,7 +926,7 @@ mod tests {
         assert_eq!(corrupt["consequence"], "empty_index");
         assert_eq!(
             corrupt["bytes"],
-            b"not valid bincode".len(),
+            b"not a valid index".len(),
             "the record must say how much unreadable state was dropped"
         );
     }

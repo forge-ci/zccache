@@ -17,14 +17,22 @@
 //! snapshot cannot poison the cache key.
 
 use super::*;
-use serde::{Deserialize, Serialize};
 use std::io::Write as _;
+use zccache_core::persist_frame::{
+    decode_framed, encode_framed, system_time_from_parts, system_time_parts,
+};
 
 /// On-disk format version for the persisted compiler-hash cache.
 ///
 /// Bump on any layout change to the `Persisted*` types so the loader
 /// rejects older / newer snapshots instead of mis-decoding them.
-pub(super) const FORMAT_VERSION: u32 = 2;
+///
+/// v3 (zccache#1948): `ZCCH | version | bitcode body` replaced the bare
+/// bincode 1 blob (RUSTSEC-2025-0141); v2 files fail the magic check.
+pub(super) const FORMAT_VERSION: u32 = 3;
+
+/// Magic bytes ("ZCCH") that open a persisted compiler-hash snapshot.
+const MAGIC: [u8; 4] = *b"ZCCH";
 
 /// Env override (milliseconds) for the `<compiler> -vV` identity probe
 /// timeout. See [`rustc_probe_timeout`].
@@ -136,13 +144,13 @@ async fn output_within_async(
 /// daemon restart. File-content fallbacks are intentionally ephemeral: a
 /// transient probe failure must not pin an otherwise healthy toolchain into
 /// a second cache-key space (#1167).
-#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum CompilerIdentityFlavor {
     Generic,
     RustcVv,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone)]
 pub(super) struct CompilerHashEntry {
     pub(super) mtime: std::time::SystemTime,
     pub(super) size: u64,
@@ -150,10 +158,21 @@ pub(super) struct CompilerHashEntry {
     pub(super) flavor: CompilerIdentityFlavor,
 }
 
-#[derive(Serialize, Deserialize)]
+/// Persisted form of one [`CompilerHashEntry`].
+#[derive(Clone, PartialEq, Debug, bitcode::Encode, bitcode::Decode)]
+struct PersistedCompilerHash {
+    compiler: String,
+    mtime_secs: u64,
+    mtime_nanos: u32,
+    size: u64,
+    hash: [u8; 32],
+    /// 0 = `Generic`, 1 = `RustcVv`. Any other value is a corrupt row.
+    flavor: u8,
+}
+
+#[derive(Debug, Default, bitcode::Encode, bitcode::Decode)]
 struct PersistedCompilerHashes {
-    version: u32,
-    entries: Vec<(NormalizedPath, CompilerHashEntry)>,
+    entries: Vec<PersistedCompilerHash>,
 }
 
 #[derive(Default)]
@@ -433,7 +452,7 @@ impl CompilerHashCache {
         Some(hash)
     }
 
-    /// Persist the cache to `path` as a versioned bincode snapshot.
+    /// Persist the cache to `path` as a versioned bitcode snapshot.
     ///
     /// Atomic on success: writes to `<path>.tmp-<pid>`, then renames over
     /// `path`. Empty snapshots short-circuit without touching disk. Stale
@@ -444,12 +463,27 @@ impl CompilerHashCache {
     /// # Errors
     ///
     /// Returns I/O errors from `create_dir_all`, `write`, `rename`, or
-    /// bincode serialization.
+    /// encoding.
     pub(super) fn save_to_disk(&self, path: &Path) -> std::io::Result<()> {
-        let entries: Vec<(NormalizedPath, CompilerHashEntry)> = self
+        // Non-UTF-8 compiler paths cannot be persisted (the serde path
+        // encoding rejected them too); they are simply re-hashed.
+        let entries: Vec<PersistedCompilerHash> = self
             .entries
             .iter()
-            .map(|e| (e.key().clone(), e.value().clone()))
+            .filter_map(|e| {
+                let (mtime_secs, mtime_nanos) = system_time_parts(e.value().mtime);
+                Some(PersistedCompilerHash {
+                    compiler: e.key().to_str()?.to_owned(),
+                    mtime_secs,
+                    mtime_nanos,
+                    size: e.value().size,
+                    hash: *e.value().hash.as_bytes(),
+                    flavor: match e.value().flavor {
+                        CompilerIdentityFlavor::Generic => 0,
+                        CompilerIdentityFlavor::RustcVv => 1,
+                    },
+                })
+            })
             .collect();
 
         if entries.is_empty() {
@@ -461,12 +495,7 @@ impl CompilerHashCache {
         }
 
         let entry_count = entries.len();
-        let snapshot = PersistedCompilerHashes {
-            version: FORMAT_VERSION,
-            entries,
-        };
-        let bytes = bincode::serialize(&snapshot)
-            .map_err(|e| std::io::Error::other(format!("bincode serialize: {e}")))?;
+        let bytes = encode_framed(MAGIC, FORMAT_VERSION, &PersistedCompilerHashes { entries });
 
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
@@ -495,7 +524,7 @@ impl CompilerHashCache {
     /// Load a previously persisted snapshot from `path`.
     ///
     /// Returns an empty cache when the file is absent (first run). Any
-    /// other I/O error, bincode decode failure, or version mismatch is
+    /// other I/O error, decode failure, or version mismatch is
     /// surfaced as `Err`; the daemon caller is expected to log and start
     /// empty. Stat-verification at the `get_or_hash_with` call site re-checks
     /// every loaded entry before use, so a stale on-disk snapshot cannot
@@ -503,7 +532,7 @@ impl CompilerHashCache {
     ///
     /// # Errors
     ///
-    /// Any I/O error other than `NotFound`, any bincode decode failure,
+    /// Any I/O error other than `NotFound`, any decode failure,
     /// or any version mismatch.
     pub(super) fn load_from_disk(path: &Path) -> std::io::Result<Self> {
         let bytes = match std::fs::read(path) {
@@ -518,19 +547,30 @@ impl CompilerHashCache {
             Err(e) => return Err(e),
         };
 
-        let snapshot: PersistedCompilerHashes = bincode::deserialize(&bytes)
-            .map_err(|e| std::io::Error::other(format!("bincode deserialize: {e}")))?;
-        if snapshot.version != FORMAT_VERSION {
-            return Err(std::io::Error::other(format!(
-                "compiler hash cache version mismatch: file={}, expected={}",
-                snapshot.version, FORMAT_VERSION
-            )));
-        }
+        let snapshot: PersistedCompilerHashes = decode_framed(MAGIC, FORMAT_VERSION, &bytes)
+            .map_err(|e| std::io::Error::other(format!("compiler hash cache: {e}")))?;
 
         let entries = DashMap::with_capacity(snapshot.entries.len());
         let entry_count = snapshot.entries.len();
-        for (key, value) in snapshot.entries {
-            entries.insert(key, value);
+        for row in snapshot.entries {
+            let flavor = match row.flavor {
+                0 => CompilerIdentityFlavor::Generic,
+                1 => CompilerIdentityFlavor::RustcVv,
+                other => {
+                    return Err(std::io::Error::other(format!(
+                        "compiler hash cache: unknown identity flavor {other}"
+                    )))
+                }
+            };
+            entries.insert(
+                NormalizedPath::from(row.compiler),
+                CompilerHashEntry {
+                    mtime: system_time_from_parts(row.mtime_secs, row.mtime_nanos),
+                    size: row.size,
+                    hash: ContentHash::from_bytes(row.hash),
+                    flavor,
+                },
+            );
         }
         tracing::info!(
             path = %path.display(),

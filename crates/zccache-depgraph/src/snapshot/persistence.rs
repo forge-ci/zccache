@@ -1,15 +1,16 @@
 //! File I/O for the dependency-graph snapshot: save, load, and structured
 //! classification of load outcomes for the daemon's startup path.
 //!
-//! ## Format (v9, zccache#1899)
+//! ## Format (v10, zccache#1948)
 //!
 //! `ZCDG` magic + `DEPGRAPH_VERSION` (LE u32) + payload length (LE u64),
-//! followed by a bincode 1 (fixint, little-endian) encoding of
-//! [`DepGraphSnapshot`]. Save streams through `serialize_into(BufWriter)` into
-//! a tmp file, fsyncs, then atomically renames; load streams through
-//! `deserialize_from(BufReader)` with a byte limit equal to the declared
-//! payload length. Every failure is an `Err`, never a panic, and a failed
-//! save removes its tmp file and leaves the previous snapshot untouched.
+//! followed by a bitcode encoding of [`DepGraphSnapshot`]. Save encodes the
+//! payload once, writes it to a tmp file, fsyncs, then atomically renames;
+//! load checks the declared payload length against the real file length
+//! *before* allocating, so the buffer is bounded by the bytes actually on
+//! disk, then decodes it in one pass. Every failure is an `Err`, never a
+//! panic, and a failed save removes its tmp file and leaves the previous
+//! snapshot untouched.
 //!
 //! ## Bounding (zccache#1661)
 //!
@@ -28,7 +29,6 @@ use std::io::{BufReader, BufWriter, Read, Write};
 use std::path::Path;
 use std::time::Duration;
 
-use bincode::Options;
 use zccache_core::NormalizedPath;
 
 use super::super::context::ContextKey;
@@ -130,23 +130,12 @@ impl Default for LoadOptions {
     }
 }
 
-/// The bincode 1 configuration used for the payload: fixed-width integers,
-/// little-endian (same wire shape as `bincode::serialize`).
-fn codec() -> impl Options {
-    bincode::DefaultOptions::new()
-        .with_fixint_encoding()
-        .allow_trailing_bytes()
-}
-
 /// Serialize `snapshot` once. Callers that only need the byte count should
-/// use this and take `.len()` rather than calling `serialized_size`
-/// separately — bincode's `serialized_size` walks the whole value just like
-/// a real serialize, so computing it and then serializing for real (the
-/// zccache#1775 double-serialize) costs the same as doing the work twice.
+/// use this and take `.len()` rather than encoding separately: computing the
+/// size and then serializing for real (the zccache#1775 double-serialize)
+/// costs the same as doing the work twice.
 fn encode_snapshot(snapshot: &DepGraphSnapshot) -> Result<Vec<u8>, SnapshotError> {
-    codec()
-        .serialize(snapshot)
-        .map_err(|e| SnapshotError::Corrupt(format!("serialize: {e}")))
+    Ok(bitcode::encode(snapshot))
 }
 
 /// Returns the default path for the depgraph snapshot file.
@@ -225,10 +214,12 @@ fn fit_to_budget(graph: &DepGraph, opts: &SaveOptions) -> Result<Vec<u8>, Snapsh
             let ctx = &snapshot.contexts[i];
             // Per-context size probe for victim selection: much cheaper than
             // re-serializing the whole graph, and only the whole-graph
-            // payload above needs to avoid the double-serialize.
-            let size = codec()
-                .serialized_size(ctx)
-                .map_err(|e| SnapshotError::Corrupt(format!("serialize: {e}")))?;
+            // payload above needs to avoid the double-serialize. A context
+            // encoded alone shares no strings or layout with its neighbours,
+            // so this slightly overestimates its share of the bulk payload;
+            // the worst case is evicting one context more than strictly
+            // needed, and the next round re-measures the real total.
+            let size = bitcode::encode(ctx).len() as u64;
             victims.push(ContextKey::from_raw(ctx.context_key));
             if size >= excess {
                 break;
@@ -417,12 +408,16 @@ pub fn load_from_file_with(path: &Path, opts: &LoadOptions) -> Result<DepGraph, 
         )));
     }
 
-    // Stream-decode, bounded to the declared payload so a corrupt length
-    // prefix inside the payload cannot drive an unbounded allocation.
-    let mut snapshot: DepGraphSnapshot = codec()
-        .with_limit(payload_len)
-        .deserialize_from((&mut reader).take(payload_len))
-        .map_err(|e| SnapshotError::Corrupt(format!("decode: {e}")))?;
+    // `available >= payload_len` was just proven against the real file
+    // length, so this allocation is bounded by bytes that exist on disk
+    // (a corrupt length field cannot request more).
+    let payload_len = usize::try_from(payload_len)
+        .map_err(|_| SnapshotError::Corrupt("payload length exceeds address space".into()))?;
+    let mut payload = vec![0u8; payload_len];
+    reader.read_exact(&mut payload)?;
+    let mut snapshot: DepGraphSnapshot =
+        bitcode::decode(&payload).map_err(|e| SnapshotError::Corrupt(format!("decode: {e}")))?;
+    drop(payload);
 
     let ttl_ms = u64::try_from(opts.ttl.as_millis()).unwrap_or(u64::MAX);
     let before = snapshot.contexts.len();

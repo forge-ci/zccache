@@ -4,7 +4,6 @@
 //! reflinks or copies, and `ZCCACHE_STAGED_ARTIFACTS=off` remains the kill switch.
 
 use super::*;
-use serde::{Deserialize, Serialize};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::Path;
@@ -64,8 +63,11 @@ pub(in crate::daemon::server) const STAGED_ARTIFACTS_ENV: &str = "ZCCACHE_STAGED
 // locks the same file to exclude this daemon's GC. Two independent string
 // constants would keep compiling while silently ceasing to exclude each other.
 use zccache_artifact::staged_lock::{STAGED_ROOT, STORE_LOCK};
+// The manifest record and its codec are likewise owned by `zccache-artifact`
+// (zccache#1948): the daemon writes `manifest.bin` and `zccache warm` reads it,
+// so one definition keeps writer and readers on the same format and version.
+use zccache_artifact::{StagedManifest, StagedOutput};
 
-const STAGED_MANIFEST_VERSION: u32 = 1;
 const PUBLISH_LOCK: &str = ".publish.lock";
 
 static STAGED_ARTIFACT_TMP_COUNTER: AtomicU64 = AtomicU64::new(1);
@@ -165,21 +167,6 @@ pub(in crate::daemon::server) fn staged_publish_failure(
         .get_ref()
         .and_then(|source| source.downcast_ref::<StagedPublishError>())
         .map(|error| error.reason)
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-struct StagedManifest {
-    version: u32,
-    key_hex: String,
-    generation_hex: String,
-    outputs: Vec<StagedOutput>,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-struct StagedOutput {
-    index: usize,
-    size: u64,
-    digest_hex: String,
 }
 
 pub(in crate::daemon::server) fn staged_artifacts_enabled() -> bool {
@@ -400,16 +387,8 @@ fn load_manifest(
     expected_key: &str,
     expected_generation: &str,
 ) -> io::Result<StagedManifest> {
-    let manifest: StagedManifest = bincode::deserialize(&fs::read(path)?).map_err(|error| {
-        io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("invalid staged manifest: {error}"),
-        )
-    })?;
-    if manifest.version != STAGED_MANIFEST_VERSION
-        || manifest.key_hex != expected_key
-        || manifest.generation_hex != expected_generation
-    {
+    let manifest = StagedManifest::decode(&fs::read(path)?)?;
+    if manifest.key_hex != expected_key || manifest.generation_hex != expected_generation {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "staged manifest identity/version mismatch",
@@ -731,20 +710,11 @@ fn persist_staged_generation(
         let output_count = outputs.len();
         let final_generation = generation_dir(artifact_dir, key_hex, &generation_hex);
         let manifest = StagedManifest {
-            version: STAGED_MANIFEST_VERSION,
             key_hex: key_hex.to_string(),
             generation_hex: generation_hex.clone(),
             outputs,
         };
-        let manifest_bytes = bincode::serialize(&manifest).map_err(|error| {
-            publish_error(
-                StagedPublishFailure::Manifest,
-                io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!("staged manifest encode failed: {error}"),
-                ),
-            )
-        })?;
+        let manifest_bytes = manifest.encode();
         let temporary_manifest = manifest_path(&temporary_generation);
         #[cfg(test)]
         fault::inject(artifact_dir, StagedFaultPoint::ManifestWrite)

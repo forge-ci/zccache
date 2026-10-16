@@ -2,7 +2,7 @@
 //!
 //! # Why
 //!
-//! `index.bin` is a single bincode blob. Before #1157, any deserialize error
+//! `index.bin` is a single bitcode blob. Before #1157, any deserialize error
 //! dropped the entire in-memory index and the daemon started empty — while
 //! every content-addressed payload was still sitting in the artifact
 //! directory, fully intact. One bad byte therefore cost a full cold recompile

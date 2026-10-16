@@ -1,18 +1,26 @@
 //! Transactional directory-output bundles for linker-like producers.
 
 use super::*;
-use bincode::Options;
-use serde::{Deserialize, Serialize};
 use std::path::{Component, Path};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, UNIX_EPOCH};
+use zccache_core::persist_frame::{decode_framed, encode_framed};
 
-const DIRECTORY_OUTPUT_PREFIX: &str = "@zccache-directory-v1:";
+/// Marker prefix of a bundle output's name. `v2` is the bitcode bundle
+/// (zccache#1948); `v1` bundles (bincode) may still sit in old cache entries.
+const DIRECTORY_OUTPUT_PREFIX: &str = "@zccache-directory-v2:";
+/// Recognised prefix family: a retained `v1` entry must still be classified
+/// as a directory output so it is rejected cleanly at unpack (a cache miss)
+/// instead of being written out as a regular file full of foreign bytes.
+const DIRECTORY_OUTPUT_PREFIX_FAMILY: &str = "@zccache-directory-v";
+/// Archive frame: `ZCDB | version | bitcode body`.
+const BUNDLE_MAGIC: [u8; 4] = *b"ZCDB";
+const BUNDLE_VERSION: u32 = 2;
 const MAX_BUNDLE_ENTRIES: usize = 100_000;
 const MAX_BUNDLE_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 static DIRECTORY_COUNTER: AtomicU64 = AtomicU64::new(1);
 
-#[derive(Serialize, Deserialize)]
+#[derive(bitcode::Encode, bitcode::Decode)]
 struct DirectoryBundle {
     root_mode: u32,
     root_modified_secs: u64,
@@ -20,7 +28,7 @@ struct DirectoryBundle {
     entries: Vec<DirectoryEntry>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(bitcode::Encode, bitcode::Decode)]
 struct DirectoryEntry {
     path: String,
     kind: EntryKind,
@@ -30,7 +38,7 @@ struct DirectoryEntry {
     modified_nanos: u32,
 }
 
-#[derive(Clone, Copy, Serialize, Deserialize)]
+#[derive(Clone, Copy, bitcode::Encode, bitcode::Decode)]
 enum EntryKind {
     Directory,
     File,
@@ -182,7 +190,7 @@ impl Drop for StagedDirectoryPlan {
 }
 
 pub(in crate::daemon::server) fn is_directory_output_name(name: &str) -> bool {
-    name.starts_with(DIRECTORY_OUTPUT_PREFIX)
+    name.starts_with(DIRECTORY_OUTPUT_PREFIX_FAMILY)
 }
 
 pub(in crate::daemon::server) fn materialize_directory_payload(
@@ -228,17 +236,22 @@ fn pack_directory(source: &Path, archive: &Path) -> std::io::Result<u64> {
             "directory output exceeds bundle entry limit",
         ));
     }
-    let options = bincode::DefaultOptions::new()
-        .with_fixint_encoding()
-        .with_limit(MAX_BUNDLE_BYTES);
-    let bytes = options
-        .serialize(&DirectoryBundle {
+    let bytes = encode_framed(
+        BUNDLE_MAGIC,
+        BUNDLE_VERSION,
+        &DirectoryBundle {
             root_mode: crate::platform::fs::permissions::mode(&root_metadata),
             root_modified_secs: root_modified.as_secs(),
             root_modified_nanos: root_modified.subsec_nanos(),
             entries,
-        })
-        .map_err(invalid_bundle)?;
+        },
+    );
+    if bytes.len() as u64 > MAX_BUNDLE_BYTES {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "directory output exceeds bundle size limit",
+        ));
+    }
     std::fs::write(archive, &bytes)?;
     Ok(bytes.len() as u64)
 }
@@ -300,10 +313,14 @@ fn collect_entries(
 }
 
 fn unpack_directory(bytes: &[u8], target: &Path) -> std::io::Result<()> {
-    let options = bincode::DefaultOptions::new()
-        .with_fixint_encoding()
-        .with_limit(MAX_BUNDLE_BYTES);
-    let bundle: DirectoryBundle = options.deserialize(bytes).map_err(invalid_bundle)?;
+    if bytes.len() as u64 > MAX_BUNDLE_BYTES {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "directory bundle exceeds size limit",
+        ));
+    }
+    let bundle: DirectoryBundle =
+        decode_framed(BUNDLE_MAGIC, BUNDLE_VERSION, bytes).map_err(invalid_bundle)?;
     if bundle.entries.len() > MAX_BUNDLE_ENTRIES {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
@@ -431,11 +448,10 @@ mod tests {
 
     #[test]
     fn directory_bundle_rejects_traversal() {
-        let options = bincode::DefaultOptions::new()
-            .with_fixint_encoding()
-            .with_limit(MAX_BUNDLE_BYTES);
-        let bytes = options
-            .serialize(&DirectoryBundle {
+        let bytes = encode_framed(
+            BUNDLE_MAGIC,
+            BUNDLE_VERSION,
+            &DirectoryBundle {
                 root_mode: 0,
                 root_modified_secs: 0,
                 root_modified_nanos: 0,
@@ -447,11 +463,30 @@ mod tests {
                     modified_secs: 0,
                     modified_nanos: 0,
                 }],
-            })
-            .unwrap();
+            },
+        );
         let temp = tempfile::tempdir().unwrap();
         assert!(unpack_directory(&bytes, &temp.path().join("target")).is_err());
         assert!(!temp.path().join("escape").exists());
+    }
+
+    /// zccache#1948: a `v1` bundle (bincode) retained in an old cache entry is
+    /// still recognised as a directory output and then refused at unpack, so it
+    /// degrades to a miss instead of materialising a file of foreign bytes.
+    #[test]
+    fn legacy_v1_bundle_is_classified_as_directory_but_rejected() {
+        assert!(is_directory_output_name("@zccache-directory-v1:app.dSYM"));
+        assert!(is_directory_output_name("@zccache-directory-v2:app.dSYM"));
+        let temp = tempfile::tempdir().unwrap();
+        let target = temp.path().join("target");
+        // bincode 1 header of a bundle with zero entries.
+        let legacy = [0u8; 40];
+        assert!(unpack_directory(&legacy, &target).is_err());
+        assert!(
+            !target.exists(),
+            "nothing may be created for a rejected bundle"
+        );
+        assert!(unpack_directory(b"junk", &target).is_err());
     }
 
     #[test]

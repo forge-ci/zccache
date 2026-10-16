@@ -114,7 +114,6 @@ reqwest = { workspace = true, features = ["json"], optional = true }
 sha2 = { workspace = true, optional = true }
 
 # protocol
-bincode = { workspace = true }
 bytes = { workspace = true }
 prost = { workspace = true }
 

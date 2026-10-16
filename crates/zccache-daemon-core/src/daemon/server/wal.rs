@@ -12,7 +12,7 @@ pub(super) enum IndexWriterCommand {
 }
 
 /// Default WAL flush interval. Persist tasks return immediately after sending
-/// to the WAL; the WAL is flushed to the on-disk bincode blob on this cadence
+/// to the WAL; the WAL is flushed to the on-disk bitcode blob on this cadence
 /// (or earlier if it exceeds the size budget).
 ///
 /// 5 s is intentionally long: hot-path reads and writes both go through the
@@ -230,7 +230,7 @@ pub(super) async fn drain_durable_state_for_shutdown(
 
 /// Background index-writer task.
 ///
-/// Acts as an in-memory WAL in front of the on-disk bincode blob:
+/// Acts as an in-memory WAL in front of the on-disk bitcode blob:
 ///   * persist tasks push `(key, ArtifactIndex)` into the channel; they don't
 ///     wait for the disk write (cheap send).
 ///   * this task drains the channel into an in-memory `HashMap` (the WAL),

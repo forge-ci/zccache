@@ -992,7 +992,7 @@ pub(super) async fn spawn_artifact_loader(
                 }
                 count
             } else {
-                // Migration: legacy `.meta` files predate the current bincode
+                // Migration: legacy `.meta` files predate the current
                 // index blob; populate the live store from them
                 // so the first session after upgrade still has its warm cache.
                 migrate_meta_files(

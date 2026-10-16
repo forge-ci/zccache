@@ -1,7 +1,7 @@
 //! Download-daemon IPC adapter.
 //!
 //! The download daemon intentionally retains its independently versioned
-//! bincode protocol. This adapter keeps that codec and its frame layout in
+//! JSON protocol (zccache#1948). This adapter keeps that codec and its frame layout in
 //! `zccache-download-protocol`, while using the shared platform connection as
 //! opaque byte transport. It must not use the main daemon prost APIs.
 
@@ -27,7 +27,9 @@ impl DownloadIpcConnection {
         message: &T,
     ) -> Result<(), crate::ipc::IpcError> {
         let frame = crate::download_protocol::encode_message(message).map_err(|error| {
-            crate::ipc::IpcError::OpaqueProtocol(format!("download bincode encode failed: {error}"))
+            crate::ipc::IpcError::OpaqueProtocol(format!(
+                "download protocol encode failed: {error}"
+            ))
         })?;
         self.inner.send_opaque_bytes(&frame).await
     }

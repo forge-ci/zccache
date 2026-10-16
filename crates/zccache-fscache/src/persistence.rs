@@ -33,8 +33,10 @@
 //!
 //! ## Forward/backward compatibility
 //!
-//! The on-disk format embeds a `version: u32` (currently
-//! [`FORMAT_VERSION`] = `1`). On a version mismatch
+//! The on-disk format is `ZCMD | version (u32 LE) | bitcode body`
+//! (zccache#1948; v1 was a bare bincode blob, which now fails the magic
+//! check and is discarded like any other mismatch). The version is currently
+//! [`FORMAT_VERSION`] = `2`. On a version mismatch
 //! [`MetadataCache::load_from_disk`] returns `Err`; callers (the daemon)
 //! treat that as "start with an empty cache" and log a warning. Old
 //! daemons reading a future snapshot will silently fall back to empty;
@@ -50,10 +52,10 @@
 //! create a zero-entry file).
 
 use super::metadata::{Confidence, FileMetadata, MetadataCache};
-use serde::{Deserialize, Serialize};
 use std::io::Write;
 use std::path::Path;
-use std::time::{Instant, SystemTime};
+use std::time::{Duration, Instant, UNIX_EPOCH};
+use zccache_core::persist_frame::{decode_framed, encode_framed};
 use zccache_core::NormalizedPath;
 
 /// On-disk format version for the persisted [`MetadataCache`] snapshot.
@@ -62,7 +64,10 @@ use zccache_core::NormalizedPath;
 /// `PersistedEntry` changes in a way that older daemons cannot read.
 /// Mismatches are handled by [`MetadataCache::load_from_disk`] returning
 /// `Err`; the caller (daemon) treats that as "start empty".
-pub const FORMAT_VERSION: u32 = 1;
+pub const FORMAT_VERSION: u32 = 2;
+
+/// Magic bytes ("ZCMD") that open a persisted metadata snapshot.
+const MAGIC: [u8; 4] = *b"ZCMD";
 
 /// Persisted form of one [`FileMetadata`] entry.
 ///
@@ -71,25 +76,28 @@ pub const FORMAT_VERSION: u32 = 1;
 /// entries get `Instant::now()`). `content_hash` is mandatory in the
 /// persisted form — entries without a cached hash are useless to
 /// restore and are skipped at save time.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, bitcode::Encode, bitcode::Decode)]
 struct PersistedEntry {
-    mtime: SystemTime,
+    path: String,
+    /// Seconds since the Unix epoch (pre-epoch mtimes clamp to 0, which the
+    /// stat check on the fast path will simply fail to match).
+    mtime_secs: u64,
+    mtime_nanos: u32,
     size: u64,
     content_hash: [u8; 32],
 }
 
-/// Top-level on-disk snapshot.
+/// Top-level on-disk snapshot body (the `version` lives in the frame header).
 ///
-/// `version` is checked on load; mismatches are an error so the
-/// daemon falls back to an empty cache without misinterpreting bytes.
-#[derive(Debug, Serialize, Deserialize)]
+/// A frame version mismatch is an error so the daemon falls back to an
+/// empty cache without misinterpreting bytes.
+#[derive(Debug, Default, bitcode::Encode, bitcode::Decode)]
 struct PersistedMetadata {
-    version: u32,
-    entries: Vec<(NormalizedPath, PersistedEntry)>,
+    entries: Vec<PersistedEntry>,
 }
 
 impl MetadataCache {
-    /// Persist the cache to `path` as a versioned bincode snapshot.
+    /// Persist the cache to `path` as a versioned bitcode snapshot.
     ///
     /// Only entries with a cached `content_hash` are written; entries
     /// without a hash are useless to restore and are silently skipped.
@@ -109,24 +117,28 @@ impl MetadataCache {
     /// # Errors
     ///
     /// Returns I/O errors from `create_dir_all`, `write`, or `rename`.
-    /// Bincode serialisation errors are wrapped in `io::Error::other`.
     pub fn save_to_disk(&self, path: &Path) -> std::io::Result<()> {
         // Snapshot first so we don't hold DashMap shard locks across the
         // serialise + disk write. The `.clone()` is justified because we
-        // need the entries to outlive the iter call for the bincode pass.
-        let entries: Vec<(NormalizedPath, PersistedEntry)> = self
+        // need the entries to outlive the iter call for the encode pass.
+        // Non-UTF-8 paths cannot be persisted (they never could: the serde
+        // path encoding rejected them), so they are skipped.
+        let entries: Vec<PersistedEntry> = self
             .iter_for_persist()
             .into_iter()
             .filter_map(|(key, value)| {
-                value.content_hash.map(|content_hash| {
-                    (
-                        key,
-                        PersistedEntry {
-                            mtime: value.mtime,
-                            size: value.size,
-                            content_hash,
-                        },
-                    )
+                let content_hash = value.content_hash?;
+                let path = key.to_str()?.to_owned();
+                let since_epoch = value
+                    .mtime
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap_or(Duration::ZERO);
+                Some(PersistedEntry {
+                    path,
+                    mtime_secs: since_epoch.as_secs(),
+                    mtime_nanos: since_epoch.subsec_nanos(),
+                    size: value.size,
+                    content_hash,
                 })
             })
             .collect();
@@ -142,12 +154,7 @@ impl MetadataCache {
         }
 
         let entry_count = entries.len();
-        let snapshot = PersistedMetadata {
-            version: FORMAT_VERSION,
-            entries,
-        };
-        let bytes = bincode::serialize(&snapshot)
-            .map_err(|e| std::io::Error::other(format!("bincode serialize: {e}")))?;
+        let bytes = encode_framed(MAGIC, FORMAT_VERSION, &PersistedMetadata { entries });
 
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
@@ -199,7 +206,7 @@ impl MetadataCache {
     /// # Errors
     ///
     /// Any I/O error other than `NotFound` from reading `path`, any
-    /// bincode decode failure, or any version mismatch.
+    /// decode failure, or any magic/version mismatch.
     pub fn load_from_disk(path: &Path) -> std::io::Result<Self> {
         let bytes = match std::fs::read(path) {
             Ok(bytes) => bytes,
@@ -213,24 +220,17 @@ impl MetadataCache {
             Err(e) => return Err(e),
         };
 
-        let snapshot: PersistedMetadata = bincode::deserialize(&bytes)
-            .map_err(|e| std::io::Error::other(format!("bincode deserialize: {e}")))?;
-
-        if snapshot.version != FORMAT_VERSION {
-            return Err(std::io::Error::other(format!(
-                "metadata snapshot version mismatch: file={} expected={}",
-                snapshot.version, FORMAT_VERSION
-            )));
-        }
+        let snapshot: PersistedMetadata = decode_framed(MAGIC, FORMAT_VERSION, &bytes)
+            .map_err(|e| std::io::Error::other(format!("metadata snapshot: {e}")))?;
 
         let cache = Self::new();
         let now = Instant::now();
         let entry_count = snapshot.entries.len();
-        for (key, entry) in snapshot.entries {
+        for entry in snapshot.entries {
             cache.insert(
-                key,
+                NormalizedPath::from(entry.path),
                 FileMetadata {
-                    mtime: entry.mtime,
+                    mtime: UNIX_EPOCH + Duration::new(entry.mtime_secs, entry.mtime_nanos),
                     size: entry.size,
                     confidence: Confidence::Medium,
                     last_verified: now,
@@ -295,6 +295,7 @@ mod tests {
     use super::super::metadata::Confidence;
     use super::*;
     use std::fs;
+    use std::time::SystemTime;
     use tempfile::TempDir;
 
     fn populated_cache() -> MetadataCache {
@@ -397,7 +398,7 @@ mod tests {
     fn load_corrupt_file_returns_err() {
         let dir = TempDir::new().unwrap();
         let path = dir.path().join("metadata.bin");
-        fs::write(&path, b"this is not bincode").unwrap();
+        fs::write(&path, b"this is not a snapshot").unwrap();
 
         let result = MetadataCache::load_from_disk(&path);
         assert!(result.is_err());
@@ -409,15 +410,62 @@ mod tests {
         let path = dir.path().join("metadata.bin");
 
         // Hand-craft a snapshot with a bogus version.
-        let bad = PersistedMetadata {
-            version: FORMAT_VERSION.wrapping_add(999),
-            entries: vec![],
-        };
-        let bytes = bincode::serialize(&bad).unwrap();
+        let bytes = encode_framed(
+            MAGIC,
+            FORMAT_VERSION.wrapping_add(999),
+            &PersistedMetadata::default(),
+        );
         fs::write(&path, &bytes).unwrap();
 
         let result = MetadataCache::load_from_disk(&path);
         assert!(result.is_err(), "wrong version must surface as an error");
+    }
+
+    #[test]
+    fn load_legacy_bincode_snapshot_returns_err() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("metadata.bin");
+        // bincode 1 (v1 format) for `{ version: 1, entries: [] }`.
+        fs::write(&path, [1u8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]).unwrap();
+
+        let err = MetadataCache::load_from_disk(&path).unwrap_err();
+        assert!(err.to_string().contains("bad magic"), "{err}");
+    }
+
+    #[test]
+    fn load_truncated_snapshot_returns_err_without_panicking() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("metadata.bin");
+        populated_cache().save_to_disk(&path).unwrap();
+        let mut bytes = fs::read(&path).unwrap();
+        bytes.truncate(bytes.len() - 5);
+        fs::write(&path, &bytes).unwrap();
+
+        assert!(MetadataCache::load_from_disk(&path).is_err());
+    }
+
+    #[test]
+    fn roundtrip_preserves_mtime_exactly() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("metadata.bin");
+        let mtime = UNIX_EPOCH + Duration::new(1_700_000_000, 123_456_789);
+        let cache = MetadataCache::new();
+        cache.insert(
+            NormalizedPath::from("/tmp/m.c"),
+            FileMetadata {
+                mtime,
+                size: 9,
+                confidence: Confidence::High,
+                last_verified: Instant::now(),
+                content_hash: Some([9u8; 32]),
+            },
+        );
+        cache.save_to_disk(&path).unwrap();
+        let loaded = MetadataCache::load_from_disk(&path).unwrap();
+        assert_eq!(
+            loaded.get(&NormalizedPath::from("/tmp/m.c")).unwrap().mtime,
+            mtime
+        );
     }
 
     #[test]

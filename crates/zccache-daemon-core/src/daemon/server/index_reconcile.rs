@@ -116,7 +116,7 @@ mod tests {
         let cache_dir = dir.path().to_path_buf();
         let artifact_dir = cache_dir.join("artifacts");
         std::fs::create_dir_all(&artifact_dir).expect("artifact dir");
-        std::fs::write(cache_dir.join("index.bin"), b"not valid bincode").expect("corrupt index");
+        std::fs::write(cache_dir.join("index.bin"), b"not a valid index").expect("corrupt index");
         let key = key_byte.to_string().repeat(64);
         seed_staged_generation(&artifact_dir, &key, &[payload]);
         (dir, cache_dir, artifact_dir, key)

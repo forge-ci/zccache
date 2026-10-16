@@ -1,0 +1,20 @@
+[package]
+name = "persist-formats-bench"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Encode/decode benchmark of candidate persisted-state codecs (zccache#1948)"
+
+# Standalone on purpose: it compares against bincode 1, which must not appear
+# in the zccache workspace dependency graph (RUSTSEC-2025-0141).
+[workspace]
+
+[dependencies]
+bincode = "1"
+bitcode = "0.6"
+postcard = { version = "1", features = ["use-std"] }
+prost = "0.14"
+serde = { version = "1", features = ["derive"] }
+
+[profile.release]
+debug = "line-tables-only"

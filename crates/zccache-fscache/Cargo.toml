@@ -12,10 +12,9 @@ publish = false
 
 [dependencies]
 kernal-api = { workspace = true, features = ["fs"] }
-bincode = { workspace = true }
 dashmap = { workspace = true }
+bitcode = { workspace = true }
 rayon = { workspace = true }
-serde = { workspace = true }
 tracing = { workspace = true }
 zccache-core = { workspace = true }
 zccache-hash = { workspace = true }

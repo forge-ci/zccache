@@ -5,23 +5,10 @@
 
 use super::super::cache_ops::warm_target;
 
-#[derive(serde::Serialize)]
-struct StagedManifestFixture {
-    version: u32,
-    key_hex: String,
-    generation_hex: String,
-    outputs: Vec<StagedOutputFixture>,
-}
-
-#[derive(serde::Serialize)]
-struct StagedOutputFixture {
-    index: usize,
-    size: u64,
-    digest_hex: String,
-}
+use zccache_artifact::{StagedManifest, StagedOutput};
 
 fn seed_staged_fixture(artifact_dir: &std::path::Path, key_hex: &str, payload: &[u8]) {
-    let output = StagedOutputFixture {
+    let output = StagedOutput {
         index: 0,
         size: payload.len() as u64,
         digest_hex: kernal_api::hash::blake3_bytes(payload).to_hex().to_string(),
@@ -40,13 +27,12 @@ fn seed_staged_fixture(artifact_dir: &std::path::Path, key_hex: &str, payload: &
     std::fs::write(generation_dir.join("output-0"), payload).unwrap();
     std::fs::write(
         generation_dir.join("manifest.bin"),
-        bincode::serialize(&StagedManifestFixture {
-            version: 1,
+        StagedManifest {
             key_hex: key_hex.to_string(),
             generation_hex: generation_hex.clone(),
             outputs: vec![output],
-        })
-        .unwrap(),
+        }
+        .encode(),
     )
     .unwrap();
     std::fs::write(

@@ -3,8 +3,8 @@
 //! `CachedArtifact` is the daemon's per-key view of a cached compilation:
 //! metadata plus either resident bytes or pointers to on-disk payload files.
 //! `ensure_payloads` lazily resolves the payload slice from the artifact dir,
-//! and `migrate_meta_files` upgrades legacy `.meta` blobs into the bincode
-//! `ArtifactStore` on first startup after an upgrade.
+//! and `migrate_meta_files` upgrades legacy `.meta` blobs (decoded by
+//! `legacy_meta`) into the bitcode-backed `ArtifactStore` on first startup after an upgrade.
 
 use super::*;
 use std::sync::OnceLock;
@@ -530,7 +530,7 @@ pub(super) fn migrate_meta_files(
         .par_iter()
         .filter_map(|path| {
             let data = std::fs::read(path).ok()?;
-            let artifact = bincode::deserialize::<ArtifactData>(&data).ok()?;
+            let artifact = super::legacy_meta::decode_legacy_meta(&data)?;
             let stem: String = path
                 .file_stem()
                 .unwrap_or_default()

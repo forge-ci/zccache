@@ -1,10 +1,8 @@
-//! zccache#1661 / #1660: bincode format, persisted wall-clock ages, TTL,
+//! zccache#1661 / #1660 / #1948: bitcode format, persisted wall-clock ages, TTL,
 //! size budget, and no-panic failed saves.
 
-use std::io::Cursor;
 use std::time::Duration;
 
-use bincode::Options;
 use tempfile::TempDir;
 
 use super::super::super::context::ContextKey;
@@ -22,12 +20,6 @@ const HOUR_MS: u64 = 3_600_000;
 const DAY_MS: u64 = 24 * HOUR_MS;
 /// Fixed wall-clock origin so tests never depend on the host clock.
 const T0: u64 = 1_800_000_000_000;
-
-fn codec() -> impl Options {
-    bincode::DefaultOptions::new()
-        .with_fixint_encoding()
-        .allow_trailing_bytes()
-}
 
 fn ctx_snap(i: u8, last_accessed_unix_ms: u64) -> ContextEntrySnapshot {
     ContextEntrySnapshot {
@@ -103,13 +95,12 @@ fn load_opts(now_unix_ms: u64) -> LoadOptions {
     }
 }
 
-/// Every field survives a streaming `serialize_into` / `deserialize_from`.
+/// Every field survives a bitcode encode / decode.
 #[test]
-fn every_field_round_trips_through_streaming_bincode() {
+fn every_field_round_trips_through_bitcode() {
     let snap = full_snapshot();
-    let mut buf = Vec::new();
-    codec().serialize_into(&mut buf, &snap).unwrap();
-    let back: DepGraphSnapshot = codec().deserialize_from(Cursor::new(&buf)).unwrap();
+    let buf = bitcode::encode(&snap);
+    let back: DepGraphSnapshot = bitcode::decode(&buf).unwrap();
     assert_eq!(format!("{snap:?}"), format!("{back:?}"));
 }
 
@@ -125,9 +116,7 @@ fn every_field_round_trips_through_the_file() {
     assert_eq!(data[0..4], DEPGRAPH_MAGIC);
     let payload_len = u64::from_le_bytes(data[8..16].try_into().unwrap());
     assert_eq!(payload_len as usize, data.len() - HEADER_SIZE);
-    let back: DepGraphSnapshot = codec()
-        .deserialize_from(Cursor::new(&data[HEADER_SIZE..]))
-        .unwrap();
+    let back: DepGraphSnapshot = bitcode::decode(&data[HEADER_SIZE..]).unwrap();
 
     let mut contexts = back.contexts;
     contexts.sort_by_key(|c| c.context_key);
@@ -398,4 +387,54 @@ fn failed_save_leaves_previous_snapshot_intact() {
     save_to_file(&graph, &path).unwrap();
     let loaded = load_from_file(&path).unwrap();
     assert!(loaded.get_state(&later).is_some());
+}
+
+/// zccache#1948: a v9 (bincode 1) snapshot has a valid ZCDG header but the
+/// old version, so it is a clean version mismatch -- a one-time cold depgraph
+/// -- and never reaches the bitcode decoder.
+#[test]
+fn legacy_v9_bincode_snapshot_is_a_version_mismatch() {
+    let dir = TempDir::new().unwrap();
+    let path = test_path(&dir);
+    let mut data = Vec::new();
+    data.extend_from_slice(&DEPGRAPH_MAGIC);
+    data.extend_from_slice(&9u32.to_le_bytes());
+    let payload = [0u8; 64]; // stand-in for a bincode body
+    data.extend_from_slice(&(payload.len() as u64).to_le_bytes());
+    data.extend_from_slice(&payload);
+    std::fs::write(&path, &data).unwrap();
+
+    assert!(matches!(
+        load_from_file(&path),
+        Err(SnapshotError::VersionMismatch {
+            file: 9,
+            expected: DEPGRAPH_VERSION
+        })
+    ));
+    assert!(matches!(
+        classify_load(&path),
+        DepGraphLoadOutcome::VersionMismatch {
+            file_version: 9,
+            ..
+        }
+    ));
+}
+
+/// A declared payload length far beyond the real file must be rejected
+/// before any allocation sized from it.
+#[test]
+fn oversized_declared_payload_is_rejected_without_allocating() {
+    let dir = TempDir::new().unwrap();
+    let path = test_path(&dir);
+    let mut data = Vec::new();
+    data.extend_from_slice(&DEPGRAPH_MAGIC);
+    data.extend_from_slice(&DEPGRAPH_VERSION.to_le_bytes());
+    data.extend_from_slice(&u64::MAX.to_le_bytes());
+    data.extend_from_slice(&[1, 2, 3]);
+    std::fs::write(&path, &data).unwrap();
+
+    assert!(matches!(
+        load_from_file(&path),
+        Err(SnapshotError::Corrupt(msg)) if msg.contains("truncated")
+    ));
 }

@@ -1,7 +1,7 @@
 //! Disk artifact cache for zccache.
 //!
 //! Provides content-addressed storage for compilation artifacts, backed by
-//! the filesystem with an in-memory `ArtifactIndex` snapshotted to a bincode
+//! the filesystem with an in-memory `ArtifactIndex` snapshotted to a bitcode
 //! blob (`index.bin`) for metadata and eviction.
 
 #![allow(clippy::missing_errors_doc)] // TODO: add error docs
@@ -21,7 +21,8 @@ pub use kv::{
 pub use layout::fixtures as layout_fixtures;
 pub use layout::{
     record_legacy_artifact_access, resolve_artifact_payloads, resolve_staged_artifact_files,
-    LegacyArtifactAccessPurpose, ResolvedArtifactPayload, LEGACY_PATH_VALIDATE_ENV,
+    LegacyArtifactAccessPurpose, ResolvedArtifactPayload, StagedManifest, StagedOutput,
+    LEGACY_PATH_VALIDATE_ENV, STAGED_MANIFEST_VERSION,
 };
 pub use staged_lock::StagedReadGuard;
 
@@ -74,7 +75,7 @@ pub struct ArtifactStoreConfig {
 /// Artifacts are stored in a content-addressed directory layout:
 /// `{cache_dir}/artifacts/{hash[0..2]}/{hash[2..4]}/{hash}`
 ///
-/// A bincode blob at `{cache_dir}/index.bin` tracks metadata and access
+/// A bitcode blob at `{cache_dir}/index.bin` tracks metadata and access
 /// times for eviction; see `store.rs` for the in-memory + flush design.
 pub struct ArtifactStoreLegacy {
     config: ArtifactStoreConfig,

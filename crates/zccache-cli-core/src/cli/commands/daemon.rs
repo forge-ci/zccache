@@ -292,7 +292,7 @@ fn stop_wait_timeout() -> std::time::Duration {
 /// cache tar) sees the same error it would have seen without this wait.
 ///
 /// The legacy redb-era version of this routine also waited for the index
-/// file's exclusive share lock to drop on Windows. With the bincode blob
+/// file's exclusive share lock to drop on Windows. With the bitcode blob
 /// there is no file lock — `flush()` writes via temp+rename, holding the
 /// file handle only briefly during the rename — so endpoint reachability
 /// is the only signal we need.

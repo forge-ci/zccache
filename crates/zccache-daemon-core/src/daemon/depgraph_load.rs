@@ -303,7 +303,7 @@ mod tests {
         }
     }
 
-    /// zccache#1661 (E): a snapshot with a valid header but a garbage bincode
+    /// zccache#1661 (E): a snapshot with a valid header but a garbage bitcode
     /// payload is a logged, degraded load that starts cold — never a panic.
     #[test]
     fn a_corrupt_payload_starts_cold_without_panicking() {
@@ -395,7 +395,7 @@ mod tests {
         assert!(
             load.graph.is_some(),
             "a sidecar carrying this build's exact schema version must be \
-             adopted — it passes the same magic/version/bincode validation the \
+             adopted — it passes the same magic/version/decode validation the \
              primary snapshot does"
         );
         assert_eq!(record["consequence"], "recovered_from_quarantine");

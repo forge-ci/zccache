@@ -27,7 +27,9 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::time::SystemTime;
 
-use serde::{Deserialize, Serialize};
+use zccache_core::persist_frame::{
+    decode_framed, encode_framed, system_time_from_parts, system_time_parts,
+};
 
 use zccache_core::NormalizedPath;
 
@@ -280,23 +282,37 @@ fn tokenize_command_line(line: &str) -> Vec<String> {
 ///
 /// Bump on any layout change so the loader rejects older / newer snapshots
 /// instead of mis-decoding them.
-pub const FORMAT_VERSION: u32 = 1;
+///
+/// v2 (zccache#1948): `ZCSI | version | bitcode body` replaced the bare
+/// bincode blob; v1 files fail the magic check and are discarded.
+pub const FORMAT_VERSION: u32 = 2;
+
+/// Magic bytes ("ZCSI") that open a persisted system-include snapshot.
+const MAGIC: [u8; 4] = *b"ZCSI";
 
 /// One cache entry — the discovered include paths plus the (mtime, size)
 /// fingerprint of the compiler binary that produced them. Verifying stat
 /// on lookup catches in-place compiler upgrades that would otherwise
 /// serve stale include paths.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct SystemIncludeEntry {
     pub mtime: SystemTime,
     pub size: u64,
     pub paths: Vec<NormalizedPath>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, bitcode::Encode, bitcode::Decode)]
+struct PersistedSystemIncludeEntry {
+    compiler: String,
+    mtime_secs: u64,
+    mtime_nanos: u32,
+    size: u64,
+    paths: Vec<String>,
+}
+
+#[derive(Debug, Default, bitcode::Encode, bitcode::Decode)]
 struct PersistedSystemIncludes {
-    version: u32,
-    entries: Vec<(NormalizedPath, SystemIncludeEntry)>,
+    entries: Vec<PersistedSystemIncludeEntry>,
 }
 
 /// Cache of discovered system include paths, keyed by compiler path.
@@ -449,7 +465,7 @@ impl SystemIncludeCache {
         self.cache.is_empty()
     }
 
-    /// Persist the cache to `path` as a versioned bincode snapshot.
+    /// Persist the cache to `path` as a versioned bitcode snapshot.
     ///
     /// Atomic on success: writes to `<path>.tmp-<pid>`, then renames over
     /// `path`. Empty snapshots short-circuit without touching disk. Stale
@@ -460,13 +476,30 @@ impl SystemIncludeCache {
     /// # Errors
     ///
     /// Returns I/O errors from `create_dir_all`, `write`, `rename`, or
-    /// bincode serialization.
+    /// encoding.
     pub fn save_to_disk(&self, path: &Path) -> std::io::Result<()> {
-        let entries: Vec<(NormalizedPath, SystemIncludeEntry)> = self
+        // Non-UTF-8 compiler or include paths cannot be persisted (the serde
+        // path encoding rejected them too); such entries are skipped and
+        // simply rediscovered.
+        let entries: Vec<PersistedSystemIncludeEntry> = self
             .cache
             .iter()
             .filter(|(_, entry)| !entry.paths.is_empty())
-            .map(|(k, v)| (k.clone(), v.clone()))
+            .filter_map(|(k, v)| {
+                let paths = v
+                    .paths
+                    .iter()
+                    .map(|p| p.to_str().map(str::to_owned))
+                    .collect::<Option<Vec<_>>>()?;
+                let (mtime_secs, mtime_nanos) = system_time_parts(v.mtime);
+                Some(PersistedSystemIncludeEntry {
+                    compiler: k.to_str()?.to_owned(),
+                    mtime_secs,
+                    mtime_nanos,
+                    size: v.size,
+                    paths,
+                })
+            })
             .collect();
 
         if entries.is_empty() {
@@ -478,12 +511,7 @@ impl SystemIncludeCache {
         }
 
         let entry_count = entries.len();
-        let snapshot = PersistedSystemIncludes {
-            version: FORMAT_VERSION,
-            entries,
-        };
-        let bytes = bincode::serialize(&snapshot)
-            .map_err(|e| std::io::Error::other(format!("bincode serialize: {e}")))?;
+        let bytes = encode_framed(MAGIC, FORMAT_VERSION, &PersistedSystemIncludes { entries });
 
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
@@ -512,14 +540,14 @@ impl SystemIncludeCache {
     /// Load a previously persisted snapshot from `path`.
     ///
     /// Returns an empty cache when the file is absent (first run). Any
-    /// other I/O error, bincode decode failure, or version mismatch is
+    /// other I/O error, decode failure, or version mismatch is
     /// surfaced as `Err`; the daemon caller is expected to log and start
     /// empty. Stat-verification at `get` re-checks every loaded entry,
     /// so a stale on-disk snapshot cannot produce incorrect includes.
     ///
     /// # Errors
     ///
-    /// Any I/O error other than `NotFound`, any bincode decode failure,
+    /// Any I/O error other than `NotFound`, any decode failure,
     /// or any version mismatch.
     pub fn load_from_disk(path: &Path) -> std::io::Result<Self> {
         let bytes = match std::fs::read(path) {
@@ -534,21 +562,22 @@ impl SystemIncludeCache {
             Err(e) => return Err(e),
         };
 
-        let snapshot: PersistedSystemIncludes = bincode::deserialize(&bytes)
-            .map_err(|e| std::io::Error::other(format!("bincode deserialize: {e}")))?;
-        if snapshot.version != FORMAT_VERSION {
-            return Err(std::io::Error::other(format!(
-                "system include cache version mismatch: file={}, expected={}",
-                snapshot.version, FORMAT_VERSION
-            )));
-        }
+        let snapshot: PersistedSystemIncludes = decode_framed(MAGIC, FORMAT_VERSION, &bytes)
+            .map_err(|e| std::io::Error::other(format!("system include cache: {e}")))?;
 
         let mut cache: HashMap<NormalizedPath, SystemIncludeEntry> =
             HashMap::with_capacity(snapshot.entries.len());
         let entry_count = snapshot.entries.len();
-        for (key, value) in snapshot.entries {
-            if !value.paths.is_empty() {
-                cache.insert(key, value);
+        for row in snapshot.entries {
+            if !row.paths.is_empty() {
+                cache.insert(
+                    NormalizedPath::from(row.compiler),
+                    SystemIncludeEntry {
+                        mtime: system_time_from_parts(row.mtime_secs, row.mtime_nanos),
+                        size: row.size,
+                        paths: row.paths.into_iter().map(NormalizedPath::from).collect(),
+                    },
+                );
             }
         }
         tracing::info!(
@@ -803,15 +832,28 @@ End of search list.
     }
 
     #[test]
+    fn cache_load_rejects_legacy_bincode_and_corrupt_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let snapshot = tmp.path().join("system_includes.bin");
+        // bincode 1 (v1 format) for `{ version: 1, entries: [] }`.
+        std::fs::write(&snapshot, [1u8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]).unwrap();
+        let err = SystemIncludeCache::load_from_disk(&snapshot).unwrap_err();
+        assert!(err.to_string().contains("bad magic"), "{err}");
+
+        std::fs::write(&snapshot, b"not a snapshot at all").unwrap();
+        assert!(SystemIncludeCache::load_from_disk(&snapshot).is_err());
+    }
+
+    #[test]
     fn cache_load_rejects_version_mismatch() {
         let tmp = tempfile::tempdir().unwrap();
         let snapshot = tmp.path().join("system_includes.bin");
 
-        let bad = PersistedSystemIncludes {
-            version: FORMAT_VERSION + 999,
-            entries: Vec::new(),
-        };
-        let bytes = bincode::serialize(&bad).unwrap();
+        let bytes = encode_framed(
+            MAGIC,
+            FORMAT_VERSION + 999,
+            &PersistedSystemIncludes::default(),
+        );
         std::fs::write(&snapshot, bytes).unwrap();
 
         let err = SystemIncludeCache::load_from_disk(&snapshot).unwrap_err();

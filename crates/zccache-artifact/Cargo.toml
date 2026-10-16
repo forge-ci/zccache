@@ -25,7 +25,7 @@ zccache-core = { workspace = true }
 zccache-hash = { workspace = true }
 zccache-gha = { workspace = true, optional = true }
 
-bincode = { workspace = true }
+bitcode = { workspace = true }
 dashmap = { workspace = true }
 flate2 = { workspace = true, optional = true }
 prost = { workspace = true }

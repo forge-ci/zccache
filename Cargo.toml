@@ -26,6 +26,7 @@ members = [
     "crates/zccache-fingerprint-py",
 ]
 exclude = [
+    "bench/persist-formats",
     "dylints/ban_std_pathbuf",
     "dylints/ban_unrooted_tempdir",
     "dylints/ban_raw_subprocess_in_daemon",
@@ -50,7 +51,10 @@ homepage = "https://github.com/zackees/zccache"
 tokio = { version = "1", features = ["full"] }
 console-subscriber = "0.5"
 serde = { version = "1", features = ["derive", "rc"] }
-bincode = "1"
+# Persisted-state codec (zccache#1948). Exact pin: bitcode does not promise a
+# stable wire format across releases, so a bump must be paired with bumping the
+# `persist_frame` version of every format that uses it.
+bitcode = "=0.6.9"
 thiserror = "2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }

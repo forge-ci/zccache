@@ -4,7 +4,6 @@
 //! runtime callers never reconstruct flat-v1 filenames or partially parse a
 //! staged generation.
 
-use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::{self, Read};
 use std::path::Path;
@@ -13,7 +12,13 @@ use zccache_core::NormalizedPath;
 
 use crate::staged_lock::STAGED_ROOT;
 
-const STAGED_MANIFEST_VERSION: u32 = 1;
+/// On-disk version of `manifest.bin`.
+///
+/// v2 (zccache#1948): `ZCSM | version | bitcode body` replaced the bare
+/// bincode 1 blob. The daemon writer and every reader share this one
+/// definition, so a layout change bumps the version in exactly one place.
+pub const STAGED_MANIFEST_VERSION: u32 = 2;
+const STAGED_MANIFEST_MAGIC: [u8; 4] = *b"ZCSM";
 const PACK_MAGIC: &[u8; 4] = b"ZCPK";
 pub const LEGACY_PATH_VALIDATE_ENV: &str = "ZCCACHE_LEGACY_PATH_VALIDATE";
 
@@ -42,19 +47,43 @@ pub enum ResolvedArtifactPayload {
     Bytes(Arc<Vec<u8>>),
 }
 
-#[derive(Debug, Deserialize, Serialize)]
-struct StagedManifest {
-    version: u32,
-    key_hex: String,
-    generation_hex: String,
-    outputs: Vec<StagedOutput>,
+/// The `.staged-v2/<key>/<generation>/manifest.bin` record.
+#[derive(Clone, Debug, bitcode::Encode, bitcode::Decode)]
+pub struct StagedManifest {
+    pub key_hex: String,
+    pub generation_hex: String,
+    pub outputs: Vec<StagedOutput>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
-struct StagedOutput {
-    index: usize,
-    size: u64,
-    digest_hex: String,
+/// One payload described by a [`StagedManifest`].
+#[derive(Clone, Debug, bitcode::Encode, bitcode::Decode)]
+pub struct StagedOutput {
+    pub index: usize,
+    pub size: u64,
+    pub digest_hex: String,
+}
+
+impl StagedManifest {
+    /// Encode as `ZCSM | STAGED_MANIFEST_VERSION | body`.
+    #[must_use]
+    pub fn encode(&self) -> Vec<u8> {
+        zccache_core::persist_frame::encode_framed(
+            STAGED_MANIFEST_MAGIC,
+            STAGED_MANIFEST_VERSION,
+            self,
+        )
+    }
+
+    /// Decode a manifest, rejecting a wrong magic (including every legacy
+    /// bincode manifest), a wrong version, or a malformed body.
+    pub fn decode(bytes: &[u8]) -> io::Result<Self> {
+        zccache_core::persist_frame::decode_framed(
+            STAGED_MANIFEST_MAGIC,
+            STAGED_MANIFEST_VERSION,
+            bytes,
+        )
+        .map_err(|error| invalid_data(format!("invalid staged manifest: {error}")))
+    }
 }
 
 /// Resolve the payloads for one artifact, preferring staged-v2 and retaining
@@ -328,16 +357,12 @@ pub(crate) fn copy_artifact_generation(
     }
     let generation_hex = generation_digest(key, &outputs);
     let manifest = StagedManifest {
-        version: STAGED_MANIFEST_VERSION,
         key_hex: key.into(),
         generation_hex: generation_hex.clone(),
         outputs,
     };
     let mut file = fs::File::create(pending.path().join("manifest.bin"))?;
-    std::io::Write::write_all(
-        &mut file,
-        &bincode::serialize(&manifest).map_err(|e| invalid_data(e.to_string()))?,
-    )?;
+    std::io::Write::write_all(&mut file, &manifest.encode())?;
     file.sync_all()?;
     // Close the manifest before publishing its containing generation.
     drop(file);
@@ -487,12 +512,8 @@ fn load_manifest(
     expected_key: &str,
     expected_generation: &str,
 ) -> io::Result<StagedManifest> {
-    let manifest: StagedManifest = bincode::deserialize(&fs::read(path)?)
-        .map_err(|error| invalid_data(format!("invalid staged manifest: {error}")))?;
-    if manifest.version != STAGED_MANIFEST_VERSION
-        || manifest.key_hex != expected_key
-        || manifest.generation_hex != expected_generation
-    {
+    let manifest = StagedManifest::decode(&fs::read(path)?)?;
+    if manifest.key_hex != expected_key || manifest.generation_hex != expected_generation {
         return Err(invalid_data("staged manifest identity/version mismatch"));
     }
     Ok(manifest)
@@ -625,9 +646,7 @@ fn invalid_data(message: impl Into<String>) -> io::Error {
 // most debuggable outcome. Never compiled into a shipping binary.
 #[allow(clippy::expect_used)]
 pub mod fixtures {
-    use super::{
-        generation_digest, StagedManifest, StagedOutput, STAGED_MANIFEST_VERSION, STAGED_ROOT,
-    };
+    use super::{generation_digest, StagedManifest, StagedOutput, STAGED_ROOT};
     use std::fs;
     use std::path::Path;
 
@@ -688,16 +707,12 @@ pub mod fixtures {
                 .expect("write staged output");
         }
         let manifest = StagedManifest {
-            version: STAGED_MANIFEST_VERSION,
             key_hex: key_hex.to_string(),
             generation_hex: generation_hex.clone(),
             outputs,
         };
-        fs::write(
-            generation_dir.join("manifest.bin"),
-            bincode::serialize(&manifest).expect("serialize staged manifest"),
-        )
-        .expect("write staged manifest");
+        fs::write(generation_dir.join("manifest.bin"), manifest.encode())
+            .expect("write staged manifest");
         fs::write(
             artifact_dir
                 .join(STAGED_ROOT)
