@@ -8,3 +8,6 @@ conversion), bitcode and postcard.
 ```
 soldr cargo run --release --manifest-path bench/persist-formats/Cargo.toml -- [iterations] [depgraph_files depgraph_contexts index_entries fscache_entries]
 ```
+
+Timings are on-CPU time of the benchmarking thread (Linux `/proc/thread-self/schedstat`), not wall
+clock, so the table stays meaningful on a loaded host. Re-run on a quiet machine for absolute numbers.

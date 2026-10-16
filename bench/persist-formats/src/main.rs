@@ -588,6 +588,35 @@ fn from_p_meta(p: PMeta) -> Meta {
 
 // ---------------------------------------------------------------------- harness
 
+/// CPU time consumed by the calling thread. The benchmark hosts are often
+/// heavily oversubscribed, where wall-clock medians are dominated by
+/// scheduling noise; on-CPU time is far steadier. Linux reads
+/// `/proc/thread-self/schedstat` (first field: ns on CPU); elsewhere this
+/// falls back to a monotonic wall clock.
+struct Stopwatch {
+    wall: Instant,
+    cpu_ns: Option<u64>,
+}
+fn thread_cpu_ns() -> Option<u64> {
+    std::fs::read_to_string("/proc/thread-self/schedstat")
+        .ok()?
+        .split_whitespace()
+        .next()?
+        .parse()
+        .ok()
+}
+impl Stopwatch {
+    fn start() -> Self {
+        Self { wall: Instant::now(), cpu_ns: thread_cpu_ns() }
+    }
+    fn elapsed(&self) -> Duration {
+        match (self.cpu_ns, thread_cpu_ns()) {
+            (Some(a), Some(b)) => Duration::from_nanos(b.saturating_sub(a)),
+            _ => self.wall.elapsed(),
+        }
+    }
+}
+
 fn median(mut v: Vec<Duration>) -> Duration {
     v.sort();
     v[v.len() / 2]
@@ -614,13 +643,13 @@ fn run<T, W>(
     let mut enc = Vec::new();
     let mut bytes = Vec::new();
     for _ in 0..iters {
-        let t = Instant::now();
+        let t = Stopwatch::start();
         bytes = encode(input);
         enc.push(t.elapsed());
     }
     let mut dec = Vec::new();
     for _ in 0..iters {
-        let t = Instant::now();
+        let t = Stopwatch::start();
         let out = decode(&bytes);
         dec.push(t.elapsed());
         assert!(check(&out), "{codec}: round trip mismatch");
@@ -632,7 +661,7 @@ fn run<T, W>(
 fn report(title: &str, rows: &[Row]) {
     let base = rows[0].dec;
     println!("\n### {title}\n");
-    println!("| codec | encode ms | decode ms | size MiB | decode vs bincode |");
+    println!("| codec | encode ms (CPU) | decode ms (CPU) | size MiB | decode vs bincode |");
     println!("|---|---:|---:|---:|---:|");
     for r in rows {
         println!(
