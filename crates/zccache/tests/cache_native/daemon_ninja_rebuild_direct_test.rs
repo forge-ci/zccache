@@ -16,8 +16,7 @@
 //! Each invocation goes through the real CLI binary in drop-in wrapper mode,
 //! exercising the full `CompileEphemeral` single-roundtrip IPC path.
 //!
-//! Run all:    soldr cargo test -p zccache --test daemon_ninja_rebuild_direct_test -- --nocapture
-//! Run stress: soldr cargo test -p zccache --test daemon_ninja_rebuild_direct_test -- --ignored --nocapture
+//! Run through `./test --full -p zccache --features zccache-bin,daemon-bin,test-support`, which prepares the CLI fixture first.
 
 #![allow(
     clippy::unwrap_used,
@@ -30,7 +29,7 @@
 use kernal_api::async_engine::Notify;
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Arc, Once};
+use std::sync::Arc;
 use tokio::task::JoinHandle;
 use zccache::core::NormalizedPath;
 use zccache::daemon::DaemonServer;
@@ -39,28 +38,22 @@ use zccache::test_support::TestProject;
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
-/// Build the debug CLI binary once across all tests (avoids Cargo lock contention).
-static BUILD_DEBUG_CLI: Once = Once::new();
-
+/// Locate the CLI prepared before the test runner starts.
 fn find_cli_binary() -> NormalizedPath {
-    BUILD_DEBUG_CLI.call_once(|| {
-        let status = std::process::Command::new("cargo")
-            .args(["build", "-p", "zccache-cli"])
-            .env_remove("RUSTC_WRAPPER")
-            .env_remove("RUSTC_WORKSPACE_WRAPPER")
-            .status()
-            .expect("failed to run cargo build");
-        assert!(status.success(), "cargo build -p zccache-cli failed");
-    });
-
+    assert!(
+        cfg!(feature = "zccache-bin"),
+        "enable zccache-bin and prepare test helper binaries through ./test before running this suite"
+    );
     let bin_dir = std::path::Path::new(env!("CARGO_BIN_EXE_zccache-daemon"))
         .parent()
         .unwrap();
-    if cfg!(windows) {
-        bin_dir.join("zccache.exe").into()
+    let path = if cfg!(windows) {
+        bin_dir.join("zccache.exe")
     } else {
-        bin_dir.join("zccache").into()
-    }
+        bin_dir.join("zccache")
+    };
+    assert!(path.is_file(), "zccache test CLI is missing at {}; prepare test helper binaries through ./test before running this suite", path.display());
+    path.into()
 }
 
 fn normalize_units<I, P, Q>(units: I) -> Vec<(NormalizedPath, NormalizedPath)>
@@ -726,7 +719,7 @@ async fn ninja_clear_forces_cold_rebuild() {
 
 /// Stress test: 250 files with heavy bodies, cold + warm + warm.
 ///
-/// Run:  soldr cargo test -p zccache --test daemon_ninja_rebuild_direct_test -- stress_large_project --ignored --nocapture
+/// Run through `./test --full -p zccache --features zccache-bin,daemon-bin,test-support -- stress_large_project`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore]
 async fn stress_large_project_cold_warm() {
@@ -817,7 +810,7 @@ async fn stress_large_project_cold_warm() {
 /// Benchmark: 100 files, medium bodies, cold + 5 warm iterations.
 /// Prints per-iteration timing for trend analysis.
 ///
-/// Run:  soldr cargo test -p zccache --test daemon_ninja_rebuild_direct_test -- bench_medium --ignored --nocapture
+/// Run through `./test --full -p zccache --features zccache-bin,daemon-bin,test-support -- bench_medium`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore]
 async fn bench_medium_project_warm_iterations() {
