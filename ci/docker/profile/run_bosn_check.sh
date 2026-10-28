@@ -16,28 +16,9 @@ case "${MODE}" in
         ;;
 esac
 
-SOLDR_SENTINEL="/zccache-profile/rustup/.standalone-toolchain-${SOLDR_VERSION}-${RUST_VERSION}"
 PREBUILD_BIN_FEATURES="zccache-bin,daemon-bin,download-bin,download-daemon-bin,fingerprint-bin,stamp-bin,ci-bin,crash-tools,tokio-console,test-support"
 
-seed_soldr_home() {
-    if [[ ! -f "/opt/soldr-seed/.standalone-toolchain-${SOLDR_VERSION}-${RUST_VERSION}" ]]; then
-        echo "ERROR: cached soldr toolchain seed is incomplete" >&2
-        exit 2
-    fi
-    if [[ ! -f "${SOLDR_SENTINEL}" ]]; then
-        mkdir -p /zccache-profile/cargo /zccache-profile/rustup
-        cp -a /opt/soldr-seed/.soldr/cargo/. /zccache-profile/cargo/
-        cp -a /opt/soldr-seed/.soldr/rustup/. /zccache-profile/rustup/
-        touch "${SOLDR_SENTINEL}"
-    fi
-    export CARGO_HOME=/zccache-profile/cargo
-    export RUSTUP_HOME=/zccache-profile/rustup
-    export PATH="${CARGO_HOME}/bin:${PATH}"
-    if ! command -v cargo >/dev/null 2>&1; then
-        echo "ERROR: soldr's seeded cargo proxy is not on PATH" >&2
-        exit 2
-    fi
-}
+source /work/ci/docker/profile/seed_bosn_toolchain.sh
 
 run_soldr() {
     cd /tmp

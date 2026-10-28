@@ -7,27 +7,8 @@ set -euo pipefail
 MODE=${1:-all}
 WORKLOAD=${ZCCACHE_PROFILE_WORKLOAD:-perf_rustc_zccache_vs_sccache}
 SAMPLE_HZ=${ZCCACHE_PROFILE_HZ:-99}
-SOLDR_SENTINEL="/zccache-profile/rustup/.standalone-toolchain-${SOLDR_VERSION}-${RUST_VERSION}"
 
-seed_soldr_home() {
-    if [[ ! -f "/opt/soldr-seed/.standalone-toolchain-${SOLDR_VERSION}-${RUST_VERSION}" ]]; then
-        echo "ERROR: cached soldr toolchain seed is incomplete" >&2
-        exit 2
-    fi
-    if [[ ! -f "${SOLDR_SENTINEL}" ]]; then
-        mkdir -p /zccache-profile/cargo /zccache-profile/rustup
-        cp -a /opt/soldr-seed/.soldr/cargo/. /zccache-profile/cargo/
-        cp -a /opt/soldr-seed/.soldr/rustup/. /zccache-profile/rustup/
-        touch "${SOLDR_SENTINEL}"
-    fi
-    export CARGO_HOME=/zccache-profile/cargo
-    export RUSTUP_HOME=/zccache-profile/rustup
-    export PATH="${CARGO_HOME}/bin:${PATH}"
-    if ! command -v rustc >/dev/null 2>&1; then
-        echo "ERROR: soldr's seeded rustc proxy is not on PATH" >&2
-        exit 2
-    fi
-}
+source /work/ci/docker/profile/seed_bosn_toolchain.sh
 
 find_benchmark() {
     find /target/release/deps -maxdepth 1 -type f \
