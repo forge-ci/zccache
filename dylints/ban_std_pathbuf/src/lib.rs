@@ -77,7 +77,24 @@ impl<'tcx> LateLintPass<'tcx> for BanStdPathbuf {
                 emit_lint(cx, expr.span);
             }
         }
+
+        // Method calls and conversions do not have a `PathBuf` path in their
+        // syntax (`path.to_path_buf()`, `value.into()`). Their inferred
+        // expression type is still the banned primitive, however.
+        if matches!(expr.kind, ExprKind::Call(..) | ExprKind::MethodCall(..))
+            && expr_is_pathbuf(cx, expr)
+        {
+            emit_lint(cx, expr.span);
+        }
     }
+}
+
+fn expr_is_pathbuf(cx: &LateContext<'_>, expr: &Expr<'_>) -> bool {
+    cx.typeck_results()
+        .expr_ty(expr)
+        .peel_refs()
+        .ty_adt_def()
+        .is_some_and(|definition| def_path_starts_with(cx, definition.did(), PATHBUF_DEF_PATH))
 }
 
 fn emit_lint(cx: &LateContext<'_>, span: rustc_span::Span) {
