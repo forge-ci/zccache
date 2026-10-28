@@ -9,6 +9,7 @@ use rustc_hir::intravisit::{self, Visitor};
 use rustc_hir::{Expr, ExprKind, PatKind, QPath, Stmt, StmtKind};
 use rustc_lint::{LateContext, LateLintPass, LintContext};
 use rustc_span::{symbol::Symbol, FileName, RemapPathScopeComponents, Span};
+use std::collections::HashMap;
 
 dylint_linting::declare_late_lint! {
     /// ### What it does
@@ -90,9 +91,6 @@ impl<'tcx> LateLintPass<'tcx> for BanDiscardedWriteResult {
         match stmt.kind {
             // Shape 1: `let _ = <expr>;`
             StmtKind::Let(local) => {
-                if !matches!(local.pat.kind, PatKind::Wild) {
-                    return;
-                }
                 let Some(init) = local.init else {
                     return;
                 };
@@ -100,7 +98,10 @@ impl<'tcx> LateLintPass<'tcx> for BanDiscardedWriteResult {
                     return;
                 }
                 if let Some(name) = find_write_callee(init) {
-                    emit_lint(cx, stmt.span, name, "let _ =");
+                    match local.pat.kind {
+                        PatKind::Wild => emit_lint(cx, stmt.span, name, "let _ ="),
+                        _ => {}
+                    }
                 }
             }
             // Shape 2: statement-position `<expr>.ok();`
@@ -121,6 +122,43 @@ impl<'tcx> LateLintPass<'tcx> for BanDiscardedWriteResult {
             _ => {}
         }
     }
+
+    fn check_block(&mut self, cx: &LateContext<'tcx>, block: &'tcx rustc_hir::Block<'tcx>) {
+        let mut bound = HashMap::new();
+        for stmt in block.stmts {
+            if !in_scope(cx, stmt.span) { continue; }
+            if let StmtKind::Let(local) = stmt.kind {
+                if let (Some(init), PatKind::Binding(_, hir_id, _, None)) =
+                    (local.init, local.pat.kind)
+                {
+                    if is_result_ty(cx, init) {
+                        if let Some(name) = find_write_callee(init) {
+                            bound.insert(hir_id, name);
+                        }
+                    }
+                }
+            }
+            if let StmtKind::Semi(expr) = stmt.kind {
+                if let Some(name) = dropped_write_result(cx, expr, &bound) {
+                    emit_lint(cx, stmt.span, name, "drop(...)");
+                }
+            }
+        }
+    }
+}
+
+fn dropped_write_result(cx: &LateContext<'_>, expr: &Expr<'_>, bound: &HashMap<rustc_hir::HirId, Symbol>) -> Option<Symbol> {
+    let ExprKind::Call(callee, [argument]) = expr.kind else { return None; };
+    let ExprKind::Path(qpath) = callee.kind else { return None; };
+    let rustc_hir::def::Res::Def(_, def_id) = cx.qpath_res(&qpath, callee.hir_id) else { return None; };
+    if !cx.tcx.def_path_str(def_id).ends_with("std::mem::drop") { return None; }
+    find_write_callee(argument).or_else(|| match argument.kind {
+        ExprKind::Path(qpath) => match cx.qpath_res(&qpath, argument.hir_id) {
+            rustc_hir::def::Res::Local(hir_id) => bound.get(&hir_id).copied(),
+            _ => None,
+        },
+        _ => None,
+    })
 }
 
 fn emit_lint(cx: &LateContext<'_>, span: Span, callee: Symbol, shape: &str) {
