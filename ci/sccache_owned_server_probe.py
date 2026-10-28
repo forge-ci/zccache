@@ -24,10 +24,32 @@ class EndpointInUse(RuntimeError):
     """The isolated endpoint was already occupied."""
 
 
-def read_exact(connection: socket.socket, size: int) -> bytes:
+class Cancellation:
+    def __init__(self) -> None:
+        self.requested = False
+
+    def handle(self, _signum: int, _frame: object) -> None:
+        self.requested = True
+
+    def check(self) -> None:
+        if self.requested:
+            raise SystemExit("probe interrupted; owned children are being stopped")
+
+
+def read_exact(
+    connection: socket.socket, size: int, cancellation: Cancellation, deadline: float
+) -> bytes:
     result = bytearray()
     while len(result) < size:
-        chunk = connection.recv(size - len(result))
+        cancellation.check()
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise RuntimeError("startup notification timed out")
+        connection.settimeout(min(remaining, 0.25))
+        try:
+            chunk = connection.recv(size - len(result))
+        except TimeoutError:
+            continue
         if not chunk:
             raise RuntimeError("startup notification ended early")
         result.extend(chunk)
@@ -35,7 +57,12 @@ def read_exact(connection: socket.socket, size: int) -> bytes:
 
 
 def start_server(
-    root: Path, evidence: Path, name: str, endpoint_override: str | None = None
+    root: Path,
+    evidence: Path,
+    name: str,
+    children: list[subprocess.Popen],
+    cancellation: Cancellation,
+    endpoint_override: str | None = None,
 ) -> tuple[subprocess.Popen, str]:
     endpoint = endpoint_override or r"\x00" + f"scc-owned-{uuid.uuid4().hex}-{name}"
     notification = root / f"{name}-notify.sock"
@@ -55,45 +82,55 @@ def start_server(
     }
     if len(endpoint) >= 100 or len(os.fsencode(notification)) >= 100:
         raise RuntimeError("socket path is too long for the isolated endpoint")
-    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    listener.settimeout(20)
-    listener.bind(str(notification))
-    listener.listen(1)
-    log_file = (evidence / f"{name}.log").open("xb")
-    child = subprocess.Popen(
-        ["sccache"], env=environment, stdout=log_file, stderr=log_file
-    )
-    log_file.close()
-    try:
-        with listener:
-            connection, _ = listener.accept()
-            with connection:
-                connection.settimeout(20)
-                size = struct.unpack(">I", read_exact(connection, 4))[0]
-                if size > 4096:
-                    raise RuntimeError("startup notification exceeds limit")
-                message = read_exact(connection, size)
-        if len(message) < 4:
-            raise RuntimeError(
-                "foreground server returned a malformed startup notification"
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+        listener.bind(str(notification))
+        listener.listen(1)
+        with (evidence / f"{name}.log").open("xb") as log_file:
+            cancellation.check()
+            child = subprocess.Popen(
+                ["sccache"], env=environment, stdout=log_file, stderr=log_file
             )
-        variant = struct.unpack("<I", message[:4])[0]
-        if variant == 1 and len(message) == 4:
-            raise EndpointInUse("isolated endpoint is already occupied")
-        if variant != 0 or len(message) < 12:
-            raise RuntimeError("foreground server did not report successful startup")
-        length = struct.unpack("<Q", message[4:12])[0]
-        if length != len(message) - 12 or message[12:].decode("utf-8") != endpoint:
-            raise RuntimeError("server reported an unexpected listening endpoint")
-        if child.poll() is not None:
-            raise RuntimeError("server exited after startup")
-        return child, endpoint
-    except BaseException:
+            children.append(child)
+        cancellation.check()
+        deadline = time.monotonic() + 20
+        while True:
+            cancellation.check()
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise RuntimeError("server startup notification timed out")
+            listener.settimeout(min(remaining, 0.25))
+            try:
+                connection, _ = listener.accept()
+                break
+            except TimeoutError:
+                continue
+        with connection:
+            size = struct.unpack(
+                ">I", read_exact(connection, 4, cancellation, deadline)
+            )[0]
+            if size > 4096:
+                raise RuntimeError("startup notification exceeds limit")
+            message = read_exact(connection, size, cancellation, deadline)
+    if len(message) < 4:
+        raise RuntimeError(
+            "foreground server returned a malformed startup notification"
+        )
+    variant = struct.unpack("<I", message[:4])[0]
+    if variant == 1 and len(message) == 4:
         if not stop_child(child):
             raise RuntimeError(
-                f"owned server cleanup unconfirmed; evidence: {evidence}"
-            ) from None
-        raise
+                f"owned collision server cleanup unconfirmed; evidence: {evidence}"
+            )
+        raise EndpointInUse("isolated endpoint is already occupied")
+    if variant != 0 or len(message) < 12:
+        raise RuntimeError("foreground server did not report successful startup")
+    length = struct.unpack("<Q", message[4:12])[0]
+    if length != len(message) - 12 or message[12:].decode("utf-8") != endpoint:
+        raise RuntimeError("server reported an unexpected listening endpoint")
+    if child.poll() is not None:
+        raise RuntimeError("server exited after startup")
+    cancellation.check()
+    return child, endpoint
 
 
 def stop_child(child: subprocess.Popen) -> bool:
@@ -141,10 +178,14 @@ def connect(endpoint: str) -> None:
         client.connect("\0" + endpoint[4:])
 
 
-def check_version(evidence: Path) -> None:
+def check_version(
+    evidence: Path, children: list[subprocess.Popen], cancellation: Cancellation
+) -> None:
+    cancellation.check()
     child = subprocess.Popen(
         ["sccache", "--version"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT
     )
+    children.append(child)
     output = bytearray()
     try:
         assert child.stdout is not None
@@ -152,9 +193,12 @@ def check_version(evidence: Path) -> None:
         with selectors.DefaultSelector() as selector:
             selector.register(child.stdout, selectors.EVENT_READ)
             while True:
+                cancellation.check()
                 remaining = deadline - time.monotonic()
-                if remaining <= 0 or not selector.select(remaining):
+                if remaining <= 0:
                     raise RuntimeError("sccache version probe timed out")
+                if not selector.select(min(remaining, 0.25)):
+                    continue
                 chunk = os.read(child.stdout.fileno(), 129 - len(output))
                 if not chunk:
                     break
@@ -165,6 +209,7 @@ def check_version(evidence: Path) -> None:
             raise RuntimeError("sccache version probe failed")
         if output.decode("utf-8").strip() != "sccache 0.10.0":
             raise RuntimeError("foreground probe requires exactly sccache 0.10.0")
+        cancellation.check()
     finally:
         try:
             with (evidence / "version.log").open("xb") as stream:
@@ -180,39 +225,49 @@ def main() -> int:
     evidence = EVIDENCE_BASE / uuid.uuid4().hex
     evidence.mkdir(parents=True)
     print(f"Probe evidence: {evidence}", flush=True)
-
-    def cancelled(_signum: int, _frame: object) -> None:
-        raise SystemExit("probe interrupted; owned children are being stopped")
-
-    signal.signal(signal.SIGTERM, cancelled)
-    check_version(evidence)
-    root = Path(tempfile.mkdtemp(prefix="scc-owned-", dir="/tmp"))
     children: list[subprocess.Popen] = []
+    cancellation = Cancellation()
+    signal.signal(signal.SIGTERM, cancellation.handle)
+    signal.signal(signal.SIGINT, cancellation.handle)
     try:
-        first, first_endpoint = start_server(root, evidence, "first")
-        children.append(first)
+        cancellation.check()
+        check_version(evidence, children, cancellation)
+        cancellation.check()
+        root = Path(tempfile.mkdtemp(prefix="scc-owned-", dir="/tmp"))
+        _first, first_endpoint = start_server(
+            root, evidence, "first", children, cancellation
+        )
+        cancellation.check()
         try:
-            unexpected, _ = start_server(root, evidence, "collision", first_endpoint)
+            _unexpected, _ = start_server(
+                root, evidence, "collision", children, cancellation, first_endpoint
+            )
         except EndpointInUse:
+            cancellation.check()
             connect(first_endpoint)
         else:
-            children.append(unexpected)
             raise RuntimeError("server unexpectedly acquired an occupied endpoint")
-        second, second_endpoint = start_server(root, evidence, "second")
-        children.append(second)
+        cancellation.check()
+        second, second_endpoint = start_server(
+            root, evidence, "second", children, cancellation
+        )
+        cancellation.check()
         connect(first_endpoint)
         connect(second_endpoint)
+        cancellation.check()
         if not stop_child(second):
             raise RuntimeError("second owned server did not stop")
         connect(first_endpoint)
-        print(f"Owned foreground server isolation passed; evidence: {evidence}")
-        return 0
+        cancellation.check()
     finally:
         failed = stop_children(children)
         if failed:
             raise RuntimeError(
                 f"owned server cleanup unconfirmed for {failed}; evidence: {evidence}"
             )
+    cancellation.check()
+    print(f"Owned foreground server isolation passed; evidence: {evidence}")
+    return 0
 
 
 if __name__ == "__main__":
