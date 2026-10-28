@@ -173,7 +173,6 @@ def test_build_target_selects_native_or_cross_release_cache_policy() -> None:
     compact_action = " ".join(action.replace("\\\n", "").split())
 
     assert "cargo_build=(soldr --no-cache cargo build)" in action
-    assert 'cargo_build=(rustup run "$RELEASE_RUST_TOOLCHAIN" cargo build)' in action
     assert "Native distribution builds keep the historical no-cache path" in action
     assert "cross lanes deliberately use the current-worktree bootstrap zccache" in action
     assert '"${cargo_build[@]}" --release --target ${{ inputs.target }} -p zccache --features zccache-bin,fingerprint-bin --bin zccache --bin zccache-fp' in compact_action
@@ -372,9 +371,10 @@ def test_build_target_forces_msvc_host_toolchain_for_windows() -> None:
     action = _repo_text(".github/actions/build-target/action.yml")
 
     assert "1.95.0-x86_64-pc-windows-msvc" in action
-    assert 'rustup run "$RELEASE_RUST_TOOLCHAIN" rustc -vV' in action
+    assert action.index("- name: Select release host toolchain") > action.index("- name: Setup soldr build cache")
+    assert 'echo "RUSTUP_TOOLCHAIN=$RELEASE_RUST_TOOLCHAIN" >> "$GITHUB_ENV"' in action
+    assert 'soldr rustup run "$RELEASE_RUST_TOOLCHAIN" rustc -vV' in action
     assert "Windows release builds must use the MSVC host toolchain" in action
-    assert 'rustup which --toolchain "$RELEASE_RUST_TOOLCHAIN" rustc' in action
 
 
 def test_build_target_smoke_requires_valid_version_output() -> None:
@@ -392,7 +392,7 @@ def test_build_target_exposes_cross_cache_controls() -> None:
     assert "use_soldr:" in action
     assert "clear_target_after_setup:" in action
     assert "require_debug_sidecars:" in action
-    assert "prebuild-deps: ${{ inputs.prebuild_deps }}" in action
+    assert "prebuild-deps: ${{ inputs.use_soldr == 'true' && inputs.prebuild_deps || 'none' }}" in action
     assert "if: inputs.clear_target_after_setup == 'true'" in action
     assert 'TARGET_DIR="target/${{ inputs.target }}"' in action
     assert 'rm -rf "$TARGET_DIR"' in action

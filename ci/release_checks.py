@@ -55,7 +55,7 @@ def read_workspace_version() -> str:
 
 def read_workspace_metadata() -> dict[str, Any]:
     result = subprocess.run(
-        ["cargo", "metadata", "--no-deps", "--format-version", "1"],
+        ["soldr", "cargo", "metadata", "--no-deps", "--format-version", "1"],
         cwd=ROOT,
         capture_output=True,
         text=True,

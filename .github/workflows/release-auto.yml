@@ -153,9 +153,14 @@ jobs:
         with:
           python-version: "3.13"
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: zackees/setup-soldr@v0 # v0.9.82 or later (floating major)
         with:
           toolchain: 1.95.0
+          cache: false
+          solo-toolchain-cache: false
+          cook-delta: false
+          save-cache: "false"
+          prebuild-deps: none
 
       - name: Validate release metadata
         run: |
@@ -258,7 +263,7 @@ jobs:
           python -m ci.release_workflow check-registries
 
   bootstrap-zccache:
-    name: Bootstrap zccache (bare Cargo)
+    name: Bootstrap zccache
     runs-on: ubuntu-24.04
     needs: preflight
     steps:
@@ -266,21 +271,25 @@ jobs:
         with:
           ref: ${{ needs.preflight.outputs.checkout_ref }}
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: zackees/setup-soldr@v0 # v0.9.82 or later (floating major)
         with:
           toolchain: 1.95.0
-          targets: x86_64-unknown-linux-gnu
+          cache: false
+          solo-toolchain-cache: false
+          cook-delta: false
+          save-cache: "false"
+          prebuild-deps: none
 
       - name: Build bootstrap zccache without a compiler wrapper
         env:
-          CARGO: cargo
+          SOLDR_RUSTC_WRAPPER: none
           RUSTC_WRAPPER: ""
           RUSTC_WORKSPACE_WRAPPER: ""
         shell: bash
         run: |
           set -euo pipefail
           unset RUSTC_WRAPPER RUSTC_WORKSPACE_WRAPPER
-          "$CARGO" build --release --target x86_64-unknown-linux-gnu \
+          soldr cargo build --release --target x86_64-unknown-linux-gnu \
             -p zccache --features zccache-bin --bin zccache
           mkdir -p bootstrap-zccache
           install -m 0755 \
@@ -718,9 +727,14 @@ jobs:
         with:
           python-version: "3.13"
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: zackees/setup-soldr@v0 # v0.9.82 or later (floating major)
         with:
           toolchain: 1.95.0
+          cache: false
+          solo-toolchain-cache: false
+          cook-delta: false
+          save-cache: "false"
+          prebuild-deps: none
 
       - name: Publish crates to crates.io
         env:

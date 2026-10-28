@@ -83,7 +83,9 @@ runs:
     - name: Select Rust toolchain
       shell: bash
       run: |
-        echo "RELEASE_RUST_TOOLCHAIN=${{ inputs.cross_compile == 'true' && '1.95.0' || (contains(inputs.target, 'pc-windows-msvc') && '1.95.0-x86_64-pc-windows-msvc' || '1.95.0') }}" >> "$GITHUB_ENV"
+        toolchain="${{ inputs.cross_compile == 'true' && '1.95.0' || (contains(inputs.target, 'pc-windows-msvc') && '1.95.0-x86_64-pc-windows-msvc' || '1.95.0') }}"
+        echo "RELEASE_RUST_TOOLCHAIN=$toolchain" >> "$GITHUB_ENV"
+        echo "RUSTUP_TOOLCHAIN=$toolchain" >> "$GITHUB_ENV"
 
     - name: Install musl tools
       if: inputs.cross_compile != 'true' && inputs.target == 'x86_64-unknown-linux-musl'
@@ -178,7 +180,6 @@ runs:
       uses: ./.github/actions/wait-cache-pre-prune
 
     - name: Setup soldr build cache
-      if: inputs.use_soldr == 'true'
       uses: zackees/setup-soldr@v0 # v0.9.82 or later (floating major)
       with:
         job-status: ${{ job.status }} # setup-soldr#559: a failed job saves no build outputs
@@ -188,19 +189,25 @@ runs:
         save-cache: ${{ inputs.save_cache }}
         toolchain: 1.95.0
         cross-targets: ${{ inputs.cross_compile == 'true' && inputs.target || '' }}
-        cache: true
+        cache: ${{ inputs.use_soldr }}
         solo-toolchain-cache: false # #1677 retires the standalone toolchain archive.
         cache-key-suffix: build-${{ inputs.cache_key }}
         linker: ${{ inputs.cross_compile == 'true' && 'platform-default' || 'fast' }}
-        prebuild-deps: ${{ inputs.prebuild_deps }}
+        prebuild-deps: ${{ inputs.use_soldr == 'true' && inputs.prebuild_deps || 'none' }}
         prebuild-deps-flags: "--release --target ${{ inputs.target }}"
         compile-cache-stats: detailed
         verify-compile-cache: ${{ inputs.cross_compile == 'true' && 'error' || 'off' }}
 
+    # setup-soldr exports its own default toolchain; restore the selected
+    # fully-qualified Windows host before any release build or probe.
+    - name: Select release host toolchain
+      shell: bash
+      run: echo "RUSTUP_TOOLCHAIN=$RELEASE_RUST_TOOLCHAIN" >> "$GITHUB_ENV"
+
     - name: Verify Rust host toolchain
       shell: bash
       run: |
-        info="$(rustup run "$RELEASE_RUST_TOOLCHAIN" rustc -vV)"
+        info="$(soldr rustup run "$RELEASE_RUST_TOOLCHAIN" rustc -vV)"
         printf '%s\n' "$info"
         host="$(printf '%s\n' "$info" | awk '/^host: / { print $2 }')"
         if [ "${{ inputs.cross_compile }}" = "true" ] && [ "$host" != "x86_64-unknown-linux-gnu" ]; then
@@ -295,7 +302,7 @@ runs:
         elif [ "${{ inputs.use_soldr }}" = "true" ]; then
           cargo_build=(soldr --no-cache cargo build)
         else
-          cargo_build=(rustup run "$RELEASE_RUST_TOOLCHAIN" cargo build)
+          cargo_build=(soldr --no-cache cargo build)
         fi
         # #1017 Lever 1: build all three shipped binaries in ONE cargo
         # invocation with unified features. Building them separately (one
@@ -382,7 +389,7 @@ runs:
       env:
         PYO3_PYTHON: python
       run: |
-        HOST_TARGET=$(rustup run "$RELEASE_RUST_TOOLCHAIN" rustc -vV | awk '/^host: / { print $2 }')
+        HOST_TARGET=$(soldr rustup run "$RELEASE_RUST_TOOLCHAIN" rustc -vV | awk '/^host: / { print $2 }')
         if [ "$HOST_TARGET" != "${{ inputs.target }}" ]; then
           export PYO3_CROSS=1
           export PYO3_CROSS_PYTHON_VERSION="${{ inputs.python_version }}"
@@ -400,7 +407,7 @@ runs:
         elif [ "${{ inputs.use_soldr }}" = "true" ]; then
           cargo_build=(soldr --no-cache cargo build)
         else
-          cargo_build=(rustup run "$RELEASE_RUST_TOOLCHAIN" cargo build)
+          cargo_build=(soldr --no-cache cargo build)
         fi
         "${cargo_build[@]}" --release --target ${{ inputs.target }} -p zccache-cli --features python --lib
         "${cargo_build[@]}" --release --target ${{ inputs.target }} -p zccache-watcher-py --lib
@@ -722,11 +729,19 @@ runs:
         }
         trap cleanup EXIT
 
-        rustc_bin="$(rustup which --toolchain "$RELEASE_RUST_TOOLCHAIN" rustc)"
-        probe="$(staging/zccache${{ inputs.binary_ext }} "$rustc_bin" -vV)"
-        printf '%s\n' "$probe"
-        if ! printf '%s\n' "$probe" | grep -q '^host: '; then
-          echo "::error::zccache RUSTC_WRAPPER smoke did not print rustc host metadata" >&2
+        # Exercise the staged wrapper using a real Cargo build while Soldr
+        # remains responsible for all toolchain execution. A marker confirms
+        # that the compiler actually reached this wrapper.
+        mkdir -p "$smoke_root/src"
+        printf '[package]\nname = "release-smoke"\nversion = "0.0.0"\nedition = "2021"\n' > "$smoke_root/Cargo.toml"
+        printf 'pub fn smoke() -> u8 { 1 }\n' > "$smoke_root/src/lib.rs"
+        export ZCCACHE_SMOKE_BINARY="$GITHUB_WORKSPACE/staging/zccache${{ inputs.binary_ext }}"
+        export ZCCACHE_SMOKE_MARKER="$smoke_root/wrapper-invoked"
+        printf '%s\n' '#!/bin/sh' 'printf "invoked\\n" >> "$ZCCACHE_SMOKE_MARKER"' 'exec "$ZCCACHE_SMOKE_BINARY" "$@"' > "$smoke_root/wrapper"
+        chmod +x "$smoke_root/wrapper"
+        SOLDR_RUSTC_WRAPPER="$smoke_root/wrapper" soldr cargo check --manifest-path "$smoke_root/Cargo.toml" --target-dir "$smoke_root/target"
+        if [ ! -s "$ZCCACHE_SMOKE_MARKER" ]; then
+          echo "::error::Staged zccache wrapper was not invoked during the smoke build" >&2
           exit 1
         fi
 

@@ -562,7 +562,7 @@ def verify_rust_crates_locally() -> None:
     log("  Prepared crates/zccache as a self-contained crates.io package")
 
     for crate in RUST_PUBLISH_ORDER:
-        run(["cargo", "package", "--allow-dirty", "-p", crate], cwd=ROOT)
+        run(["soldr", "cargo", "package", "--allow-dirty", "-p", crate], cwd=ROOT)
 
 
 def verify_crate_visible(crate: str, version: str) -> None:
@@ -592,7 +592,7 @@ def publish_rust_crates(version: str, existing_crates: set[str] | None = None) -
         if crate in existing_crates:
             log(f"  Skipping {crate} {version}; already published")
             continue
-        run(["cargo", "publish", "--allow-dirty", "-p", crate], cwd=ROOT)
+        run(["soldr", "cargo", "publish", "--allow-dirty", "-p", crate], cwd=ROOT)
         verify_crate_visible(crate, version)
 
 
