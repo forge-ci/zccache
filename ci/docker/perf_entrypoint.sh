@@ -42,9 +42,8 @@ require_mount /results dir
 # Work dir for the fixture extraction. The scenario scripts write under
 # this dir and expect to own it. We use /tmp/perf-work so the persistent
 # /results volume isn't polluted with intermediate state.
-WORK_DIR="/tmp/perf-work-${SCENARIO}"
-rm -rf "${WORK_DIR}"
-mkdir -p "${WORK_DIR}"
+WORK_DIR="/tmp/perf-work-${SCENARIO}-$$"
+mkdir "${WORK_DIR}"
 
 # Step 1: extract the fixture tarball into ${WORK_DIR}/${FIXTURE}/
 bash "/zccache-src/perf/lib/extract.sh" "${FIXTURE}" "${WORK_DIR}"
@@ -57,13 +56,30 @@ if [[ ! -f "${scenario_script}" ]]; then
     exit 2
 fi
 scenario_stdout="/results/scenario-stdout.log"
-bash "${scenario_script}" "${WORK_DIR}/${FIXTURE}" \
-    | tee "${scenario_stdout}"
+scenario_status=0
+if bash "${scenario_script}" "${WORK_DIR}/${FIXTURE}" \
+    2>"/results/scenario-stderr.log" | tee "${scenario_stdout}"; then
+    :
+else
+    scenario_status=$?
+    tail -c 12000 /results/scenario-stderr.log >&2 || true
+fi
 # soldr may print machine-readable command output before the scenario's final
 # result object. Preserve that evidence, but keep result.json to its documented
 # single-object contract.
-tail -n 1 "${scenario_stdout}" >"/results/result.json"
-jq -e 'type == "object"' "/results/result.json" >/dev/null
+if (( scenario_status == 0 )); then
+    if tail -n 1 "${scenario_stdout}" >"/results/result.json" &&
+        jq -e 'type == "object"' "/results/result.json" >/dev/null; then
+        :
+    else
+        scenario_status=$?
+    fi
+fi
+if (( scenario_status != 0 )); then
+    # Preserve partial evidence even if one copy operation fails; the
+    # scenario's original exit status remains authoritative.
+    set +e
+fi
 
 # Step 3: copy the cache reports, shutdown reports, RSS CSV, and the
 # per-session zccache logs that the GHA workflow's upload-artifact step
@@ -87,6 +103,7 @@ copy_if_exists "${scenario_root}/warm-shutdown.json"
 copy_if_exists "${scenario_root}/worktree-shutdown.json"
 copy_if_exists "${scenario_root}/save-report.json"
 copy_if_exists "${scenario_root}/load-report.json"
+copy_if_exists "${scenario_root}/restored-cold-stats"
 # Retain daemon startup evidence from every cache root. Startup failures are
 # intermittent and may affect the cold, warm, A, or B side independently.
 while IFS= read -r -d '' daemon_log; do
@@ -110,5 +127,8 @@ for evidence in "${scenario_root}"/soldr-daemon-fallbacks-*.jsonl; do
     copy_if_exists "${evidence}"
 done
 
+if (( scenario_status != 0 )); then
+    exit "${scenario_status}"
+fi
 echo "DONE. Results in /results/:"
 ls -la /results/

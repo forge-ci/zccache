@@ -606,17 +606,3 @@ measure::_pid_is_alive() {
             ;;
     esac
 }
-
-# measure::reset_cache_dir <cache-root>
-#
-# Wipe a soldr cache root so the next build starts cold. Stops the
-# daemon first so we do not race the file system.
-measure::reset_cache_dir() {
-    local cache_root="$1"
-    if command -v soldr >/dev/null 2>&1; then
-        SOLDR_CACHE_DIR="${cache_root}" soldr cache shutdown \
-            --shutdown-timeout-seconds 15 --json >/dev/null 2>&1 || true
-    fi
-    rm -rf "${cache_root}/cache" "${cache_root}/bin" 2>/dev/null || true
-    mkdir -p "${cache_root}"
-}

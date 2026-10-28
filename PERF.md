@@ -17,7 +17,7 @@ uv run --no-project ci/perf_local.py --matrix
 ```
 
 For threshold audits, repeat every cell and retain the per-cell distribution
-under `.perf-local/results/<fixture>/<scenario>/repeat-summary.json`:
+under `.perf-local/results/runs/<run-id>/<fixture>/<scenario>/repeat-summary.json`:
 
 ```powershell
 uv run --no-project ci/perf_local.py --matrix --repeat 5
@@ -63,11 +63,12 @@ The matrix is Linux × two fixtures × four scenarios:
 All eight cells must pass. Results and raw evidence are retained under:
 
 ```text
-.perf-local/results/<fixture>/<scenario>/
+.perf-local/results/runs/<run-id>/<fixture>/<scenario>/
 ```
 
-Each directory contains `result.json`, cache reports, abort evidence,
-shutdown records, logs, and RSS samples. A later fixture or scenario cannot
+Each campaign gets a unique run ID, preserving earlier and failed samples. Each
+directory contains `result.json`, cache reports, abort evidence, shutdown
+records, logs, and RSS samples. A later fixture or scenario cannot
 overwrite earlier evidence.
 
 ## Why local Docker is the gate
@@ -186,8 +187,9 @@ Run the complete five-sample campaign from a clean committed checkout:
 uv run --no-project python -m ci.perf_standalone
 ```
 
-Resume an interrupted campaign without mixing commit, image, fixture, host, or
-attempt identities:
+Each default campaign receives a unique run ID. Resume an interrupted campaign
+without mixing commit, image, fixture, host, or attempt identities; if more
+than one campaign matches, set `ZCCACHE_PERF_RESUME_ID` to the intended run ID:
 
 ```powershell
 uv run --no-project python -m ci.perf_standalone --resume
@@ -224,6 +226,13 @@ Run or resume the required five-sample matrix from a clean commit:
 uv run --no-project ci/perf_local.py --embedded-matrix --repeat 5
 uv run --no-project ci/perf_local.py --embedded-matrix --repeat 5 --resume
 ```
+
+Each new campaign gets its own run ID. If more than one campaign matches the
+same source and options, set `ZCCACHE_PERF_RESUME_ID` to the desired run ID
+before using `--resume`. Use `legacy` to select a pre-run-ID campaign; a
+legacy campaign without a recorded Soldr binary digest cannot be resumed.
+Resume reuses the original retained Soldr binary after verifying its digest,
+source, and host identity, and preserves incomplete sample attempts.
 
 Each sample rejects soldr aborts, timeouts, no-cache retries, daemon fallbacks,
 missing cache semantics, wrapper bypass, artifact drift, output replay failure,

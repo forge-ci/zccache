@@ -5,9 +5,9 @@ from __future__ import annotations
 import json
 import os
 import re
-import shutil
 import statistics
 import time
+import uuid
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -58,17 +58,12 @@ def run_scenario(
     image_runner: str,
 ) -> Path:
     """Run the per-scenario container. Returns the results dir for this run."""
-    results_dir = results_dir or layout["results"] / fixture / scenario
-    # Wipe last run's results so partial output from a crashing run doesn't
-    # masquerade as a complete result.
-    if results_dir.exists():
-        remove_previous_results(
-            results_dir,
-            run_command=run_command,
-            host_volume_spec=host_volume_spec,
-            image_runner=image_runner,
-        )
-    results_dir.mkdir(parents=True)
+    if results_dir is None:
+        run_root = layout["results"] / "runs" / uuid.uuid4().hex
+        run_root.mkdir(parents=True, exist_ok=False)
+        results_dir = run_root / fixture / scenario
+    # Never reuse a previous sample: even failed runs are retained as evidence.
+    results_dir.mkdir(parents=True, exist_ok=False)
 
     soldr_bin = layout["bin_soldr"] / "soldr"
     if not soldr_bin.is_file():
@@ -117,45 +112,6 @@ def run_scenario(
     elapsed = time.monotonic() - start
     print(f"[perf-local] scenario completed in {elapsed:.1f}s")
     return results_dir
-
-
-def remove_previous_results(
-    results_dir: Path,
-    *,
-    run_command,
-    host_volume_spec,
-    image_runner: str,
-) -> None:
-    """Remove prior bind-mount output, repairing container ownership once.
-
-    The scenario container runs as root and may create nested result
-    directories with mode 0755. A normal host-side ``shutil.rmtree`` can then
-    remove writable files around them but fail when it reaches a root-owned
-    directory. Bind only the exact results directory into the same local
-    runner image, make that tree host-removable, and retry. The container
-    command is constant; destructive removal stays in Python against the
-    already-resolved path.
-    """
-    try:
-        shutil.rmtree(results_dir)
-        return
-    except PermissionError:
-        run_command(
-            [
-                "docker",
-                "run",
-                "--rm",
-                "-v",
-                host_volume_spec(results_dir, "/results"),
-                "--entrypoint",
-                "/bin/chmod",
-                image_runner,
-                "-R",
-                "a+rwX",
-                "/results",
-            ]
-        )
-    shutil.rmtree(results_dir)
 
 
 # ---------------------------------------------------------------------------

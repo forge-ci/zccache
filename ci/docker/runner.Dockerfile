@@ -43,8 +43,7 @@ RUN apt-get update \
         jq \
         procps \
         time \
-        ca-certificates \
- && rm -rf /var/lib/apt/lists/*
+        ca-certificates
 
 # The entrypoint expects all the above mounts to be in place. It then:
 #   1. bash perf/lib/extract.sh $FIXTURE $WORK_DIR

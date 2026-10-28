@@ -29,7 +29,6 @@ RUN apt-get update \
         procps \
         time \
         zstd \
- && rm -rf /var/lib/apt/lists/* \
  && ln -sf /usr/bin/clang-${CLANG_MAJOR} /usr/local/bin/clang \
  && ln -sf /usr/bin/clang++-${CLANG_MAJOR} /usr/local/bin/clang++ \
  && ln -sf /usr/bin/llvm-ar-${CLANG_MAJOR} /usr/local/bin/llvm-ar
@@ -41,8 +40,7 @@ RUN curl --fail --location --silent --show-error \
  && tar -xzf /tmp/sccache.tar.gz -C /tmp \
  && install -m 0755 \
         "/tmp/sccache-v${SCCACHE_VERSION}-x86_64-unknown-linux-musl/sccache" \
-        /usr/local/bin/sccache \
- && rm -rf /tmp/sccache*
+        /usr/local/bin/sccache
 
 RUN curl --fail --location --silent --show-error \
         "https://github.com/zackees/soldr/releases/download/v${SOLDR_VERSION}/soldr-v${SOLDR_VERSION}-x86_64-unknown-linux-musl.tar.zst" \
@@ -50,8 +48,7 @@ RUN curl --fail --location --silent --show-error \
  && echo "${SOLDR_SHA256}  /tmp/soldr.tar.zst" | sha256sum --check - \
  && mkdir /tmp/soldr \
  && tar --zstd -xf /tmp/soldr.tar.zst -C /tmp/soldr \
- && install -m 0755 "$(find /tmp/soldr -type f -name soldr -print -quit)" /usr/local/bin/soldr \
- && rm -rf /tmp/soldr /tmp/soldr.tar.zst
+ && install -m 0755 "$(find /tmp/soldr -type f -name soldr -print -quit)" /usr/local/bin/soldr
 
 # The musl soldr release runs on this older glibc base. Tell its managed
 # rustup to install the native GNU host toolchain, then cache that complete
@@ -62,8 +59,7 @@ RUN HOME=/opt/soldr-seed soldr bootstrap \
  && cd /tmp/soldr-bootstrap \
  && HOME=/opt/soldr-seed soldr toolchain prepare \
  && HOME=/opt/soldr-seed soldr cargo --version \
- && HOME=/opt/soldr-seed soldr rustc --version \
- && rm -rf /tmp/soldr-bootstrap
+ && HOME=/opt/soldr-seed soldr rustc --version
 ENV SOLDR_VERSION=${SOLDR_VERSION}
 RUN touch "/opt/soldr-seed/.standalone-toolchain-${SOLDR_VERSION}-${RUST_VERSION}"
 

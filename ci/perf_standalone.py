@@ -12,6 +12,7 @@ import re
 import subprocess
 import sys
 import time
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -27,15 +28,14 @@ from ci.perf_standalone_artifacts import (
 )
 
 
+from ci.perf_run_dirs import select_campaign_dir
+
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DOCKERFILE = REPO_ROOT / "ci/docker/standalone-perf.Dockerfile"
 IMAGE = "zccache-standalone-perf:1"
 DEFAULT_RESULTS_ROOT = REPO_ROOT / ".perf-standalone/results"
 DEFAULT_ATTEMPTS = 5
-BUILD_VOLUMES = {
-    "zccache-standalone-soldr-home": "/root/.soldr",
-    "zccache-standalone-target": "/target",
-}
 FIXTURE_HASH_FIELDS = {
     "perf_bench_test": "benchmark_sha256",
     "zccache-ci": "zccache_ci_sha256",
@@ -88,6 +88,14 @@ def recipe_sha256() -> str:
         digest.update(path.read_bytes())
         digest.update(b"\0")
     return digest.hexdigest()
+
+
+def build_volumes() -> dict[str, str]:
+    # A new image recipe gets a new seed volume; older state is never cleared.
+    return {
+        f"zccache-standalone-soldr-home-v2-{recipe_sha256()}": "/root/.soldr",
+        "zccache-standalone-target": "/target",
+    }
 
 
 def docker_build_command() -> list[str]:
@@ -152,7 +160,7 @@ def docker_run_command(
             ),
         ]
     )
-    for volume, destination in BUILD_VOLUMES.items():
+    for volume, destination in build_volumes().items():
         command.extend(
             [
                 "--mount",
@@ -250,16 +258,9 @@ class SampleGuardFailure(RuntimeError):
 
 
 def failed_rows(campaign: dict[str, Any]) -> list[tuple[str, str]]:
-    """`(language, test)` for every recorded sample that missed its floor.
-
-    Reads the campaign index rather than a parallel tally, so a run cannot
-    report success while `campaign.json` records a failure.
-    """
-    return [
-        (item["language"], item["test"])
-        for item in campaign.get("results", [])
-        if not item.get("passed", True)
-    ]
+    """Return failing rows from the latest attempt while retaining history."""
+    latest = {(item["language"], item["test"]): item for item in campaign.get("results", [])}
+    return [key for key, item in latest.items() if not item.get("passed", True)]
 
 
 def validate_completed_results(
@@ -273,7 +274,9 @@ def validate_completed_results(
         attempt_json = artifacts.get("attempt_json")
         if not isinstance(raw_logs, list) or not isinstance(attempt_json, list):
             raise ValueError("completed campaign result has invalid sample artifacts")
-        if len(raw_logs) != expected_attempts or len(attempt_json) != expected_attempts:
+        if item.get("passed", True) and (
+            len(raw_logs) != expected_attempts or len(attempt_json) != expected_attempts
+        ):
             raise ValueError("completed campaign result has incomplete sample artifacts")
         paths = [
             artifacts.get("summary_json"),
@@ -290,9 +293,11 @@ def validate_completed_results(
             raise ValueError(
                 "completed campaign result is missing artifacts: " + ", ".join(missing)
             )
-        validate_sample_summary(
-            _load_json(campaign_dir / artifacts["summary_json"]), expected_attempts
-        )
+        summary = _load_json(campaign_dir / artifacts["summary_json"])
+        if not isinstance(summary, dict):
+            raise ValueError("campaign result has an invalid sample summary")
+        if item.get("passed", True):
+            validate_sample_summary(summary, expected_attempts)
 
 
 def _run(
@@ -360,7 +365,7 @@ def _build_image(rebuild: bool) -> None:
 
 
 def _ensure_volumes() -> None:
-    for volume in BUILD_VOLUMES:
+    for volume in build_volumes():
         _run(["docker", "volume", "create", volume], capture=True)
 
 
@@ -720,7 +725,9 @@ def _run_sample(
     identity: dict[str, Any],
 ) -> dict[str, Any]:
     sample_dir = campaign_dir / language.replace("+", "p") / test_name
-    sample_dir.mkdir(parents=True, exist_ok=True)
+    if sample_dir.exists():
+        sample_dir = sample_dir.with_name(f"{sample_dir.name}-retry-{uuid.uuid4().hex}")
+    sample_dir.mkdir(parents=True, exist_ok=False)
     container_name = f"zccache-standalone-{language.replace('+', 'p')}-{test_name}"[:63]
     command = docker_run_command(
         repo_root=REPO_ROOT,
@@ -812,23 +819,23 @@ def _selected_inventory(language: str | None, test_name: str | None) -> list[tup
 def run_campaign(args: argparse.Namespace) -> Path:
     commit = _ensure_clean_checkout()
     inventory = _selected_inventory(args.language, args.test)
-    campaign_dir = (
-        args.output_dir
-        or default_campaign_dir(commit, args.language, args.test, args.attempts)
-    ).resolve()
+    if args.output_dir:
+        campaign_dir = args.output_dir.resolve()
+        if not args.resume:
+            campaign_dir.mkdir(parents=True, exist_ok=True)
+            if any(campaign_dir.iterdir()):
+                raise RuntimeError(f"campaign directory is not empty: {campaign_dir}")
+    else:
+        base = default_campaign_dir(commit, args.language, args.test, args.attempts)
+        campaign_dir = select_campaign_dir(
+            base, resume=args.resume, resume_id=os.environ.get("ZCCACHE_PERF_RESUME_ID") or None,
+        ).resolve()
     identity_path = campaign_dir / "campaign-identity.json"
     if args.resume:
         if not identity_path.is_file():
-            raise RuntimeError(
-                f"cannot resume campaign without {identity_path}"
-            )
+            raise RuntimeError(f"cannot resume campaign without {identity_path}")
     else:
-        campaign_dir.mkdir(parents=True, exist_ok=True)
-        if identity_path.exists():
-            raise RuntimeError(
-                f"campaign already exists: {campaign_dir}; pass --resume"
-            )
-        (campaign_dir / "fixture").mkdir(parents=True, exist_ok=True)
+        (campaign_dir / "fixture").mkdir(parents=True, exist_ok=False)
 
     _build_image(args.rebuild_image)
     _ensure_volumes()
@@ -873,19 +880,10 @@ def run_campaign(args: argparse.Namespace) -> Path:
         validate_completed_results(campaign_dir, campaign, args.attempts)
     # Only passing samples count as done, so `--resume` retries a row that
     # missed its floor rather than treating the failure as settled.
-    completed = {
-        (item["language"], item["test"])
-        for item in campaign["results"]
-        if item.get("passed", True)
-    }
+    latest = {(item["language"], item["test"]): item for item in campaign["results"]}
+    completed = {key for key, item in latest.items() if item.get("passed", True)}
 
     def record(item: dict[str, Any]) -> None:
-        campaign["results"] = [
-            existing
-            for existing in campaign["results"]
-            if (existing["language"], existing["test"])
-            != (item["language"], item["test"])
-        ]
         campaign["results"].append(item)
         _write_json(campaign_path, campaign)
         (campaign_dir / "README.md").write_text(

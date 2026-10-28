@@ -78,9 +78,12 @@ TIMED_MAX_RSS_BYTES=0
 timed_command() {
     local log="$1" resources="$2" working_directory="$3"
     shift 3
-    local first_output="${resources}.first-ms" fifo="${resources}.fifo"
+    local first_output="${resources}.first-ms" fifo="${EMBEDDED_WORK_ROOT}/$(basename "${resources}").fifo"
     local reader_pid start status
-    rm -f "${first_output}" "${fifo}"
+    if [[ -e "${first_output}" || -L "${first_output}" || -e "${fifo}" || -L "${fifo}" ]]; then
+        echo "timing evidence already exists for ${resources}" >&2
+        return 1
+    fi
     mkfifo "${fifo}"
     start="$(measure::now_ms)"
     (
@@ -111,7 +114,6 @@ timed_command() {
     else
         TIMED_TTFB_MS="${TIMED_WALL_MS}"
     fi
-    rm -f "${first_output}" "${fifo}"
     return "${status}"
 }
 
@@ -169,7 +171,6 @@ artifact_manifest() {
         '{language: $language, replay: $replay, artifact_bytes: $artifact_bytes,
           sha256_lines: ($hashes | split("\n") | map(select(length > 0)))}' \
         >"${destination}"
-    rm "${destination}.hashes"
 }
 
 write_phase() {
@@ -295,7 +296,9 @@ jq -n \
         output_manifest:"phases/daemon-start-outputs.json"}}' >"${daemon_prefix}.json"
 
 run_build_phase daemon-cold "${REPO_A}"
-rm -rf "${REPO_A}/target"
+# Keep the cold target as evidence while giving the local-hit phase an empty
+# target directory. Both paths are inside this run's private fixture tree.
+mv "${REPO_A}/target" "${REPO_A}/target-cold-preserved"
 run_build_phase local-hit "${REPO_A}"
 run_build_phase sibling-hit "${REPO_B}"
 run_build_phase target-noop "${REPO_B}" true

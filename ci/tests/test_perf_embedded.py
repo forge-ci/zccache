@@ -202,6 +202,7 @@ def test_campaign_resume_identity_rejects_source_or_fixture_drift() -> None:
     existing = {
         "zccache_sha": "a",
         "soldr_sha": "b",
+        "soldr_binary_sha256": "f" * 64,
         "image_digest": "c",
         "host_fingerprint": "d",
         "fixture_sha256": "e",
@@ -316,10 +317,71 @@ def test_runtime_is_offline_and_uses_exact_soldr_binary(tmp_path: Path) -> None:
         identity=identity,
         jobs=2,
         sample_index=1,
+        work_volume="test-owned-work",
     )
     joined = " ".join(command)
 
     assert "--network none" in joined
     assert "/usr/local/bin/soldr:ro" in joined
     assert "SOLDR_DAEMON_REQUIRED=1" in joined
-    assert f"{perf_embedded.SOLDR_HOME_VOLUME}:/root/.soldr" in joined
+    assert f"{perf_embedded.SOLDR_HOME_VOLUME}-v2-{'d' * 64}:/root/.soldr" in joined
+    assert "test-owned-work:/work" in joined
+
+
+def test_new_campaigns_preserve_old_runs_and_resume_requires_selection(tmp_path: Path) -> None:
+    import pytest
+
+    base = tmp_path / "campaigns"
+    first = perf_embedded.select_campaign_dir(base, resume=False, resume_id=None)
+    second = perf_embedded.select_campaign_dir(base, resume=False, resume_id=None)
+    assert first != second
+    for directory in (first, second):
+        (directory / "campaign-identity.json").write_text("{}", encoding="utf-8")
+    with pytest.raises(ValueError, match="select one"):
+        perf_embedded.select_campaign_dir(base, resume=True, resume_id=None)
+    assert perf_embedded.select_campaign_dir(base, resume=True, resume_id=first.name) == first
+    with pytest.raises(ValueError, match="32-character"):
+        perf_embedded.select_campaign_dir(base, resume=True, resume_id="../outside")
+    assert first.is_dir() and second.is_dir()
+
+
+def test_resume_rejects_changed_or_missing_soldr_binary_digest() -> None:
+    import pytest
+
+    identity = {field: "value" for field in perf_embedded.RESUME_FIELDS}
+    identity["soldr_binary_sha256"] = "a" * 64
+    perf_embedded.validate_resume_identity(identity, dict(identity))
+    with pytest.raises(ValueError, match="soldr_binary_sha256"):
+        perf_embedded.validate_resume_identity(identity, dict(identity, soldr_binary_sha256="b" * 64))
+    without_digest = dict(identity)
+    del without_digest["soldr_binary_sha256"]
+    with pytest.raises(ValueError, match="soldr_binary_sha256"):
+        perf_embedded.validate_resume_identity(without_digest, identity)
+
+
+def test_resume_reuses_and_verifies_retained_binary(tmp_path: Path, monkeypatch) -> None:
+    import hashlib
+    import pytest
+
+    perf_root = tmp_path / "perf"
+    binary = perf_root / "work-runs" / "owned" / "binaries" / "soldr" / "soldr"
+    binary.parent.mkdir(parents=True)
+    binary.write_bytes(b"retained soldr")
+    campaign_base = tmp_path / "campaign"
+    campaign = campaign_base / ("a" * 32)
+    campaign.mkdir(parents=True)
+    identity = {
+        "soldr_binary_path": binary.relative_to(perf_root).as_posix(),
+        "soldr_binary_sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
+    }
+    (campaign / "campaign-identity.json").write_text(json.dumps(identity), encoding="utf-8")
+    monkeypatch.setattr(perf_embedded.perf_local, "PERF_LOCAL", perf_root)
+    monkeypatch.setattr(perf_embedded.perf_standalone, "_ensure_clean_checkout", lambda: "z" * 40)
+    monkeypatch.setattr(perf_embedded.perf_local, "git_head", lambda _path: "s" * 40)
+    monkeypatch.setattr(perf_embedded, "default_campaign_dir", lambda *_args: campaign_base)
+    monkeypatch.setenv("ZCCACHE_PERF_RESUME_ID", campaign.name)
+    layout = {"soldr_src": tmp_path / "new-source"}
+    assert perf_embedded.resume_binary_dir(layout, repeat=5, language="rust") == binary.parent
+    binary.write_bytes(b"changed")
+    with pytest.raises(ValueError, match="digest"):
+        perf_embedded.resume_binary_dir(layout, repeat=5, language="rust")

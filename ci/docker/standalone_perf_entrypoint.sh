@@ -23,7 +23,10 @@ seed_soldr_home() {
     fi
     if [[ ! -f "${soldr_root}/${sentinel}" ]]; then
         mkdir -p "${soldr_root}"
-        find "${soldr_root}" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+        if [[ -n "$(ls -A "${soldr_root}")" ]]; then
+            echo "ERROR: unrecognized existing Soldr home is preserved: ${soldr_root}" >&2
+            exit 2
+        fi
         cp -a /opt/soldr-seed/.soldr/. "${soldr_root}/"
         touch "${soldr_root}/${sentinel}"
     fi

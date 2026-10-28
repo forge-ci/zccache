@@ -99,49 +99,6 @@ def test_volume_usage_command_mounts_every_managed_volume() -> None:
     ]
 
 
-def test_remove_previous_results_repairs_container_owned_tree(tmp_path, monkeypatch):
-    results_dir = tmp_path / "results"
-    results_dir.mkdir()
-    (results_dir / "result.json").write_text("{}")
-    real_rmtree = perf_local.shutil.rmtree
-    attempts = 0
-    commands = []
-
-    def permission_then_remove(path):
-        nonlocal attempts
-        attempts += 1
-        if attempts == 1:
-            raise PermissionError("container-owned directory")
-        real_rmtree(path)
-
-    monkeypatch.setattr(perf_local.shutil, "rmtree", permission_then_remove)
-    monkeypatch.setattr(
-        perf_local,
-        "run",
-        lambda command, **_kwargs: commands.append(command) or subprocess.CompletedProcess(command, 0),
-    )
-
-    perf_local.remove_previous_results(results_dir)
-
-    assert attempts == 2
-    assert commands == [
-        [
-            "docker",
-            "run",
-            "--rm",
-            "-v",
-            perf_local.host_volume(results_dir, "/results"),
-            "--entrypoint",
-            "/bin/chmod",
-            perf_local.IMAGE_RUNNER,
-            "-R",
-            "a+rwX",
-            "/results",
-        ]
-    ]
-    assert not results_dir.exists()
-
-
 def test_git_is_worktree_root_rejects_empty_submodule_directory(tmp_path):
     parent = tmp_path / "parent"
     parent.mkdir()
@@ -263,75 +220,35 @@ def test_pin_soldr_zccache_source_aligns_exact_zccache_requirement(tmp_path, mon
     assert 'zccache = "=1.14.0"' in ignored.read_text(encoding="utf-8")
 
 
-def test_ensure_soldr_source_refreshes_requested_ref(tmp_path, monkeypatch):
-    scratch = tmp_path / "perf-local"
-    soldr_src = scratch / "soldr-src"
-    (soldr_src / ".git").mkdir(parents=True)
+def test_ensure_soldr_source_clones_into_empty_run_directory(tmp_path, monkeypatch):
+    soldr_src = tmp_path / "run" / "soldr-src"
     commands = []
-    monkeypatch.setattr(perf_local, "PERF_LOCAL", scratch)
     monkeypatch.setattr(
-        perf_local,
-        "run",
+        perf_local, "run",
         lambda command, **_kwargs: commands.append(command) or subprocess.CompletedProcess(command, 0),
     )
-    monkeypatch.setattr(
-        perf_local.subprocess,
-        "run",
-        lambda command, **_kwargs: subprocess.CompletedProcess(command, 0, stdout="def456\n"),
-    )
     pin_calls = []
-    monkeypatch.setattr(
-        perf_local,
-        "pin_soldr_zccache_source",
-        lambda src, **kwargs: pin_calls.append((src, kwargs)),
-    )
-    heads = iter(["abc123", "def456"])
-    monkeypatch.setattr(perf_local, "git_head", lambda _repo: next(heads))
-
-    assert perf_local.ensure_soldr_source("fix/1651-portable-zccache-identity") == soldr_src
+    monkeypatch.setattr(perf_local, "pin_soldr_zccache_source", lambda src, **kwargs: pin_calls.append((src, kwargs)))
+    monkeypatch.setattr(perf_local, "git_head", lambda _repo: "abc123")
+    assert perf_local.ensure_soldr_source("feature", soldr_src) == soldr_src
     assert commands == [
-        [
-            "git",
-            "-C",
-            str(soldr_src),
-            "fetch",
-            "--depth",
-            "1",
-            "origin",
-            "fix/1651-portable-zccache-identity",
-        ],
-        ["git", "-C", str(soldr_src), "reset", "--hard", "def456"],
+        ["git", "clone", "--no-checkout", "--depth", "1", perf_local.SOLDR_REPO, str(soldr_src)],
+        ["git", "-C", str(soldr_src), "fetch", "--depth", "1", "origin", "feature"],
+        ["git", "-C", str(soldr_src), "checkout", "--detach", "FETCH_HEAD"],
     ]
     assert pin_calls == [(soldr_src, {"initialize_submodules": True})]
 
 
-def test_ensure_soldr_source_does_not_mutate_unchanged_checkout(tmp_path, monkeypatch):
-    scratch = tmp_path / "perf-local"
-    soldr_src = scratch / "soldr-src"
-    (soldr_src / ".git").mkdir(parents=True)
-    commands = []
-    monkeypatch.setattr(perf_local, "PERF_LOCAL", scratch)
-    monkeypatch.setattr(
-        perf_local,
-        "run",
-        lambda command, **_kwargs: commands.append(command) or subprocess.CompletedProcess(command, 0),
-    )
-    monkeypatch.setattr(
-        perf_local.subprocess,
-        "run",
-        lambda command, **_kwargs: subprocess.CompletedProcess(command, 0, stdout="abc123\n"),
-    )
-    pin_calls = []
-    monkeypatch.setattr(
-        perf_local,
-        "pin_soldr_zccache_source",
-        lambda src, **kwargs: pin_calls.append((src, kwargs)),
-    )
-    monkeypatch.setattr(perf_local, "git_head", lambda _repo: "abc123")
+def test_ensure_soldr_source_refuses_existing_work(tmp_path):
+    import pytest
 
-    assert perf_local.ensure_soldr_source("main") == soldr_src
-    assert commands == [["git", "-C", str(soldr_src), "fetch", "--depth", "1", "origin", "main"]]
-    assert pin_calls == [(soldr_src, {"initialize_submodules": False})]
+    soldr_src = tmp_path / "soldr-src"
+    soldr_src.mkdir()
+    marker = soldr_src / "user-work"
+    marker.write_text("keep", encoding="utf-8")
+    with pytest.raises(FileExistsError):
+        perf_local.ensure_soldr_source("main", soldr_src)
+    assert marker.read_text(encoding="utf-8") == "keep"
 
 
 def test_soldr_builder_skips_when_all_inputs_match_stamp(tmp_path, monkeypatch):

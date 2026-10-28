@@ -4,7 +4,7 @@ Three Docker images (see `ci/docker/README.md`) collaborate:
 
 1. `zccache-perf-soldr-builder-managed-v2` — rust:alpine + musl-dev. Volume-mounts a
    local soldr checkout, builds a static `soldr` binary into a host-side
-   `binaries/soldr/` dir.
+   run-specific `binaries/soldr/` dir.
 2. `zccache-perf-zccache-builder-managed-v2` — the warmed development image used by
    local test, lint, formatting, and shell subcommands.
 3. `zccache-perf-runner` — mounts soldr with this checkout's committed
@@ -19,15 +19,10 @@ fingerprint check — measured at 4–6 min per "no-op" rebuild. Named
 volumes live on Linux-native ext4 inside Docker's VFS and give cargo
 a stable filesystem; the same no-op rebuild is 1–3 s.
 
-First run is a full cold build (~5–8 min). Subsequent runs after a
-source edit are seconds. Wipe a volume with `docker volume rm
-zccache-perf-target-zccache` to force a clean start.
-
-Migrating from the older host-bind-mount layout: the previous
-`.perf-local/target/{soldr,zccache}/` and `.perf-local/cargo-home/`
-host directories are now unused. They can be deleted to reclaim disk:
-`rm -rf .perf-local/target .perf-local/cargo-home` — the named Docker
-volumes contain the live build state going forward.
+The first run needs a full build. Named target and Cargo volumes persist across
+runs, while each invocation keeps its source checkout, binary, and result
+artifacts under new run-specific directories. Existing results and volumes are
+never removed automatically.
 
 Usage::
 
@@ -53,6 +48,7 @@ import statistics
 import subprocess
 import sys
 import tomllib
+import uuid
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -285,7 +281,6 @@ def incremental_docker_gc() -> None:
 
 def prepare_docker_storage() -> None:
     ensure_managed_volumes()
-    incremental_docker_gc()
 
 
 def volumes_over_budget(usage_bytes: int) -> bool:
@@ -309,7 +304,7 @@ def volume_usage_command() -> list[str]:
 
 
 def enforce_volume_budget() -> None:
-    """Rotate fixed warm volumes above 80 GiB, but never while they are active."""
+    """Fail closed above the storage budget while preserving existing volumes."""
     for volume in MANAGED_VOLUMES:
         active = subprocess.run(
             ["docker", "ps", "-q", "--filter", f"volume={volume}"],
@@ -330,11 +325,10 @@ def enforce_volume_budget() -> None:
         return
     if not volumes_over_budget(usage):
         return
-    print("[perf-local] incremental gc: warm volumes exceed 80 GiB; rotating them")
-    removed = subprocess.run(["docker", "volume", "rm", "--force", *MANAGED_VOLUMES], check=False)
-    if removed.returncode != 0:
-        raise RuntimeError("unable to rotate over-budget zccache Docker volumes")
-    ensure_managed_volumes()
+    raise RuntimeError(
+        "warm Docker volumes exceed the 80 GiB budget; existing volumes were preserved. "
+        "Inspect usage and explicitly manage storage before retrying."
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -518,45 +512,16 @@ def pin_soldr_zccache_source(soldr_src: Path, *, initialize_submodules: bool = T
         raise RuntimeError(f"failed to pin soldr's embedded zccache: expected {zccache_sha}, found {actual_sha}")
 
 
-def ensure_soldr_source(soldr_ref: str = SOLDR_REF) -> Path:
-    """Refresh the requested soldr ref and embed this zccache checkout.
-
-    ``--soldr-ref`` is the local bridge for cross-repository changes: it lets a
-    zccache branch measure against an unmerged soldr fix without editing the
-    shallow scratch clone or waiting for a GitHub Actions cycle.
-    """
-    src = PERF_LOCAL / "soldr-src"
-    if (src / ".git").is_dir():
-        print(f"[perf-local] resolving soldr@{soldr_ref} at {src}")
-        run(["git", "-C", str(src), "fetch", "--depth", "1", "origin", soldr_ref])
-        requested_sha = subprocess.run(
-            ["git", "-C", str(src), "rev-parse", "FETCH_HEAD"],
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout.strip()
-        source_changed = git_head(src) != requested_sha
-        if source_changed:
-            run(["git", "-C", str(src), "reset", "--hard", requested_sha])
-        else:
-            print(f"[perf-local] soldr source already at {requested_sha[:12]}, skipping reset")
-    else:
-        src.mkdir(parents=True, exist_ok=True)
-        print(f"[perf-local] cloning soldr@{soldr_ref} -> {src}")
-        run(
-            [
-                "git",
-                "clone",
-                "--depth",
-                "1",
-                "--branch",
-                soldr_ref,
-                SOLDR_REPO,
-                str(src),
-            ]
-        )
-        source_changed = True
-    pin_soldr_zccache_source(src, initialize_submodules=source_changed)
+def ensure_soldr_source(soldr_ref: str, src: Path) -> Path:
+    """Clone the requested Soldr ref into this run's empty, owned directory."""
+    if src.exists() and any(src.iterdir()):
+        raise FileExistsError(f"refusing to replace existing Soldr source: {src}")
+    src.mkdir(parents=True, exist_ok=True)
+    print(f"[perf-local] cloning soldr@{soldr_ref} -> {src}")
+    run(["git", "clone", "--no-checkout", "--depth", "1", SOLDR_REPO, str(src)])
+    run(["git", "-C", str(src), "fetch", "--depth", "1", "origin", soldr_ref])
+    run(["git", "-C", str(src), "checkout", "--detach", "FETCH_HEAD"])
+    pin_soldr_zccache_source(src, initialize_submodules=True)
     sha = git_head(src)
     print(f"[perf-local] soldr-src now at {sha[:12]}")
     return src
@@ -568,9 +533,11 @@ def ensure_volume_dirs() -> dict[str, Path]:
     Docker volumes (see `VOLUME_*` constants) instead of host bind mounts;
     we keep host directories only for things that need to be visible from
     the host file system."""
+    run_root = PERF_LOCAL / "work-runs" / uuid.uuid4().hex
+    run_root.mkdir(parents=True, exist_ok=False)
     layout = {
-        "soldr_src": PERF_LOCAL / "soldr-src",
-        "bin_soldr": PERF_LOCAL / "binaries" / "soldr",
+        "soldr_src": run_root / "soldr-src",
+        "bin_soldr": run_root / "binaries" / "soldr",
         "results": PERF_LOCAL / "results",
     }
     for path in layout.values():
@@ -630,11 +597,10 @@ def run_soldr_builder(layout: dict[str, Path], *, force: bool = False) -> None:
             # soldr's `Cargo.lock` pins it — so cargo must rewrite the lock, and
             # a read-only `/src` fails the build with `failed to write
             # /src/Cargo.lock`. That made the whole local perf gate unusable
-            # after every release until someone deleted `.perf-local/soldr-src`.
+            # after every release until the local clone was refreshed.
             #
-            # Safe because `soldr-src` is a harness-managed scratch clone, not a
-            # user checkout: `ensure_soldr_source` hard-resets it whenever the
-            # requested soldr ref moves, so a rewritten lock never accumulates.
+            # This is a newly cloned directory unique to this invocation, so
+            # lockfile updates cannot overwrite a previous run or user checkout.
             host_volume(layout["soldr_src"], "/src"),
             "-v",
             host_volume(REPO_ROOT, "/zccache-src", "ro"),
@@ -679,14 +645,6 @@ def run_scenario(
         image_runner=IMAGE_RUNNER,
     )
 
-
-def remove_previous_results(results_dir: Path) -> None:
-    _results.remove_previous_results(
-        results_dir,
-        run_command=run,
-        host_volume_spec=host_volume,
-        image_runner=IMAGE_RUNNER,
-    )
 
 def build_zccache_docker_cmd(
     *,
@@ -859,12 +817,13 @@ def run_exec(args: list[str]) -> int:
 def run_rollout_matrix(layout: dict[str, Path], jobs: int, repeat: int) -> int:
     """Run and hard-gate both fixtures across all rollout scenarios."""
     failed_cells: list[str] = []
+    campaign_root = layout["results"] / "runs" / uuid.uuid4().hex
+    campaign_root.mkdir(parents=True, exist_ok=False)
+    print(f"[perf-local] campaign evidence: {campaign_root}")
     for fixture in VALID_FIXTURES:
         for scenario in ROLLOUT_SCENARIOS:
             cell = f"{fixture}/{scenario}"
-            base_dir = layout["results"] / fixture / scenario
-            if repeat > 1 and base_dir.exists():
-                shutil.rmtree(base_dir)
+            base_dir = campaign_root / fixture / scenario
             samples: list[tuple[Path, dict]] = []
             cell_failed = False
             for sample_number in range(1, repeat + 1):
@@ -1016,8 +975,14 @@ def main() -> int:
     build_all_images(force=args.rebuild_images)
     enforce_volume_budget()
 
-    ensure_soldr_source(args.soldr_ref)
-    run_soldr_builder(layout, force=args.rebuild_images)
+    ensure_soldr_source(args.soldr_ref, layout["soldr_src"])
+    if args.embedded_matrix and args.resume:
+        sys.path.insert(0, str(REPO_ROOT))
+        from ci.perf_embedded import resume_binary_dir
+
+        layout["bin_soldr"] = resume_binary_dir(layout, repeat=args.repeat, language=args.language)
+    else:
+        run_soldr_builder(layout, force=args.rebuild_images)
 
     if args.matrix:
         return run_rollout_matrix(layout, args.jobs, args.repeat)

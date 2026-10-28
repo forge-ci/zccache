@@ -6,14 +6,15 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import statistics
 import subprocess
 import time
+import uuid
 from pathlib import Path
 from typing import Any
 
 from ci import perf_local, perf_standalone
+from ci.perf_run_dirs import select_campaign_dir
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -35,6 +36,7 @@ LIFECYCLES = (
 RESUME_FIELDS = (
     "zccache_sha",
     "soldr_sha",
+    "soldr_binary_sha256",
     "image_digest",
     "host_fingerprint",
     "fixture_sha256",
@@ -58,6 +60,9 @@ def fixture_sha256(root: Path = FIXTURE_ROOT) -> str:
 
 
 def validate_resume_identity(existing: dict[str, Any], current: dict[str, Any]) -> None:
+    for identity in (existing, current):
+        if not _is_hex(identity.get("soldr_binary_sha256"), 64):
+            raise ValueError("embedded campaign resume identity missing valid soldr_binary_sha256")
     for field in RESUME_FIELDS:
         if existing.get(field) != current.get(field):
             raise ValueError(f"embedded campaign resume identity mismatch for {field}: {existing.get(field)!r} != {current.get(field)!r}")
@@ -313,6 +318,34 @@ def default_campaign_dir(zccache_sha: str, soldr_sha: str, repeat: int, language
     return RESULTS_ROOT / (f"{zccache_sha[:12]}-{soldr_sha[:12]}-{selection}-r{repeat}")
 
 
+def resume_binary_dir(layout: dict[str, Path], *, repeat: int, language: str | None) -> Path:
+    """Find and verify the original binary before resuming an embedded campaign."""
+    zccache_sha = perf_standalone._ensure_clean_checkout()
+    soldr_sha = perf_local.git_head(layout["soldr_src"])
+    base = default_campaign_dir(zccache_sha, soldr_sha, repeat, language)
+    campaign = select_campaign_dir(base, resume=True, resume_id=os.environ.get("ZCCACHE_PERF_RESUME_ID") or None)
+    identity = json.loads((campaign / "campaign-identity.json").read_text(encoding="utf-8"))
+    relative = identity.get("soldr_binary_path")
+    expected = identity.get("soldr_binary_sha256")
+    if not isinstance(relative, str) or not _is_hex(expected, 64):
+        raise ValueError("campaign lacks a verified retained Soldr binary")
+    root = perf_local.PERF_LOCAL.resolve()
+    binary = (root / relative).resolve()
+    if not binary.is_relative_to(root / "work-runs") or binary.name != "soldr" or not binary.is_file():
+        raise ValueError("campaign Soldr binary is outside the retained work-runs directory")
+    with binary.open("rb") as stream:
+        actual = hashlib.file_digest(stream, "sha256").hexdigest()
+    if actual != expected:
+        raise ValueError("retained Soldr binary digest does not match the campaign")
+    return binary.parent
+
+
+def _soldr_home_volume(image_digest: str) -> str:
+    if not image_digest.startswith("sha256:") or not _is_hex(image_digest[7:], 64):
+        raise ValueError("invalid embedded image digest")
+    return f"{SOLDR_HOME_VOLUME}-v2-{image_digest[7:]}"
+
+
 def _docker_command(
     *,
     layout: dict[str, Path],
@@ -321,6 +354,7 @@ def _docker_command(
     identity: dict[str, Any],
     jobs: int,
     sample_index: int,
+    work_volume: str,
 ) -> list[str]:
     soldr_binary = layout["bin_soldr"] / "soldr"
     command = [
@@ -338,7 +372,9 @@ def _docker_command(
         "-v",
         perf_local.host_volume(results_dir, "/results"),
         "-v",
-        f"{SOLDR_HOME_VOLUME}:/root/.soldr",
+        f"{_soldr_home_volume(identity['image_digest'])}:/root/.soldr",
+        "-v",
+        f"{work_volume}:/work",
         "-e",
         f"EMBEDDED_LANGUAGE={language}",
         "-e",
@@ -385,8 +421,8 @@ def validate_completed_samples(campaign_dir: Path, campaign: dict[str, Any]) -> 
         sample = item.get("sample")
         if language not in LANGUAGES or type(sample) is not int or sample < 1:
             raise ValueError("completed embedded sample metadata is malformed")
-        expected = f"{language}/sample-{sample:02d}"
-        if not isinstance(relative, str) or relative != expected:
+        expected = rf"{re.escape(language)}/sample-{sample:02d}(?:-retry-[0-9a-f]{{32}})?"
+        if not isinstance(relative, str) or not re.fullmatch(expected, relative):
             raise ValueError("completed embedded sample has no relative path")
         key = (language, sample)
         if key in seen:
@@ -435,25 +471,25 @@ def run_embedded_campaign(
     if not soldr_binary.is_file():
         raise FileNotFoundError(f"soldr binary missing at {soldr_binary}")
     build_command = build_images(rebuild=rebuild_images)
-    subprocess.run(
-        ["docker", "volume", "create", SOLDR_HOME_VOLUME],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
     host = perf_standalone._host_identity()
+    with soldr_binary.open("rb") as binary:
+        soldr_binary_sha256 = hashlib.file_digest(binary, "sha256").hexdigest()
     selected = (language,) if language else LANGUAGES
     identity = {
         "zccache_sha": zccache_sha,
         "soldr_sha": soldr_sha,
+        "soldr_binary_sha256": soldr_binary_sha256,
+        "soldr_binary_path": soldr_binary.resolve().relative_to(perf_local.PERF_LOCAL.resolve()).as_posix(),
         "image_digest": _image_digest(),
         "host_fingerprint": host["fingerprint"],
         "fixture_sha256": fixture_sha256(),
         "repeat": repeat,
         "languages": list(selected),
     }
-    campaign_dir = default_campaign_dir(zccache_sha, soldr_sha, repeat, language)
-    campaign_dir.mkdir(parents=True, exist_ok=True)
+    campaign_base = default_campaign_dir(zccache_sha, soldr_sha, repeat, language)
+    campaign_dir = select_campaign_dir(
+        campaign_base, resume=resume, resume_id=os.environ.get("ZCCACHE_PERF_RESUME_ID") or None,
+    )
     identity_path = campaign_dir / "campaign-identity.json"
     if identity_path.exists():
         if not resume:
@@ -475,18 +511,30 @@ def run_embedded_campaign(
             "commands": {"image_build": build_command},
             "samples": [],
         }
-    completed = {(item["language"], int(item["sample"])) for item in campaign.get("samples", [])}
+    home_volume = _soldr_home_volume(identity["image_digest"])
+    subprocess.run(["docker", "volume", "create", home_volume], capture_output=True, text=True, check=True)
+    completed = {
+        (item["language"], int(item["sample"])): item["path"]
+        for item in campaign.get("samples", [])
+    }
     for selected_language in selected:
         samples: list[tuple[Path, dict[str, Any]]] = []
         for sample_index in range(1, repeat + 1):
             sample_dir = campaign_dir / selected_language / f"sample-{sample_index:02d}"
             if (selected_language, sample_index) in completed:
+                sample_dir = campaign_dir / completed[(selected_language, sample_index)]
                 samples.append((sample_dir, _load_sample(sample_dir)))
                 continue
             perf_standalone._require_quiet_host()
             if sample_dir.exists():
-                shutil.rmtree(sample_dir)
+                sample_dir = sample_dir.with_name(f"{sample_dir.name}-retry-{uuid.uuid4().hex}")
             sample_dir.mkdir(parents=True, exist_ok=False)
+            work_volume = f"zccache-perf-embedded-work-{uuid.uuid4().hex}"
+            (sample_dir / "work-volume.txt").write_text(work_volume + "\n", encoding="utf-8")
+            subprocess.run(
+                ["docker", "volume", "create", "--label", "io.zccache.perf-work=true", work_volume],
+                capture_output=True, text=True, check=True,
+            )
             command = _docker_command(
                 layout=layout,
                 results_dir=sample_dir,
@@ -494,6 +542,7 @@ def run_embedded_campaign(
                 identity=identity,
                 jobs=jobs,
                 sample_index=sample_index,
+                work_volume=work_volume,
             )
             started = time.monotonic()
             completed_run = subprocess.run(command, check=False)

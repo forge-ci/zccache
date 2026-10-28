@@ -88,7 +88,7 @@ def test_docker_command_uses_read_only_source_and_named_build_volumes(tmp_path):
         f"type=bind,src={tmp_path / 'results' / 'fixture'},dst=/artifacts,readonly"
         in joined
     )
-    for volume, destination in perf_standalone.BUILD_VOLUMES.items():
+    for volume, destination in perf_standalone.build_volumes().items():
         assert f"type=volume,src={volume},dst={destination}" in joined
     assert "zccache-standalone-artifacts" not in joined
 
@@ -532,12 +532,11 @@ def test_dockerfile_pins_all_campaign_tools():
 
 
 def test_runtime_rust_state_is_owned_and_seeded_by_soldr():
-    assert perf_standalone.BUILD_VOLUMES[
-        "zccache-standalone-soldr-home"
-    ] == "/root/.soldr"
+    volumes = perf_standalone.build_volumes()
+    assert volumes[f"zccache-standalone-soldr-home-v2-{perf_standalone.recipe_sha256()}"] == "/root/.soldr"
     assert all(
         destination not in {"/cargo-home", "/rustup-home"}
-        for destination in perf_standalone.BUILD_VOLUMES.values()
+        for destination in perf_standalone.build_volumes().values()
     )
 
     entrypoint = (
@@ -545,7 +544,8 @@ def test_runtime_rust_state_is_owned_and_seeded_by_soldr():
     ).read_text(encoding="utf-8")
     assert "cp -a /opt/soldr-seed/.soldr/." in entrypoint
     assert '.standalone-toolchain-${SOLDR_VERSION}-${RUST_VERSION}' in entrypoint
-    assert 'find "${soldr_root}" -mindepth 1 -maxdepth 1' in entrypoint
+    assert 'unrecognized existing Soldr home is preserved' in entrypoint
+    assert 'find "${soldr_root}" -mindepth 1 -maxdepth 1' not in entrypoint
     assert entrypoint.index('cp -a /opt/soldr-seed/.soldr/.') < entrypoint.index(
         'touch "${soldr_root}/${sentinel}"'
     )
@@ -717,7 +717,12 @@ def test_resume_revalidates_completed_sample_artifacts(tmp_path):
 
     perf_standalone.validate_completed_results(tmp_path, campaign, 1)
 
-    (sample_dir / "attempt-1.log").unlink()
+    campaign["results"][0]["passed"] = False
+    valid["passed"] = False
+    (sample_dir / "perf-guard-summary.json").write_text(json.dumps(valid), encoding="utf-8")
+    perf_standalone.validate_completed_results(tmp_path, campaign, 1)
+
+    (sample_dir / "attempt-1.log").rename(sample_dir / "retained-attempt.log")
     with pytest.raises(ValueError, match="missing artifacts"):
         perf_standalone.validate_completed_results(tmp_path, campaign, 1)
 
@@ -951,3 +956,12 @@ def test_active_process_names_reports_presence_when_snapshots_fail(monkeypatch):
     monkeypatch.setattr(perf_standalone, "_windows_process_snapshot", lambda: None)
 
     assert perf_standalone._active_process_names() == ["cargo.exe"]
+
+
+def test_failed_rows_uses_latest_attempt_without_erasing_history():
+    campaign = {"results": [
+        {"language": "rust", "test": "same", "passed": False},
+        {"language": "rust", "test": "same", "passed": True},
+    ]}
+    assert perf_standalone.failed_rows(campaign) == []
+    assert len(campaign["results"]) == 2

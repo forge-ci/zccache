@@ -104,15 +104,19 @@ soldr load \
     --json >"${WORKDIR}/load-report.json"
 
 # The snapshot also restored the cold session's stats/log files
-# under cache/zccache/logs/. Wipe them so the post-warm stats
+# under cache/zccache/logs/. Move them aside so the post-warm stats
 # reflect ONLY what the warm daemon handled. Without this the
 # table reads cold-session hits/misses as if they were warm —
 # which is especially misleading in this scenario where cargo
 # typically invokes the wrapper zero times and the warm daemon
 # handles no compile requests.
-rm -f "${CACHE_WARM}/cache/zccache/logs/last-session-stats.json" \
-      "${CACHE_WARM}/cache/zccache/logs/last-session.jsonl" \
-      "${CACHE_WARM}/cache/zccache/logs/last-session.log"
+mkdir "${WORKDIR}/restored-cold-stats"
+for name in last-session-stats.json last-session.jsonl last-session.log; do
+    source="${CACHE_WARM}/cache/zccache/logs/${name}"
+    if [[ -e "${source}" || -L "${source}" ]]; then
+        mv "${source}" "${WORKDIR}/restored-cold-stats/${name}"
+    fi
+done
 
 # DELIBERATELY no `cargo clean` here, unlike sibling
 # `cold-tar-untar-warm`. The point of this scenario is to measure the

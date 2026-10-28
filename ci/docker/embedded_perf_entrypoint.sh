@@ -25,7 +25,10 @@ seed_soldr_home() {
     require_path "${seed_sentinel}"
     if [[ ! -f "${soldr_root}/${sentinel}" ]]; then
         mkdir -p "${soldr_root}"
-        find "${soldr_root}" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+        if [[ -n "$(ls -A "${soldr_root}")" ]]; then
+            echo "ERROR: unrecognized existing Soldr home is preserved: ${soldr_root}" >&2
+            exit 2
+        fi
         cp -a /opt/soldr-seed/.soldr/. "${soldr_root}/"
         touch "${soldr_root}/${sentinel}"
     fi
@@ -44,9 +47,9 @@ require_path /results
 
 seed_soldr_home
 
-work_root="/tmp/embedded-${EMBEDDED_LANGUAGE}"
-rm -rf "${work_root}"
-mkdir -p "${work_root}/repo-a"
+# A unique named volume keeps Linux-native timing and retains the cold target.
+work_root="/work"
+mkdir "${work_root}/repo-a"
 cp -a /zccache-src/perf/fixtures/embedded-mixed/. "${work_root}/repo-a/"
 
 export EMBEDDED_WORK_ROOT="${work_root}"

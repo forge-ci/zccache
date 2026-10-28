@@ -26,36 +26,28 @@ crates changed.
 
 ## Volume conventions
 
-All volumes are managed by the orchestrator. The layout under `<repo>/.perf-local/`:
+Build target, Cargo home, and rustup state use named Docker volumes. Each
+invocation creates a separate source checkout and Soldr binary, and each
+performance campaign retains its own results:
 
 ```
 .perf-local/
-├── soldr-src/                  # shallow clone of soldr@main (refreshed by orchestrator)
-├── target/
-│   ├── soldr/                  # persistent cargo target/ for soldr (musl)
-│   └── zccache/                # persistent cargo target/ for zccache (gnu)
-├── cargo-home/                 # persistent CARGO_HOME (registry index + crate sources)
-│   ├── soldr/                  # so no-op rebuilds don't re-fetch ~175 MiB per run
-│   └── zccache/
-├── binaries/
-│   └── soldr/soldr             # static soldr binary with zccache embedded
-└── results/
-    └── <fixture>/<scenario>/   # result.json + cache reports per run
+├── work-runs/<run-id>/
+│   ├── soldr-src/              # run-specific shallow Soldr checkout
+│   └── binaries/soldr/soldr    # run-specific binary
+└── results/runs/<run-id>/<fixture>/<scenario>/
 ```
 
-The `cargo-home/` volumes are required for fast incremental rebuilds: the
-Dockerfiles set `ENV CARGO_HOME=/cargo-home` so cargo's fingerprint check
-loads registry sources from there. Without a host-side mount, every run
-starts with an empty registry and pays a re-download + re-fingerprint
-cost (~20-25s for soldr, ~30s for zccache). Persisting them drops no-op
-rebuilds to under 15s wall time on Docker-for-Windows.
-
+The named Cargo-home and target volumes retain build state across invocations.
+Existing worktrees, results, images, BuildKit records and volumes are not
+removed automatically. If the volumes exceed the configured budget, the
+harness stops with a diagnostic so storage can be managed explicitly.
 Everything under `.perf-local/` is `.gitignore`d.
 
 ## Image rebuild policy
 
-Builder images are rebuilt only when their Dockerfile changes — the orchestrator
-checks `docker images -q <tag>` and skips build if a layer exists. To force a
+The orchestrator checks `docker images -q <tag>` and reuses an existing image
+with that tag. To force a
 rebuild (e.g. after pinning a new toolchain), pass `--rebuild-images` to
 `perf_local.py`.
 
@@ -63,8 +55,8 @@ Source changes do NOT trigger image rebuilds — they trigger a cargo recompile
 inside the running container, which reuses the persistent `target/` volume.
 
 For a cross-repository change that is not merged into soldr `main` yet, pass
-`--soldr-ref <branch-or-commit>`. The harness refreshes its shallow soldr clone
-to that ref and then pins the clone's vendored zccache back to the current
+`--soldr-ref <branch-or-commit>`. The harness makes a new shallow soldr clone at that ref and pins the clone's
+vendored zccache back to the current
 zccache checkout, so the measured binary always contains the exact pair under
 test.
 
