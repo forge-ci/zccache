@@ -61,6 +61,8 @@ const BANNED_FN_PATHS: &[&[&str]] = &[
     &["tempfile", "TempDir", "new"],
     &["tempfile", "file", "NamedTempFile", "new"],
     &["tempfile", "NamedTempFile", "new"],
+    &["tempfile", "Builder", "tempdir"],
+    &["tempfile", "Builder", "tempfile"],
 ];
 
 const ALLOWLIST: &str = include_str!("allowlist.txt");
@@ -71,6 +73,8 @@ impl<'tcx> LateLintPass<'tcx> for BanUnrootedTempdir {
             return;
         }
 
+        // Associated functions and constructors (`tempfile::tempdir()`,
+        // `NamedTempFile::new()`).
         if let ExprKind::Path(qpath) = expr.kind {
             let res = cx.qpath_res(&qpath, expr.hir_id);
             if let Res::Def(_, def_id) = res {
@@ -79,6 +83,22 @@ impl<'tcx> LateLintPass<'tcx> for BanUnrootedTempdir {
                         emit_lint(cx, expr.span, banned);
                         return;
                     }
+                }
+            }
+        }
+
+        // Methods reached through a receiver — `tempfile::Builder::new()
+        // .tempdir()` / `.tempfile()` are the Builder API the ban list names,
+        // and they never appear as a `Path`, so a path-only check cannot see
+        // them (#2014).
+        if let ExprKind::MethodCall(segment, _, _, _) = expr.kind {
+            let Some(def_id) = cx.typeck_results().type_dependent_def_id(expr.hir_id) else {
+                return;
+            };
+            for banned in BANNED_FN_PATHS {
+                if def_path_equals(cx, def_id, banned) {
+                    emit_lint(cx, segment.ident.span, banned);
+                    return;
                 }
             }
         }

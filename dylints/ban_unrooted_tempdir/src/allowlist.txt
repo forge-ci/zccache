@@ -45,3 +45,10 @@ crates/zccache-cli-core/src/cli/commands/wrap/diag.rs
 # so the wrapper's own working directory handle is released. The path
 # is the chdir destination, not a scratch location.
 crates/zccache-cli-core/src/cli/commands/wrap/passthrough.rs
+
+# zccache-test-support is dev-only and builds real filesystem fixtures
+# (tmpfs, SMB loopback, VHD/VHDX, macOS disk images). Those fixtures need a
+# mount point in the developer's $TMPDIR; rooting them under ~/.zccache would
+# put throwaway mounts inside the user's cache tree. These Builder::tempdir()
+# sites are the fixture roots themselves, never zccache runtime state.
+crates/zccache-test-support/src/lib.rs
