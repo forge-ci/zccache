@@ -297,19 +297,7 @@ def lint_workspace():
 
     skip_dylint = skip_dylint_on_windows()
     if not skip_dylint:
-        for dylint_manifest in (
-            "dylints/ban_std_pathbuf/Cargo.toml",
-            "dylints/ban_unrooted_tempdir/Cargo.toml",
-            "dylints/ban_tmp_literal/Cargo.toml",
-            "dylints/ban_raw_subprocess_in_daemon/Cargo.toml",
-            "dylints/ban_legacy_artifact_path/Cargo.toml",
-            "dylints/ban_normalized_path_deref_containment/Cargo.toml",
-            "dylints/ban_dashmap_guard_across_blocking/Cargo.toml",
-            "dylints/ban_discarded_write_result/Cargo.toml",
-            "dylints/enforce_platform_boundary/Cargo.toml",
-            "dylints/ban_registered_env_read/Cargo.toml",
-            "dylints/ban_unbounded_sync/Cargo.toml",
-        ):
+        for dylint_manifest in dylint_manifests():
             result = run_cmd(cargo_command(
                 "fmt",
                 "--manifest-path", dylint_manifest,

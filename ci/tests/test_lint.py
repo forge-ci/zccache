@@ -248,3 +248,19 @@ def test_lint_continues_to_cargo_when_the_dependency_guard_is_clean(monkeypatch)
 
     assert lint.main() == 0
     assert ran, "a clean guard must fall through to fmt and clippy"
+
+
+def test_lint_workspace_does_not_hardcode_dylint_manifest_paths():
+    """A hardcoded list here means a new dylint skips the format check.
+
+    The full-workspace fmt loop used to spell out all 11
+    `dylints/*/Cargo.toml` paths while `dylint_manifests()` globbed them
+    right above; adding a twelfth lint silently escaped `./lint`.
+    """
+    source = Path(lint.__file__).read_text()
+    start = source.index("def lint_workspace")
+    end = source.index("\ndef ", start + 1)
+    body = source[start:end]
+    assert "dylint_manifests()" in body
+    assert '"dylints/' not in body
+    assert "'dylints/" not in body
