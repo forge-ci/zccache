@@ -23,7 +23,7 @@ FROM rust:1.95.0-alpine@sha256:606fd313a0f49743ee2a7bd49a0914bab7deedb12791f3a84
 # musl-dev: musl libc headers (the `+crt-static` target needs them).
 # git: cargo's git-dep resolution + Cargo.lock fetch.
 # ca-certificates: HTTPS to crates.io.
-RUN apk add --no-cache musl-dev git ca-certificates curl zstd
+RUN apk add --no-cache musl-dev git ca-certificates curl zstd clang lld cmake ninja make
 
 # Bootstrap from the immutable official musl archive; the source build below
 # is intentionally a separate output from this verified intermediate binary.
