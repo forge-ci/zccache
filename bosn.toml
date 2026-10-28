@@ -18,6 +18,10 @@ soldr-rustup-home-v0941 = { scope = "machine", destination = "/zccache-profile/r
 [stack.perf.mounts]
 repo = { source = ".", destination = "/work" }
 
+[task.sccache-owned-server-probe]
+stack = "perf"
+cmd = "python3 /work/ci/sccache_owned_server_probe.py"
+
 [task.profile-seed-smoke]
 stack = "perf"
 cmd = "bash /work/ci/docker/profile/run_profile_seed_smoke.sh"
