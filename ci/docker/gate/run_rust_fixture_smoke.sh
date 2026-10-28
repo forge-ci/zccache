@@ -13,7 +13,11 @@ run_case() {
     local name="$1"
     local log="${log_dir}/${name}-${BASHPID}-$(date +%s%N).log"
     (set -o noclobber; : > "$log")
-    if soldr cargo test --quiet --locked -p zccache-daemon-core --features test-support --lib "$name" -- --nocapture > "$log" 2>&1; then
+    local -a command=(soldr cargo)
+    if [[ "$name" == rust_fixture_tests ]]; then
+        command=(python3 ci/rust_test_fixture.py --exec-cargo "+${RUSTUP_TOOLCHAIN}")
+    fi
+    if "${command[@]}" test --quiet --locked -p zccache-daemon-core --features test-support --lib "$name" -- --nocapture > "$log" 2>&1; then
         if ! python3 - "$log" <<'PYTESTLOG'
 import re
 import sys

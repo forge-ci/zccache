@@ -165,6 +165,11 @@ uv run --no-project ci/perf_local.py clippy --workspace --all-targets
 uv run --no-project ci/perf_local.py test
 ```
 
+Test, nextest and bench commands prepare the managed Rust fixtures before
+launching Soldr. An initial Cargo `+toolchain` is respected. Global Cargo `-C`
+is not supported for these commands because fixture preparation must use the
+same workspace as the compiler.
+
 See [`ci/docker/README.md`](ci/docker/README.md) for image and volume layout.
 
 ## Standalone compiler campaign

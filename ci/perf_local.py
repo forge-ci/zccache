@@ -646,6 +646,26 @@ def run_scenario(
     )
 
 
+def _cargo_runs_fixture_tests(args: list[str]) -> bool:
+    """Identify the Cargo subcommand without treating option values as commands."""
+    index = 1 if args and args[0].startswith("+") else 0
+    flags = {"--locked", "--offline", "--frozen", "--verbose", "--quiet", "-q"}
+    value_options = {"--config", "--color", "-C", "-Z"}
+    while index < len(args):
+        arg = args[index]
+        if arg in flags or (arg.startswith("-") and len(arg) > 1 and set(arg[1:]) == {"v"}):
+            index += 1
+        elif arg in value_options:
+            index += 2
+        elif arg.startswith(("--config=", "--color=", "-C", "-Z")):
+            index += 1
+        elif arg.startswith("-"):
+            return False
+        else:
+            return arg in {"test", "t", "nextest", "bench"}
+    return False
+
+
 def build_zccache_docker_cmd(
     *,
     src_mode: str = "ro",
@@ -693,7 +713,12 @@ def build_zccache_docker_cmd(
     else:
         selected_entrypoint = entrypoint or "cargo"
         if selected_entrypoint == "cargo":
-            cmd += ["--entrypoint", "soldr", IMAGE_ZCCACHE, "cargo"]
+            args = cargo_args or []
+            if _cargo_runs_fixture_tests(args):
+                cmd += ["--entrypoint", "python3", IMAGE_ZCCACHE,
+                        "/src/ci/rust_test_fixture.py", "--exec-cargo"]
+            else:
+                cmd += ["--entrypoint", "soldr", IMAGE_ZCCACHE, "cargo"]
         else:
             cmd += ["--entrypoint", selected_entrypoint, IMAGE_ZCCACHE]
         if cargo_args:

@@ -80,7 +80,7 @@ def test_build_cmd_can_request_readwrite_src_for_fmt_fix(pl) -> None:
 
 def test_build_cmd_supports_bash_script_form(pl) -> None:
     cmd = pl.build_zccache_docker_cmd(
-        bash_script="rustup component add rustfmt && cargo fmt --all -- --check",
+        bash_script="soldr rustup component add rustfmt && soldr cargo fmt --all -- --check",
     )
     # bash_script wraps via `/bin/bash -c <script>` — needed for the
     # rustup-component pre-install chain. Verify the right entrypoint
@@ -90,7 +90,7 @@ def test_build_cmd_supports_bash_script_form(pl) -> None:
     assert cmd[entry_idx + 1] == "/bin/bash"
     # The script body is the LAST positional after `-c`.
     assert cmd[-2] == "-c"
-    assert "rustup component add rustfmt" in cmd[-1]
+    assert "soldr rustup component add rustfmt" in cmd[-1]
 
 
 def test_build_cmd_interactive_adds_it_flag(pl) -> None:
@@ -172,10 +172,12 @@ def test_test_subcommand_runs_lib_tests_with_pattern(
     monkeypatch.setattr(pl, "run_zccache_docker_cmd", lambda cmd: captured.append(cmd) or 0)
     pl.run_test(["fscache::metadata::tests::mtimes"])
     cmd = captured[0]
-    # `cargo test --lib <pattern>` via the cargo entrypoint, NOT via bash.
+    # Tests launch through the fixture-aware Soldr entrypoint.
     assert cmd[-3:] == ["test", "--lib", "fscache::metadata::tests::mtimes"]
     entry_idx = cmd.index("--entrypoint")
-    assert cmd[entry_idx + 1] == "soldr"
+    assert cmd[entry_idx + 1] == "python3"
+    assert "/src/ci/rust_test_fixture.py" in cmd
+    assert "--exec-cargo" in cmd
 
 
 def test_shell_subcommand_is_interactive_and_writes_to_repo(
@@ -226,11 +228,11 @@ def test_volume_constants_are_named_not_paths(pl) -> None:
         assert ":" not in name, f"named volume must not contain ':': {name!r}"
 
 
-def test_builder_routes_cargo_entrypoint_through_soldr(pl) -> None:
+def test_builder_routes_cargo_test_through_fixture_launcher(pl) -> None:
     cmd = pl.build_zccache_docker_cmd(entrypoint="cargo", cargo_args=["test", "--lib"])
     entry = cmd.index("--entrypoint")
-    assert cmd[entry + 1] == "soldr"
-    assert cmd[-3:] == ["cargo", "test", "--lib"]
+    assert cmd[entry + 1] == "python3"
+    assert cmd[-4:] == ["/src/ci/rust_test_fixture.py", "--exec-cargo", "test", "--lib"]
 
 
 def test_builder_images_bootstrap_soldr_before_running_rust_tools() -> None:
@@ -255,3 +257,26 @@ def test_builder_images_bootstrap_soldr_before_running_rust_tools() -> None:
 def test_managed_builder_images_use_new_tags(pl) -> None:
     assert pl.IMAGE_SOLDR.endswith("-managed-v2")
     assert pl.IMAGE_ZCCACHE.endswith("-managed-v2")
+
+
+def test_cargo_test_prepares_fixtures_but_build_stays_direct(pl):
+    test_cmd = pl.build_zccache_docker_cmd(entrypoint="cargo", cargo_args=["+nightly", "test", "--lib"])
+    build_cmd = pl.build_zccache_docker_cmd(entrypoint="cargo", cargo_args=["build", "--release"])
+    assert test_cmd[test_cmd.index("--entrypoint") + 1] == "python3"
+    assert test_cmd[-4:] == ["--exec-cargo", "+nightly", "test", "--lib"]
+    assert build_cmd[build_cmd.index("--entrypoint") + 1] == "soldr"
+
+
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        (["test", "--lib"], True),
+        (["+nightly", "--locked", "t"], True),
+        (["--config", "test", "build"], False),
+        (["build", "--features", "test"], False),
+        (["--color", "always", "nextest", "run"], True),
+        (["--unknown", "test"], False),
+    ],
+)
+def test_fixture_routing_identifies_the_cargo_subcommand(pl, args, expected):
+    assert pl._cargo_runs_fixture_tests(args) is expected

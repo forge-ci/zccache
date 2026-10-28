@@ -46,13 +46,53 @@ def prepare(env: dict[str, str], temp_root: str | None = None) -> Path:
     return directory
 
 
-def main() -> int:
+def _has_global_change_directory(args: list[str]) -> bool:
+    """Reject Cargo -C until fixture setup can follow its effective workspace."""
+    index = 1 if args and args[0].startswith("+") else 0
+    while index < len(args):
+        arg = args[index]
+        if arg == "-C" or arg.startswith("-C"):
+            return True
+        if arg in {"--config", "--color", "-Z"}:
+            index += 2
+        elif arg.startswith("-") and arg != "--":
+            index += 1
+        else:
+            break
+    return False
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+    execute = bool(args) and args[0] == "--exec-cargo"
+    if args and not execute:
+        print("usage: rust_test_fixture.py [--exec-cargo CARGO_ARGS...]", file=sys.stderr)
+        return 2
+    cargo_args = args[1:] if execute else []
+    if execute and not cargo_args:
+        print("--exec-cargo requires Cargo arguments", file=sys.stderr)
+        return 2
+    if execute and _has_global_change_directory(cargo_args):
+        print("Cargo -C is not supported by the Rust fixture launcher", file=sys.stderr)
+        return 2
     env = os.environ.copy()
+    if cargo_args and cargo_args[0].startswith("+"):
+        channel = cargo_args[0][1:]
+        if not channel:
+            print("the Cargo +toolchain must not be empty", file=sys.stderr)
+            return 2
+        env["RUSTUP_TOOLCHAIN"] = channel
     try:
         directory = prepare(env, env.get("RUNNER_TEMP"))
     except (OSError, RuntimeError) as error:
         print(f"Rust fixture preparation failed: {error}", file=sys.stderr)
         return 1
+    if execute:
+        try:
+            os.execvpe("soldr", ["soldr", "cargo", *cargo_args], env)
+        except OSError as error:
+            print(f"cannot execute Soldr Cargo: {error}", file=sys.stderr)
+            return 1
     print(directory)
     return 0
 

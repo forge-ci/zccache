@@ -44,3 +44,34 @@ def test_prepare_rejects_a_compiler_mismatch(tmp_path, monkeypatch):
     monkeypatch.setattr(rust_test_fixture.subprocess, "run", run)
     with pytest.raises(RuntimeError, match="different compiler"):
         rust_test_fixture.prepare({"RUSTUP_TOOLCHAIN": "1.95.0"}, str(tmp_path))
+
+
+def test_exec_cargo_passes_prepared_fixture_and_explicit_toolchain(monkeypatch):
+    observed = {}
+
+    def prepare(env, _temp_root):
+        observed["channel"] = env["RUSTUP_TOOLCHAIN"]
+        env["ZCCACHE_TEST_RUSTC"] = "/fixtures/rustc"
+        env["ZCCACHE_TEST_CARGO"] = "/fixtures/cargo"
+        return Path("/fixtures")
+
+    def execute(command, args, env):
+        observed.update(command=command, args=args, env=env)
+        raise SystemExit(0)
+
+    monkeypatch.setattr(rust_test_fixture, "prepare", prepare)
+    monkeypatch.setattr(rust_test_fixture.os, "execvpe", execute)
+    with pytest.raises(SystemExit, match="0"):
+        rust_test_fixture.main(["--exec-cargo", "+nightly", "test", "--lib"])
+    assert observed["channel"] == "nightly"
+    assert observed["command"] == "soldr"
+    assert observed["args"] == ["soldr", "cargo", "+nightly", "test", "--lib"]
+    assert observed["env"]["ZCCACHE_TEST_RUSTC"] == "/fixtures/rustc"
+    assert observed["env"]["ZCCACHE_TEST_CARGO"] == "/fixtures/cargo"
+
+
+def test_exec_cargo_rejects_global_change_directory_before_preparation(monkeypatch, capsys):
+    monkeypatch.setattr(rust_test_fixture, "prepare", lambda *_: pytest.fail("must not prepare"))
+    assert rust_test_fixture.main(["--exec-cargo", "+nightly", "-C", "subdir", "test"]) == 2
+    assert "Cargo -C is not supported" in capsys.readouterr().err
+    assert not rust_test_fixture._has_global_change_directory(["--config", "-Cfake", "test"])
