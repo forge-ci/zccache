@@ -114,8 +114,8 @@ def test_fmt_default_runs_check_mode(pl, monkeypatch: pytest.MonkeyPatch) -> Non
     cmd = captured[0]
     assert cmd[-2] == "-c"
     script = cmd[-1]
-    assert "cargo fmt --all -- --check" in script
-    assert "rustup component add rustfmt clippy" in script
+    assert "soldr cargo fmt --all -- --check" in script
+    assert "soldr rustup component add rustfmt clippy" in script
     # Default fmt mode must NOT write back to the host repo.
     src_mount = next(arg for i, arg in enumerate(cmd) if i > 0 and ":/src" in arg)
     assert src_mount.endswith(":/src:ro")
@@ -127,7 +127,7 @@ def test_fmt_fix_drops_check_and_uses_rw_mount(pl, monkeypatch: pytest.MonkeyPat
     pl.run_fmt(["--fix"])
     cmd = captured[0]
     script = cmd[-1]
-    assert "cargo fmt --all" in script
+    assert "soldr cargo fmt --all" in script
     assert "--check" not in script
     src_mount = next(arg for i, arg in enumerate(cmd) if i > 0 and ":/src" in arg)
     assert not src_mount.endswith(":ro"), (
@@ -141,12 +141,12 @@ def test_clippy_default_targets_zccache_lib_and_tests(pl, monkeypatch: pytest.Mo
     pl.run_clippy([])
     cmd = captured[0]
     script = cmd[-1]
-    assert "cargo clippy" in script
+    assert "soldr cargo clippy" in script
     assert "-p zccache" in script
     assert "--lib" in script
     assert "--tests" in script
     assert "-D warnings" in script
-    assert "rustup component add rustfmt clippy" in script
+    assert "soldr rustup component add rustfmt clippy" in script
 
 
 def test_clippy_forwards_extra_args_and_respects_user_separator(
@@ -175,7 +175,7 @@ def test_test_subcommand_runs_lib_tests_with_pattern(
     # `cargo test --lib <pattern>` via the cargo entrypoint, NOT via bash.
     assert cmd[-3:] == ["test", "--lib", "fscache::metadata::tests::mtimes"]
     entry_idx = cmd.index("--entrypoint")
-    assert cmd[entry_idx + 1] == "cargo"
+    assert cmd[entry_idx + 1] == "soldr"
 
 
 def test_shell_subcommand_is_interactive_and_writes_to_repo(
@@ -224,3 +224,34 @@ def test_volume_constants_are_named_not_paths(pl) -> None:
             f"named volume must not look like a host path: {name!r}"
         )
         assert ":" not in name, f"named volume must not contain ':': {name!r}"
+
+
+def test_builder_routes_cargo_entrypoint_through_soldr(pl) -> None:
+    cmd = pl.build_zccache_docker_cmd(entrypoint="cargo", cargo_args=["test", "--lib"])
+    entry = cmd.index("--entrypoint")
+    assert cmd[entry + 1] == "soldr"
+    assert cmd[-3:] == ["cargo", "test", "--lib"]
+
+
+def test_builder_images_bootstrap_soldr_before_running_rust_tools() -> None:
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2]
+    soldr_builder = (root / "ci/docker/soldr-builder.Dockerfile").read_text()
+    zccache_builder = (root / "ci/docker/zccache-builder.Dockerfile").read_text()
+    assert 'exec "$@"' in soldr_builder
+    assert 'exec "$@"' in zccache_builder
+    assert "sha256sum -c" in soldr_builder
+    assert "sha256sum -c" in zccache_builder
+    assert 'soldr rustup target add "$target"' in soldr_builder
+    assert "aarch64-unknown-linux-musl" in soldr_builder
+    assert "aarch64-unknown-linux-gnu" in zccache_builder
+    assert "amd64)" in soldr_builder and "arm64)" in soldr_builder
+    assert "amd64)" in zccache_builder and "arm64)" in zccache_builder
+    assert "soldr cargo build --release" in soldr_builder
+    assert "soldr cargo build --release" in zccache_builder
+
+
+def test_managed_builder_images_use_new_tags(pl) -> None:
+    assert pl.IMAGE_SOLDR.endswith("-managed-v2")
+    assert pl.IMAGE_ZCCACHE.endswith("-managed-v2")

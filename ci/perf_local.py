@@ -2,10 +2,10 @@
 
 Three Docker images (see `ci/docker/README.md`) collaborate:
 
-1. `zccache-perf-soldr-builder` — rust:alpine + musl-dev. Volume-mounts a
+1. `zccache-perf-soldr-builder-managed-v2` — rust:alpine + musl-dev. Volume-mounts a
    local soldr checkout, builds a static `soldr` binary into a host-side
    `binaries/soldr/` dir.
-2. `zccache-perf-zccache-builder` — the warmed development image used by
+2. `zccache-perf-zccache-builder-managed-v2` — the warmed development image used by
    local test, lint, formatting, and shell subcommands.
 3. `zccache-perf-runner` — mounts soldr with this checkout's committed
    zccache HEAD embedded, runs a scenario, and writes reports to the host.
@@ -63,8 +63,8 @@ PERF_THRESHOLDS_PATH = REPO_ROOT / "ci" / "perf_thresholds.json"
 SOLDR_REPO = "https://github.com/zackees/soldr.git"
 SOLDR_REF = "main"
 
-IMAGE_SOLDR = "zccache-perf-soldr-builder"
-IMAGE_ZCCACHE = "zccache-perf-zccache-builder"
+IMAGE_SOLDR = "zccache-perf-soldr-builder-managed-v2"
+IMAGE_ZCCACHE = "zccache-perf-zccache-builder-managed-v2"
 IMAGE_RUNNER = "zccache-perf-runner"
 
 # Named Docker volumes for cargo target + CARGO_HOME. Using Docker-managed
@@ -733,7 +733,11 @@ def build_zccache_docker_cmd(
     if bash_script is not None:
         cmd += ["--entrypoint", "/bin/bash", IMAGE_ZCCACHE, "-c", bash_script]
     else:
-        cmd += ["--entrypoint", entrypoint or "cargo", IMAGE_ZCCACHE]
+        selected_entrypoint = entrypoint or "cargo"
+        if selected_entrypoint == "cargo":
+            cmd += ["--entrypoint", "soldr", IMAGE_ZCCACHE, "cargo"]
+        else:
+            cmd += ["--entrypoint", selected_entrypoint, IMAGE_ZCCACHE]
         if cargo_args:
             cmd += cargo_args
     return cmd
@@ -779,7 +783,7 @@ def run_cargo_in_container(cargo_args: list[str]) -> int:
 # (the volume persists across container instances). The components are
 # installed for the toolchain pinned in `rust-toolchain.toml` (or the
 # default if no pin file is found at /src).
-_ENSURE_RUSTFMT_CLIPPY = "rustup component add rustfmt clippy >/dev/null 2>&1 || rustup component add rustfmt clippy"
+_ENSURE_RUSTFMT_CLIPPY = "soldr rustup component add rustfmt clippy >/dev/null 2>&1 || soldr rustup component add rustfmt clippy"
 
 
 def run_fmt(args: list[str]) -> int:
@@ -787,7 +791,7 @@ def run_fmt(args: list[str]) -> int:
     `--write`) to drop the `--check` so rustfmt rewrites files in
     place; this requires the `/src` mount to be read-write."""
     fix = any(a in ("--fix", "--write") for a in args)
-    cargo_cmd = "cargo fmt --all" if fix else "cargo fmt --all -- --check"
+    cargo_cmd = "soldr cargo fmt --all" if fix else "soldr cargo fmt --all -- --check"
     cmd = build_zccache_docker_cmd(
         src_mode="rw" if fix else "ro",
         bash_script=f"{_ENSURE_RUSTFMT_CLIPPY} && {cargo_cmd}",
@@ -808,7 +812,7 @@ def run_clippy(args: list[str]) -> int:
         cargo_args += ["-p", "zccache", "--lib", "--tests"]
     if not has_separator:
         cargo_args += ["--", "-D", "warnings"]
-    script = f"{_ENSURE_RUSTFMT_CLIPPY} && cargo {' '.join(_results._shell_quote(a) for a in cargo_args)}"
+    script = f"{_ENSURE_RUSTFMT_CLIPPY} && soldr cargo {' '.join(_results._shell_quote(a) for a in cargo_args)}"
     cmd = build_zccache_docker_cmd(bash_script=script)
     return run_zccache_docker_cmd(cmd)
 

@@ -20,8 +20,8 @@ crates changed.
 
 | Image tag                          | Built from                  | Role                                                                                                |
 |------------------------------------|-----------------------------|-----------------------------------------------------------------------------------------------------|
-| `zccache-perf-soldr-builder`       | `soldr-builder.Dockerfile`  | rust:alpine + musl-dev. Volume-mount soldr source at `/src`, persistent `/target`, drop static `soldr` binary at `/out/soldr`. |
-| `zccache-perf-zccache-builder`     | `zccache-builder.Dockerfile`| rust:bookworm development image used by the local test, lint, and shell subcommands. |
+| `zccache-perf-soldr-builder-managed-v2`       | `soldr-builder.Dockerfile`  | rust:alpine + musl-dev. Volume-mount soldr source at `/src`, persistent `/target`, drop static `soldr` binary at `/out/soldr`. |
+| `zccache-perf-zccache-builder-managed-v2`     | `zccache-builder.Dockerfile`| rust:bookworm development image used by the local test, lint, and shell subcommands. |
 | `zccache-perf-runner`              | `runner.Dockerfile`         | Runs scenarios with soldr embedding this checkout's committed zccache HEAD. |
 
 ## Volume conventions
