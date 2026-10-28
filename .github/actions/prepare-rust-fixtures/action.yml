@@ -1,0 +1,8 @@
+name: Prepare managed Rust test fixtures
+description: Prepare a Soldr compiler shim for zccache tests.
+runs:
+  using: composite
+  steps:
+    - name: Prepare and verify the Rust compiler fixture
+      shell: bash
+      run: python "$GITHUB_ACTION_PATH/prepare.py"

@@ -106,6 +106,8 @@ covered-by = { "ci.yml:docs" = ["docs"], "ci.yml:msrv" = ["check", "tests"], "ci
 # validated remotely).
 surfaces = [
   "bosn.toml",
+  ".github/actions/prepare-rust-fixtures/**",
+  "ci/rust_test_fixture.py",
   "ci/docker/gate/**",
   "ci/nextest_isolation_guard.sh",
   ".config/nextest.toml",

@@ -29,6 +29,7 @@ fn cargo_build(cargo: &std::ffi::OsStr, project: &Path) -> Output {
         .env_remove("RUSTC_WRAPPER")
         .env_remove("RUSTC_WORKSPACE_WRAPPER")
         .env("CARGO_BUILD_RUSTC_WRAPPER", "")
+        .env("SOLDR_RUSTC_WRAPPER", "none")
         .env("CARGO_TERM_COLOR", "never")
         .output()
         .expect("toolchain cargo must start")
@@ -208,9 +209,10 @@ fn hit_then_wrapperless_rebuild(
 
 #[test]
 fn wrapperless_rustc_rebuild_after_a_hit_in_every_mode() {
-    // Cargo sets CARGO for the test binaries it runs; that is the resolved
-    // toolchain cargo, so no nested Soldr front door is involved.
-    let cargo = std::env::var_os("CARGO").expect("cargo test sets CARGO");
+    // The real Soldr multicall shim preserves nested-process provenance and
+    // the explicit wrapper opt-out keeps this rebuild wrapper-less.
+    let cargo = std::env::var_os("ZCCACHE_TEST_CARGO")
+        .expect("the Soldr-managed cargo fixture is required");
     for mode in MaterializationMode::ALL {
         let dir = tempfile::tempdir().unwrap();
         let (shared, rebuild) = hit_then_wrapperless_rebuild(&cargo, dir.path(), mode);

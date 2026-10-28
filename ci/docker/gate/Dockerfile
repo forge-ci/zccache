@@ -8,8 +8,8 @@
 # the suite (clang, a C/C++ toolchain, CMake/Ninja, Python 3).
 FROM ubuntu:24.04@sha256:a853f94d226358a79c740cfc7bce0c289748f3fe3488d921d038ccd752c61b60
 
-ARG SOLDR_VERSION=0.9.28
-ARG SOLDR_SHA256=00c33d9f0447c3762868f244bad5e6af78a4f9ab848069069450991a743b107f
+ARG SOLDR_VERSION=0.9.41
+ARG SOLDR_SHA256=a8cee120efe4a4e102c9d08240847734e30cacfd23128c50942ab848c1191591
 
 # ZCCACHE_TEST_ISOLATED is the marker ci/nextest_isolation_guard.sh accepts
 # in place of CI=true. Only isolated environments set it.
@@ -29,8 +29,7 @@ RUN apt-get update \
         ninja-build \
         pkg-config \
         python3 \
-        zstd \
- && rm -rf /var/lib/apt/lists/*
+        zstd
 
 RUN curl --fail --location --silent --show-error \
         "https://github.com/zackees/soldr/releases/download/v${SOLDR_VERSION}/soldr-v${SOLDR_VERSION}-x86_64-unknown-linux-gnu.tar.zst" \
@@ -38,8 +37,7 @@ RUN curl --fail --location --silent --show-error \
  && echo "${SOLDR_SHA256}  /tmp/soldr.tar.zst" | sha256sum --check - \
  && mkdir /tmp/soldr \
  && tar --zstd -xf /tmp/soldr.tar.zst -C /tmp/soldr \
- && install -m 0755 /tmp/soldr/soldr /tmp/soldr/soldr-daemon /usr/local/bin/ \
- && rm -rf /tmp/soldr /tmp/soldr.tar.zst
+ && install -m 0755 /tmp/soldr/soldr /tmp/soldr/soldr-daemon /usr/local/bin/
 
 # Run as an unprivileged user, like the hosted runner's `runner`. As root,
 # read-only cache files stay writable (root bypasses permission checks), and

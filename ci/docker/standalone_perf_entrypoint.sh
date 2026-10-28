@@ -77,7 +77,12 @@ case "${command}" in
         require_mount /artifacts/perf_bench_test
         require_mount /artifacts/zccache-ci
         seed_soldr_home
-        case "$(rustc --version)" in
+        export RUSTUP_TOOLCHAIN="${RUST_VERSION}"
+        cd /src
+        fixture_dir="$(python3 ci/rust_test_fixture.py)"
+        export ZCCACHE_TEST_RUSTC="${fixture_dir}/rustc"
+        export ZCCACHE_TEST_CARGO="${fixture_dir}/cargo"
+        case "$(soldr rustc --version)" in
             "rustc ${RUST_VERSION} "*) ;;
             *) echo "ERROR: pinned rustc ${RUST_VERSION} is unavailable to the benchmark" >&2; exit 2 ;;
         esac

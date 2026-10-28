@@ -710,10 +710,12 @@ async fn dylint_cdylib_restores_primary_and_toolchain_sidecar(out_dir_rel: &str)
         let out_dir = tmp.path().join(&out_dir_rel);
         std::fs::create_dir_all(&out_dir).unwrap();
         let primary = out_dir.join("liblint.so");
+        let selected_toolchain = std::env::var("RUSTUP_TOOLCHAIN")
+            .expect("Rust fixtures require an explicit RUSTUP_TOOLCHAIN");
         let sidecar = out_dir
             .parent()
             .unwrap()
-            .join("liblint@nightly-test-x86_64-unknown-linux-gnu.so");
+            .join(format!("liblint@{selected_toolchain}.so"));
         let args = vec![
             "--edition=2021".to_string(),
             "--crate-type=cdylib".to_string(),
@@ -730,10 +732,7 @@ async fn dylint_cdylib_restores_primary_and_toolchain_sidecar(out_dir_rel: &str)
         let mut env: Vec<(String, String)> = std::env::vars().collect();
         env.retain(|(name, _)| name != "CARGO_PKG_NAME" && name != "RUSTUP_TOOLCHAIN");
         env.push(("CARGO_PKG_NAME".to_string(), "lint".to_string()));
-        env.push((
-            "RUSTUP_TOOLCHAIN".to_string(),
-            "nightly-test-x86_64-unknown-linux-gnu".to_string(),
-        ));
+        env.push(("RUSTUP_TOOLCHAIN".to_string(), selected_toolchain));
 
         client
             .send(&Request::Compile {

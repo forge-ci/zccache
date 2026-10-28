@@ -125,9 +125,84 @@ pub fn find_clang_cl() -> Option<NormalizedPath> {
     find_on_path("clang-cl")
 }
 
-/// Find `rustc` on PATH.
+#[cfg(test)]
+mod rust_fixture_tests;
+
+/// Resolve the explicit Soldr-managed compiler shim used by Rust fixtures.
+fn resolve_rustc_fixture(value: Option<std::ffi::OsString>) -> std::io::Result<NormalizedPath> {
+    let Some(value) = value else {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "ZCCACHE_TEST_RUSTC must name a Soldr-managed compiler shim",
+        ));
+    };
+    let path = std::path::PathBuf::from(value);
+    if !path.is_absolute() || !path.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "ZCCACHE_TEST_RUSTC must name an existing absolute compiler shim",
+        ));
+    }
+    Ok(path.into())
+}
+
+/// Environment needed when an embedded test invokes the Soldr-managed rustc shim.
+/// Keep request-specific test variables separate and avoid forwarding unrelated secrets.
+fn is_rust_fixture_env_key(key: &str) -> bool {
+    const KEYS: &[&str] = &[
+        "PATH",
+        "HOME",
+        "USERPROFILE",
+        "SYSTEMROOT",
+        "TEMP",
+        "TMP",
+        "LIB",
+        "INCLUDE",
+        "RUSTUP_HOME",
+        "RUSTUP_TOOLCHAIN",
+        "CARGO_HOME",
+        "LD_LIBRARY_PATH",
+        "DYLD_LIBRARY_PATH",
+        "SOLDR_HOME",
+        "SOLDR_CACHE_DIR",
+        "SOLDR_RUSTUP_HOME",
+        "SOLDR_NO_GLOBAL_DELEGATION",
+        "SOLDR_BROKER_AUTOSPAWN",
+    ];
+    KEYS.iter()
+        .any(|candidate| key.eq_ignore_ascii_case(candidate))
+}
+
+fn rust_fixture_env_entry(
+    key: std::ffi::OsString,
+    value: std::ffi::OsString,
+) -> Option<(String, String)> {
+    let key = key.to_str()?;
+    if !is_rust_fixture_env_key(key) {
+        return None;
+    }
+    let value = value
+        .into_string()
+        .expect("managed Rust fixture environment must be valid UTF-8");
+    Some((key.to_owned(), value))
+}
+
+/// Collect only the environment required by the managed compiler fixture.
+pub fn rust_fixture_environment() -> Vec<(String, String)> {
+    std::env::vars_os()
+        .filter_map(|(key, value)| rust_fixture_env_entry(key, value))
+        .collect()
+}
+
+/// Find the explicitly prepared Soldr-managed rustc fixture.
+/// A missing fixture is an error rather than a skipped test or PATH fallback.
+#[allow(clippy::unnecessary_wraps)] // Preserve the existing test-support API.
 pub fn find_rustc() -> Option<NormalizedPath> {
-    find_on_path("rustc")
+    Some(
+        resolve_rustc_fixture(std::env::var_os("ZCCACHE_TEST_RUSTC")).expect(
+            "prepare a Soldr rustc shim and set ZCCACHE_TEST_RUSTC before running Rust fixtures",
+        ),
+    )
 }
 
 // ─── Integration test timeout ───────────────────────────────────────────────

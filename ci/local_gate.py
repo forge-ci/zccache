@@ -195,7 +195,7 @@ def checks() -> list[Check]:
             bosn_workflow=".github/workflows/ci.yml",
             bosn_job="msrv",
             selected_job="msrv",
-            required_steps=("Check MSRV", "Verify nested Dylint cache contract"),
+            required_steps=("Prepare Soldr Rust test fixtures", "Check MSRV", "Verify nested Dylint cache contract"),
         ),
         # The Dylint job is the longest on a zccache PR (~9m of a ~9.2m
         # critical path), and until it had a lane here an attested head could
@@ -259,6 +259,7 @@ def checks() -> list[Check]:
             bosn_workflow=".github/workflows/integration.yml",
             bosn_job="integration",
             required_steps=(
+                "Prepare Soldr Rust test fixtures",
                 "Build integration test binaries",
                 "Install PCH regression toolchain",
                 "Strict PCH regressions (Clang 21)",

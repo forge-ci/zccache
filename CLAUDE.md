@@ -68,6 +68,13 @@ uvx --from git+https://github.com/zackees/ci.yml@<CI_LINT_REF> ci-lint local-gat
 
 Runs `ci/local_gate.py` (lanes in `local-gate.toml`) on a clean committed tree and stamps HEAD with a tree-bound `Local-Gate:` trailer plus `Ci-Attestation:` trailers (`ci-attestations.yml`). The test suite runs only through `bosn ci run` replaying Integration and MSRV, never on the host: the nextest guard refuses outside CI or `ZCCACHE_TEST_ISOLATED=1`. CI's `ci-mode` jobs then skip the Formatting, Documentation, MSRV and Integration (Linux) jobs for an attested, in-policy PR head; `main` pushes always run them. Add a Formatting check to the `lint` lane, never as a workflow step (GATE-001), and keep the recorded workflow selection and required step evidence in step with Integration/MSRV (`ci/tests/test_local_gate.py`).
 
+Rust fixture jobs use `.github/actions/prepare-rust-fixtures` after setup-soldr.
+It creates real Soldr multicall shims, verifies the selected compiler, and
+exports `ZCCACHE_TEST_RUSTC` and `ZCCACHE_TEST_CARGO` with the same explicit
+`RUSTUP_TOOLCHAIN` inherited by the test daemon and its clients. Do not replace
+these with toolchain binaries or clear Soldr reentrancy markers. Missing fixture
+paths fail the tests rather than silently falling back to PATH.
+
 ## Temporary dependent subgit integration
 
 When a cross-repository migration needs an unreleased dependency capability,

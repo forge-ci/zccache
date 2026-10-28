@@ -324,8 +324,11 @@ def test_run_benchmarks_executes_each_registered_test(tmp_path, monkeypatch):
         return Result(command)
 
     monkeypatch.setattr(benchmark_stats.subprocess, "run", fake_run)
+    prepared = []
+    monkeypatch.setattr(benchmark_stats.rust_test_fixture, "prepare", lambda env: prepared.append(env))
 
     output = benchmark_stats.run_benchmarks(tmp_path / "bench.log")
+    assert len(prepared) == 1
 
     assert executed == commands
     assert output == "".join(

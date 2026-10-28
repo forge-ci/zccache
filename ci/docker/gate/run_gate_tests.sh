@@ -28,6 +28,12 @@ FEATURES="zccache/zccache-bin,zccache/daemon-bin,zccache/download-bin,zccache/do
 
 step() { echo "::: $*"; }
 
+step "prepare Soldr Rust test fixtures"
+export RUSTUP_TOOLCHAIN="$(sed -nE 's/^channel[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' rust-toolchain.toml | head -n1)"
+fixture_dir="$(python3 ci/rust_test_fixture.py)"
+export ZCCACHE_TEST_RUSTC="${fixture_dir}/rustc"
+export ZCCACHE_TEST_CARGO="${fixture_dir}/cargo"
+
 # integration.yml "Build integration test binaries".
 step "build integration test binaries"
 soldr cargo test --workspace --features "$FEATURES" --no-fail-fast --no-run

@@ -101,6 +101,7 @@ def test_isolated_lanes_replay_the_real_workflows() -> None:
     assert all(check.argv[:3] == ("bosn", "ci", "run") for check in isolated)
     assert all("--wait" in check.argv and "--json" in check.argv for check in isolated)
     assert all(check.min_version == (0, 1, 12) for check in isolated)
+    assert "Prepare Soldr Rust test fixtures" in by_lane["check"].required_steps
     assert "Verify nested Dylint cache contract" in by_lane["check"].required_steps
     assert by_lane["dylint"].required_steps == (
         "Run Dylint",
@@ -108,6 +109,7 @@ def test_isolated_lanes_replay_the_real_workflows() -> None:
     )
     assert "Test (full workspace)" in by_lane["tests"].required_steps
     assert "Install PCH regression toolchain" in by_lane["tests"].required_steps
+    assert "Prepare Soldr Rust test fixtures" in by_lane["tests"].required_steps
     assert "Strict PCH regressions (Clang 21)" in by_lane["tests"].required_steps
     for check in isolated:
         workflow = check.bosn_workflow.rsplit("/", 1)[-1]

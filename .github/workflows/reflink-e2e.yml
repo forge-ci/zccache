@@ -53,6 +53,8 @@ jobs:
           cp --reflink=always "$RUNNER_TEMP/btrfs/probe" "$RUNNER_TEMP/btrfs/probe-clone"
           echo "ZCCACHE_REFLINK_E2E_ROOT=$RUNNER_TEMP/btrfs" >> "$GITHUB_ENV"
           echo "ZCCACHE_REFLINK_E2E_OTHER_ROOT=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - name: Prepare Soldr Rust test fixtures
+        uses: ./.github/actions/prepare-rust-fixtures
       - name: Parent/child worktree cache sharing in every mode
         env:
           ZCCACHE_REQUIRE_REFLINK_E2E: "1"

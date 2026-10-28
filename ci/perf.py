@@ -16,6 +16,7 @@ import sys
 from pathlib import Path
 
 from ci.soldr import cargo_command, self_build_env
+from ci.rust_test_fixture import prepare
 
 SCRIPT_DIR = Path(__file__).parent.parent.resolve()
 
@@ -35,13 +36,15 @@ def main():
         "--test-threads=1",
     )
 
+    env = self_build_env()
+    prepare(env)
     result = subprocess.run(
         cmd,
         text=True,
         encoding="utf-8",
         errors="replace",
         cwd=str(SCRIPT_DIR),
-        env=self_build_env(),
+        env=env,
     )
     return result.returncode
 

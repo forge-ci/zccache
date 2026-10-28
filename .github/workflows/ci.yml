@@ -415,6 +415,8 @@ jobs:
           # families; cache-cleanup.yml retires the disabled solo-toolchain
           # family through its explicit main-only policy.
           cache-eviction-policy: protect-foundations
+      - name: Prepare Soldr Rust test fixtures
+        uses: ./.github/actions/prepare-rust-fixtures
       - name: Check MSRV
         run: soldr cargo check --workspace
       - name: Verify nested Dylint cache contract

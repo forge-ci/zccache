@@ -20,10 +20,10 @@ fn zccache_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_zccache"))
 }
 
-fn cargo_bin() -> PathBuf {
-    std::env::var_os("CARGO")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("cargo"))
+fn soldr_cargo() -> Command {
+    let shim = std::env::var_os("ZCCACHE_TEST_CARGO")
+        .expect("the Soldr-managed cargo fixture is required");
+    Command::new(shim)
 }
 
 fn rust_plan_output<F>(args: &[&str], configure: F) -> Output
@@ -106,7 +106,7 @@ fn run_rust_plan_failure(args: &[&str]) -> Output {
 }
 
 fn run_cargo_build(root: &Path, target_dir: &Path, verbose: bool) -> Output {
-    let mut cmd = Command::new(cargo_bin());
+    let mut cmd = soldr_cargo();
     cmd.current_dir(root);
     cmd.env("CARGO_TERM_COLOR", "never");
     cmd.env_remove("RUSTC_WRAPPER");
@@ -121,7 +121,7 @@ fn run_cargo_build(root: &Path, target_dir: &Path, verbose: bool) -> Output {
 }
 
 fn run_cargo_clean(root: &Path, target_dir: &Path) -> Output {
-    let mut cmd = Command::new(cargo_bin());
+    let mut cmd = soldr_cargo();
     cmd.current_dir(root);
     cmd.env("CARGO_TERM_COLOR", "never");
     cmd.env("ZCCACHE_COW_READONLY", "1");
@@ -133,7 +133,9 @@ fn run_cargo_clean(root: &Path, target_dir: &Path) -> Output {
 fn toolchain_identity() -> RustToolchainIdentity {
     let rustc = run_command(
         {
-            let mut cmd = Command::new("rustc");
+            let rustc = zccache::test_support::find_rustc()
+                .expect("the Soldr-managed rustc fixture is required");
+            let mut cmd = Command::new(rustc.as_path());
             cmd.arg("-Vv");
             cmd
         },
@@ -148,7 +150,7 @@ fn toolchain_identity() -> RustToolchainIdentity {
 
     let cargo = run_command(
         {
-            let mut cmd = Command::new(cargo_bin());
+            let mut cmd = soldr_cargo();
             cmd.arg("--version");
             cmd
         },

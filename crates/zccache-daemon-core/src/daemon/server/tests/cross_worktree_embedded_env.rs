@@ -51,13 +51,14 @@ fn rustc_args(tree: &Worktree) -> Vec<String> {
 }
 
 async fn compile(state: &std::sync::Arc<SharedState>, rustc: &Path, tree: &Worktree) -> bool {
-    let env = vec![
+    let mut env = crate::test_support::rust_fixture_environment();
+    env.extend([
         ("ZCCACHE_PATH_REMAP".to_string(), "auto".to_string()),
         (
             "CARGO_MANIFEST_DIR".to_string(),
             tree.root.to_string_lossy().into_owned(),
         ),
-    ];
+    ]);
     let response = handle_compile_ephemeral(
         state,
         std::process::id(),
@@ -101,12 +102,9 @@ fn embeds(artifact: &Path, root: &Path) -> bool {
 #[tokio::test]
 #[allow(clippy::await_holding_lock)]
 async fn a_sibling_worktree_never_receives_a_crate_embedding_the_first_manifest_dir() {
-    // The toolchain running this test; a PATH `rustc` may be a version shim.
-    let rustc = std::env::var_os("CARGO")
-        .map(|cargo| Path::new(&cargo).with_file_name("rustc"))
-        .filter(|rustc| rustc.is_file())
-        .or_else(|| crate::test_support::find_rustc().map(|rustc| rustc.into_path_buf()))
-        .expect("this regression needs the running toolchain's rustc");
+    let rustc = crate::test_support::find_rustc()
+        .expect("this regression needs the Soldr-managed rustc fixture")
+        .into_path_buf();
     let tmp = tempfile::tempdir().unwrap();
     let cache_root: crate::core::NormalizedPath = tmp.path().join("zccache-cache").into();
     let _env_lock = CacheDirEnvGuard::lock();

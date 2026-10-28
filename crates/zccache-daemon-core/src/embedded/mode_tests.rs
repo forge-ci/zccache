@@ -50,9 +50,12 @@ fn rlib_request(
                 .into_owned(),
         ],
         cwd: temp.path().into(),
-        env: env
-            .iter()
-            .map(|(key, value)| (key.to_string(), value.to_string()))
+        env: crate::test_support::rust_fixture_environment()
+            .into_iter()
+            .chain(
+                env.iter()
+                    .map(|(key, value)| (key.to_string(), value.to_string())),
+            )
             .collect(),
         stdin: Vec::new(),
     }

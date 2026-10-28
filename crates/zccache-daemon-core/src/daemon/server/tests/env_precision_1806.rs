@@ -57,9 +57,12 @@ async fn compile(
     crate_name: &str,
     env: &[(&str, &str)],
 ) -> (bool, Vec<u8>) {
-    let env: Vec<(String, String)> = env
-        .iter()
-        .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+    let env: Vec<(String, String)> = crate::test_support::rust_fixture_environment()
+        .into_iter()
+        .chain(
+            env.iter()
+                .map(|(k, v)| ((*k).to_string(), (*v).to_string())),
+        )
         .collect();
     let response = handle_compile_ephemeral(
         state,
@@ -99,11 +102,9 @@ fn contains(haystack: &[u8], needle: &str) -> bool {
 }
 
 fn toolchain_rustc() -> PathBuf {
-    std::env::var_os("CARGO")
-        .map(|cargo| Path::new(&cargo).with_file_name("rustc"))
-        .filter(|rustc| rustc.is_file())
-        .or_else(|| crate::test_support::find_rustc().map(|rustc| rustc.into_path_buf()))
-        .expect("this regression needs the running toolchain's rustc")
+    crate::test_support::find_rustc()
+        .expect("this regression needs the Soldr-managed rustc fixture")
+        .into_path_buf()
 }
 
 #[tokio::test]

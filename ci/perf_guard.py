@@ -20,6 +20,7 @@ from ci import (
     perf_precision,
     perf_watchdog,
     runner_identity,
+    rust_test_fixture,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -1174,6 +1175,13 @@ def main() -> int:
         )
         command_failures: list[int] = []
     else:
+        if "rust" in languages and not all(
+            os.environ.get(key) for key in ("RUSTUP_TOOLCHAIN", "ZCCACHE_TEST_RUSTC", "ZCCACHE_TEST_CARGO")
+        ):
+            fixture_env = os.environ.copy()
+            rust_test_fixture.prepare(fixture_env)
+            for key in ("RUSTUP_TOOLCHAIN", "ZCCACHE_TEST_RUSTC", "ZCCACHE_TEST_CARGO"):
+                os.environ[key] = fixture_env[key]
         attempts, command_failures = _run_attempts(
             args.output_dir,
             args.attempts,

@@ -66,7 +66,7 @@ fn concurrent_real_cache_hits_leave_embedded_control_plane_responsive() {
                 source.to_string_lossy().into_owned(),
             ],
             cwd: temp.path().into(),
-            env: Vec::new(),
+            env: crate::test_support::rust_fixture_environment(),
             stdin: Vec::new(),
         };
         let cold = host_rt

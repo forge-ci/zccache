@@ -159,6 +159,8 @@ jobs:
       # the binaries are still compiled by `cargo test --workspace`, which
       # cost ~4m of Windows CI time per run (issue #106). Full integration
       # coverage is provided by the `integration` workflow on Linux.
+      - name: Prepare Soldr Rust test fixtures
+        uses: ./.github/actions/prepare-rust-fixtures
       - name: Build test binaries
         # Compile-only (`--no-run`) against the same isolated cache the Test
         # step uses, so the Test step only runs. No test executes

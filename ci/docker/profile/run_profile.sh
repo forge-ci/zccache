@@ -46,15 +46,18 @@ export RUSTFLAGS="-C force-frame-pointers=yes -C debuginfo=2"
 log "==> compiling perf_bench_test (debug + frame-pointers) ..."
 # Use --no-run so we only get the test executable; we'll invoke it ourselves.
 # Pin worker threads low so the on-CPU profile isn't drowned by build noise.
-cargo test --no-run -p zccache --test perf_bench_test 2>&1 \
+soldr cargo test --no-run -p zccache --test perf_bench_test 2>&1 \
     | tee -a "${OUT_DIR}/workload.log" | tail -5
 TEST_BIN=$(ls -t /tmp/zccache-target/debug/deps/perf_bench_test-* \
     | grep -v '\.d$' | grep -v '\.json$' | head -1)
 log "test binary  : ${TEST_BIN}"
 
-# Locate rustc on PATH for the bench (it auto-discovers).
-RUSTC=$(command -v rustc)
-log "rustc        : ${RUSTC} ($("${RUSTC}" --version))"
+# Prepare verified Soldr multicall fixtures for the benchmark and daemon.
+export RUSTUP_TOOLCHAIN="$(sed -nE 's/^channel[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' rust-toolchain.toml | head -n1)"
+fixture_dir="$(python3 ci/rust_test_fixture.py)"
+export ZCCACHE_TEST_RUSTC="${fixture_dir}/rustc"
+export ZCCACHE_TEST_CARGO="${fixture_dir}/cargo"
+log "rustc        : ${ZCCACHE_TEST_RUSTC} ($(soldr rustc --version))"
 
 # Find an available archiver (the C-archive bench tolerates ar.exe missing).
 log "archiver     : $(command -v ar 2>&1 || echo 'not found')"

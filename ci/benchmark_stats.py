@@ -25,7 +25,7 @@ from html import escape
 from pathlib import Path
 from typing import Any
 
-from ci import benchmark_metrics
+from ci import benchmark_metrics, rust_test_fixture
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -319,8 +319,9 @@ def materialization_label(metadata: dict[str, Any]) -> str:
 def run_benchmarks(log_path: Path) -> str:
     cache_dir = Path(tempfile.mkdtemp(prefix="zccache-benchmark-cache-"))
     env = benchmark_env(cache_dir)
-
     try:
+        if not all(env.get(key) for key in ("RUSTUP_TOOLCHAIN", "ZCCACHE_TEST_RUSTC", "ZCCACHE_TEST_CARGO")):
+            rust_test_fixture.prepare(env)
         outputs: list[str] = []
         returncode = 0
         commands = benchmark_commands_for_all()

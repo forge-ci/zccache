@@ -56,6 +56,12 @@ build_benchmark() {
 
 prepare_run() {
     build_benchmark
+    export RUSTUP_TOOLCHAIN="${RUST_VERSION}"
+    export SOLDR_TRUST_INHERITED_ENV=1
+    local fixture_dir
+    fixture_dir="$(python3 /work/ci/rust_test_fixture.py)"
+    export ZCCACHE_TEST_RUSTC="${fixture_dir}/rustc"
+    export ZCCACHE_TEST_CARGO="${fixture_dir}/cargo"
     local revision
     revision=$(git -C /work rev-parse --short=12 HEAD)
     RUN_ID=$(date -u +%Y%m%dT%H%M%SZ)

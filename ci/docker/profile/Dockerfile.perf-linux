@@ -47,14 +47,19 @@ RUN apt-get update \
         cmake \
         make \
         pkg-config \
+        python3 \
+        python3-pip \
         libssl-dev \
         build-essential \
         gdb \
         elfutils \
         dwarves \
         linux-perf \
-        bpftrace \
- && rm -rf /var/lib/apt/lists/*
+        bpftrace
+
+# The profiler builds and launches Rust fixtures through the same managed
+# Soldr front door as the other local benchmark runners.
+RUN python3 -m pip install --break-system-packages soldr==0.9.41
 
 # Brendan Gregg's FlameGraph repo. Pinned commit so the image is
 # reproducible. The two scripts we use:

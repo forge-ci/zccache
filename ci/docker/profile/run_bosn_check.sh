@@ -51,6 +51,12 @@ case "${MODE}" in
         run_soldr cargo clippy --manifest-path /work/Cargo.toml --workspace --all-targets -- -D warnings
         ;;
     test)
+        export RUSTUP_TOOLCHAIN="${RUST_VERSION}"
+        export SOLDR_TRUST_INHERITED_ENV=1
+        cd /tmp
+        fixture_dir="$(python3 /work/ci/rust_test_fixture.py)"
+        export ZCCACHE_TEST_RUSTC="${fixture_dir}/rustc"
+        export ZCCACHE_TEST_CARGO="${fixture_dir}/cargo"
         # Mirror ci/test.py's required-bin prebuild and serial unit-test path
         # without letting its /work subprocess rediscover host toolchain homes.
         run_soldr cargo build --manifest-path /work/Cargo.toml -p zccache --bins --features "${PREBUILD_BIN_FEATURES}"
