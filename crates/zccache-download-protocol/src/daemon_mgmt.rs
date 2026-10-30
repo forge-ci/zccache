@@ -45,14 +45,14 @@ pub fn lock_file_path() -> NormalizedPath {
 pub fn write_lock_file(pid: u32) -> Result<(), std::io::Error> {
     let path = lock_file_path();
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
+        kernal_api::platform::fs::create_dir_all(parent)?;
     }
-    std::fs::write(path, pid.to_string())
+    kernal_api::platform::fs::write_file(path, pid.to_string())
 }
 
 /// Remove the daemon lock file (best-effort).
 pub fn remove_lock_file() {
-    let _ = std::fs::remove_file(lock_file_path());
+    let _ = kernal_api::platform::fs::remove_file(lock_file_path());
 }
 
 /// Read the PID stored in the daemon lock file, if it exists and is valid.

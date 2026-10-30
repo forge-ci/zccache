@@ -228,7 +228,7 @@ fn outputs_omit_text(outputs: &[RustcOutputFile], text: &str) -> bool {
                 .extension()
                 .is_none_or(|ext| ext != "d")
         })
-        .all(|output| match std::fs::read(output.path.as_path()) {
+        .all(|output| match kernal_api::platform::fs::read_file(output.path.as_path()) {
             Ok(bytes) => finders.iter().all(|finder| finder.find(&bytes).is_none()),
             Err(_) => false,
         })
@@ -312,7 +312,7 @@ fn path_only_certificate_matches(
     match &certificate.sources {
         SourceAttestation::Listed(files) => {
             for &(relative, digest) in *files {
-                let Ok(bytes) = std::fs::read(manifest.join(relative)) else {
+                let Ok(bytes) = kernal_api::platform::fs::read_file(manifest.join(relative)) else {
                     return false;
                 };
                 if format!("{:x}", Sha256::digest(bytes)) != digest {
@@ -372,7 +372,7 @@ fn path_only_certificate_matches(
     {
         return false;
     }
-    let Ok(generated_bytes) = std::fs::read(&generated) else {
+    let Ok(generated_bytes) = kernal_api::platform::fs::read_file(&generated) else {
         return false;
     };
     // Exact generated output attestation closes lexical bypasses such as
@@ -431,7 +431,7 @@ fn rust_source_tree_sha256(manifest: &Path) -> Option<String> {
     for (relative, path) in files {
         hasher.update(relative.as_bytes());
         hasher.update([0]);
-        hasher.update(std::fs::read(path).ok()?);
+        hasher.update(kernal_api::platform::fs::read_file(path).ok()?);
         hasher.update([0]);
     }
     Some(format!("{:x}", hasher.finalize()))
@@ -444,8 +444,8 @@ mod tests {
     use zccache_hash::hash_bytes;
 
     fn write(path: &Path, bytes: &str) {
-        std::fs::create_dir_all(path.parent().expect("parent")).expect("directory");
-        std::fs::write(path, bytes).expect("fixture file");
+        kernal_api::platform::fs::create_dir_all(path.parent().expect("parent")).expect("directory");
+        kernal_api::platform::fs::write_file(path, bytes).expect("fixture file");
     }
 
     fn context(source: &Path) -> CompileContext {
@@ -635,7 +635,7 @@ mod tests {
             environments.push(env);
         }
 
-        let hash_file = |path: &Path| Some(hash_bytes(&std::fs::read(path).expect("input")));
+        let hash_file = |path: &Path| Some(hash_bytes(&kernal_api::platform::fs::read_file(path).expect("input")));
         let a = graph.register_rustc_with_key_and_root_result(
             key,
             context(&source_paths[0]),

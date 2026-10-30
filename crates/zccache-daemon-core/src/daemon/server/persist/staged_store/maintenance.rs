@@ -21,7 +21,7 @@ pub(crate) struct StagedDiskArtifact {
 }
 
 fn staged_tree_stats(path: &Path) -> io::Result<(u64, SystemTime)> {
-    let metadata = fs::symlink_metadata(path)?;
+    let metadata = kernal_api::platform::fs::symlink_metadata(path)?;
     if is_staged_link_or_reparse(path) {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
@@ -63,7 +63,7 @@ fn scan_staged_disk_artifacts_locked(
     let mut artifacts = Vec::new();
     for entry in fs::read_dir(root)?.flatten() {
         let key_root = entry.path();
-        let key_metadata = fs::symlink_metadata(&key_root)?;
+        let key_metadata = kernal_api::platform::fs::symlink_metadata(&key_root)?;
         if is_staged_link_or_reparse(&key_root) {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
@@ -82,7 +82,7 @@ fn scan_staged_disk_artifacts_locked(
         }
         let (mut _total_size, mut mtime) = staged_tree_stats(&key_root)?;
         let pointer = pointer_path(artifact_dir, &key);
-        let generation = if let Ok(metadata) = fs::symlink_metadata(&pointer) {
+        let generation = if let Ok(metadata) = kernal_api::platform::fs::symlink_metadata(&pointer) {
             if is_staged_link_or_reparse(&pointer) {
                 return Err(io::Error::new(
                     io::ErrorKind::PermissionDenied,
@@ -94,7 +94,7 @@ fn scan_staged_disk_artifacts_locked(
             }
             _total_size = _total_size.saturating_add(metadata.len());
             mtime = mtime.max(metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH));
-            fs::read_to_string(&pointer)
+            kernal_api::platform::fs::read_to_string(&pointer)
                 .ok()
                 .map(|value| value.trim().to_string())
         } else {
@@ -165,7 +165,7 @@ pub(crate) fn evict_staged_artifact_keys_if_unchanged(
     let mut removed = HashSet::new();
     for (key, expected_generation) in expected.iter().filter(|(key, _)| staged_key_supported(key)) {
         let pointer = pointer_path(artifact_dir, key);
-        let current = match fs::symlink_metadata(&pointer) {
+        let current = match kernal_api::platform::fs::symlink_metadata(&pointer) {
             Ok(_) if is_staged_link_or_reparse(&pointer) => {
                 return Err(io::Error::new(
                     io::ErrorKind::PermissionDenied,
@@ -175,7 +175,7 @@ pub(crate) fn evict_staged_artifact_keys_if_unchanged(
                     ),
                 ));
             }
-            Ok(_) => fs::read_to_string(&pointer)
+            Ok(_) => kernal_api::platform::fs::read_to_string(&pointer)
                 .ok()
                 .map(|value| value.trim().to_string()),
             Err(error) if error.kind() == io::ErrorKind::NotFound => None,
@@ -207,7 +207,7 @@ fn evict_staged_artifact_keys_locked(
 }
 
 pub(super) fn remove_staged_tree(path: &Path) -> io::Result<u64> {
-    let metadata = match fs::symlink_metadata(path) {
+    let metadata = match kernal_api::platform::fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(0),
         Err(error) => return Err(error),
@@ -221,7 +221,7 @@ pub(super) fn remove_staged_tree(path: &Path) -> io::Result<u64> {
         for entry in fs::read_dir(path)?.flatten() {
             removed += remove_staged_tree(&entry.path())?;
         }
-        fs::remove_dir(path)?;
+        kernal_api::platform::fs::remove_dir(path)?;
         return Ok(removed);
     }
     let size = metadata.len();
@@ -260,8 +260,8 @@ mod bounded_lock_tests {
     fn maintenance_contention_defers_eviction_without_waiting_for_the_reader() {
         let directory = tempfile::tempdir().unwrap();
         let root = staged_root(directory.path());
-        fs::create_dir_all(root.join("aa")).unwrap();
-        fs::write(root.join("aa/payload"), b"preserve while in use").unwrap();
+        kernal_api::platform::fs::create_dir_all(root.join("aa")).unwrap();
+        kernal_api::platform::fs::write_file(root.join("aa/payload"), b"preserve while in use").unwrap();
         let file = open_store_lock(&root).unwrap();
         let reader = kernal_api::platform::fs::try_lock_shared(&file).unwrap();
         let expected = HashMap::from([("aa".to_string(), None)]);

@@ -128,7 +128,7 @@ impl MaterializationMode {
         destination: &std::path::Path,
     ) -> std::io::Result<u64> {
         if self != Self::Copy {
-            return std::fs::copy(source, destination);
+            return kernal_api::platform::fs::copy(source, destination);
         }
         byte_copy(source, destination)
     }
@@ -145,7 +145,7 @@ fn byte_copy(source: &std::path::Path, destination: &std::path::Path) -> std::io
     // Only a file this call created is removed on failure.
     let result = fill(&mut reader, writer, &metadata, destination);
     if result.is_err() {
-        let _ = std::fs::remove_file(destination);
+        let _ = kernal_api::platform::fs::remove_file(destination);
     }
     result
 }
@@ -169,7 +169,7 @@ fn fill(
     }
     writer.flush()?;
     drop(writer);
-    std::fs::set_permissions(destination, metadata.permissions())?;
+    kernal_api::platform::fs::set_permissions(destination, metadata.permissions())?;
     Ok(copied)
 }
 

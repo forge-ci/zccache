@@ -12,6 +12,8 @@ publish = false
 
 [dependencies]
 zccache-core = { workspace = true }
+# The facade owns file writes; this crate must not reach std::fs directly.
+kernal-api = { workspace = true, features = ["fs"] }
 
 [dev-dependencies]
 tempfile = { workspace = true }

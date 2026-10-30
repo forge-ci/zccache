@@ -63,7 +63,7 @@ fn unshared_tree_bytes(root: &Path) -> u64 {
     let mut total = 0_u64;
     for entry in entries.flatten() {
         let path = entry.path();
-        let Ok(metadata) = std::fs::symlink_metadata(&path) else {
+        let Ok(metadata) = kernal_api::platform::fs::symlink_metadata(&path) else {
             continue;
         };
         if crate::platform::fs::links::classify(&path)

@@ -23,7 +23,7 @@ pub fn write_pch_overlay(
     plan: &PchServePlan,
     directory: &Path,
 ) -> Result<NormalizedPath, PchRefusal> {
-    let directory = std::fs::canonicalize(directory).map_err(|error| PchRefusal {
+    let directory = kernal_api::platform::fs::canonical_context_path(directory).map_err(|error| PchRefusal {
         path: directory.to_string_lossy().into_owned(),
         reason: PchRefusalReason::ReplayFailed(error.to_string()),
     })?;
@@ -49,7 +49,7 @@ pub fn write_pch_overlay(
         {
             continue;
         }
-        let bytes = std::fs::read(&replay.path)
+        let bytes = kernal_api::platform::fs::read_file(&replay.path)
             .map_err(|error| refusal(PchRefusalReason::Unreadable(error.to_string())))?;
         if bytes.len() as u64 != replay.size {
             return Err(refusal(PchRefusalReason::ChangedDuringReplay));

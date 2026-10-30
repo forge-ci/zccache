@@ -462,7 +462,7 @@ pub fn write_lock_file_for(endpoint: &str, pid: u32) -> Result<(), std::io::Erro
         // #1171: same directory family as the socket endpoint.
         zccache_core::config::create_dir_all_private(parent)?;
     }
-    std::fs::write(&path, pid.to_string())
+    kernal_api::platform::fs::write_file(&path, pid.to_string())
 }
 
 /// Read the daemon PID from the lock file, if it exists and is valid.
@@ -486,7 +486,7 @@ pub fn remove_lock_file() {
 
 /// Endpoint-scoped counterpart of [`remove_lock_file`] (#1904).
 pub fn remove_lock_file_for(endpoint: &str) {
-    let _ = std::fs::remove_file(lock_file_path_for(endpoint));
+    let _ = kernal_api::platform::fs::remove_file(lock_file_path_for(endpoint));
 }
 
 /// Retire a stale native endpoint without exposing its host representation.
