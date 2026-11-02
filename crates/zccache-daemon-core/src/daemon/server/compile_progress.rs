@@ -42,6 +42,10 @@
 //! advances the cursor so the requests behind it do not stall). The
 //! semaphore is FIFO-fair, so `ticket - admitted` is the number of compiles
 //! still ahead of this one.
+#![allow(
+    deprecated,
+    reason = "unbounded kernal-api waits pending bounded migration (forge-ci/zccache#2038)"
+)]
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;

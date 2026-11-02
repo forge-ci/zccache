@@ -400,7 +400,9 @@ fn discover_workspace_crates(workspace_root: &Path) -> HashMap<String, PathBuf> 
     // *file* with one of these names is no longer dropped here. That changes
     // nothing: the loop below keeps only `Cargo.toml`, so such a file was
     // discarded either way.
+    // see #2047: this walk drops error items; fix tracked separately.
     let walker = kernal_api::platform::fs::DirectoryWalk::new(workspace_root.to_path_buf())
+        .parallelism(kernal_api::platform::fs::DirectoryWalkParallelism::SharedPool)
         .include_hidden_entries(true)
         .prune_directories(|directory| {
             directory

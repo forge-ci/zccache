@@ -984,6 +984,7 @@ pub(crate) fn snapshot_bytes_walk(
     // hops from the directory being considered rather than one from its
     // parent. Same `*/build/*/out` shape, read from the other end.
     let walker = kernal_api::platform::fs::DirectoryWalk::new(target.to_path_buf())
+        .parallelism(kernal_api::platform::fs::DirectoryWalkParallelism::SharedPool)
         .include_hidden_entries(true)
         .prune_directories(move |directory| {
             let Some(name) = directory.file_name().and_then(|s| s.to_str()) else {

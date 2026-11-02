@@ -4,6 +4,10 @@
 //! `MetadataCache` (per-file metadata + hashing) with `ChangeJournal`
 //! (monotonic clock + batched change tracking) to provide clock-aware
 //! lookups that eliminate redundant stat calls across concurrent clients.
+#![allow(
+    deprecated,
+    reason = "unbounded kernal-api waits pending bounded migration (forge-ci/zccache#2038)"
+)]
 
 use super::clock::{ChangeJournal, Clock};
 use super::metadata::{CandidateEvictionResult, EvictionCandidate, MetadataCache};

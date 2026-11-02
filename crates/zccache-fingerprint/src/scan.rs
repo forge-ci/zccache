@@ -42,6 +42,7 @@ pub fn walk_files(
     // asks about each candidate directory itself rather than handing us its
     // parent's children, so the name test reads off the candidate directly.
     let walker = kernal_api::platform::fs::DirectoryWalk::new(root.clone())
+        .parallelism(kernal_api::platform::fs::DirectoryWalkParallelism::SharedPool)
         .follow_symbolic_links(false)
         .include_hidden_entries(true)
         .sorted(true)
@@ -227,6 +228,7 @@ pub fn walk_files_glob(
     let prune_include_prefixes = include_dir_prefixes;
 
     let walker = kernal_api::platform::fs::DirectoryWalk::new(root.clone())
+        .parallelism(kernal_api::platform::fs::DirectoryWalkParallelism::SharedPool)
         .follow_symbolic_links(false)
         .include_hidden_entries(true)
         .sorted(true)

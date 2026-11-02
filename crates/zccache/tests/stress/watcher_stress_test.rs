@@ -2,6 +2,10 @@
 //!
 //! These tests are `#[ignore]`d so they don't run during normal `cargo test`.
 //! Run with: `soldr cargo test -p zccache-watcher --test stress_test -- --ignored`
+#![allow(
+    deprecated,
+    reason = "unbounded kernal-api waits pending bounded migration (forge-ci/zccache#2038)"
+)]
 
 #![allow(
     clippy::unwrap_used,

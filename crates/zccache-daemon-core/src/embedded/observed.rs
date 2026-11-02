@@ -4,6 +4,10 @@
 //! [`ZccacheService::compile`] and [`ZccacheService::compile_streaming`] keep
 //! their signatures and delegate here with [`CompileOptions::default`], which
 //! preserves the pre-#1550 environment/default behaviour exactly.
+#![allow(
+    deprecated,
+    reason = "unbounded kernal-api waits pending bounded migration (forge-ci/zccache#2038)"
+)]
 
 use super::{
     AdmissionDisposition, AdmissionReason, CacheOutcome, CompileChunk, CompileRequest,

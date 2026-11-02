@@ -1,4 +1,8 @@
 //! Canonical child sessions, output draining, and compiler watchdog policy.
+#![allow(
+    deprecated,
+    reason = "unbounded kernal-api waits pending bounded migration (forge-ci/zccache#2038)"
+)]
 
 use std::io;
 use std::process::Output;

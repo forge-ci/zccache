@@ -1,4 +1,8 @@
 //! Artifact-index WAL: in-memory write-ahead log that batches `ArtifactStore` snapshots to disk.
+#![allow(
+    deprecated,
+    reason = "unbounded kernal-api waits pending bounded migration (forge-ci/zccache#2038)"
+)]
 
 use super::*;
 

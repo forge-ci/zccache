@@ -5,6 +5,10 @@
 //! `Arc`; every publication therefore receives a never-overwritten physical
 //! object name.  The counter is stored as little-endian bytes so the low byte
 //! naturally distributes sequential objects across the fixed bucket set.
+#![allow(
+    deprecated,
+    reason = "unbounded kernal-api waits pending bounded migration (forge-ci/zccache#2038)"
+)]
 
 use std::collections::HashSet;
 use std::fs;

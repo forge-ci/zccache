@@ -69,6 +69,10 @@
 //! | `FailLossless`    | Return `Err(AuditSinkError::Backpressure)`     |
 //!
 //! `FailLossless` is the default per `AuditSinkPolicy::default()`.
+#![allow(
+    deprecated,
+    reason = "unbounded kernal-api waits pending bounded migration (forge-ci/zccache#2038)"
+)]
 
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};

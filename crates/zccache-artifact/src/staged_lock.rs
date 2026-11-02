@@ -21,6 +21,10 @@
 //! real. Two independent definitions of `.staged-v2/.store.lock` would keep
 //! compiling, keep passing their own tests, and silently stop excluding each
 //! other the moment either side changed a name.
+#![allow(
+    deprecated,
+    reason = "unbounded kernal-api waits pending bounded migration (forge-ci/zccache#2038)"
+)]
 
 use std::fs::{self, File, OpenOptions};
 use std::io;

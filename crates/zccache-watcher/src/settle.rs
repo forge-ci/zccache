@@ -6,6 +6,10 @@
 //!
 //! Overflow events bypass coalescing entirely — they clear pending state and
 //! emit immediately, since everything is invalidated.
+#![allow(
+    deprecated,
+    reason = "unbounded kernal-api waits pending bounded migration (forge-ci/zccache#2038)"
+)]
 
 use kernal_api::async_engine as mpsc;
 use std::collections::HashMap;

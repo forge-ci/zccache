@@ -1,4 +1,8 @@
 #![allow(
+    deprecated,
+    reason = "unbounded kernal-api waits pending bounded migration (forge-ci/zccache#2038)"
+)]
+#![allow(
     clippy::disallowed_methods,
     reason = "#2027: test fixtures spawn helper processes, not compilers"
 )]

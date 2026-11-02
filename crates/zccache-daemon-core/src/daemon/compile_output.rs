@@ -1,4 +1,8 @@
 //! Bounded live compiler-output plumbing for the embedded API (issue #937).
+#![allow(
+    deprecated,
+    reason = "unbounded kernal-api waits pending bounded migration (forge-ci/zccache#2038)"
+)]
 
 use std::collections::VecDeque;
 use std::future::Future;

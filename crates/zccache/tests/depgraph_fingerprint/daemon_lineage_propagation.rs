@@ -10,6 +10,10 @@
 //! `zccache::daemon::lineage` already cover the platform-independent
 //! invariants of which env vars get set; this file verifies the full
 //! spawn-and-receive round trip on the host that supports it.
+#![allow(
+    deprecated,
+    reason = "unbounded kernal-api waits pending bounded migration (forge-ci/zccache#2038)"
+)]
 
 #![allow(
     clippy::unwrap_used,

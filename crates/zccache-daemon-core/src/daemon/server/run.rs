@@ -5,6 +5,10 @@
 //! (artifact load, memory eviction, disk GC, depgraph save), and the
 //! shutdown drain that persists artifact-store, depgraph, and metadata
 //! caches to disk.
+#![allow(
+    deprecated,
+    reason = "unbounded kernal-api waits pending bounded migration (forge-ci/zccache#2038)"
+)]
 
 use super::*;
 

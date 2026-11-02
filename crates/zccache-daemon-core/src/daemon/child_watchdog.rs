@@ -30,6 +30,10 @@
 //! time, and this watchdog never touches that case. Detecting an
 //! alive-but-genuinely-hung child (no exit, no progress) is a complementary
 //! CPU/output-progress watchdog tracked separately under #889/#891.
+#![allow(
+    deprecated,
+    reason = "unbounded kernal-api waits pending bounded migration (forge-ci/zccache#2038)"
+)]
 
 use std::process::ExitStatus;
 use std::time::Duration;

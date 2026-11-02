@@ -1,4 +1,8 @@
 //! Issue #905 regression tests for the completed embedded host contract.
+#![allow(
+    deprecated,
+    reason = "unbounded kernal-api waits pending bounded migration (forge-ci/zccache#2038)"
+)]
 
 use std::future::Future;
 use std::path::PathBuf;

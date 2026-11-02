@@ -513,7 +513,9 @@ fn scan_snapshot(config: &ScanConfig) -> HashMap<NormalizedPath, FileState> {
         let exclude_names = config.excluded_names.clone();
         let exclude_globs = config.exclude_globs.clone();
 
+        // see #2047: this walk drops error items; fix tracked separately.
         let walker = kernal_api::platform::fs::DirectoryWalk::new(base.to_path_buf())
+            .parallelism(kernal_api::platform::fs::DirectoryWalkParallelism::SharedPool)
             .follow_symbolic_links(false)
             .include_hidden_entries(true)
             .prune_directories(move |directory| {
