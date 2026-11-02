@@ -229,9 +229,16 @@ jobs:
               throw new Error("current Cargo.lock hashes unavailable; refusing pre-prune");
             }
 
-            // Pre-delete: the eventually consistent usage counter and the
-            // listing must agree and hold still, so no stale or mid-flight
-            // inventory ever drives a delete.
+            // Pre-delete: the listing must hold still (same id/size set on two
+            // consecutive reads) so no mid-flight inventory drives a delete.
+            // The usage counter is NOT required to agree: it lags fresh
+            // entries as well as deletes (run 41494337992: a 5,831,117-byte
+            // PR-scoped setup-uv entry stayed uncounted for >18 min, so a
+            // 1 MB usage/list tolerance could never converge). The planner
+            // budgets max(usage, listed), so either lag direction stays
+            // conservative. Anything still changing after 40 polls fails closed.
+            const signatureOf = (caches) =>
+              caches.map((cache) => `${cache.id}:${cache.size_in_bytes}`).sort().join(",");
             const convergeInventory = async () => {
               let priorSignature = "";
               for (let attempt = 0; attempt < 40; attempt += 1) {
@@ -239,9 +246,15 @@ jobs:
                   throw new Error("main advanced during pre-prune; refusing stale inventory");
                 }
                 const inventory = await readInventory();
-                const signature = `${inventory.usageBytes}:${inventory.listedBytes}`;
-                const closeEnough = Math.abs(inventory.usageBytes - inventory.listedBytes) <= 1_000_000;
-                if (closeEnough && signature === priorSignature) return inventory;
+                const signature = signatureOf(inventory.caches);
+                if (signature === priorSignature) {
+                  core.info(
+                    `Pre-delete listing settled after ${attempt + 1} reads: ${inventory.caches.length} entries, ` +
+                    `${inventory.listedBytes} listed bytes; usage counter reads ${inventory.usageBytes} ` +
+                    `(gap ${inventory.usageBytes - inventory.listedBytes} B, budgeted as max).`,
+                  );
+                  return inventory;
+                }
                 priorSignature = signature;
                 await sleep(15_000);
               }
@@ -256,8 +269,6 @@ jobs:
             // unchanged between two reads. Bytes come from that listing.
             // Anything still changing after 40 polls fails closed.
             const convergeAfterDeletes = async (deletedIds) => {
-              const signatureOf = (caches) =>
-                caches.map((cache) => `${cache.id}:${cache.size_in_bytes}`).sort().join(",");
               let priorSignature = "";
               for (let attempt = 0; attempt < 40; attempt += 1) {
                 if (await branchHead() !== expectedSha) {

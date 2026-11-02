@@ -41,7 +41,9 @@ const github = {
     actions: {
       getActionsCacheUsage: async () => {
         const stale = deleted.length > 0 && usageLagPolls < s.usageLagPolls;
-        return { data: { active_caches_size_in_bytes: stale ? listed() + lagBytes : listed() } };
+        const base = stale ? listed() + lagBytes : listed();
+        // usageUnderBytes: the counter has not yet seen a fresh entry.
+        return { data: { active_caches_size_in_bytes: base - (s.usageUnderBytes || 0) } };
       },
       getActionsCacheList: Symbol("list"),
       deleteActionsCacheById: async ({ cache_id }) => {
@@ -157,3 +159,12 @@ def test_listing_that_never_settles_still_fails_closed_before_transition_deletes
     plan = live._plan(live._caches())
     assert sorted(out["deleted"]) == sorted(plan["retireFirstIds"])
     assert len(out["deleted"]) == 16 + len(plan["overTargetRetireIds"]) == 17
+
+
+def test_usage_lagging_a_fresh_entry_does_not_block_pre_delete_convergence() -> None:
+    """RED before the fix (run 41494337992): a 5,831,117-byte PR cache the
+    usage counter had not counted kept usage/list 5.8 MB apart, so the 1 MB
+    pre-delete tolerance never converged although the listing was static."""
+    out = _run(usageLagPolls=10_000, usageUnderBytes=5_831_117)
+    assert out["error"] is None, out
+    assert out["verified"] is True
