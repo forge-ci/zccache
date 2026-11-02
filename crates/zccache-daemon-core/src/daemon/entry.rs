@@ -9,6 +9,10 @@
 //! On the long-lived foreground path, the daemon releases its launch handles
 //! (exe file lock on Windows, implicit cwd handle on all OSes) via
 //! [`crate::daemon::trampoline`] before entering `run_server`.
+#![allow(
+    deprecated,
+    reason = "unbounded kernal-api waits pending bounded migration (forge-ci/zccache#2038)"
+)]
 
 use clap::Parser;
 

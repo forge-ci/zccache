@@ -2,6 +2,10 @@
 //! restoration mechanics (file paths, mtime, missing-payload handling,
 //! missing-index error). Lockfile-driven filtering is exercised in
 //! `warm_lockfile.rs`.
+#![allow(
+    deprecated,
+    reason = "unbounded kernal-api waits pending bounded migration (forge-ci/zccache#2038)"
+)]
 
 use super::super::cache_ops::warm_target;
 
