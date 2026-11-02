@@ -6,7 +6,6 @@
     deprecated,
     reason = "unbounded kernal-api waits pending bounded migration (forge-ci/zccache#2038)"
 )]
-
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
