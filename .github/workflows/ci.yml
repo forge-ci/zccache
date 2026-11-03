@@ -536,6 +536,28 @@ jobs:
           SOLDR_JOBS: "1"
         run: soldr cargo test -p zccache-daemon-core --features test-support --lib miss_overhead_budget -- --ignored --nocapture  # ci-lint: allow RUST-017 one budget probe, prints the measured overhead
 
+  # Merge-queue test lanes. Run 41573272104 (bc07ae4) blessed a merge_group
+  # tree without executing any test suite: Linux and Python Tests trigger only
+  # on push/pull_request, so the queue ran lint/docs/msrv alone. These jobs run
+  # the standard Linux x86 Check + Test and the Python Tests lane on
+  # merge_group only (push and pull_request keep their own workflows). Deferred
+  # surfaces (arm, musl crosses, wheels, coverage) stay off the queue path.
+  linux-x86:
+    name: Linux / x86
+    needs: [cache-pre-prune, ci-mode]
+    if: ${{ github.event_name == 'merge_group' }}
+    uses: ./.github/workflows/ci-check.yml
+    secrets: inherit # SOLDR_S3_CACHE_* for setup-soldr's S3 build cache
+    with:
+      os: ubuntu-latest
+
+  python-tests:
+    name: Python Tests
+    needs: [cache-pre-prune, ci-mode]
+    if: ${{ github.event_name == 'merge_group' }}
+    uses: ./.github/workflows/python-tests.yml
+    secrets: inherit # SOLDR_S3_CACHE_* for native-pytest's setup-soldr
+
   # GEN-022 (forge-ci/ci.yml#405): every queue run and main push ends with the
   # ci-lint cache janitor. It runs after every other job, even failed ones, so
   # the repository stays under [cache].budget by our LRU order instead of
@@ -544,7 +566,7 @@ jobs:
   # sweep at a time across runs.
   cache-janitor:
     name: Cache janitor
-    needs: [cancel-superseded, ci-mode, cache-pre-prune, fmt, dylint, msrv, reflink-e2e, docs, miss-overhead]
+    needs: [cancel-superseded, ci-mode, cache-pre-prune, fmt, dylint, msrv, reflink-e2e, docs, miss-overhead, linux-x86, python-tests]
     if: always() && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -578,7 +600,7 @@ jobs:
   # Adding or renaming a CI job needs no ruleset edit; list it in `needs`.
   ci-summary:
     name: CI summary
-    needs: [ci-mode, cache-pre-prune, fmt, dylint, msrv, reflink-e2e, docs, miss-overhead]
+    needs: [ci-mode, cache-pre-prune, fmt, dylint, msrv, reflink-e2e, docs, miss-overhead, linux-x86, python-tests]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
