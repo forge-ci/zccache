@@ -237,19 +237,8 @@ jobs:
             esac
             SEEN="$SEEN $CANDIDATE"
 
-            RELEASE_JSON="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/$CANDIDATE" 2>/dev/null || true)"
-            if [ -z "$RELEASE_JSON" ]; then
-              continue
-            fi
-
-            PUBLISHED_AT="$(RELEASE_JSON="$RELEASE_JSON" python - <<'PY'
-          import json
-          import os
-
-          data = json.loads(os.environ["RELEASE_JSON"])
-          print(data.get("published_at") or "")
-          PY
-            )"
+            PUBLISHED_AT="$(python -m ci.release_workflow github-release-published-at \
+              --repo "$GITHUB_REPOSITORY" --tag "$CANDIDATE")"
             if [ -n "$PUBLISHED_AT" ]; then
               GITHUB_RELEASE_EXISTS=true
               echo "Release $CANDIDATE is already published at $PUBLISHED_AT; release job will update it"

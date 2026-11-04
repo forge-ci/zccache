@@ -10,6 +10,7 @@ import io
 import json
 import os
 import platform as platform_module
+import re
 import shutil
 import stat
 import subprocess
@@ -18,6 +19,7 @@ import tempfile
 import time
 import tomllib
 import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -107,6 +109,43 @@ def run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[Any]:
     log(f"  $ {' '.join(cmd)}")
     kwargs.setdefault("env", clean_env())
     return subprocess.run(cmd, check=True, **kwargs)
+
+
+def github_release_published_at(repository: str, tag: str) -> str:
+    """Read a scalar without terminal formatting; only HTTP 404 means absent."""
+    env = clean_env()
+    env.update(FORCE_COLOR="0", CLICOLOR_FORCE="0", CLICOLOR="0", NO_COLOR="1")
+    env.pop("GH_FORCE_TTY", None)
+    response = subprocess.run(
+        [
+            "gh",
+            "api",
+            f"repos/{repository}/releases/tags/{urllib.parse.quote(tag, safe='')}",
+            "--include",
+            "--jq",
+            '.published_at // ""',
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+        env=env,
+    )
+    headers, separator, published_at = response.stdout.partition("\n\n")
+    match = re.match(r"HTTP/\S+ (\d{3})(?: |$)", headers)
+    status = int(match[1]) if match else None
+    if response.returncode != 0 and status == 404:
+        return ""
+    if response.returncode != 0 or status != 200 or not separator:
+        raise RuntimeError(
+            f"GitHub release lookup failed for {repository}@{tag} "
+            f"(HTTP {status}, exit {response.returncode}): {response.stderr.strip()}"
+        )
+    return published_at.strip()
+
+
+def command_github_release_published_at(args: argparse.Namespace) -> None:
+    print(github_release_published_at(args.repo, args.tag), end="")
 
 
 def read_project_meta() -> tuple[str, str, str, str, str]:
@@ -767,6 +806,14 @@ def build_parser() -> argparse.ArgumentParser:
         description="Workflow-only release helpers for zccache."
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
+
+    release_parser = subparsers.add_parser(
+        "github-release-published-at",
+        help="Read a release publication timestamp; only HTTP 404 is absent.",
+    )
+    release_parser.add_argument("--repo", required=True)
+    release_parser.add_argument("--tag", required=True)
+    release_parser.set_defaults(func=command_github_release_published_at)
 
     check_parser = subparsers.add_parser(
         "check-registries",

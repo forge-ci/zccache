@@ -1636,3 +1636,20 @@ Independent review found historical repeated-emit paths still entering required
 outputs. Actual rustc probes confirmed last-per-kind semantics across flags,
 including implicit resets. The added regressions reproduce four failures and
 one existing success; both argument parsers now share effective-option merging.
+
+
+## Release preflight machine output
+
+- [x] Reproduce the real preflight failure with forced-color GitHub 404 output.
+- [x] Replace full terminal JSON parsing with a bounded scalar API lookup.
+- [x] Treat only HTTP 404 as absent; fail closed on authentication, rate-limit, server, transport and malformed responses.
+- [x] Execute the actual workflow step in regression tests, including exact machine stdout and child-only color settings.
+- [x] Verify real read-only API results for absent 1.15.15 and published 1.15.14 under forced-color parent settings.
+
+Review evidence: the original workflow fails four focused cases (three colored
+JSON lookups and a swallowed transport failure). The corrected related Python
+suite passes 43 tests under Python 3.13 with pytest and pip; cache footprint and
+pinned Ruff checks pass. The original candidate's full hosted checks are green.
+The preflight fix remains a separate commit from the version bump. Final review,
+official gate, pushed-head CI and an explicit typed dry-run rehearsal follow the
+frozen fix. Merge, tag creation and publication remain held for user approval.
