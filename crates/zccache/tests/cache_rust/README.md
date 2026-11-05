@@ -1,6 +1,6 @@
 # Rust-toolchain cache — `cache_rust` test target
 
-One linked test executable for 12 contracts (#1526). Covers the rustc cache (basic, restore, worktree, path remap, async populate), its adversarial matrices, the dylint cache, and the copy-on-write cargo contracts.
+One linked test executable for Rust cache contracts (#1526). Covers the rustc cache (basic, restore, worktree, path remap, async populate), its adversarial matrices, the dylint cache, and the copy-on-write cargo contracts.
 
 Each file here is a **module** of `main.rs`, not its own integration-test
 binary. Cargo compiles every top-level `tests/*.rs` file as a separate
@@ -37,4 +37,5 @@ cargo nextest run --test cache_rust -E 'test(/^<file_stem>::/)'
 - `daemon_rustc_response_file_test` — cargo-style `rustc @argfile` (one argument per line, spilled past 30,000 characters) compiles and hits
 - `daemon_rustc_restore_test`
 - `daemon_workspace_pin_747`
+- `issue_2002_check_after_test_edit` — warm lib + `--test` build, size-changing edit with no watcher wait, check must match a wrapper-less rustc control (#2002)
 - `reflink_worktree_e2e` — `ZCCACHE_MODE` on a real reflink volume: parent/child worktree hits per mode (needs `ZCCACHE_REFLINK_E2E_ROOT`; run by the `reflink-e2e` CI job)

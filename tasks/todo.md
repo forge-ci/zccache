@@ -1636,3 +1636,13 @@ Independent review found historical repeated-emit paths still entering required
 outputs. Actual rustc probes confirmed last-per-kind semantics across flags,
 including implicit resets. The added regressions reproduce four failures and
 one existing success; both argument parsers now share effective-option merging.
+
+# Meta #2070 — #2002 false-green check
+
+- [x] Research #2002, #1935, #1987, consumer history, and unpublished regression d586c20e.
+- [x] Revalidate original edit sequence with published Soldr 0.9.51 (E0425, exit 101).
+- [x] Preserve pre-existing local instrumentation; bring the focused regression onto current main.
+- [ ] Prove the regression against the old shortcut and current implementation in isolation.
+- [x] Review the regression; require its compiler, routine execution, owned daemon, and bounded blocking-lane control.
+- [ ] Run the local gate, land the regression, and record consumer qualification limits.
+- [ ] Restore the original user edits and remove task-owned scratch files.
