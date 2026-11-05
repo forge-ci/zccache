@@ -1,3 +1,11 @@
+# Release preflight response handling
+
+- [x] Add response, tag mismatch, and checkout selection regression tests.
+- [x] Extract resolution into a defensive Python CI helper.
+- [x] Pass workflow cache footprint validation.
+- [ ] Pass pytest, review and the required local gate before push.
+- [ ] Open PR, enqueue and observe merge without bumping or dispatching a release.
+
 # Release Rust frontdoors
 
 - [x] Reproduce bootstrap and crate package/publish bypassing soldr with focused tests.
