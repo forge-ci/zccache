@@ -67,6 +67,7 @@ pub(super) fn check(cx: &LateContext<'_>, owner: LocalDefId) {
         Some(mir::Terminator {
             source_info: mir::SourceInfo::outermost(owned.span),
             kind: mir::TerminatorKind::Unreachable,
+            attributes: Default::default(),
         }),
         false,
     );

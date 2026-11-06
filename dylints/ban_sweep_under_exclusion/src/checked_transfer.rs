@@ -27,6 +27,7 @@ pub(super) fn moves<'tcx>(
     {
         return Vec::new();
     }
+    let arguments = arguments.skip_binder();
     let declared = cx
         .tcx
         .fn_sig(definition)

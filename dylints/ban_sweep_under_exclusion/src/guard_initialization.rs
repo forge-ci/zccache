@@ -59,14 +59,22 @@ impl<'a, 'tcx> Analysis<'tcx> for GuardInitialization<'a, 'tcx> {
         self.inner
             .apply_primary_statement_effect(state, statement, location);
     }
-    fn apply_primary_terminator_effect<'mir>(
+    fn apply_primary_terminator_effect(
         &self,
         state: &mut Self::Domain,
+        terminator: &mir::Terminator<'tcx>,
+        location: mir::Location,
+    ) {
+        self.inner
+            .apply_primary_terminator_effect(state, terminator, location);
+    }
+    fn get_terminator_edges<'mir>(
+        &self,
+        state: &Self::Domain,
         terminator: &'mir mir::Terminator<'tcx>,
         location: mir::Location,
     ) -> mir::TerminatorEdges<'mir, 'tcx> {
-        self.inner
-            .apply_primary_terminator_effect(state, terminator, location)
+        self.inner.get_terminator_edges(state, terminator, location)
     }
     fn apply_call_return_effect(
         &self,
