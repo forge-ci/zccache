@@ -298,7 +298,7 @@ fn remove_tree(path: &Path, deadline: Instant, report: &mut StagedSweepReport) {
         let allocated = reclaimable_bytes(path, &metadata);
         // Registered removal also unlinks the digest sidecar. Account for it
         // once when it disappears here; later enumeration treats it as absent.
-        let digest = super::digest_path(path);
+        let digest = zccache_artifact::blob_digest::sidecar_path(path);
         let digest_bytes = fs::symlink_metadata(&digest)
             .ok()
             .map_or(0, |metadata| reclaimable_bytes(&digest, &metadata));

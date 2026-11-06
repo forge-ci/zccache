@@ -1,3 +1,31 @@
+# Main RED workflows — resume and land
+
+- [x] Verify failing runs 41969887550 and 42056470706 and the executed action SHA.
+- [x] Reproduce divergent inventory accounting and same-size ID churn with Rust-owned workflow tests.
+- [x] Preserve unexplained usage through pruning; remove unrelated setup-soldr pins.
+- [x] Land bootstrap backoff upstream in setup-soldr #661; immutable bootstrap unchanged.
+- [x] Reproduce RED -> GREEN workflow scenarios; pass cache footprint and focused Clippy.
+- [ ] Complete the pinned local gate on the final committed tree.
+- [ ] Land scoped PRs and report verification and rollout limitations.
+
+# Release Rust frontdoors
+
+- [x] Reproduce bootstrap and crate package/publish bypassing soldr with focused tests.
+- [x] Route the release bootstrap and crate commands through soldr without compiler caching.
+- [ ] Run release regressions, workflow cache footprint, review and required validation.
+- [ ] Push and merge the version-unchanged repair before rehearsing a release.
+
+# PR #2019 — rustc response files
+
+- [x] Preserve the fully pushed release branch and update local main.
+- [x] Review compiler-family parsing, cached expansion and regression coverage.
+- [x] Merge current main into the contributor branch locally without conflicts.
+- [x] Run the real rustc argfile regression in isolated Bosn (compile miss and hit).
+- [x] Verify literal `@` arguments survive compiler execution without a second expansion.
+- [ ] Run the complete isolated local gate.
+- [ ] Push the validated update to #2019, observe checks and merge through the queue.
+- [ ] Return the checkout to clean, current main after merge.
+
 # #1116 container summary handoff
 
 - [x] Reproduce the real Linux campaign failure: root-owned 0644 summary,
@@ -1346,6 +1374,25 @@ Issue: https://github.com/zackees/zccache/issues/1578
 - [x] Validate committed no-cook candidate e3b4520: full gate passed in 954 s, stamped e587de8e; all 3478 tests passed. Explicit ci-tests default serialized nextest, so restore num-cpus parallelism in the final slice.
 - [x] Add RED old-lock retention/bootstrap checks; retire measured Test and Integration generations, reserve the initial 1.2 GB without double-counting, and replay the captured 7.90 GB inventory at a 9.10 GB forecast below the unchanged 9.20 GB target.
 - [ ] Review and validate the final committed planner/parallelism slice before push.
+
+## #1926: busy-child fixture containment
+
+- [x] Capture live orphan CPU evidence; file and read back #1926.
+- [x] Run a focused panic-cleanup unit regression RED in isolated Linux (Bosn job 9: 0 passed, 1 failed).
+- [x] Add unwind cleanup, bounded polling and a finite busy workload.
+- [x] Verify GREEN for panic, normal cleanup, independent expiry and CPU accounting (16 process-session tests passed).
+- [x] Run the required focused code review.
+
+Publication requires the repository local gate; attach its final evidence to the focused PR.
+
+Review: clud-review found no correctness issues; its independent Bosn rerun passed all three cleanup/expiry regressions (job 12).
+
+# #1036 explicitly authorized remote Docker campaign
+
+- [x] Verify the local quiet-host check rejects competing Cargo/clang/rustc builds.
+- [x] Add a manual option to the existing benchmark workflow for all three unchanged five-sample Docker campaigns and retained evidence.
+- [ ] Validate workflow/cache guards and complete committed-tree gate before push.
+- [ ] Merge the focused PR, run on the final source ref, download raw evidence, and inspect all correctness and performance results.
 # Shared CI compiler-store snapshots (ci.yml#362)
 
 - [x] Observe an isolated RED test retaining multi-output metadata and verdicts.
@@ -2430,3 +2477,62 @@ Still required before #1964 can land:
 - Full daemon-core suite 1187 passed; focused cleanup/link suites pass after the follow-up.
 - CI follow-up: Windows junctions in staged trash were removed with `remove_file` (no-follow `is_dir()` is false for a junction); now `remove_dir` first. Two failures pre-existing on `main` fixed: macOS stall monitor treated unavailable session CPU as perpetual progress (observable tree ticks now decide); Windows ARM `probe_spawn_guard` tests self-exec the test binary instead of PowerShell. `put_racing_clear_namespace_never_errors` hung Linux x86 twice (not reproducible locally, 1–N cores); cause: clears now sweep outside the gate, so four unthrottled writers outpaced each sweep until every clear spent its full 30 s `PROBE` budget (100 × 30 s). The writers are now capped at 2,000 puts each, and a clearer panic still raises their stop flag.
 - Still open from the handoff list (not done here): short commit-holder watchdogs, legacy unlink classification, async blocking-lane enforcement, resident-owner/shutdown root-lifetime audit.
+
+# Local replay failure diagnostics (#2058)
+
+- [x] Reconstruct Integration failure from Bosn receipts and raw nextest output.
+- [x] Correlate exit 137 with engine disappearance; document missing kill provenance.
+- [x] File zccache #2058 and Bosn #810 after duplicate searches.
+- [x] Fail tests first for colored nextest parsing, unknown failure and SIGKILL classification.
+- [x] Add scoped step logs, parsed failures and timestamped host/runner samples.
+- [ ] Complete pre-push review and validation; publish an unmerged PR.
+
+## PR #2056 honest CI summary recovery
+
+- [x] Recover agg-2056 onto current main; retain concurrency fixes and remove obsolete queue-only duplicate callers.
+- [ ] Validate summary, workflow guards, and local gate; review final diff.
+- [ ] Update existing PR, verify head CI, enqueue and record matching merge-group run.
+
+## Hosted runner observer prerequisite alignment (2026-11-04)
+
+- [x] Read CLAUDE.md and compare API timestamps for all four reported runs.
+- [x] Reproduce missing prerequisite edges with a failing CI contract test.
+- [x] Give observers the same prerequisites as watched jobs; retain starvation failures.
+- [x] Verify prerequisite/condition parity across all five observer workflows.
+- [ ] Complete local gate and pre-push review; push branch and open an unmerged PR.
+
+Evidence: macOS run 41760074116 observer ended 03:16:07Z; barrier ended
+03:20:45Z; watched job created 03:20:46Z, started 03:20:52Z, passed 03:30:51Z.
+The upstream barrier outlived the observer; the macOS queue lasted six seconds.
+The jobs API does not retain a first-visible timestamp; created_at and observer
+logs establish that the job did not exist during observation. Auto-release
+already has prerequisite/condition parity and remains unchanged.
+
+
+## Rustc explicit output family
+
+- [x] Compare captured real rustc products for single/multiple emits and kind-specific destinations.
+- [x] Reproduce incorrect primary/required outputs and stale metadata capture with focused Rust tests.
+- [x] Share explicit `-o` adaptation across primary and daemon output enumeration; preserve sidecars.
+- [ ] Run focused RED/GREEN, repository validation and one independent pre-push review.
+- [ ] Push and merge the upstream correction. Report the released-version dependency for Soldr separately.
+
+
+Review evidence for the output-family correction: the original code fails all
+three focused regressions (primary precedence, required family, stale capture).
+The corrected compiler and daemon Rust output suite passes 444 tests, including
+existing PDB, packed-DWARF, import-library and Dylint output contracts. Native
+Rust 1.95.0 validation uses a private Docker target. Full gate and independent
+pre-push review remain pending; no release or consumer pin is authorized here.
+
+
+Independent review found historical repeated-emit paths still entering required
+outputs. Actual rustc probes confirmed last-per-kind semantics across flags,
+including implicit resets. The added regressions reproduce four failures and
+one existing success; both argument parsers now share effective-option merging.
+
+## Auto-release lookup parsing
+
+- [x] Confirm gh missing-release stdout and failing run.
+- [x] Move metadata resolution into a tested release helper.
+- [ ] Run pinned local gate and submit PR to merge queue.

@@ -93,6 +93,7 @@ pub(super) async fn handle_compile_multi(
     // ── Phase 1: Check cache for each unit (parallel, as-completed) ──
     let mut join_set = tokio::task::JoinSet::new();
     let scan_cache = Arc::clone(&state.include_scan_cache);
+    let input_hashes = Arc::new(InputHashMemo::new());
     for (idx, compilation) in compilations.iter().enumerate() {
         let Some(root) = state.cache_root_lock.lease_for(STATE_TIMEOUT) else {
             return Response::Error {
@@ -109,6 +110,7 @@ pub(super) async fn handle_compile_multi(
         let shared_base = Arc::clone(&shared_base);
         let shared_dep_flags = shared_dep_flags.clone();
         let scan_cache = Arc::clone(&scan_cache);
+        let input_hashes = Arc::clone(&input_hashes);
         let cache_now = compile_start;
         join_set.spawn(crate::daemon::staged_stats::scope_optional_request_profile(
             request_profile,
@@ -128,6 +130,7 @@ pub(super) async fn handle_compile_multi(
                                     shared_base: Some(&shared_base),
                                     shared_dep_flags: Some(&shared_dep_flags),
                                     scan_cache: &scan_cache,
+                                    input_hashes: &input_hashes,
                                     cache_now,
                                     dependency_mode,
                                     materialization_mode,
@@ -337,13 +340,12 @@ pub(super) async fn handle_compile_multi(
         session_client_pid(&state, &sid),
         Some(sid.to_string()),
     );
-    let mut builder =
-        kernal_api::SpawnSpec::new(compiler.as_path()).current_dir(cwd_path.as_path());
-    if let Some(ref rsp) = _rsp_guard {
-        builder = builder.arg(rsp.at_arg());
-    } else {
-        builder = builder.args(&compiler_args);
-    }
+    let builder = super::compiler_spawn::user_compile_spawn(
+        compiler.as_path(),
+        cwd_path.as_path(),
+        &compiler_args,
+        _rsp_guard.as_ref(),
+    );
     let builder = apply_client_env_builder(
         builder,
         &client_env,

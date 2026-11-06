@@ -1,4 +1,8 @@
 //! soldr#3836: a running compiler probe cannot own spawn admission.
+#![allow(
+    clippy::disallowed_methods,
+    reason = "#2027: test fixtures spawn helper processes, not compilers"
+)]
 
 use super::{output_within, output_within_async, ProbeOutcome};
 use std::time::{Duration, Instant};
@@ -7,10 +11,14 @@ fn check_probe_releases_admission(async_probe: bool) {
     let dir = tempfile::tempdir().unwrap();
     let ready = dir.path().join("ready");
     let release = dir.path().join("release");
-    // The test binary is its own child: a shell (PowerShell on Windows ARM)
-    // can take most of the probe budget just to start.
+    // The child is this test binary, not a shell. Windows PowerShell's cold
+    // start on a loaded arm64 runner consumed most of the 20s probe budget
+    // and timed the probe out (main runs 39915899065, 40145122511,
+    // 40145828932, 40154740229, 40288447983); a native child starts in
+    // milliseconds on every host and keeps the test about admission.
     let spec = kernal_api::SpawnSpec::new(std::env::current_exe().unwrap())
-        .args(["--exact", FIXTURE, "--nocapture"])
+        .args(["--exact", PROBE_CHILD_FIXTURE, "--nocapture"])
+        .env(PROBE_CHILD, "1")
         .env("ZCCACHE_TEST_PROBE_READY", ready.as_os_str())
         .env("ZCCACHE_TEST_PROBE_RELEASE", release.as_os_str());
 
@@ -50,32 +58,35 @@ fn check_probe_releases_admission(async_probe: bool) {
         "probe held spawn admission while waiting for the child"
     );
     match outcome {
-        ProbeOutcome::Completed(output) => assert!(
-            output.success,
-            "probe child failed: {}",
+        ProbeOutcome::Completed(output) if output.success => {}
+        ProbeOutcome::Completed(output) => panic!(
+            "probe child failed: stdout={}",
             String::from_utf8_lossy(&output.stdout)
         ),
-        ProbeOutcome::TimedOut => panic!("probe child timed out"),
+        ProbeOutcome::TimedOut => panic!("probe timed out after {:?}", started.elapsed()),
         ProbeOutcome::SpawnFailed => panic!("probe child failed to spawn"),
     }
 }
 
-const FIXTURE: &str = "daemon::server::compiler_hash::probe_spawn_guard_tests::probe_child_fixture";
+const PROBE_CHILD: &str = "ZCCACHE_TEST_PROBE_CHILD";
+const PROBE_CHILD_FIXTURE: &str =
+    "daemon::server::compiler_hash::probe_spawn_guard_tests::probe_child_fixture";
 
+/// The in-flight child for the probe tests: signal readiness, then wait
+/// (bounded) for the parent's release file. A no-op in a normal test run.
 #[test]
 fn probe_child_fixture() {
-    let (Some(ready), Some(release)) = (
-        std::env::var_os("ZCCACHE_TEST_PROBE_READY"),
-        std::env::var_os("ZCCACHE_TEST_PROBE_RELEASE"),
-    ) else {
+    if std::env::var_os(PROBE_CHILD).is_none() {
         return;
-    };
+    }
+    let ready = std::env::var_os("ZCCACHE_TEST_PROBE_READY").unwrap();
+    let release = std::path::PathBuf::from(std::env::var_os("ZCCACHE_TEST_PROBE_RELEASE").unwrap());
     std::fs::write(ready, b"ready").unwrap();
     let started = Instant::now();
-    while !std::path::Path::new(&release).exists() {
+    while !release.exists() {
         assert!(
-            started.elapsed() < Duration::from_secs(20),
-            "probe child was never released"
+            started.elapsed() < Duration::from_secs(60),
+            "probe parent never released the child"
         );
         std::thread::sleep(Duration::from_millis(20));
     }
