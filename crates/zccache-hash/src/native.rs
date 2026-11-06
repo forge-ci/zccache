@@ -143,7 +143,7 @@ const MMAP_HASH_THRESHOLD_BYTES: u64 = 64 * 1024;
 /// concurrently. Callers must prevent concurrent writes or compare metadata
 /// before and after hashing, as the metadata cache does.
 pub fn hash_file(path: &Path) -> std::io::Result<ContentHash> {
-    let file = std::fs::File::open(path)?;
+    let file = kernal_api::platform::fs::open_read_regular_file(path)?;
     let meta = file.metadata()?;
     hash_open_file(&file, meta.len())
 }
@@ -156,7 +156,10 @@ pub fn hash_file(path: &Path) -> std::io::Result<ContentHash> {
 /// # Errors
 ///
 /// Returns an error if the file cannot be read or mapped.
-pub fn hash_open_file(file: &std::fs::File, len: u64) -> std::io::Result<ContentHash> {
+pub fn hash_open_file(
+    file: &kernal_api::platform::fs::File,
+    len: u64,
+) -> std::io::Result<ContentHash> {
     if len == 0 {
         return Ok(hash_bytes(b""));
     }

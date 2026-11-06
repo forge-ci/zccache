@@ -133,7 +133,7 @@ fn file_lock_for<G>(bound: Duration, mut attempt: impl FnMut() -> io::Result<G>)
 
 /// Acquire an advisory exclusive lock with a mandatory deadline.
 pub fn lock_exclusive_for(
-    file: &std::fs::File,
+    file: &kernal_api::platform::fs::File,
     bound: Duration,
 ) -> io::Result<kernal_api::platform::fs::FileLock<'_>> {
     file_lock_for(bound, || kernal_api::platform::fs::try_lock_exclusive(file))
@@ -141,7 +141,7 @@ pub fn lock_exclusive_for(
 /// Acquire an owned shared advisory lock, reopening on every attempt because
 /// an unsuccessful owned acquisition consumes its file handle.
 pub fn lock_shared_owned_for(
-    mut open: impl FnMut() -> io::Result<std::fs::File>,
+    mut open: impl FnMut() -> io::Result<kernal_api::platform::fs::File>,
     bound: Duration,
 ) -> io::Result<kernal_api::platform::fs::OwnedFileLock> {
     file_lock_for(bound, || {
@@ -150,7 +150,7 @@ pub fn lock_shared_owned_for(
 }
 /// Acquire an owned exclusive advisory lock within a mandatory deadline.
 pub fn lock_exclusive_owned_for(
-    mut open: impl FnMut() -> io::Result<std::fs::File>,
+    mut open: impl FnMut() -> io::Result<kernal_api::platform::fs::File>,
     bound: Duration,
 ) -> io::Result<kernal_api::platform::fs::OwnedFileLock> {
     file_lock_for(bound, || {
@@ -179,7 +179,7 @@ impl BoundedCommand for CommandSpec {
 
 /// Acquire a shared advisory file lock within a mandatory deadline.
 pub fn lock_shared_for(
-    file: &std::fs::File,
+    file: &kernal_api::platform::fs::File,
     bound: Duration,
 ) -> io::Result<kernal_api::platform::fs::FileLock<'_>> {
     file_lock_for(bound, || kernal_api::platform::fs::try_lock_shared(file))

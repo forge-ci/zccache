@@ -22,7 +22,7 @@
 //! compiling, keep passing their own tests, and silently stop excluding each
 //! other the moment either side changed a name.
 
-use std::fs::{File, OpenOptions};
+use kernal_api::platform::fs::open_read_write_file;
 use std::io;
 use std::path::Path;
 use zccache_core::NormalizedPath;
@@ -83,7 +83,7 @@ pub fn validate_staged_root_path(root: &Path) -> io::Result<bool> {
 }
 
 /// Open (creating if needed) the store lock file for an already-validated root.
-pub fn open_store_lock(root: &Path) -> io::Result<File> {
+pub fn open_store_lock(root: &Path) -> io::Result<kernal_api::platform::fs::File> {
     if !validate_staged_root_path(root)? {
         kernal_api::platform::fs::create_dir_all(root)?;
         if !validate_staged_root_path(root)? {
@@ -93,12 +93,7 @@ pub fn open_store_lock(root: &Path) -> io::Result<File> {
             ));
         }
     }
-    OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(root.join(STORE_LOCK))
+    open_read_write_file(root.join(STORE_LOCK))
 }
 
 /// Shared (reader) ownership of the staged store.

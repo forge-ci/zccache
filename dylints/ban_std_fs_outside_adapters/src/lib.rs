@@ -37,6 +37,12 @@ dylint_linting::declare_late_lint! {
     /// Migration to exact-occurrence baselines (as in
     /// `enforce_platform_boundary`) happens once the file list is small.
     ///
+    /// The kernal-api facade re-exports the host handle as
+    /// `kernal_api::platform::fs::File`. A consumer naming that type resolves
+    /// to the same `std::fs::File` definition this lint bans, so the written
+    /// spelling is the only signal that distinguishes an approved crossing
+    /// from a raw `std::fs` reference. Naming the facade path is exempt.
+    ///
     /// ### Example
     ///
     /// ```rust,ignore
@@ -68,13 +74,19 @@ const ADAPTER_EXEMPT_PATHS: &[&str] = &[
 
 const ALLOWLIST: &str = include_str!("allowlist.txt");
 
+/// The approved facade spelling for the re-exported host handle. Naming this
+/// path resolves to the same `std::fs::File` definition the lint bans, so the
+/// written spelling is the only signal that distinguishes an approved crossing
+/// from a raw `std::fs` reference.
+const FACADE_FS_PREFIX: &str = "kernal_api::platform::fs";
+
 impl<'tcx> LateLintPass<'tcx> for BanStdFsOutsideAdapters {
     fn check_ty(&mut self, cx: &LateContext<'tcx>, ty: &'tcx Ty<'tcx, AmbigArg>) {
         let TyKind::Path(qpath) = ty.kind else {
             return;
         };
         let res = cx.qpath_res(&qpath, ty.hir_id);
-        if is_banned_path(cx, res) && !is_exempt(cx, ty.span) {
+        if is_banned_path(cx, res) && !is_facade_named(cx, ty.span) && !is_exempt(cx, ty.span) {
             emit_lint(cx, ty.span);
         }
     }
@@ -84,7 +96,7 @@ impl<'tcx> LateLintPass<'tcx> for BanStdFsOutsideAdapters {
             return;
         };
         let res = cx.qpath_res(&qpath, expr.hir_id);
-        if is_banned_path(cx, res) && !is_exempt(cx, expr.span) {
+        if is_banned_path(cx, res) && !is_facade_named(cx, expr.span) && !is_exempt(cx, expr.span) {
             emit_lint(cx, expr.span);
         }
     }
@@ -115,6 +127,22 @@ fn is_banned_path(cx: &LateContext<'_>, res: Res) -> bool {
             .take(STD_FS_PATH_PREFIX.len())
             .zip(STD_FS_PATH_PREFIX.iter())
             .all(|(actual, expected)| *actual == Symbol::intern(expected))
+}
+
+fn is_facade_named(cx: &LateContext<'_>, span: Span) -> bool {
+    cx.sess()
+        .source_map()
+        .span_to_snippet(span)
+        .map(|snippet| is_facade_snippet(&snippet))
+        .unwrap_or(false)
+}
+
+fn is_facade_snippet(snippet: &str) -> bool {
+    snippet
+        .trim_start()
+        .trim_start_matches('&')
+        .trim_start()
+        .starts_with(FACADE_FS_PREFIX)
 }
 
 fn is_exempt(cx: &LateContext<'_>, span: Span) -> bool {
@@ -157,7 +185,7 @@ fn normalize_slashes(path: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_adapter_source, ADAPTER_EXEMPT_PATHS};
+    use super::{is_adapter_source, is_facade_snippet, ADAPTER_EXEMPT_PATHS};
 
     #[test]
     fn adapter_sources_are_exempt_on_relative_and_absolute_paths() {
@@ -168,6 +196,15 @@ mod tests {
         assert!(is_adapter_source(
             r"C:\checkout\crates\zccache-cli-core\src\platform.rs"
         ));
+    }
+
+    #[test]
+    fn facade_spelling_is_exempt_but_raw_std_fs_is_not() {
+        assert!(is_facade_snippet("kernal_api::platform::fs::File"));
+        assert!(is_facade_snippet("  &kernal_api::platform::fs::File"));
+        assert!(!is_facade_snippet("std::fs::File"));
+        assert!(!is_facade_snippet("File"));
+        assert!(!is_facade_snippet("kernal_api::hash::blake3_open_file"));
     }
 
     #[test]

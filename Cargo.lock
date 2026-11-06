@@ -1463,9 +1463,9 @@ dependencies = [
 
 [[package]]
 name = "kernal-api"
-version = "0.1.37"
+version = "0.1.40"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5d02647ccb022ae34369c4a93b35b84240430dcb0c23d597f459ecb93bffc3db"
+checksum = "b94fda3dc78220c5c895cd259300d99e4601e1f4c91c98a30770a24abf11923c"
 dependencies = [
  "blake3",
  "crash-handler",
@@ -1527,9 +1527,9 @@ checksum = "34b357333733e8260735ba5894eb928c02ecc69c78715f01a8019e7fa7f2db4c"
 
 [[package]]
 name = "libc"
-version = "0.2.189"
+version = "0.2.190"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3eaf3ede3fee6db1a4c2ee091bf8a8b4dccdc6d17f656fb07896ee72867612f2"
+checksum = "ce5d3ddc6d3fa000eb1536d85e147bfe31aacaba692ed6a876f95cb7c855be78"
 
 [[package]]
 name = "libloading"
