@@ -240,6 +240,9 @@ jobs:
       - name: Check Dylint Library Formatting (ban_std_fs_outside_adapters)
         working-directory: dylints/ban_std_fs_outside_adapters
         run: soldr cargo fmt --all -- --check
+      - name: Check Dylint Library Formatting (ban_std_process_outside_adapters)
+        working-directory: dylints/ban_std_process_outside_adapters
+        run: soldr cargo fmt --all -- --check
       - name: Check Dylint Library Formatting (ban_unrooted_tempdir)
         working-directory: dylints/ban_unrooted_tempdir
         run: soldr cargo fmt --all -- --check
