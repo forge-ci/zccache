@@ -261,6 +261,10 @@ fn process_exit_after_retirement_is_recovered_without_erasing_a_replacement() {
     let directory = tempfile::tempdir().unwrap();
     let artifact_dir = directory.path().join("artifacts");
     fs::create_dir_all(&artifact_dir).unwrap();
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "#2027: test fixtures spawn helper processes, not compilers"
+    )]
     let output = crate::core::wait::output_for(
         kernal_api::SpawnSpec::new(std::env::current_exe().unwrap())
             .args(["--exact", "daemon::server::persist::staged_store::maintenance::sweep_tests::retirement_exit_child", "--ignored", "--nocapture"])
