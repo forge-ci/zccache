@@ -1,5 +1,15 @@
 # Lessons
 
+## #2169: bounded verification needs fair deferral
+
+- A boolean deferred flag plus path sorting can starve the third cohort when
+  entries stay racy. Track skipped-poll age and prioritize the oldest work.
+- Exercise more than two cohorts while timestamps remain racy; aging entries
+  out of the queue can hide starvation. Then rewrite a previously deferred file
+  with its original mtime and require its change event.
+- A report's matching-line count is not a test total. Read the raw test summaries
+  before recording exact counts.
+
 ## Response-file parsing must preserve execution semantics (2026-11-02)
 
 Keeping a nested `@` argument literal in the parser is insufficient if the
