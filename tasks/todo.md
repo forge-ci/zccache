@@ -1763,3 +1763,11 @@ a separate behavior decision and regression coverage.
 - [x] Bosn RED/GREEN and published Soldr qualification.
 - [x] Pre-push review (one reviewer; clean).
 - Require full local gate, required Windows CI and merge-queue receipts in the closing PR before landing.
+
+# #1945 bundled native archive identity
+
+- [ ] Reproduce stale rlib with a real two-crate Cargo workspace.
+- [ ] Resolve native archives fail closed and reuse extern content hashing.
+- [ ] Verify unchanged hits, changed misses, search ordering and refusal cases.
+- [ ] Run lint, Clippy, pinned local gate and pre-push review.
+- [ ] Push PR, enable auto merge and post PUSHED to board.
