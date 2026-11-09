@@ -7,7 +7,13 @@ use std::path::{Path, PathBuf};
 fn write(project: &Path, name: &str, contents: &str) {
     let path = project.join(name);
     std::fs::create_dir_all(path.parent().expect("parent")).expect("directory");
-    std::fs::write(path, contents).expect("fixture file");
+    std::fs::write(&path, contents).expect("fixture file");
+    std::fs::File::options()
+        .write(true)
+        .open(path)
+        .expect("fixture file")
+        .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(120))
+        .expect("old fixture mtime");
 }
 
 fn outcomes(cache: &Path) -> Vec<String> {
@@ -40,6 +46,12 @@ fn outcomes(cache: &Path) -> Vec<String> {
 #[test]
 #[ignore = "integration: real Soldr/Cargo and native compiler"]
 fn bundled_archive_content_changes_invalidate_rlib() {
+    for library in ["static=foo", "foo"] {
+        archive_fixture(library);
+    }
+}
+
+fn archive_fixture(library: &str) {
     let fixture = tempfile::tempdir().expect("fixture");
     let project = fixture.path().join("project");
     write(
@@ -80,7 +92,23 @@ fn bundled_archive_content_changes_invalidate_rlib() {
     ];
     let _daemon = Daemon { envs: &envs };
     for (iteration, answer) in [7, 7, 9].into_iter().enumerate() {
-        write(&project, "oraclelib/build.rs", &format!("fn main() {{ cc::Build::new().file(\"c/foo.c\").define(\"ANSWER\", \"{answer}\").compile(\"foo\"); }}\n"));
+        write(
+            &project,
+            "oraclelib/build.rs",
+            &format!(
+                r#"
+fn main() {{
+    cc::Build::new().cargo_metadata(false).file("c/foo.c").define("ANSWER", "{answer}").compile("foo");
+    println!("cargo:rustc-link-search=native={{}}", std::env::var("OUT_DIR").unwrap());
+    println!("cargo:rustc-link-lib={library}");
+    let name = if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {{ "foo.lib" }} else {{ "libfoo.a" }};
+    let archive = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join(name);
+    let old = std::fs::metadata("build.rs").unwrap().modified().unwrap();
+    std::fs::File::options().write(true).open(archive).unwrap().set_modified(old).unwrap();
+}}
+"#
+            ),
+        );
         let clean = cargo(&project, "clean", &target, &envs);
         assert!(clean.status.success(), "clean: {clean:?}");
         let build = cargo(&project, "build", &target, &envs);
