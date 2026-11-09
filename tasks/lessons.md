@@ -422,3 +422,9 @@ different coverage guarantees; record both, including skip filters and helpers.
 ## #2002: prove overlapping freshness guards independently
 
 Preserve the immediate test-build/edit/check regression alongside primed-hit matrices. A disabled guard may still avoid a stale hit because another layer catches the edit; distinguish public verdict misclassification from an actual stale hit, and include same-path extern edits to exercise metadata artifact proofs. Isolated Soldr fixture commands must clear inherited front-door identity and outer build-cache policy and preserve their explicit cache root with `--trust-inherited-soldr-env`; retain strict mode and assert actual cache hits.
+
+## #1945 native archive identity
+
+- Check the journal admission reason before claiming a cache correctness reproduction: current main rejects Cargo's split `-l VALUE` even though joined `-lVALUE` is admitted. A Rust fixture wrapper can normalize that spelling without changing compiler semantics.
+- Native archives need root-normalized path identity as well as content: unlike Cargo extern rlibs, the same archive basename can resolve to different inputs in concurrent requests.
+- Plain `-l` and `static:-bundle` may defer native linking to consumers; track static archives in explicit native search directories for linked products too.
