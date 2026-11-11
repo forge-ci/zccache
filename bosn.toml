@@ -227,3 +227,12 @@ cmd = "CARGO_TARGET_DIR=/target soldr cargo test -p zccache --features zccache-b
 [task.sysroot-argfile-test]
 stack = "gate"
 cmd = "CARGO_TARGET_DIR=/target/1930-uncached soldr --trust-inherited-soldr-env --no-cache cargo test -p zccache-compiler --lib --locked && CARGO_TARGET_DIR=/target/1930-uncached soldr --trust-inherited-soldr-env --no-cache cargo test -p zccache-depgraph --lib --locked && CARGO_TARGET_DIR=/target/1930-uncached soldr --trust-inherited-soldr-env --no-cache cargo test -p zccache --features test-support --test cache_rust --locked -- --test-threads=1 && CARGO_TARGET_DIR=/target/1930-uncached soldr --trust-inherited-soldr-env --no-cache cargo test -p zccache --features test-support --test cache_rust daemon_rustc_response_file_test --locked -- --ignored --test-threads=1"
+
+# #1984: the stop response must follow persistence and report failed drains.
+[task.stop-persistence-test]
+stack = "gate"
+cmd = "CARGO_TARGET_DIR=/target soldr cargo nextest run --locked --lib -p zccache-daemon-core -p zccache-cli-core --features zccache-daemon-core/test-support,zccache-cli-core/cli -E 'test(stop_persistence) | test(shutdown_dirty_state) | test(pending_cache_writes) | test(wal::)' --status-level fail --final-status-level fail --failure-output immediate --success-output never"
+
+[task.stop-persistence-perf]
+stack = "gate"
+cmd = "CARGO_TARGET_DIR=/target soldr cargo test -p zccache-daemon-core --features test-support --lib perf_shutdown_request_exits_idle_daemon_promptly --locked -- --ignored --nocapture"
