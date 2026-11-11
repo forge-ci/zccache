@@ -918,13 +918,15 @@ async fn store_exec_artifact_inner(
         };
         cached.publish(&state.artifacts, key_hex.clone());
         let persist_state = Arc::clone(state);
+        let failure_state = Arc::clone(state);
         let sem = Arc::clone(&state.persist_semaphore);
         let publication_guard_for_task =
             publication_guard.expect("direct exec publication acquired an owned guard");
         kernal_api::async_engine::launch(async move {
+                        let _publication_guard = publication_guard_for_task;
             let _permit = sem.acquire_for(OPERATION_TIMEOUT).await;
             let written = kernal_api::async_engine::launch_blocking(move || {
-                let _publication_guard = publication_guard_for_task;
+
                 if let Err(error) = cached.persist_bytes(&persist_state, &key_for_persist, &payloads) {
                     tracing::warn!(%error, "exec artifact persistence failed; retaining resident payloads");
                 }
@@ -932,6 +934,7 @@ async fn store_exec_artifact_inner(
             .detach_on_drop()
             .await;
             if let Err(error) = written {
+                failure_state.shutdown_completion.fail();
                 tracing::warn!(%error, "exec artifact persistence task failed to join");
             }
             if let Some(gate) = completion_gate {
