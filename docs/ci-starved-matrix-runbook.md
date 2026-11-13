@@ -118,8 +118,16 @@ default view often shows successful later attempts and hides the incident.
 
 The API provides job conclusions and some step names, but many original jobs
 have empty step arrays. It does not identify the cancellation requestor.
-Historical watcher logs/audit records were not recovered. The records support
-starvation plus broad cancellation and later recovery; they cannot prove a
+The retained watcher-log filenames on this host were also searched:
+
+```bash
+rg --files --hidden --no-ignore ~/.clud/logs/pr-merge-watch \
+  | rg '(zccache/20261005|pr[-_]192[234]([.-]|$))'
+```
+
+No matching files were retained here. Organisation cancellation audit records
+are not part of this diagnosis. The available records support starvation plus
+broad cancellation and later recovery; they cannot prove a
 run-by-run `pr_merge_watch` cancellation mapping or explain main's cancellations.
 No such mapping is inferred. Confirming the full cascade still needs clud
 watcher evidence or GitHub cancellation audit evidence from the incident.
