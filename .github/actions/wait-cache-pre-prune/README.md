@@ -26,10 +26,12 @@ change cache state.
 
 Each poll logs a typed `PRE_PRUNE_*` diagnosis from
 [`ci/cache_pre_prune_wait.py`](../../../ci/cache_pre_prune_wait.py).
-Terminal pre-prune failures, cancellations and skips refuse cache writes
-immediately. When pre-prune is absent, the action inspects the exact-SHA
-main-push chain (excluding its own workflow). A settled chain without a
-pre-prune also refuses immediately; an active chain or no visible run keeps
-waiting within the existing 1,420 checks at 15 seconds. No bound is increased.
+Terminal producer failures, cancellations and skips refuse writes immediately.
+A completed producer chain whose pre-prune job was skipped also refuses, as
+does a disabled workflow with no producer run. Successful runs require the
+expected job's success in the complete current-attempt job listing. An active
+producer or no visible run keeps waiting within the existing 1,420 checks at
+15 seconds. Peer main-push workflows are diagnostic context only: they do not
+trigger this independent push workflow. No bound is increased.
 See the [starved matrix runbook](../../../docs/ci-starved-matrix-runbook.md)
 for classification and serial recovery commands.

@@ -62,16 +62,27 @@ runs:
                 head_sha: expectedSha,
                 per_page: 100,
               });
-              // Missing pre-prune: inspect the exact-SHA main-push chain,
-              // excluding this waiter so it cannot keep itself alive.
-              const upstreamRuns = response.data.workflow_runs.length ? [] : await github.paginate(
+              // The producer is independently push-triggered. Peer waiters
+              // are diagnostic context, never evidence that it is dead/alive.
+              const producerWorkflow = response.data.workflow_runs.length ? {} : (
+                await github.rest.actions.getWorkflow({ ...context.repo, workflow_id: "cache-pre-prune.yml" })
+              ).data;
+              const mainPushRuns = response.data.workflow_runs.length ? [] : await github.paginate(
                 github.rest.actions.listWorkflowRunsForRepo,
                 { ...context.repo, branch: "main", event: "push", head_sha: expectedSha, per_page: 100 },
               );
+              for (const run of response.data.workflow_runs) {
+                if (run.status === "completed" && run.conclusion === "success") {
+                  run.jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt, {
+                    ...context.repo, run_id: run.id, attempt_number: run.run_attempt || 1, per_page: 100,
+                  });
+                }
+              }
               const snapshot = {
                 expected_sha: expectedSha,
                 pre_prune_runs: response.data.workflow_runs,
-                upstream_runs: upstreamRuns.filter((run) => run.id !== context.runId),
+                main_push_runs: mainPushRuns.filter((run) => run.id !== context.runId),
+                producer_workflow: producerWorkflow,
               };
               const { stdout } = await exec.getExecOutput(
                 "uv", ["run", "--no-project", "python", `${process.env.GITHUB_WORKSPACE}/ci/cache_pre_prune_wait.py`],

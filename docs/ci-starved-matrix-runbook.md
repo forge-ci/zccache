@@ -10,23 +10,35 @@ The read-only waiter calls `ci/cache_pre_prune_wait.py` with exact-SHA API JSON.
 Every poll prints a `PRE_PRUNE_*` reason including run IDs and observed states.
 The classification can be replayed with
 `uv run --no-project python ci/cache_pre_prune_wait.py < snapshot.json`;
-the input keys are `expected_sha`, `pre_prune_runs` and `upstream_runs` (arrays
-of GitHub workflow-run objects, excluding the caller from the upstream array).
+the input keys are `expected_sha`, `pre_prune_runs`, `main_push_runs` and
+`producer_workflow`. The run arrays contain GitHub workflow-run objects;
+successful completed producer runs include their complete current-attempt
+`jobs` listing. Workflow metadata includes `state`. Exclude the caller from
+`main_push_runs`.
 
 | State | Decision | Operator response |
 |---|---|---|
-| `pre_prune_success` | Allow writes after rechecking main HEAD | Proceed |
+| `pre_prune_success` | Allow writes only after the expected producer job succeeded and main HEAD was rechecked | Proceed |
 | `pre_prune_running` | Wait; queued/in-progress producer is still viable | Wait for that run and inspect its older-writer barrier |
 | `pre_prune_failure`, `pre_prune_cancelled`, `pre_prune_skipped`, other terminal conclusion | Refuse immediately | Inspect and recover pre-prune first |
-| `upstream_running` | Pre-prune absent, main-push chain active; wait | Wait for the listed run IDs; avoid matrix rerun fan-out |
-| `upstream_completed_without_pre_prune`, `upstream_failure`, `upstream_cancelled`, `upstream_skipped`, `upstream_timed_out` | Observed chain settled without pre-prune; refuse immediately | Recover the missing exact-SHA producer before retrying writers |
-| `no_run` | No exact-SHA push run visible; wait | Check dispatch, branch and SHA; API visibility may lag |
+| `upstream_completed_without_pre_prune` | Producer workflow completed with its pre-prune job skipped; refuse immediately | Recover producer job selection before retrying writers |
+| `upstream_skipped` | No producer run and workflow disabled; refuse immediately | Restore the producer trigger |
+| `producer_evidence_missing`, `pre_prune_job_failed` | Successful workflow lacks successful expected-job evidence; refuse writes | Inspect the complete current-attempt job list |
+| `no_run` | No exact-SHA producer run visible; wait | Check dispatch, branch and SHA; peer statuses are logged, but API visibility may lag |
 
 Refusal emits a typed warning and exports `ZCCACHE_CACHE_WRITES=false`.
 Tests continue restore-only, preserving the existing anti-cascade policy.
 Only pre-prune's own failed forecast stays red. Other-SHA, non-main and non-push
 runs cannot release writers; a newer active attempt supersedes an older
 failure. An absent run alone never proves that dispatch is impossible.
+
+The current producer starts independently on `push` to main. Peer workflows
+(including other barrier consumers) are **not upstream**: neither their
+completion nor their waiting establishes producer viability. A completed
+producer chain with a skipped pre-prune job, or a disabled producer with no
+existing run, supplies terminal evidence. A disabled workflow with an already
+queued/running producer still waits for that producer. Missing/renamed job
+evidence refuses cache permission without asserting pruning never happened.
 No wait is lengthened: the existing ceiling remains 1,420 checks at 15 seconds
 (355 minutes), inside the reusable job's 360-minute limit. The incident's
 roughly ten-minute wait described an older implementation.
