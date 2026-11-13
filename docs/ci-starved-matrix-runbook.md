@@ -122,7 +122,7 @@ The retained watcher-log filenames on this host were also searched:
 
 ```bash
 rg --files --hidden --no-ignore ~/.clud/logs/pr-merge-watch \
-  | rg '(zccache/20261005|pr[-_]192[234]([.-]|$))'
+  | rg '(zccache/20261005|pr(-|_)(1922|1923|1924)(\.|-|$))'
 ```
 
 No matching files were retained here. Organisation cancellation audit records
