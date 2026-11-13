@@ -4,6 +4,13 @@ description: Block main push cache writers until current-lock pruning succeeds.
 runs:
   using: composite
   steps:
+    - name: Set up uv for pre-prune diagnosis
+      if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+      # A bootstrap outage must also degrade to restore-only, not fail tests.
+      continue-on-error: true
+      uses: astral-sh/setup-uv@v6
+      with:
+        enable-cache: false
     - name: Wait for the exact-SHA cache pre-prune run
       if: github.event_name == 'push' && github.ref == 'refs/heads/main'
       uses: actions/github-script@v7
@@ -55,20 +62,25 @@ runs:
                 head_sha: expectedSha,
                 per_page: 100,
               });
-              const candidates = response.data.workflow_runs
-                .filter((run) => run.event === "push" && run.head_branch === "main")
-                .sort((a, b) =>
-                  (b.run_attempt || 1) - (a.run_attempt || 1) ||
-                  Date.parse(b.created_at) - Date.parse(a.created_at),
-                );
-              const prePrune = candidates[0];
-
-              if (prePrune?.status === "completed") {
-                if (prePrune.conclusion !== "success") {
-                  throw new Error(
-                    `cache pre-prune for ${expectedSha} concluded ${prePrune.conclusion}; refusing cache writes`,
-                  );
-                }
+              // Missing pre-prune: inspect the exact-SHA main-push chain,
+              // excluding this waiter so it cannot keep itself alive.
+              const upstreamRuns = response.data.workflow_runs.length ? [] : await github.paginate(
+                github.rest.actions.listWorkflowRunsForRepo,
+                { ...context.repo, branch: "main", event: "push", head_sha: expectedSha, per_page: 100 },
+              );
+              const snapshot = {
+                expected_sha: expectedSha,
+                pre_prune_runs: response.data.workflow_runs,
+                upstream_runs: upstreamRuns.filter((run) => run.id !== context.runId),
+              };
+              const { stdout } = await exec.getExecOutput(
+                "uv", ["run", "--no-project", "python", `${process.env.GITHUB_WORKSPACE}/ci/cache_pre_prune_wait.py`],
+                { input: JSON.stringify(snapshot), silent: true },
+              );
+              const decision = JSON.parse(stdout);
+              core.info(`Pre-prune check ${attempt + 1}/${maxAttempts}: ${decision.reason}`);
+              if (decision.action === "refuse") throw new Error(decision.reason);
+              if (decision.action === "allow") {
                 if (await branchHead() !== expectedSha) {
                   throw new Error(`main advanced while waiting for pre-prune ${expectedSha}`);
                 }

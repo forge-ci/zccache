@@ -494,7 +494,7 @@ def test_pre_prune_is_push_only_and_waiter_is_read_only_and_exact_sha() -> None:
     assert "cache-pre-prune.yml" in scripts
     assert "expectedSha" in scripts
     assert "head_sha" in scripts
-    assert "conclusion !== \"success\"" in scripts
+    assert "cache_pre_prune_wait.py" in scripts
     assert "branchHead() !== expectedSha" in scripts
     assert "maxAttempts" in scripts
     assert "actions: write" not in scripts

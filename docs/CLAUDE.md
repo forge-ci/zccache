@@ -6,6 +6,7 @@ Architecture docs are split by subsystem. Read only what's relevant to your curr
 
 | Working on crate | Read these |
 |---|---|
+| Starved CI matrices / pre-prune diagnosis | [ci-starved-matrix-runbook.md](ci-starved-matrix-runbook.md) — diagnosis and serial recovery |
 | `zccache-cli` | [overview.md](architecture/overview.md) (2.1), [data-flow.md](architecture/data-flow.md) |
 | `zccache-daemon` | [overview.md](architecture/overview.md) (2.2), [runtime.md](architecture/runtime.md) |
 | `zccache-ipc` | [overview.md](architecture/overview.md) (2.3), [ipc.md](architecture/ipc.md) |
