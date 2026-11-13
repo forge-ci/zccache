@@ -52,8 +52,8 @@ impl Drop for StagedArtifactsEnvGuard {
 ///
 /// Multi-source staged publication requires one to prove an input did not
 /// change and change back during the compile (#1193). Without it (Linux and
-/// macOS today) the snapshot is incomplete and publication fails closed, so
-/// the compile still succeeds but is never cached.
+/// macOS today) #2111 skips staging before lookup. Windows still checks every
+/// tracked input marker at publication and fails closed when one is missing.
 pub(in crate::daemon::server) fn native_change_markers() -> bool {
     let dir = tempfile::tempdir().unwrap();
     let probe = dir.path().join("marker-probe");

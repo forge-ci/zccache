@@ -36,7 +36,9 @@ so a plain `mod` would look in the wrong place).
 `staged_env.rs` lets C/C++ staged-lane tests opt into
 `ZCCACHE_STAGED_ARTIFACTS=c-cpp` under that same lock, settle deferred
 publication, and detect native change markers (multi-source publication
-fails closed without them, #1193).
+fails closed without them, #1193; Linux/macOS skip before staging, #2111).
+`depfile_followups_2103.rs` also guards #2111's no-staging ordering, bounded
+skip reason and original-batch output/depfile behavior on repeated requests.
 Per-domain helpers (fixture builders,
 `start_daemon`, jobserver-env constructors, `write_fake_linker`, etc.) live
 next to the tests that use them — no `common.rs` indirection.

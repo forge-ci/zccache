@@ -34,6 +34,7 @@ static PLAN_COUNTER: AtomicU64 = AtomicU64::new(1);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::daemon::server) enum StagedPlanReason {
     LaneDisabled,
+    NativeChangeMarkerUnavailable,
     OutputToStdout,
     OutputNameCollision,
     UnmodeledSideOutput,
@@ -50,8 +51,9 @@ pub(in crate::daemon::server) enum StagedPlanReason {
 
 impl StagedPlanReason {
     #[cfg(test)]
-    pub(in crate::daemon::server) const ALL: [Self; 13] = [
+    pub(in crate::daemon::server) const ALL: [Self; 14] = [
         Self::LaneDisabled,
+        Self::NativeChangeMarkerUnavailable,
         Self::OutputToStdout,
         Self::OutputNameCollision,
         Self::UnmodeledSideOutput,
@@ -69,6 +71,7 @@ impl StagedPlanReason {
     pub(in crate::daemon::server) const fn id(self) -> &'static str {
         match self {
             Self::LaneDisabled => "lane_disabled",
+            Self::NativeChangeMarkerUnavailable => "native_change_marker_unavailable",
             Self::OutputToStdout => "output_to_stdout",
             Self::OutputNameCollision => "output_name_collision",
             Self::UnmodeledSideOutput => "unmodeled_side_output",
@@ -90,6 +93,7 @@ impl StagedPlanReason {
         use crate::daemon::staged_stats::StagedFailure;
         match self {
             Self::LaneDisabled => StagedFailure::PlanLaneDisabled,
+            Self::NativeChangeMarkerUnavailable => StagedFailure::PlanNativeChangeMarkerUnavailable,
             Self::OutputToStdout => StagedFailure::PlanOutputToStdout,
             Self::OutputNameCollision => StagedFailure::PlanOutputNameCollision,
             Self::UnmodeledSideOutput => StagedFailure::PlanUnmodeledSideOutput,

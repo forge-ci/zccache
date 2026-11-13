@@ -257,6 +257,29 @@ these totals with the existing phase profiler. The additive protobuf field
 advances that lane to protocol v19. Salvage and requested-path materialization
 failures also emit durable lifecycle records.
 
+### Multi-source publication requires native change markers (#2111)
+
+Linux and macOS do not expose per-file change-journal markers through the
+pinned kernal-api. An opted-in C/C++ multi-source batch therefore skips the
+staged lane before cache lookup, input snapshots, or private per-unit directory
+creation. It runs the original compiler batch uncached, preserving its outputs,
+depfiles, diagnostics and exit status. The compile journal records
+`native_change_marker_unavailable`; staged telemetry increments
+`plan_unsupported` and `plan_native_change_marker_unavailable` once per batch.
+Single-source staging and the explicitly selected legacy lane retain their
+existing behavior.
+
+This is the fail-closed limit characterized in #1193, rather than permission to
+publish on a matching final hash. A compiler can read B during an A→B→A edit,
+while before/after hashes, size, file identity and restored mtime all match A.
+The watcher is best-effort, and fingerprint verification accepts equal final
+content even after a stat change; neither proves the absence of that edit.
+Unix ctime is a timestamp, not a change-journal sequence. The multi-source
+snapshot still requires native markers for every tracked input and validates
+input sets, hashes, stamps and the watcher journal before publication. Windows
+keeps that per-file verification: unavailable USN observations still prevent
+publication. The Windows warm path gains no additional filesystem probes.
+
 ## Directory Layout
 
 ### Layout resolver ownership

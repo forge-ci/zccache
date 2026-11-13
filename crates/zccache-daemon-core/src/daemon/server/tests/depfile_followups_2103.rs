@@ -1,4 +1,4 @@
-//! #2103: depfile follow-ups after #2091, run against real gcc and clang.
+//! #2103 depfile follow-ups and #2111 marker-less preflight, using real compilers.
 //!
 //! A compiler missing from PATH skips its cases, so a host with only one still
 //! covers that one. The bare compiler is the oracle for what a depfile request
@@ -266,7 +266,7 @@ async fn forwarded_depfile_in_a_batch_matches_the_real_compiler() {
 
 /// #2103 item 1: an object-only entry cannot satisfy a request for a depfile,
 /// on the depgraph path or the fast-hit path. Linux and macOS never publish a
-/// staged batch (no native change markers), so only a host with them can then
+/// staged batch (#2111 skips it before lookup), so only a host with markers can then
 /// hit the replacement entry.
 #[tokio::test(flavor = "multi_thread")]
 async fn staged_batch_hit_without_a_depfile_payload_recompiles() {
@@ -375,4 +375,58 @@ async fn legacy_batch_keeps_a_user_file_at_the_injected_depfile_path() {
         let compile = fx.compile(&fx.work, &args, &outputs).await;
         assert!(!compile.cached, "{name}: a header edit must invalidate");
     }
+}
+
+/// #2111: structural performance guard: rejection precedes per-unit staging,
+/// snapshot hashing and publication, even on the second identical request.
+#[tokio::test(flavor = "multi_thread")]
+async fn perf_markerless_multi_batch_skips_staging_before_compile() {
+    let _staged = StagedArtifactsEnvGuard::set("c-cpp");
+    let Some(cc) = real_compiler("clang") else {
+        return;
+    };
+    let fx = Fixture::new(&cc);
+    if cfg!(windows) {
+        return;
+    }
+    for flags in [vec!["-c", "a.c", "b.c"], vec!["-MD", "-c", "a.c", "b.c"]] {
+        for _ in 0..2 {
+            let (compile, reason) = crate::daemon::compile_journal::capture_passthrough_reason(
+                fx.compile(&fx.work, &flags, &["a.o", "b.o", "a.d", "b.d"]),
+            )
+            .await;
+            assert_eq!(reason.as_deref(), Some("native_change_marker_unavailable"));
+            assert_eq!(compile.exit_code, 0);
+            assert!(!compile.cached);
+            assert!(fx.work.join("a.o").is_file() && fx.work.join("b.o").is_file());
+            if flags.contains(&"-MD") {
+                assert!(fx.work.join("a.d").is_file() && fx.work.join("b.d").is_file());
+            }
+            let staged = fx.server.state.profiler.staged.snapshot();
+            assert_eq!(
+                staged.counters["compiler_staged"], 0,
+                "skip must precede staging"
+            );
+            assert_eq!(
+                staged.counters["plan_enabled"], 0,
+                "skip must precede unit planning"
+            );
+            assert_eq!(staged.failures["snapshot_incomplete"], 0);
+            assert_eq!(staged.counters["publication_success"], 0);
+            assert!(std::fs::read_dir(fx.server.state.staging.path())
+                .unwrap()
+                .all(|entry| {
+                    !entry
+                        .unwrap()
+                        .file_name()
+                        .to_string_lossy()
+                        .starts_with(".multi-")
+                }));
+            assert!(!fx.server.state.staging.path().join(".trash").exists());
+        }
+    }
+    assert_eq!(
+        fx.server.state.profiler.staged.snapshot().counters["plan_unsupported"],
+        4
+    );
 }

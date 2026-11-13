@@ -442,6 +442,18 @@ pub(super) async fn run_non_cacheable_batch(
     .await
 }
 
+// kernal-api has no per-file change markers on Linux/macOS. Do not pay for
+// snapshots or private unit plans that can never publish (#2111). Windows
+// retains its per-file snapshot checks without adding probes to warm hits.
+fn require_multi_source_markers(outcome: StagedPlanOutcome<()>) -> StagedPlanOutcome<()> {
+    match outcome {
+        StagedPlanOutcome::Enabled(()) if !cfg!(windows) => {
+            StagedPlanOutcome::Unsupported(StagedPlanReason::NativeChangeMarkerUnavailable)
+        }
+        outcome => outcome,
+    }
+}
+
 #[allow(clippy::too_many_arguments)] // Mirrors the multi-source dispatch surface.
 pub(super) async fn run_unsupported_batch(
     state: &Arc<SharedState>,
@@ -477,8 +489,12 @@ pub(super) async fn run_unsupported_batch(
         .iter()
         .map(|compilation| compilation.output_file.clone())
         .collect();
-    let outcome =
-        classify_staged_multi_invocation(compilations[0].family, original_args, &outputs, cwd);
+    let outcome = require_multi_source_markers(classify_staged_multi_invocation(
+        compilations[0].family,
+        original_args,
+        &outputs,
+        cwd,
+    ));
     state
         .profiler
         .staged

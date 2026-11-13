@@ -144,17 +144,11 @@ async fn assert_staged_multi_source_include_heavy_hit(compiler: NormalizedPath) 
         assert_eq!(std::fs::read(&first_object).unwrap(), expected_first);
         assert_eq!(std::fs::read(&second_object).unwrap(), expected_second);
         let staged = state.profiler.staged.snapshot();
-        if !super::staged_env::native_change_markers() {
-            // #1193: without a native change marker the input snapshot cannot
-            // rule out an edit-and-revert during the compile, so multi-source
-            // publication fails closed. Both multi-source requests (two units
-            // each) stay uncached; the warm one recompiles identical objects.
-            assert_eq!(staged.failures["snapshot_incomplete"], 4);
-            assert_eq!(
-                staged.counters["compiler_staged"],
-                compiler_staged + 2,
-                "an unpublished multi-source set must recompile every unit"
-            );
+        if !cfg!(windows) {
+            // #2111: reject both batches before unit planning or snapshots.
+            assert_eq!(staged.failures["snapshot_incomplete"], 0);
+            assert_eq!(staged.failures["plan_native_change_marker_unavailable"], 2);
+            assert_eq!(staged.counters["compiler_staged"], compiler_staged);
             assert_compile(warm_response, false);
             shutdown.notify_one();
             server.await.unwrap();
@@ -377,11 +371,8 @@ async fn staged_multi_source_publication_failure_salvages_and_retries_one_unit()
         assert!(!std::fs::read_to_string(&second_depfile)
             .unwrap()
             .contains(".multi-"));
-        if !super::staged_env::native_change_markers() {
-            // #1193: without a native change marker multi-source publication
-            // fails closed before it reaches the pointer commit, so there is
-            // nothing to salvage or retry. Every request recompiles both units
-            // and materializes complete, rewritten outputs.
+        if !cfg!(windows) {
+            // #2111: original batches bypass private publication entirely.
             drop(fault);
             for round in 2..=3 {
                 for path in [
@@ -397,8 +388,12 @@ async fn staged_multi_source_publication_failure_salvages_and_retries_one_unit()
                 assert!(first_object.is_file() && second_object.is_file());
                 assert!(first_depfile.is_file() && second_depfile.is_file());
                 let staged = state.profiler.staged.snapshot();
-                assert_eq!(staged.counters["compiler_staged"], 2 * round);
-                assert_eq!(staged.failures["snapshot_incomplete"], 2 * round);
+                assert_eq!(staged.counters["compiler_staged"], 0);
+                assert_eq!(staged.failures["snapshot_incomplete"], 0);
+                assert_eq!(
+                    staged.failures["plan_native_change_marker_unavailable"],
+                    round
+                );
             }
             let staged = state.profiler.staged.snapshot();
             assert_eq!(staged.counters["publication_success"], 0);
@@ -512,7 +507,10 @@ async fn staged_multi_source_compiler_failure_publishes_and_materializes_nothing
             other => panic!("expected failed CompileResult, got {other:?}"),
         }
         assert!(!temp.path().join("broken.o").exists());
-        assert!(!temp.path().join("second.o").exists());
+        // A direct batch retains the real compiler's partial outputs on failure.
+        if cfg!(windows) {
+            assert!(!temp.path().join("second.o").exists());
+        }
         let pointer_count = std::fs::read_dir(state.artifact_dir.join(".staged-v2"))
             .map(|entries| {
                 entries
@@ -524,7 +522,7 @@ async fn staged_multi_source_compiler_failure_publishes_and_materializes_nothing
         assert_eq!(pointer_count, 0);
         assert_eq!(
             state.profiler.staged.snapshot().counters["compiler_staged"],
-            2
+            if cfg!(windows) { 2 } else { 0 }
         );
 
         shutdown.notify_one();
@@ -585,7 +583,19 @@ async fn staged_multi_source_materialization_failure_reports_error_before_index_
             })
             .await
             .unwrap();
-        match client.recv().await.unwrap() {
+        let response = client.recv().await.unwrap();
+        if !cfg!(windows) {
+            assert_compile(response, false);
+            assert!(first_object.is_file() && second_object.is_file());
+            assert!(state.artifacts.is_empty());
+            let staged = state.profiler.staged.snapshot();
+            assert_eq!(staged.failures["plan_native_change_marker_unavailable"], 1);
+            assert_eq!(staged.counters["compiler_staged"], 0);
+            shutdown.notify_one();
+            server.await.unwrap();
+            return;
+        }
+        match response {
             Some(Response::Error { message }) => {
                 assert!(message.contains("failed to materialize multi-source output"));
             }

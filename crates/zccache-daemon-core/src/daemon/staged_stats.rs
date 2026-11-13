@@ -98,6 +98,7 @@ pub(crate) enum StagedFailure {
     UnsupportedShape,
     Planning,
     PlanLaneDisabled,
+    PlanNativeChangeMarkerUnavailable,
     PlanOutputToStdout,
     PlanOutputNameCollision,
     PlanUnmodeledSideOutput,
@@ -137,6 +138,10 @@ const FAILURES: &[(StagedFailure, &str)] = &[
     (StagedFailure::UnsupportedShape, "unsupported_shape"),
     (StagedFailure::Planning, "planning"),
     (StagedFailure::PlanLaneDisabled, "plan_lane_disabled"),
+    (
+        StagedFailure::PlanNativeChangeMarkerUnavailable,
+        "plan_native_change_marker_unavailable",
+    ),
     (StagedFailure::PlanOutputToStdout, "plan_output_to_stdout"),
     (
         StagedFailure::PlanOutputNameCollision,
