@@ -371,8 +371,9 @@ async fn staged_multi_source_publication_failure_salvages_and_retries_one_unit()
         assert!(!std::fs::read_to_string(&second_depfile)
             .unwrap()
             .contains(".multi-"));
-        if !cfg!(windows) {
-            // #2111: original batches bypass private publication entirely.
+        if !super::staged_env::native_change_markers() {
+            // #2111: Linux/macOS skip private work. Windows without USN still
+            // stages but refuses publication before the pointer-commit fault.
             drop(fault);
             for round in 2..=3 {
                 for path in [
@@ -388,11 +389,13 @@ async fn staged_multi_source_publication_failure_salvages_and_retries_one_unit()
                 assert!(first_object.is_file() && second_object.is_file());
                 assert!(first_depfile.is_file() && second_depfile.is_file());
                 let staged = state.profiler.staged.snapshot();
-                assert_eq!(staged.counters["compiler_staged"], 0);
-                assert_eq!(staged.failures["snapshot_incomplete"], 0);
+                let staged_units = if cfg!(windows) { 2 * round } else { 0 };
+                let skipped_batches = if cfg!(windows) { 0 } else { round };
+                assert_eq!(staged.counters["compiler_staged"], staged_units);
+                assert_eq!(staged.failures["snapshot_incomplete"], staged_units);
                 assert_eq!(
                     staged.failures["plan_native_change_marker_unavailable"],
-                    round
+                    skipped_batches
                 );
             }
             let staged = state.profiler.staged.snapshot();

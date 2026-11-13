@@ -168,7 +168,7 @@ impl Fixture {
             }
             seeded += 1;
         }
-        assert_eq!(seeded, 2, "the batch registers one context per source");
+        assert_eq!(seeded, 2, "expected one primed context per source");
     }
 }
 
@@ -281,6 +281,18 @@ async fn staged_batch_hit_without_a_depfile_payload_recompiles() {
             let args = ["-MD", "-c", "a.c", "b.c"];
             let outputs = ["a.o", "b.o", "a.d", "b.d"];
             assert!(!fx.compile(&fx.work, &args, &outputs).await.cached);
+            if !cfg!(windows) {
+                // #2111: the batch now skips before registering contexts. Prime
+                // them with single-source requests before seeding old entries.
+                for source in ["a.c", "b.c"] {
+                    assert_eq!(
+                        fx.compile(&fx.work, &["-MD", "-c", source], &[])
+                            .await
+                            .exit_code,
+                        0
+                    );
+                }
+            }
 
             fx.server
                 .state
