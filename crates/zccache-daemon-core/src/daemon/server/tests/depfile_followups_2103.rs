@@ -276,23 +276,23 @@ async fn staged_batch_hit_without_a_depfile_payload_recompiles() {
             continue;
         };
         for watcher_active in [false, true] {
-            let _staged = StagedArtifactsEnvGuard::set("c-cpp");
             let fx = Fixture::new(&cc);
             let args = ["-MD", "-c", "a.c", "b.c"];
             let outputs = ["a.o", "b.o", "a.d", "b.d"];
-            assert!(!fx.compile(&fx.work, &args, &outputs).await.cached);
             if !cfg!(windows) {
-                // #2111: the batch now skips before registering contexts. Prime
-                // them with single-source requests before seeding old entries.
-                for source in ["a.c", "b.c"] {
-                    assert_eq!(
-                        fx.compile(&fx.work, &["-MD", "-c", source], &[])
-                            .await
-                            .exit_code,
-                        0
-                    );
-                }
+                // #2111: skipped batches register no contexts. Prime with the
+                // legacy lane, whose object-only entries match the old writer;
+                // modern staged single-source generations would conflict.
+                let _legacy = StagedArtifactsEnvGuard::set("rust");
+                assert_eq!(
+                    fx.compile(&fx.work, &["-c", "a.c", "b.c"], &outputs)
+                        .await
+                        .exit_code,
+                    0
+                );
             }
+            let _staged = StagedArtifactsEnvGuard::set("c-cpp");
+            assert!(!fx.compile(&fx.work, &args, &outputs).await.cached);
 
             fx.server
                 .state

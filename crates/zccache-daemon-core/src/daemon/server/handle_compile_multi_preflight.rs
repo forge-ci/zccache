@@ -447,7 +447,7 @@ pub(super) async fn run_non_cacheable_batch(
 // retains its per-file snapshot checks without adding probes to warm hits.
 fn require_multi_source_markers(outcome: StagedPlanOutcome<()>) -> StagedPlanOutcome<()> {
     match outcome {
-        StagedPlanOutcome::Enabled(()) if !cfg!(windows) => {
+        StagedPlanOutcome::Enabled(()) if !crate::platform::host::is_windows() => {
             StagedPlanOutcome::Unsupported(StagedPlanReason::NativeChangeMarkerUnavailable)
         }
         outcome => outcome,
