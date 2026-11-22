@@ -309,17 +309,20 @@ impl EmbeddedDaemon {
         ) = super::test_harness_admission::scope(
             request.test_harness_admission,
             Box::pin(capture_miss_reason(Box::pin(capture_passthrough_reason(
-                super::inner_trace::scope(
-                    compile_id.clone(),
-                    handle_compile_ephemeral(
-                        &self.state,
-                        std::process::id(),
-                        &request.cwd,
-                        &request.compiler,
-                        &request.args,
-                        &request.cwd,
-                        request.env,
-                        request.stdin,
+                super::compile_resource_gate::with_workload(
+                    request.workload,
+                    super::inner_trace::scope(
+                        compile_id.clone(),
+                        handle_compile_ephemeral(
+                            &self.state,
+                            std::process::id(),
+                            &request.cwd,
+                            &request.compiler,
+                            &request.args,
+                            &request.cwd,
+                            request.env,
+                            request.stdin,
+                        ),
                     ),
                 ),
             )))),

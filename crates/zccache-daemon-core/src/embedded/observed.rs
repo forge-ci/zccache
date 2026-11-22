@@ -23,6 +23,9 @@ pub struct CompileOptions {
     /// request's forwarded environment, else from the service process. Never
     /// mutates the environment or any service state.
     pub test_harness_admission: Option<TestHarnessAdmission>,
+    /// Opaque numeric workload class passed to the host admission policy.
+    /// This value does not affect compiler execution or cache identity.
+    pub workload: Option<u16>,
 }
 
 impl CompileOptions {
@@ -31,6 +34,7 @@ impl CompileOptions {
     pub const fn new() -> Self {
         Self {
             test_harness_admission: None,
+            workload: None,
         }
     }
 
@@ -38,6 +42,13 @@ impl CompileOptions {
     #[must_use]
     pub const fn with_test_harness_admission(mut self, admission: TestHarnessAdmission) -> Self {
         self.test_harness_admission = Some(admission);
+        self
+    }
+
+    /// Set the workload class for this request.
+    #[must_use]
+    pub const fn with_workload(mut self, workload: u16) -> Self {
+        self.workload = Some(workload);
         self
     }
 }

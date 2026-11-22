@@ -34,6 +34,18 @@ pub struct HostCompilerRequest<'a> {
     family: CompilerFamily,
     args: &'a [String],
     source: Option<&'a Path>,
+    workload: Option<u16>,
+}
+
+kernal_api::task_local! {
+    static HOST_WORKLOAD: Option<u16> = HOST_WORKLOAD_TLS;
+}
+
+pub(super) async fn with_workload<F: std::future::Future>(
+    workload: Option<u16>,
+    compile: F,
+) -> F::Output {
+    HOST_WORKLOAD.scope(workload, compile).await
 }
 
 impl<'a> HostCompilerRequest<'a> {
@@ -42,6 +54,7 @@ impl<'a> HostCompilerRequest<'a> {
             family,
             args,
             source,
+            workload: HOST_WORKLOAD.try_with(|workload| *workload).ok().flatten(),
         }
     }
 
@@ -58,6 +71,12 @@ impl<'a> HostCompilerRequest<'a> {
     #[must_use]
     pub fn source(&self) -> Option<&'a Path> {
         self.source
+    }
+
+    /// Workload class supplied by the embedding host, if any.
+    #[must_use]
+    pub const fn workload(&self) -> Option<u16> {
+        self.workload
     }
 }
 
