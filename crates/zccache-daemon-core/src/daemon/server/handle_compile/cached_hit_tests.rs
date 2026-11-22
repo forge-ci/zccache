@@ -1,5 +1,27 @@
 use super::*;
 
+#[test]
+fn renamed_rustc_pdb_matches_the_cached_image_instead_of_explicit_metadata() {
+    let dir = tempfile::tempdir().unwrap();
+    let image = dir.path().join("new.exe");
+    let metadata = dir.path().join("metadata.pdb");
+    let pdb: NormalizedPath = image.with_extension("pdb").into();
+    let args = crate::depgraph::parse_rustc_args(
+        &[
+            "--target=x86_64-pc-windows-msvc".into(),
+            format!("--emit=link,metadata={}", metadata.display()),
+        ],
+        dir.path(),
+    );
+    let outputs = RustcRequestedOutputs::new(&args, &image, dir.path(), None);
+    let mut names = vec!["old.exe".into(), "metadata.pdb".into()];
+    assert!(outputs.is_optional(&pdb));
+    assert_eq!(outputs.payload_index(&names, &pdb), None);
+    names.push("old.pdb".into());
+    assert_eq!(outputs.payload_index(&names, &pdb), Some(2));
+    assert_eq!(outputs.payload_index(&names, &metadata.into()), Some(1));
+}
+
 fn file_time(path: &Path) -> kernal_api::platform::fs::FileTime {
     kernal_api::platform::fs::FileTime::from_last_modification_time(
         &std::fs::metadata(path).unwrap(),

@@ -2,8 +2,8 @@
 
 use super::super::*;
 use super::cached_hit::{
-    materialize_cached_compile_hit_offloaded, rustc_compat_payload_index_for, CachedHitFailure,
-    CachedHitPhases, OwnedCachedHitMaterializeRequest, RustcRequestedOutputs,
+    materialize_cached_compile_hit_offloaded, CachedHitFailure, CachedHitPhases,
+    OwnedCachedHitMaterializeRequest, RustcRequestedOutputs,
 };
 use crate::depgraph::depfile::user_depfile_destination;
 use crate::depgraph::UserDepFlags;
@@ -29,10 +29,12 @@ pub(super) fn artifact_ready_for_request(
     }
     if let Some(outputs) = requested_outputs {
         outputs.paths.iter().all(|output| {
-            rustc_compat_payload_index_for(&cached.meta.output_names, output).map_or_else(
-                || outputs.is_optional(output),
-                |index| cached.materialization_payload_ready(index),
-            )
+            outputs
+                .payload_index(&cached.meta.output_names, output)
+                .map_or_else(
+                    || outputs.is_optional(output),
+                    |index| cached.materialization_payload_ready(index),
+                )
         })
     } else {
         (0..cached.meta.output_names.len()).all(|index| cached.materialization_payload_ready(index))

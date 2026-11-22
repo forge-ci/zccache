@@ -405,7 +405,7 @@ pub(super) fn materialize_cached_compile_hit(
             let mut targets = Vec::with_capacity(requested_outputs.paths.len());
             let mut selected_payloads = Vec::with_capacity(requested_outputs.paths.len());
             for requested in &requested_outputs.paths {
-                let Some(i) = rustc_compat_payload_index_for(&names, requested) else {
+                let Some(i) = requested_outputs.payload_index(&names, requested) else {
                     if requested_outputs.is_optional(requested) {
                         continue;
                     }
@@ -749,6 +749,25 @@ impl RustcRequestedOutputs {
     pub(super) fn is_optional(&self, output: &NormalizedPath) -> bool {
         self.optional_pdb.as_ref() == Some(output)
     }
+
+    pub(super) fn payload_index(&self, names: &[String], output: &NormalizedPath) -> Option<usize> {
+        if !self.is_optional(output) {
+            return rustc_compat_payload_index_for(names, output);
+        }
+        let image = rustc_compat_payload_index_for(names, self.paths.first()?)?;
+        let pdb = super::super::rustc::msvc_pdb_sidecar_output_path(Path::new(&names[image]))?;
+        let name = pdb.file_name()?;
+        if self
+            .paths
+            .iter()
+            .any(|path| path != output && path.file_name() == Some(name))
+        {
+            return None;
+        }
+        names
+            .iter()
+            .position(|candidate| std::ffi::OsStr::new(candidate) == name)
+    }
 }
 
 pub(super) fn rustc_compat_payload_index_for(
@@ -796,7 +815,6 @@ fn rustc_output_kind(path: &std::path::Path) -> Option<&'static str> {
         Some("ll") => Some("llvm-ir"),
         Some("bc") => Some("llvm-bc"),
         Some("mir") => Some("mir"),
-        Some("pdb") => Some("pdb"),
         Some("rlib" | "a" | "exe" | "dll" | "so" | "dylib") | None => Some("link"),
         _ => None,
     }
