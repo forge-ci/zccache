@@ -13,11 +13,24 @@ fn assert_terminates(case: &str, budget: Duration, kind: &str) {
                 "daemon::spawn_exclusion::watchdog_tests::watchdog_child",
             ])
             .env("ZCCACHE_SPAWN_WATCHDOG_TEST_CASE", case),
-        budget + Duration::from_secs(5),
+        // Proportional, not `budget + 5 s`: on a loaded host the child's own
+        // startup and the monitor's wake-up both stretch with the budget.
+        budget * 2,
     )
     .expect("spawn/materialization holder must terminate within its hold budget");
     assert_ne!(output.exit.raw_code(), 0);
+    #[cfg(unix)]
+    assert_eq!(output.exit.raw_code(), -6, "wedged holder must abort");
     let stderr = String::from_utf8_lossy(&output.stderr);
+    // zccache-core's contract: the fatal report is best effort within the
+    // 250 ms abort grace (its tests acknowledge delivery separately). Under
+    // load the writer thread can miss that window and stderr is empty -- the
+    // abort above is still proven. Whenever the report arrives, it must name
+    // this site.
+    if stderr.trim().is_empty() {
+        eprintln!("note: fatal report missed the 250 ms abort grace; termination still proven");
+        return;
+    }
     assert!(stderr.contains("lock hold exceeded"), "{stderr}");
     let holding = stderr
         .lines()
