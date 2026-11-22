@@ -37,6 +37,44 @@ fn native_archive_inputs_cover_static_plain_and_all_search_paths() {
 }
 
 #[test]
+fn metadata_only_keys_build_probe_files_without_interpreting_them_as_archives() {
+    let temp = tempfile::tempdir().expect("fixture");
+    let library = archive(temp.path(), "native", "libfoo.a");
+    std::fs::write(temp.path().join("native/flag_check.c"), b"int main(void);")
+        .expect("build script probe source");
+
+    let (check, raw) = parsed(
+        &["--emit=dep-info,metadata", "-Lnative=native"],
+        temp.path(),
+    );
+    let tracked = inputs(&check, &raw, temp.path()).expect("metadata inputs");
+    assert_eq!(tracked.len(), 2);
+    assert!(tracked.iter().any(|input| input.path == library));
+    assert!(tracked
+        .iter()
+        .any(|input| input.path.as_path().ends_with("flag_check.c")));
+
+    let (explicit, raw) = parsed(
+        &["--emit=metadata", "-Lnative=native", "-lstatic=foo"],
+        temp.path(),
+    );
+    assert_eq!(
+        inputs(&explicit, &raw, temp.path()).expect("explicit native input")[0].path,
+        library,
+    );
+
+    let (link, raw) = parsed(&["--emit=metadata,link", "-Lnative=native"], temp.path());
+    assert!(inputs(&link, &raw, temp.path()).is_err());
+    for backend in ["-Zcodegen-backend=custom", "codegen-backend=custom"] {
+        let (check, raw) = parsed(
+            &["--emit=metadata", "-Lnative=native", backend],
+            temp.path(),
+        );
+        assert!(inputs(&check, &raw, temp.path()).is_err());
+    }
+}
+
+#[test]
 fn native_archive_search_order_is_first_directory_not_sorted_path() {
     let temp = tempfile::tempdir().expect("fixture");
     let first = archive(temp.path(), "z", "libfoo.a");

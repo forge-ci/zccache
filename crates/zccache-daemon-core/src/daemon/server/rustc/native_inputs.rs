@@ -112,7 +112,7 @@ fn resolve_target_archive(
 /// Reusing externs covers fast hits, request hits, depgraph hits and stores.
 fn inputs(
     parsed: &RustcParsedArgs,
-    _raw: &[String],
+    raw: &[String],
     cwd: &Path,
 ) -> Result<Vec<ExternCrate>, &'static str> {
     let libraries: Vec<_> = parsed
@@ -146,9 +146,21 @@ fn inputs(
             )?,
         });
     }
-    // Source #[link(kind="static")] can bundle an archive in an rlib
-    // without any argv -l. Use the same native input owner for every product.
-    add_transitive_archives(&dirs, cwd, &mut inputs)?;
+    // Keep native directory contents in the key even in check mode. For
+    // standard metadata emission, build-script probe files are opaque inputs,
+    // not files the native linker will interpret.
+    let metadata_only = parsed.emit_types.iter().any(|kind| kind == "metadata")
+        && parsed
+            .emit_types
+            .iter()
+            .all(|kind| matches!(kind.as_str(), "metadata" | "dep-info"))
+        && !raw.iter().any(|arg| {
+            arg.strip_prefix("-Z")
+                .unwrap_or(arg)
+                .trim_start()
+                .starts_with("codegen-backend")
+        });
+    add_transitive_archives(&dirs, cwd, metadata_only, &mut inputs)?;
     add_link_arg_files(&parsed.linker_args, cwd, &mut inputs)?;
     Ok(inputs)
 }
@@ -275,6 +287,7 @@ fn require_self_contained_native(path: &Path) -> Result<(), &'static str> {
 fn add_transitive_archives(
     dirs: &[NormalizedPath],
     cwd: &Path,
+    metadata_only: bool,
     inputs: &mut Vec<ExternCrate>,
 ) -> Result<(), &'static str> {
     for (index, dir) in dirs.iter().enumerate() {
@@ -293,7 +306,13 @@ fn add_transitive_archives(
             {
                 continue;
             }
-            require_self_contained_native(&path)?;
+            let build_probe_file = matches!(
+                path.file_name().and_then(|name| name.to_str()),
+                Some("flag_check" | "flag_check.exe" | "flag_check.c" | "bindgen.rs")
+            );
+            if !(metadata_only && build_probe_file) {
+                require_self_contained_native(&path)?;
+            }
             paths.push(NormalizedPath::new(path));
         }
         paths.sort();

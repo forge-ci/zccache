@@ -488,55 +488,53 @@ pub(super) async fn parse_single_compile_request(
         &state.compiler_hash_cache,
     )
     .await;
-    let rust_inputs_complete = crate::daemon::server::rustc::library_inputs::complete_context(
-        state_arc,
-        &compilation,
-        &mut build_result,
-        cwd,
-    )
-    .await;
-    if let BuildContextResult::Rustc {
-        rustc_args,
-        native_inputs_complete,
-        ..
-    } = &build_result
-    {
-        if !native_inputs_complete
-            || !rust_inputs_complete
-            || (rustc_args.crate_types == ["cdylib"]
+    // Reject known-incomplete inputs before spawning transitive library probes.
+    let refusal = match &build_result {
+        BuildContextResult::Rustc {
+            native_inputs_complete: false,
+            ..
+        } => Some("native library input identities are incomplete".into()),
+        BuildContextResult::Rustc { rustc_args, .. }
+            if rustc_args.crate_types == ["cdylib"]
                 && !dylint_cdylib_has_complete_output_identity(
                     rustc_args,
                     output_path.as_path(),
                     cwd,
                     client_env.as_deref(),
-                ))
+                ) =>
         {
-            record_passthrough_reason(
-                "library inputs or Dylint output identity is incomplete".into(),
-            );
-            state.stats.record_non_cacheable();
-            test_harness_admission::observe_bypass();
-            record_session_stat(&state.sessions, sid, |tracker| {
-                tracker.record_non_cacheable()
-            });
-            write_session_log(
-                &state.sessions,
-                sid,
-                "non-cacheable: library inputs or Dylint output identity is incomplete",
-            );
-            return Err(run_compiler_direct(
-                state,
-                compiler,
-                raw_args,
-                cwd,
-                &state.sessions,
-                sid,
-                &client_env,
-                &stdin,
-                state.depfile_tmpdir.as_path(),
-            )
-            .await);
+            Some("Dylint dynamic library output identity is incomplete".into())
         }
+        _ => crate::daemon::server::rustc::library_inputs::complete_context(
+            state_arc,
+            &compilation,
+            &mut build_result,
+            cwd,
+        )
+        .await
+        .err()
+        .map(|reason| format!("transitive Rust library inputs: {reason}")),
+    };
+    if let Some(reason) = refusal {
+        write_session_log(&state.sessions, sid, &format!("non-cacheable: {reason}"));
+        record_passthrough_reason(reason);
+        state.stats.record_non_cacheable();
+        test_harness_admission::observe_bypass();
+        record_session_stat(&state.sessions, sid, |tracker| {
+            tracker.record_non_cacheable()
+        });
+        return Err(run_compiler_direct(
+            state,
+            compiler,
+            raw_args,
+            cwd,
+            &state.sessions,
+            sid,
+            &client_env,
+            &stdin,
+            state.depfile_tmpdir.as_path(),
+        )
+        .await);
     }
 
     Ok(ParsedSingleRequest {
