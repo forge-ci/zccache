@@ -1,6 +1,6 @@
 //! Reconcile compiler-declared staged outputs with physical filenames.
 
-use super::staged_plan::StagedCompilePlan;
+use super::staged_plan::{StagedCompilePlan, StagedOutputRole};
 use crate::core::path::NormalizedPath;
 use std::io;
 
@@ -17,6 +17,12 @@ impl StagedCompilePlan {
     /// `<declared-name>.<suffix>`. Ambiguous or unrelated side outputs remain
     /// unsupported rather than guessing a target-specific convention.
     pub(in crate::daemon::server) fn observe_compiler_output_names(&mut self) -> io::Result<()> {
+        // A successful Rust link can omit its PDB, for example with debuginfo
+        // disabled. Keep other I/O errors for the normal materialization path.
+        self.outputs.retain(|output| {
+            output.role != StagedOutputRole::RustPdb
+                || !matches!(output.staged.try_exists(), Ok(false))
+        });
         let declared_staged_paths: Vec<_> = self
             .outputs
             .iter()

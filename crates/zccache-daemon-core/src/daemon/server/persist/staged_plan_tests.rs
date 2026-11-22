@@ -53,6 +53,36 @@ fn rust_plan_rewrites_output_before_spawn() {
 }
 
 #[test]
+fn rust_plan_materializes_pdb_only_when_the_linker_emits_it() {
+    let _staged = enable_staged_tests();
+    let temp = tempdir().unwrap();
+    let image: NormalizedPath = temp.path().join("target/doc_demo.exe").into();
+    let pdb: NormalizedPath = image.with_extension("pdb").into();
+    for emits_pdb in [false, true] {
+        let mut plan = StagedCompilePlan::rustc(
+            temp.path(),
+            &["-o".into(), image.to_string_lossy().into_owned()],
+            &image,
+            &[image.clone(), pdb.clone()],
+            temp.path(),
+        )
+        .unwrap()
+        .unwrap();
+        std::fs::write(plan.primary_staged(), b"executable").unwrap();
+        if emits_pdb {
+            std::fs::write(plan.staged_for_requested(&pdb).unwrap(), b"debug info").unwrap();
+        }
+
+        plan.observe_compiler_output_names().unwrap();
+        assert_eq!(plan.requested_output_paths().contains(&pdb), emits_pdb);
+        plan.materialize_without_cleanup(MaterializationMode::Copy)
+            .unwrap();
+        assert_eq!(std::fs::read(&image).unwrap(), b"executable");
+        assert_eq!(pdb.is_file(), emits_pdb);
+    }
+}
+
+#[test]
 fn rust_staging_paths_do_not_change_published_output_bytes() {
     let Some(rustc) = crate::test_support::find_rustc() else {
         return;

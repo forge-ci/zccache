@@ -137,6 +137,7 @@ fn missing_filename(reason: StagedPlanReason) -> StagedPlanError {
 pub(in crate::daemon::server) enum StagedOutputRole {
     Regular,
     Depfile,
+    RustPdb,
 }
 
 impl StagedOutputRole {
@@ -213,6 +214,7 @@ impl StagedCompilePlan {
 
         let result = (|| -> Result<StagedPlanOutcome<Self>, StagedPlanError> {
             let mut primary = absolute(primary_output, cwd);
+            let pdb = super::super::rustc::msvc_pdb_sidecar_output_path(&primary);
             let mut outputs = Vec::with_capacity(expected_outputs.len());
             for requested in expected_outputs {
                 let requested = absolute(requested, cwd);
@@ -231,7 +233,11 @@ impl StagedCompilePlan {
                 outputs.push(StagedOutputPlan {
                     requested: requested.clone(),
                     staged,
-                    role: StagedOutputRole::from_kind(&output_kind(&requested)),
+                    role: if pdb.as_ref() == Some(&requested) {
+                        StagedOutputRole::RustPdb
+                    } else {
+                        StagedOutputRole::from_kind(&output_kind(&requested))
+                    },
                 });
             }
             for (kind, path) in emit_specs(args) {
