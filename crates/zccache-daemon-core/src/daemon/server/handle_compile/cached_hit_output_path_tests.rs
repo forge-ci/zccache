@@ -62,6 +62,7 @@ fn materialize(
     key: &str,
     output_path: &NormalizedPath,
     rustc_archive_hardlink_eligible: Option<bool>,
+    rustc_metadata_compat_outputs: Option<RustcRequestedOutputs>,
 ) {
     let source_path: NormalizedPath = fx.dir.path().join("source.cc").into();
     let secondary_output_dir: NormalizedPath = output_path
@@ -86,7 +87,7 @@ fn materialize(
         record_compilation: true,
         downgrade_output_metadata: false,
         mtime_floor_paths: Vec::new(),
-        rustc_metadata_compat_outputs: None,
+        rustc_metadata_compat_outputs,
         rustc_archive_hardlink_eligible,
         materialization_mode: MaterializationMode::Auto,
         pch_mtime_replay: true,
@@ -104,11 +105,39 @@ fn materialize(
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn rustc_hit_replays_an_executable_cached_without_its_optional_pdb() {
+    let key = "rustc-no-pdb";
+    let fx = fixture(key, "doc_demo.exe");
+    let output: NormalizedPath = fx.dir.path().join("doc_demo.exe").into();
+    let pdb: NormalizedPath = output.with_extension("pdb").into();
+    let args = crate::depgraph::parse_rustc_args(
+        &[
+            "--target=x86_64-pc-windows-msvc".into(),
+            "--emit=link".into(),
+        ],
+        fx.dir.path(),
+    );
+    let outputs = RustcRequestedOutputs::new(&args, &output, fx.dir.path(), None);
+    assert!(outputs.paths.contains(&pdb));
+    assert!(outputs.is_optional(&pdb));
+    assert!(super::super::hit_branches::artifact_ready_for_request(
+        &fx.state,
+        key,
+        None,
+        Some(&outputs),
+    ));
+
+    materialize(&fx, key, &output, Some(false), Some(outputs));
+    assert_eq!(std::fs::read(&output).unwrap(), fx.payload.as_slice());
+    assert!(!pdb.exists());
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn cc_hit_writes_primary_output_to_the_requested_path_not_the_cached_name() {
     let fx = fixture("cc-rename-key", "a.o");
     let requested: NormalizedPath = fx.dir.path().join("b.o").into();
 
-    materialize(&fx, "cc-rename-key", &requested, None);
+    materialize(&fx, "cc-rename-key", &requested, None, None);
 
     assert_eq!(
         std::fs::read(&requested).unwrap(),
@@ -191,7 +220,12 @@ async fn perf_rustc_out_dir_hit_materializes_b_depinfo_without_a_paths() {
         record_compilation: true,
         downgrade_output_metadata: false,
         mtime_floor_paths: Vec::new(),
-        rustc_metadata_compat_outputs: Some(vec![output_path.clone(), depfile_dest.clone()]),
+        rustc_metadata_compat_outputs: Some(
+            super::super::cached_hit::RustcRequestedOutputs::required(vec![
+                output_path.clone(),
+                depfile_dest.clone(),
+            ]),
+        ),
         rustc_archive_hardlink_eligible: Some(true),
         materialization_mode: MaterializationMode::Auto,
         pch_mtime_replay: true,
@@ -220,7 +254,7 @@ async fn cc_hit_with_extensionless_request_keeps_the_exact_requested_name() {
     let fx = fixture("cc-ext-key", "prog.o");
     let requested: NormalizedPath = fx.dir.path().join("prog").into();
 
-    materialize(&fx, "cc-ext-key", &requested, None);
+    materialize(&fx, "cc-ext-key", &requested, None, None);
 
     assert_eq!(std::fs::read(&requested).unwrap(), fx.payload.as_slice());
     assert!(!fx.dir.path().join("prog.o").exists());
@@ -231,7 +265,7 @@ async fn rustc_hit_restores_the_compiler_observed_primary_suffix() {
     let fx = fixture("rustc-wasm-key", "wasm_restore.wasm");
     let requested: NormalizedPath = fx.dir.path().join("wasm_restore").into();
 
-    materialize(&fx, "rustc-wasm-key", &requested, Some(false));
+    materialize(&fx, "rustc-wasm-key", &requested, Some(false), None);
 
     assert_eq!(
         std::fs::read(fx.dir.path().join("wasm_restore.wasm")).unwrap(),

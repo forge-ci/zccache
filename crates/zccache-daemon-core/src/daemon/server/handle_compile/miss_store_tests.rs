@@ -125,7 +125,8 @@ async fn perf_staged_rust_hit_uses_provisional_payload_before_durable_publicatio
         args: &verdict_args,
     }
     .keys(&key);
-    let requested_outputs = vec![requested.clone()];
+    let requested_outputs =
+        super::super::cached_hit::RustcRequestedOutputs::required(vec![requested.clone()]);
     let started = Instant::now();
     super::super::hit_branches::await_artifact_publication_if_needed(
         &state,
@@ -232,7 +233,8 @@ async fn visible_artifact_waits_for_pending_sibling_verdict() {
     let plain_verdict_key = "plain-verdict";
     let requested_verdict_key = "dylint-verdict";
     let requested_output: NormalizedPath = temp.path().join("output.rmeta").into();
-    let requested_outputs = vec![requested_output];
+    let requested_outputs =
+        super::super::cached_hit::RustcRequestedOutputs::required(vec![requested_output]);
     let verdict = |stderr: &[u8]| ArtifactVerdict {
         stdout: Arc::new(Vec::new()),
         stderr: Arc::new(stderr.to_vec()),
@@ -313,7 +315,8 @@ async fn visible_metadata_waits_for_pending_payload_replacement() {
     let key = "stale-rust-artifact";
     let verdict_key = "rustc-verdict";
     let requested_output: NormalizedPath = temp.path().join("output.rmeta").into();
-    let requested_outputs = vec![requested_output];
+    let requested_outputs =
+        super::super::cached_hit::RustcRequestedOutputs::required(vec![requested_output]);
     let metadata = || {
         let mut meta = ArtifactIndex::new(
             vec!["output.rmeta".to_string()],

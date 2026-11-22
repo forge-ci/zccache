@@ -3,7 +3,7 @@
 use super::super::*;
 use super::cached_hit::{
     materialize_cached_compile_hit_offloaded, rustc_compat_payload_index_for, CachedHitFailure,
-    CachedHitPhases, OwnedCachedHitMaterializeRequest,
+    CachedHitPhases, OwnedCachedHitMaterializeRequest, RustcRequestedOutputs,
 };
 use crate::depgraph::depfile::user_depfile_destination;
 use crate::depgraph::UserDepFlags;
@@ -14,7 +14,7 @@ pub(super) fn artifact_ready_for_request(
     state: &SharedState,
     key_hex: &str,
     verdict_keys: Option<&crate::depgraph::RustcVerdictKeys>,
-    requested_outputs: Option<&[NormalizedPath]>,
+    requested_outputs: Option<&RustcRequestedOutputs>,
 ) -> bool {
     let Some(cached) = state.artifacts.get(key_hex) else {
         return false;
@@ -28,9 +28,11 @@ pub(super) fn artifact_ready_for_request(
         }
     }
     if let Some(outputs) = requested_outputs {
-        outputs.iter().all(|output| {
-            rustc_compat_payload_index_for(&cached.meta.output_names, output)
-                .is_some_and(|index| cached.materialization_payload_ready(index))
+        outputs.paths.iter().all(|output| {
+            rustc_compat_payload_index_for(&cached.meta.output_names, output).map_or_else(
+                || outputs.is_optional(output),
+                |index| cached.materialization_payload_ready(index),
+            )
         })
     } else {
         (0..cached.meta.output_names.len()).all(|index| cached.materialization_payload_ready(index))
@@ -41,7 +43,7 @@ pub(super) async fn await_artifact_publication_if_needed(
     state: &SharedState,
     key_hex: &str,
     verdict_keys: Option<&crate::depgraph::RustcVerdictKeys>,
-    requested_outputs: Option<&[NormalizedPath]>,
+    requested_outputs: Option<&RustcRequestedOutputs>,
 ) {
     let deadline = tokio::time::Instant::now() + pending_writes::PENDING_PAYLOAD_WAIT_TIMEOUT;
     while state.pending_cache_writes.contains_key(key_hex)
@@ -258,7 +260,7 @@ pub(super) async fn try_request_cache_hit(probe: RequestCacheHitProbe<'_>) -> Op
         state,
         &request.artifact_key_hex,
         request.verdict_keys.as_ref(),
-        request.rustc_metadata_compat_outputs.as_deref(),
+        request.rustc_metadata_compat_outputs.as_ref(),
     )
     .await;
     if crate::compiler::detect_family(&compiler_path.to_string_lossy())
@@ -387,7 +389,7 @@ pub(super) async fn try_fast_hit(probe: FastHitProbe<'_>) -> Option<Response> {
         state,
         &entry_artifact_key_hex,
         verdict_keys.as_ref(),
-        rustc_requested_outputs.as_deref(),
+        rustc_requested_outputs.as_ref(),
     )
     .await;
     let response = materialize_cached_compile_hit_offloaded(OwnedCachedHitMaterializeRequest {
@@ -553,7 +555,7 @@ pub(super) async fn try_depgraph_cached_hit(
         state,
         artifact_key_hex,
         verdict_keys.as_ref(),
-        rustc_requested_outputs.as_deref(),
+        rustc_requested_outputs.as_ref(),
     )
     .await;
 
@@ -651,15 +653,10 @@ fn rustc_requested_outputs(
     output_path: &NormalizedPath,
     cwd: &Path,
     client_env: Option<&[(String, String)]>,
-) -> Option<Vec<NormalizedPath>> {
+) -> Option<RustcRequestedOutputs> {
     let parsed = crate::depgraph::parse_rustc_args(effective_args, cwd);
-    let outputs = crate::daemon::server::rustc_expected_output_paths(
-        &parsed,
-        output_path.as_path(),
-        cwd,
-        client_env,
-    );
-    if parsed.explicit_emit_paths.is_empty() && outputs.len() == 1 {
+    let outputs = RustcRequestedOutputs::new(&parsed, output_path, cwd, client_env);
+    if parsed.explicit_emit_paths.is_empty() && outputs.paths.len() == 1 {
         return None;
     }
     Some(outputs)

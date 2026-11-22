@@ -57,7 +57,7 @@ pub(super) struct CachedHitMaterializeRequest<'a> {
     pub(super) record_compilation: bool,
     pub(super) downgrade_output_metadata: bool,
     pub(super) mtime_floor_paths: Vec<NormalizedPath>,
-    pub(super) rustc_metadata_compat_outputs: Option<Vec<NormalizedPath>>,
+    pub(super) rustc_metadata_compat_outputs: Option<RustcRequestedOutputs>,
     /// `Some` identifies a parsed rustc invocation and records whether its
     /// crate type authorizes `.rlib` delivery. `.rmeta` remains eligible for
     /// any parsed rustc invocation; `None` keeps staged outputs independent.
@@ -88,7 +88,7 @@ pub(super) struct OwnedCachedHitMaterializeRequest {
     pub(super) record_compilation: bool,
     pub(super) downgrade_output_metadata: bool,
     pub(super) mtime_floor_paths: Vec<NormalizedPath>,
-    pub(super) rustc_metadata_compat_outputs: Option<Vec<NormalizedPath>>,
+    pub(super) rustc_metadata_compat_outputs: Option<RustcRequestedOutputs>,
     pub(super) rustc_archive_hardlink_eligible: Option<bool>,
     /// This request's resolved `ZCCACHE_MODE` (#1683).
     pub(super) materialization_mode: MaterializationMode,
@@ -275,14 +275,14 @@ pub(super) fn materialize_cached_compile_hit(
         },
     );
     if exit_code != 0 {
-        if let Some(requested_outputs) = rustc_metadata_compat_outputs.as_deref() {
+        if let Some(requested_outputs) = rustc_metadata_compat_outputs.as_ref() {
             stdout = Arc::new(rehydrate_staged_output_bytes(
                 stdout.as_slice(),
-                requested_outputs,
+                &requested_outputs.paths,
             ));
             stderr = Arc::new(rehydrate_staged_output_bytes(
                 stderr.as_slice(),
-                requested_outputs,
+                &requested_outputs.paths,
             ));
         }
         // A verdict is diagnostics and status, not an authorization to write
@@ -402,10 +402,13 @@ pub(super) fn materialize_cached_compile_hit(
     let provisional_staged = payloads.is_provisional_staged();
     let (targets, payloads_to_write): (Vec<NormalizedPath>, Vec<CachedPayload>) =
         if let Some(requested_outputs) = rustc_metadata_compat_outputs {
-            let mut targets = Vec::with_capacity(requested_outputs.len());
-            let mut selected_payloads = Vec::with_capacity(requested_outputs.len());
-            for requested in requested_outputs {
-                let Some(i) = rustc_compat_payload_index_for(&names, &requested) else {
+            let mut targets = Vec::with_capacity(requested_outputs.paths.len());
+            let mut selected_payloads = Vec::with_capacity(requested_outputs.paths.len());
+            for requested in &requested_outputs.paths {
+                let Some(i) = rustc_compat_payload_index_for(&names, requested) else {
+                    if requested_outputs.is_optional(requested) {
+                        continue;
+                    }
                     write_session_log(
                         &state.sessions,
                         sid,
@@ -424,7 +427,7 @@ pub(super) fn materialize_cached_compile_hit(
                 // and physically emits `<crate>.wasm`.  Preserve that observed
                 // suffix beneath the current request's directory instead of
                 // turning a Wasm artifact back into an extensionless file.
-                targets.push(rustc_compat_materialization_target(&requested, &names[i]));
+                targets.push(rustc_compat_materialization_target(requested, &names[i]));
                 selected_payloads.push(payloads[i].clone());
             }
             (targets, selected_payloads)
@@ -711,6 +714,43 @@ pub(in crate::daemon::server) fn cached_depfile_payload_present(
     names.get(1).is_some_and(|name| !is_sidecar(name)) && sizes.get(1).is_some_and(|size| *size > 0)
 }
 
+#[derive(Clone)]
+pub(super) struct RustcRequestedOutputs {
+    pub(super) paths: Vec<NormalizedPath>,
+    pub(super) optional_pdb: Option<NormalizedPath>,
+}
+
+impl RustcRequestedOutputs {
+    pub(super) fn new(
+        args: &crate::depgraph::RustcParsedArgs,
+        output: &Path,
+        cwd: &Path,
+        client_env: Option<&[(String, String)]>,
+    ) -> Self {
+        let paths = super::super::rustc_expected_output_paths(args, output, cwd, client_env);
+        let optional_pdb =
+            super::super::rustc::msvc_pdb_sidecar_output_path(output).filter(|pdb| {
+                paths.contains(pdb) && !args.explicit_emit_paths.iter().any(|(_, path)| path == pdb)
+            });
+        Self {
+            paths,
+            optional_pdb,
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn required(paths: Vec<NormalizedPath>) -> Self {
+        Self {
+            paths,
+            optional_pdb: None,
+        }
+    }
+
+    pub(super) fn is_optional(&self, output: &NormalizedPath) -> bool {
+        self.optional_pdb.as_ref() == Some(output)
+    }
+}
+
 pub(super) fn rustc_compat_payload_index_for(
     names: &[String],
     requested: &NormalizedPath,
@@ -756,6 +796,7 @@ fn rustc_output_kind(path: &std::path::Path) -> Option<&'static str> {
         Some("ll") => Some("llvm-ir"),
         Some("bc") => Some("llvm-bc"),
         Some("mir") => Some("mir"),
+        Some("pdb") => Some("pdb"),
         Some("rlib" | "a" | "exe" | "dll" | "so" | "dylib") | None => Some("link"),
         _ => None,
     }
