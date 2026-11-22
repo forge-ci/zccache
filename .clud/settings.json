@@ -1,0 +1,7 @@
+{
+  "pr_checks": {
+    "commands": [
+      "soldr lint rust --host-only --check"
+    ]
+  }
+}

@@ -62,6 +62,8 @@ soldr cargo bench -p zccache            # criterion benches live in crates/zccac
 
 ## Local gate (before every push)
 
+Pushes from clud sessions are gated by `pr_checks` (talos-hq/clud#2720): run `clud pr-check` (or `./push`) before pushing; it runs `soldr lint rust --host-only --check` (formatting, Clippy with `-D warnings`, and configured Dylint libraries). The broader `./lint` runtime blocker is tracked in #2229.
+
 When the user explicitly requests remote CI because the local host is busy or
 Bosn cannot produce a valid receipt, push the committed branch without local
 attestation and require the full remote PR checks before merge. Do not retry
