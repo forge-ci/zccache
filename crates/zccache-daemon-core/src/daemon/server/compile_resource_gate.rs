@@ -39,6 +39,7 @@ pub struct HostCompilerRequest<'a> {
     args: &'a [String],
     source: Option<&'a Path>,
     host_admission_class: Option<u32>,
+    exclusive: bool,
 }
 
 impl<'a> HostCompilerRequest<'a> {
@@ -48,6 +49,7 @@ impl<'a> HostCompilerRequest<'a> {
             args,
             source,
             host_admission_class: HOST_ADMISSION_CLASS.try_with(|class| *class).ok().flatten(),
+            exclusive: false,
         }
     }
 
@@ -70,6 +72,13 @@ impl<'a> HostCompilerRequest<'a> {
     #[must_use]
     pub fn host_admission_class(&self) -> Option<u32> {
         self.host_admission_class
+    }
+
+    /// Effective exclusivity after combining the built-in and host
+    /// classifiers. Populated for the host's `acquire` callback.
+    #[must_use]
+    pub fn is_exclusive(&self) -> bool {
+        self.exclusive
     }
 }
 
@@ -342,12 +351,13 @@ pub(super) async fn host_admission(
     source: Option<&Path>,
     built_in: bool,
 ) -> Result<(bool, HostAdmissionPermit), HostAdmissionError> {
-    let request = HostCompilerRequest::new(family, args, source);
+    let mut request = HostCompilerRequest::new(family, args, source);
     let exclusive = combines_exclusive_admission(
         built_in,
         state.host_admission_classifier.as_deref(),
         HostCompilerRequest::new(family, args, source),
     )?;
+    request.exclusive = exclusive;
     let permit = match state.host_admission_classifier.as_deref() {
         Some(classifier) => classifier.acquire(request).await?,
         None => HostAdmissionPermit::default(),
