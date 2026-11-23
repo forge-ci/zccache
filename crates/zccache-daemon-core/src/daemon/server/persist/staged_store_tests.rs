@@ -693,12 +693,14 @@ fn digest_file_streams_from_a_small_worker_stack() {
     expected.update(&bytes);
     let expected = expected.finalize();
 
-    let (size, hex, digest) = std::thread::Builder::new()
+    let worker = std::thread::Builder::new()
         .stack_size(256 * 1024)
         .spawn(move || digest_file(&path).unwrap())
-        .unwrap()
-        .join()
         .unwrap();
+    let (size, hex, digest) =
+        zccache_core::wait::join_for(worker, std::time::Duration::from_secs(10))
+            .expect("staged digest worker exceeded its deadline")
+            .unwrap();
 
     assert_eq!(size, bytes.len() as u64);
     assert_eq!(hex, expected.to_hex().to_string());
