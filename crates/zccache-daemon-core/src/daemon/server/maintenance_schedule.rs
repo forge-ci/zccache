@@ -434,7 +434,7 @@ impl MaintenanceSchedule {
                         if !state.dep_graph_load_complete.load(Ordering::Acquire) {
                             continue;
                         }
-                        let contexts = state.dep_graph.load().context_count();
+                        let contexts = state.dep_graph.load().stats().context_count;
                         let decision =
                             depgraph_save_due(waited, interval, contexts, last_saved_contexts);
                         let decision = if state.dep_graph.load().needs_checkpoint() {
@@ -458,7 +458,7 @@ impl MaintenanceSchedule {
                             Arc::clone(&state),
                             runtime_handle.as_ref(),
                             move |dg| {
-                                let saved = dg.context_count();
+                                let saved = dg.stats().context_count;
                                 let result = if reason == "incremental" {
                                     dg.persist_incremental(&save_path)
                                 } else {

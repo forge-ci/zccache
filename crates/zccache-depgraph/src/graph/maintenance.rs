@@ -227,17 +227,11 @@ impl DepGraph {
     pub fn stats(&self) -> DepGraphStats {
         DepGraphStats {
             file_count: self.files.len(),
-            context_count: self.context_count(),
+            context_count: self.contexts.len(),
             checks: self.checks.load(Ordering::Relaxed),
             hits: self.hits.load(Ordering::Relaxed),
             misses: self.misses.load(Ordering::Relaxed),
         }
-    }
-
-    /// Count compiler contexts without traversing the file map's shards.
-    #[must_use]
-    pub fn context_count(&self) -> usize {
-        self.contexts.len()
     }
 
     /// Get the state of a context entry.
