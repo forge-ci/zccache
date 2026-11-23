@@ -595,7 +595,14 @@ pub(super) async fn try_depgraph_cached_hit(
             cross_root_validate_ns: 0,
         },
     })
-    .await?;
+    .await
+    .inspect_err(|failure| {
+        tracing::debug!(
+            artifact_key = artifact_key_hex,
+            reason = failure.miss_bucket().1,
+            "verified depgraph artifact could not be restored"
+        );
+    })?;
     if matches!(response, Response::Error { .. }) {
         return Ok(response);
     }
