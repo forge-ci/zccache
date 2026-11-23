@@ -521,8 +521,10 @@ result but conservatively suppresses its multi-source cache publication until
 a true change counter is available.
 
 `ZCCACHE_STAGED_ARTIFACTS=off` is the rollout kill switch. Diagnostic values
-`rust` and `c-cpp` limit staging to one compiler family; `exec` enables exact
-generic execution; and `all` also opts declared linker outputs into staging. These compatibility values
+`rust` and `c-cpp` limit staging to one compiler family.
+`rust-nonincremental` stages Rust compiles without an incremental output directory.
+The value `exec` enables exact generic execution, and `all` also opts declared
+linker outputs into staging. These compatibility values
 remain supported through the 1.13.x release line and will not be considered for
 removal before 1.14. Legacy v1 and pack entries remain readable while staging
 is disabled.

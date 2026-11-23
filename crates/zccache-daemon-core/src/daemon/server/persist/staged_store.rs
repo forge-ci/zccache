@@ -216,7 +216,7 @@ pub(super) fn staged_rust_lane_enabled(args: &[String], cwd: &Path) -> bool {
         .as_deref()
         .is_some_and(|mode| mode.trim().eq_ignore_ascii_case("rust-nonincremental"))
     {
-        return crate::depgraph::rustc_args::parse_rustc_args(args, cwd)
+        return crate::depgraph::parse_rustc_args(args, cwd)
             .incremental_dir
             .is_none();
     }
