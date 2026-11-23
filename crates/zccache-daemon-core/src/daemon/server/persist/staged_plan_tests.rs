@@ -53,6 +53,31 @@ fn rust_plan_rewrites_output_before_spawn() {
 }
 
 #[test]
+fn nonincremental_rust_mode_stages_only_compiles_without_incremental_state() {
+    let _staged = StagedArtifactsEnvGuard::set("rust-nonincremental");
+    let temp = tempdir().unwrap();
+    let output: NormalizedPath = temp.path().join("target/libx.rmeta").into();
+    let mut args = vec!["--emit=metadata".into(), "--out-dir=target".into()];
+    let plan = |args: &[String]| {
+        StagedCompilePlan::rustc(
+            temp.path(),
+            args,
+            &output,
+            std::slice::from_ref(&output),
+            temp.path(),
+        )
+    };
+    plan(&args).unwrap().expect("stage nonincremental Rust").cleanup().unwrap();
+
+    args.extend(["-C".into(), "incremental=target/incremental".into()]);
+    assert!(matches!(plan(&args), StagedPlanOutcome::Unsupported(_)));
+
+    args.truncate(2);
+    args.push("-Cincremental=target/incremental".into());
+    assert!(matches!(plan(&args), StagedPlanOutcome::Unsupported(_)));
+}
+
+#[test]
 fn rust_staging_paths_do_not_change_published_output_bytes() {
     let Some(rustc) = crate::test_support::find_rustc() else {
         return;
