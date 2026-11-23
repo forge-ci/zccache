@@ -184,13 +184,20 @@ pub(super) async fn acquire_compiler_admission(
     host: HostAdmissionPermit,
 ) -> Result<(CompilerAdmission, Option<usize>), kernal_api::async_engine::SemaphoreAcquireTimedOut>
 {
+    let slot_started = std::time::Instant::now();
     let (compile, available_before) = super::compile_progress::acquire_compile_gate(
         state.compile_concurrency.as_ref(),
         &state.compile_queue,
         zccache_core::sync::OPERATION_TIMEOUT,
     )
     .await?;
+    super::inner_trace::record_ns("compiler_slot_wait", slot_started.elapsed().as_nanos() as u64);
+    let resource_started = std::time::Instant::now();
     let resource = state.compile_resource_gate.acquire(exclusive).await;
+    super::inner_trace::record_ns(
+        "compiler_resource_wait",
+        resource_started.elapsed().as_nanos() as u64,
+    );
     Ok((
         CompilerAdmission {
             _resource: resource,
@@ -330,6 +337,7 @@ pub(super) async fn host_admission(
     source: Option<&Path>,
     built_in: bool,
 ) -> Result<(bool, HostAdmissionPermit), HostAdmissionError> {
+    let started = std::time::Instant::now();
     let request = HostCompilerRequest::new(family, args, source);
     let exclusive = combines_exclusive_admission(
         built_in,
@@ -340,6 +348,7 @@ pub(super) async fn host_admission(
         Some(classifier) => classifier.acquire(request).await?,
         None => HostAdmissionPermit::default(),
     };
+    super::inner_trace::record_ns("host_compiler_admission", started.elapsed().as_nanos() as u64);
     Ok((exclusive, permit))
 }
 

@@ -488,6 +488,11 @@ pub(super) async fn parse_single_compile_request(
         &state.compiler_hash_cache,
     )
     .await;
+    super::super::inner_trace::record_ns(
+        "build_compile_context",
+        context_start.elapsed().as_nanos() as u64,
+    );
+    let library_inputs_started = std::time::Instant::now();
     let rust_inputs_complete = crate::daemon::server::rustc::library_inputs::complete_context(
         state_arc,
         &compilation,
@@ -495,6 +500,10 @@ pub(super) async fn parse_single_compile_request(
         cwd,
     )
     .await;
+    super::super::inner_trace::record_ns(
+        "rust_library_input_discovery",
+        library_inputs_started.elapsed().as_nanos() as u64,
+    );
     if let BuildContextResult::Rustc {
         rustc_args,
         native_inputs_complete,
