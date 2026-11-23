@@ -682,3 +682,25 @@ fn staged_payload_publication_hashes_once_and_writes_each_payload_once() {
         "payload publication must not stage a scratch copy"
     );
 }
+
+#[test]
+fn digest_file_streams_from_a_small_worker_stack() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("staged-artifact");
+    let bytes = vec![0x5a; 2 * 1024 * 1024 + 17];
+    fs::write(&path, &bytes).unwrap();
+    let mut expected = kernal_api::hash::Blake3Hasher::new();
+    expected.update(&bytes);
+    let expected = expected.finalize();
+
+    let (size, hex, digest) = std::thread::Builder::new()
+        .stack_size(256 * 1024)
+        .spawn(move || digest_file(&path).unwrap())
+        .unwrap()
+        .join()
+        .unwrap();
+
+    assert_eq!(size, bytes.len() as u64);
+    assert_eq!(hex, expected.to_hex().to_string());
+    assert_eq!(digest, *expected.as_bytes());
+}
