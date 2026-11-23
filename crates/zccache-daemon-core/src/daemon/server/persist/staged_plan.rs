@@ -18,7 +18,9 @@ use super::staged_paths::{
 use super::staged_store::materialization_error_progress;
 #[cfg(test)]
 use super::staged_store::{inject_staged_fault, StagedFaultGuard, StagedFaultPoint};
-use super::staged_store::{materialization_error, staged_lane_enabled, StagedMaterializationStats};
+use super::staged_store::{
+    materialization_error, staged_lane_enabled, staged_rust_lane_enabled, StagedMaterializationStats,
+};
 use crate::core::config::MaterializationMode;
 use crate::core::path::NormalizedPath;
 use crate::depgraph::DepfileStrategy;
@@ -188,7 +190,7 @@ impl StagedCompilePlan {
         expected_outputs: &[NormalizedPath],
         cwd: &Path,
     ) -> StagedPlanOutcome<Self> {
-        if !staged_lane_enabled(crate::compiler::CompilerFamily::Rustc) {
+        if !staged_rust_lane_enabled(args, cwd) {
             return StagedPlanOutcome::Unsupported(StagedPlanReason::LaneDisabled);
         }
         if emit_to_stdout(args) {

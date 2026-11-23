@@ -67,7 +67,11 @@ fn nonincremental_rust_mode_stages_only_compiles_without_incremental_state() {
             temp.path(),
         )
     };
-    plan(&args).unwrap().expect("stage nonincremental Rust").cleanup().unwrap();
+    plan(&args)
+        .unwrap()
+        .expect("stage nonincremental Rust")
+        .cleanup()
+        .unwrap();
 
     args.extend(["-C".into(), "incremental=target/incremental".into()]);
     assert!(matches!(plan(&args), StagedPlanOutcome::Unsupported(_)));

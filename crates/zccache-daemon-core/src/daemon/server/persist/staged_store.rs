@@ -208,6 +208,21 @@ pub(in crate::daemon::server) fn staged_lane_enabled(
     staged_lane_enabled_for(std::env::var(STAGED_ARTIFACTS_ENV).ok().as_deref(), family)
 }
 
+/// Incremental rustc tracks the remap options in its compiler state. A
+/// rotating staging prefix can change metadata bytes after a no-op edit.
+pub(super) fn staged_rust_lane_enabled(args: &[String], cwd: &Path) -> bool {
+    let mode = std::env::var(STAGED_ARTIFACTS_ENV).ok();
+    if mode
+        .as_deref()
+        .is_some_and(|mode| mode.trim().eq_ignore_ascii_case("rust-nonincremental"))
+    {
+        return crate::depgraph::rustc_args::parse_rustc_args(args, cwd)
+            .incremental_dir
+            .is_none();
+    }
+    staged_lane_enabled_for(mode.as_deref(), crate::compiler::CompilerFamily::Rustc)
+}
+
 fn staged_artifacts_enabled_for(value: Option<&str>) -> bool {
     value.is_none_or(|value| {
         !matches!(
@@ -223,7 +238,7 @@ fn staged_lane_enabled_for(value: Option<&str>, family: crate::compiler::Compile
     };
     match value.trim().to_ascii_lowercase().as_str() {
         "all" | "1" | "true" | "yes" | "on" => true,
-        "rust" => family == crate::compiler::CompilerFamily::Rustc,
+        "rust" | "rust-nonincremental" => family == crate::compiler::CompilerFamily::Rustc,
         "c" | "cc" | "c-cpp" | "cpp" => matches!(
             family,
             crate::compiler::CompilerFamily::Gcc
