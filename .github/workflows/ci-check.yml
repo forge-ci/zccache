@@ -51,6 +51,8 @@ jobs:
         run: python3 ci/reclaim_runner_disk.py
       - uses: zackees/setup-soldr@v0 # v0.9.82 or later (floating major)
         with:
+          # Follow this repo's Soldr release policy so the Dell gets the artifact-flush fix (#2230).
+          version: latest
           s3-bucket: forge-ci-cache # setup-soldr#629 S3 remote build cache
           s3-endpoint: sfo3.digitaloceanspaces.com
           job-status: ${{ job.status }} # setup-soldr#559: a failed job saves no build outputs
@@ -121,6 +123,8 @@ jobs:
       - id: soldr
         uses: zackees/setup-soldr@v0 # v0.9.82 or later (floating major)
         with:
+          # Follow this repo's Soldr release policy so the Dell gets the artifact-flush fix (#2230).
+          version: latest
           s3-bucket: forge-ci-cache # setup-soldr#629 S3 remote build cache
           s3-endpoint: sfo3.digitaloceanspaces.com
           job-status: ${{ job.status }} # setup-soldr#559: a failed job saves no build outputs
