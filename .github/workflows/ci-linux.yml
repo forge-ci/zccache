@@ -68,8 +68,8 @@ jobs:
 
   # Forge pool (forge-ci/gh-runner docs/pool.md): picks the self-hosted Dell
   # pool for the x86 Check/Test jobs when the repo variable FORGE_POOL_LABELS
-  # is set and the pool has an idle runner, else hosted. pool-select keeps
-  # fork PRs and pull_request_target hosted (trusted-only, the default).
+  # is set and the pool has an idle runner or dispatcher capacity, else hosted.
+  # pool-select keeps fork PRs and pull_request_target hosted.
   # Unset FORGE_POOL_LABELS to send every job back to hosted at once.
   pool:
     name: Select runner
@@ -85,7 +85,7 @@ jobs:
       - name: Select pool or hosted
         id: select
         continue-on-error: true
-        uses: forge-ci/ci.yml/actions/pool-select@a36bc81ad6ada5fb17398e3e7ba38435cc67a951 # ci.yml#550, tokenless signal source
+        uses: forge-ci/ci.yml/actions/pool-select@82945f807590d469a2833f2a421a0a7861bc37d1 # ci.yml#564, dispatcher capacity
         with:
           # The variable is the kill switch; a manual `forge_pool` dispatch
           # proves one real job on the pool before the variable is set.
