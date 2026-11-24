@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use crate::core::{sync::State, NormalizedPath};
@@ -27,9 +27,13 @@ pub(super) struct Metadata {
     pub dependencies: Vec<Dependency>,
 }
 
-type ParsedCache = HashMap<(ContentHash, ContentHash), Arc<Metadata>>;
+type MetadataKey = (ContentHash, ContentHash);
+type ParsedCache = HashMap<MetadataKey, Arc<Metadata>>;
+type ProbeResult = Result<Arc<Metadata>, &'static str>;
+type PendingProbes = HashMap<MetadataKey, Arc<OnceLock<ProbeResult>>>;
 type DirectoryCache = HashMap<(NormalizedPath, ContentHash, Option<String>), NormalizedPath>;
 static PARSED: OnceLock<State<ParsedCache>> = OnceLock::new();
+static PENDING: OnceLock<Mutex<PendingProbes>> = OnceLock::new();
 static DIRECTORIES: OnceLock<State<DirectoryCache>> = OnceLock::new();
 static REGULAR_ARCHIVES: OnceLock<State<HashSet<ContentHash>>> = OnceLock::new();
 
@@ -186,11 +190,58 @@ pub(super) fn inspect(
         .lookup_normalized(library)
         .map_err(|_| "unreadable Rust library")?;
     let key = (compiler_hash, digest);
-    if let Some(metadata) =
-        parsed_cache().with_blocking_for(STATE_WAIT, |cache| cache.get(&key).map(Arc::clone))
-    {
+    if let Some(metadata) = cached_metadata(&key) {
         return Ok(metadata);
     }
+    // Keep the map lock out of the blocking probe. Only callers inspecting
+    // the same compiler and artifact bytes share an in-flight operation.
+    let pending = PENDING.get_or_init(|| Mutex::new(HashMap::new()));
+    let probe = {
+        let mut entries = pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        Arc::clone(entries.entry(key).or_default())
+    };
+    let result = probe
+        .get_or_init(|| {
+            if let Some(metadata) = cached_metadata(&key) {
+                return Ok(metadata);
+            }
+            inspect_snapshot(compiler, key, library, files, probe_dir)
+        })
+        .clone();
+    {
+        let mut entries = pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if entries
+            .get(&key)
+            .is_some_and(|entry| Arc::ptr_eq(entry, &probe))
+        {
+            entries.remove(&key);
+        }
+    }
+    let metadata = result?;
+    // The probe owner checked its path. Other callers can refer to the same
+    // bytes through different paths, so verify each one after waiting.
+    if files.lookup_normalized(library).ok() != Some(digest) {
+        return Err("Rust library changed during metadata inspection");
+    }
+    Ok(metadata)
+}
+
+fn cached_metadata(key: &MetadataKey) -> Option<Arc<Metadata>> {
+    parsed_cache().with_blocking_for(STATE_WAIT, |cache| cache.get(key).map(Arc::clone))
+}
+
+fn inspect_snapshot(
+    compiler: &NormalizedPath,
+    key: MetadataKey,
+    library: &NormalizedPath,
+    files: &MetadataCache,
+    probe_dir: &Path,
+) -> ProbeResult {
+    let (_, digest) = key;
     // Inspect an immutable private copy whose digest is the memo key. Merely
     // hashing the original before/after a child would allow an ABA replacement
     // to memoize another file's metadata under the original digest.

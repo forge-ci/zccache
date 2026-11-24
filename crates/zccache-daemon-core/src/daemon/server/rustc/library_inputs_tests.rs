@@ -56,6 +56,49 @@ fn perf_large_extern_inventory_avoids_per_library_rustc_probes() {
     );
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn concurrent_identical_metadata_requests_spawn_one_probe() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::Barrier;
+
+    let fixture = tempfile::tempdir().unwrap();
+    let compiler: NormalizedPath = fixture.path().join("rustc").into();
+    let library: NormalizedPath = fixture.path().join("libumbrella.rmeta").into();
+    let probe_log = fixture.path().join("probe.log");
+    std::fs::write(&library, b"immutable Rust metadata fixture").unwrap();
+    std::fs::write(
+        &compiler,
+        format!("#!/bin/sh\nprintf 'probe\\n' >> probe.log\nsleep 1\ncat <<'METADATA'\n{ROOT}METADATA\n"),
+    )
+    .unwrap();
+    std::fs::set_permissions(&compiler, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let files = MetadataCache::new();
+    let compiler_hash = crate::hash::hash_bytes(fixture.path().as_os_str().as_encoded_bytes());
+    let start = Barrier::new(2);
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..2)
+            .map(|_| {
+                scope.spawn(|| {
+                    start.wait();
+                    library_metadata::inspect(
+                        &compiler,
+                        compiler_hash,
+                        &library,
+                        &files,
+                        fixture.path(),
+                    )
+                    .unwrap()
+                })
+            })
+            .collect();
+        for worker in workers {
+            assert_eq!(worker.join().unwrap().stem, "umbrella-123");
+        }
+    });
+    assert_eq!(std::fs::read_to_string(probe_log).unwrap(), "probe\n");
+}
+
 #[test]
 fn metadata_preserves_exact_crate_identities_and_fails_closed() {
     let metadata = library_metadata::parse(ROOT).unwrap();
