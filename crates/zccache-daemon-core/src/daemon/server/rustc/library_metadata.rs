@@ -1,8 +1,8 @@
 //! Bounded, cached inspection of rustc's own metadata; never changes compile argv.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{hash_map::Entry, HashMap, HashSet};
 use std::path::Path;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{mpsc, Arc, OnceLock};
 use std::time::Duration;
 
 use crate::core::{sync::State, NormalizedPath};
@@ -11,6 +11,7 @@ use crate::hash::ContentHash;
 
 const STATE_WAIT: Duration = Duration::from_secs(1);
 const PROBE_WAIT: Duration = Duration::from_secs(30);
+const JOIN_WAIT: Duration = Duration::from_secs(40);
 const MAX_ENTRIES: usize = 512;
 
 #[derive(Debug)]
@@ -30,10 +31,10 @@ pub(super) struct Metadata {
 type MetadataKey = (ContentHash, ContentHash);
 type ParsedCache = HashMap<MetadataKey, Arc<Metadata>>;
 type ProbeResult = Result<Arc<Metadata>, &'static str>;
-type PendingProbes = HashMap<MetadataKey, Arc<OnceLock<ProbeResult>>>;
+type PendingProbes = HashMap<MetadataKey, Vec<mpsc::Sender<ProbeResult>>>;
 type DirectoryCache = HashMap<(NormalizedPath, ContentHash, Option<String>), NormalizedPath>;
 static PARSED: OnceLock<State<ParsedCache>> = OnceLock::new();
-static PENDING: OnceLock<Mutex<PendingProbes>> = OnceLock::new();
+static PENDING: OnceLock<State<PendingProbes>> = OnceLock::new();
 static DIRECTORIES: OnceLock<State<DirectoryCache>> = OnceLock::new();
 static REGULAR_ARCHIVES: OnceLock<State<HashSet<ContentHash>>> = OnceLock::new();
 
@@ -193,35 +194,38 @@ pub(super) fn inspect(
     if let Some(metadata) = cached_metadata(&key) {
         return Ok(metadata);
     }
-    // Keep the map lock out of the blocking probe. Only callers inspecting
-    // the same compiler and artifact bytes share an in-flight operation.
-    let pending = PENDING.get_or_init(|| Mutex::new(HashMap::new()));
-    let probe = {
-        let mut entries = pending
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        Arc::clone(entries.entry(key).or_default())
-    };
-    let result = probe
-        .get_or_init(|| {
-            if let Some(metadata) = cached_metadata(&key) {
-                return Ok(metadata);
-            }
-            inspect_snapshot(compiler, key, library, files, probe_dir)
-        })
-        .clone();
-    {
-        let mut entries = pending
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if entries
-            .get(&key)
-            .is_some_and(|entry| Arc::ptr_eq(entry, &probe))
-        {
-            entries.remove(&key);
+    // Keep the map guard out of both the blocking probe and its bounded
+    // wait. Each waiter receives at most one result on its private channel.
+    let pending = PENDING.get_or_init(|| State::new(HashMap::new()));
+    let waiter = pending.with_blocking_for(STATE_WAIT, |entries| match entries.entry(key) {
+        Entry::Occupied(mut entry) => {
+            let (sender, receiver) = mpsc::channel();
+            entry.get_mut().push(sender);
+            Some(receiver)
         }
-    }
-    let metadata = result?;
+        Entry::Vacant(entry) => {
+            entry.insert(Vec::new());
+            None
+        }
+    });
+    let metadata = if let Some(waiter) = waiter {
+        waiter
+            .recv_timeout(JOIN_WAIT)
+            .map_err(|_| "shared Rust library inspection wait failed")??
+    } else {
+        let result = cached_metadata(&key).map_or_else(
+            || inspect_snapshot(compiler, key, library, files, probe_dir),
+            Ok,
+        );
+        let waiters = pending.with_blocking_for(STATE_WAIT, |entries| {
+            entries.remove(&key).unwrap_or_default()
+        });
+        for waiter in waiters {
+            // A waiter may have already reached its own deadline.
+            let _ = waiter.send(result.clone());
+        }
+        result?
+    };
     // The probe owner checked its path. Other callers can refer to the same
     // bytes through different paths, so verify each one after waiting.
     if files.lookup_normalized(library).ok() != Some(digest) {
