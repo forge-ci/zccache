@@ -371,7 +371,11 @@ jobs:
         if: matrix.upload_release == 'true'
         with:
           name: release-${{ matrix.target }}
-          path: ${{ format('{0}/*{1}', steps.build_target.outputs.standalone_dir, matrix.binary_ext == '.exe' && '.zip' || '.tar.gz') }}
+          # REL-009: the per-binary *-symbols.tar.zst sidecars ride along
+          # and land in SHA256SUMS with every other release asset.
+          path: |
+            ${{ format('{0}/*{1}', steps.build_target.outputs.standalone_dir, matrix.binary_ext == '.exe' && '.zip' || '.tar.gz') }}
+            ${{ steps.build_target.outputs.standalone_dir }}/*-symbols.tar.zst
           if-no-files-found: error
 
   publish-release:

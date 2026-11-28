@@ -317,17 +317,6 @@ def test_cross_prerequisites_cover_vendored_c_and_macos_debug_info() -> None:
     assert "test -x /usr/local/bin/dsymutil" in action
 
 
-def test_linux_cross_build_repairs_debug_sidecars_missing_from_cache_hits() -> None:
-    action = _repo_text(".github/actions/build-target/action.yml")
-
-    assert "name: Repair missing Linux debug sidecars" in action
-    assert ("if: inputs.cross_compile == 'true' && contains(inputs.target, 'unknown-linux')") in action
-    assert 'soldr cargo clean -p zccache --release --target "$TARGET"' in action
-    assert "soldr --no-cache build --jobs 1 -j 1" in action
-    assert 'test -e "$TARGET_DIR/zccache.dwp"' in action
-    assert 'test -e "$TARGET_DIR/zccache-fp.dwp"' in action
-
-
 def test_xwin_arm64_lane_injects_no_global_cxx_language_mode() -> None:
     """zccache#1439: `CFLAGS` reaches every `cc-rs` build script.
 

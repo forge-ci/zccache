@@ -90,7 +90,7 @@ pub enum SymbolsError {
     },
     #[error("zip error: {0}")]
     Zip(#[from] zip::result::ZipError),
-    #[error("archive contained no debug sidecars (expected .pdb/.dwp/.dSYM entries)")]
+    #[error("archive contained no debug sidecars (expected .pdb/.dwp/.debug/.dSYM entries)")]
     EmptyArchive,
     #[error("tokio runtime error: {0}")]
     Runtime(#[source] io::Error),
@@ -102,7 +102,8 @@ enum ArchiveKind {
     WindowsPdb,
     /// macOS `-debug.tar.gz` containing `.dSYM` bundles.
     MacOsDsym,
-    /// Linux `-debug.tar.gz` containing `.dwp` files.
+    /// Linux `-debug.tar.gz` containing `.debug` files (REL-009's post-link
+    /// objcopy carve-out; releases before it shipped `.dwp`).
     LinuxDwp,
 }
 
@@ -133,7 +134,7 @@ impl ArchiveKind {
             // name (zccache#276): `zccache-daemon.exe` -> `zccache_daemon.pdb`.
             Self::WindowsPdb => &["zccache.pdb", "zccache_daemon.pdb", "zccache_fp.pdb"],
             Self::MacOsDsym => &["zccache.dSYM", "zccache-daemon.dSYM", "zccache-fp.dSYM"],
-            Self::LinuxDwp => &["zccache.dwp", "zccache-daemon.dwp", "zccache-fp.dwp"],
+            Self::LinuxDwp => &["zccache.debug", "zccache-daemon.debug", "zccache-fp.debug"],
         }
     }
 }
@@ -571,7 +572,7 @@ fn safe_symbol_join(base: &Path, entry: &Path) -> Option<PathBuf> {
 fn is_debug_sidecar(leaf: &Path) -> bool {
     matches!(
         leaf.extension().and_then(|s| s.to_str()),
-        Some("pdb" | "dwp" | "dSYM")
+        Some("pdb" | "dwp" | "debug" | "dSYM")
     )
 }
 
@@ -686,6 +687,7 @@ mod tests {
     fn is_debug_sidecar_recognizes_extensions() {
         assert!(is_debug_sidecar(Path::new("zccache.pdb")));
         assert!(is_debug_sidecar(Path::new("zccache-daemon.dwp")));
+        assert!(is_debug_sidecar(Path::new("zccache-fp.debug")));
         assert!(is_debug_sidecar(Path::new("zccache-fp.dSYM")));
         assert!(!is_debug_sidecar(Path::new("zccache.exe")));
         assert!(!is_debug_sidecar(Path::new("README.md")));
