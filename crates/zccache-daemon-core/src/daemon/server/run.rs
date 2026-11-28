@@ -88,7 +88,10 @@ impl DaemonServer {
                 .expect("index writer startup requires an owned cache root");
             let runtime = kernal_api::async_engine::RuntimeHandle::current()
                 .expect("daemon run requires an async runtime");
-            index_writer_handle = Some(runtime.launch(run_index_writer(rx, store, shutdown, root)));
+            let shared = self.state.shared_publisher.get().cloned();
+            index_writer_handle = Some(runtime.launch(run_index_writer_with_shared(
+                rx, store, shutdown, root, shared,
+            )));
         }
 
         let cache_dir = self.state.cache_dir.clone();

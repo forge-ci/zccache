@@ -319,6 +319,11 @@ pub(super) struct SharedState {
     /// `true` on completion; subsequent misses short-circuit instead
     /// of re-reading the blob.
     pub(super) artifact_store_loaded: AtomicBool,
+    /// Optional `ZCCACHE_SHARED_DIR` second tier (#1864); read only on a
+    /// local miss, never under a guard.
+    pub(super) shared_tier: std::sync::OnceLock<crate::artifact::SharedTier>,
+    /// Background publisher fed by the WAL writer when the tier is set.
+    pub(super) shared_publisher: std::sync::OnceLock<super::shared_tier::SharedPublisher>,
     /// Whether the `died-shutdown` lifecycle event has been written for this
     /// daemon. Under burst load (issue #726), many wedge-detecting clients
     /// race to send `Request::Shutdown` within a few milliseconds and each

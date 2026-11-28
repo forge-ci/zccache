@@ -509,6 +509,38 @@ stat or open of a listed entry retries those on a bounded ladder (under one
 second): the entry counts as vanished only if it then reports `NotFound`, and one
 that stays denied fails the pass naming its path.
 
+## Shared artifact tier (`ZCCACHE_SHARED_DIR`, #1864)
+
+`ZCCACHE_SHARED_DIR=<dir>` adds an optional second tier holding
+content-addressed artifacts only: no index, no lock, no socket and no daemon
+state. Daemons in different PID or mount namespaces can point at one
+directory. Owner: `crates/zccache-artifact/src/shared_tier.rs`; daemon glue in
+`crates/zccache-daemon-core/src/daemon/server/shared_tier.rs`.
+
+- **Layout.** `<dir>/zccache-artifacts-v1/<key[0..2]>/<key>.zcsa`. Each file is
+  self-contained: magic `ZCSH`, a format version, a bincode header (output
+  names, sizes, modes, BLAKE3 digests, stdout/stderr, exit code, rustc
+  verdicts) and the concatenated payloads. A format change bumps the
+  `-v1` directory, so different zccache versions never mix.
+- **Lookup.** Only on a local index miss. The daemon releases its publication
+  permit before it opens the shared file, so slow shared storage never holds a
+  watched lock. The lookup only opens one file read-only and never creates,
+  renames or touches anything under `<dir>`, so a mode-0555 tree or a read-only
+  mount works. Every payload is digest-verified. A verified hit is persisted
+  into the local store through the normal layout owner and indexed like a miss.
+  Bad entries are logged and treated as misses.
+- **Publish.** The WAL writer offers every committed index insert to a
+  dedicated publisher thread through a bounded queue (a full queue drops the
+  offer). The publisher re-reads the local payloads, writes a temp file in the
+  destination shard and links it in without replacing an existing name: the
+  first writer wins (DD-010). Failures, including a read-only tier, are logged
+  and ignored.
+- **Scope (#2267).** Every header carries an optional `scope` marker. v1
+  writers record none and readers ignore it, so per-scope stores can stamp
+  entries without a layout bump.
+- **Trust.** Any process that can write the tier can plant bytes under a valid
+  key. Point it only at directories written by trusted builds.
+
 ## Corruption Detection
 
 On artifact lookup:

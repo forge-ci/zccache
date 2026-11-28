@@ -236,6 +236,7 @@ mod rsp_cache;
 mod run;
 mod rustc;
 mod session;
+mod shared_tier;
 mod shutdown;
 mod shutdown_completion;
 mod shutdown_drain;
