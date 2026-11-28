@@ -31,7 +31,10 @@ fn publish_then_lookup_round_trips() {
 
     let hit = tier.lookup(KEY).unwrap().expect("published entry must hit");
     assert_eq!(hit.payloads, vec![b"hello".to_vec(), b"world!".to_vec()]);
-    assert_eq!(&*hit.meta.output_names, &["out0.o".to_string(), "out1.o".to_string()]);
+    assert_eq!(
+        &*hit.meta.output_names,
+        &["out0.o".to_string(), "out1.o".to_string()]
+    );
     assert_eq!(hit.meta.output_sizes, vec![5, 6]);
     assert_eq!(hit.meta.output_modes, vec![0o644, 0o644]);
     assert_eq!(hit.meta.stdout.as_slice(), b"so");
@@ -134,7 +137,10 @@ fn lookup_works_on_a_read_only_tree_and_writes_nothing() {
         std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o555)).unwrap();
     }
 
-    let hit = tier.lookup(KEY).unwrap().expect("read-only tree must still hit");
+    let hit = tier
+        .lookup(KEY)
+        .unwrap()
+        .expect("read-only tree must still hit");
     assert_eq!(hit.payloads[0], b"ro-bytes");
     assert!(tier.lookup(&"cd".repeat(32)).unwrap().is_none());
     // Publishing into a read-only tier fails without side effects.
@@ -151,7 +157,9 @@ fn lookup_works_on_a_read_only_tree_and_writes_nothing() {
 fn layout_is_version_namespaced_and_rejects_bad_keys() {
     let tier = SharedTier::new(Path::new("root"));
     let path = tier.entry_path(KEY).unwrap();
-    assert!(path.as_path().starts_with(Path::new("root").join(SHARED_LAYOUT_DIR)));
+    assert!(path
+        .as_path()
+        .starts_with(Path::new("root").join(SHARED_LAYOUT_DIR)));
     assert!(tier.entry_path("../etc").is_err());
     assert!(tier.lookup("zz").is_err());
 }

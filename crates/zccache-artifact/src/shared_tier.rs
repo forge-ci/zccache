@@ -22,7 +22,7 @@
 //! the reads are plain filesystem I/O of unbounded latency.
 
 use std::collections::BTreeMap;
-use std::io::{self, Read, Write};
+use std::io::{self, Write};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -119,20 +119,187 @@ impl SharedTier {
     /// Returns `Ok(None)` when absent, and an error when an entry exists but
     /// is unreadable, truncated, mislabelled or fails digest verification.
     pub fn lookup(&self, key_hex: &str) -> io::Result<Option<SharedEntry>> {
-        let _ = key_hex;
-        Ok(None)
+        let path = self.entry_path(key_hex)?;
+        let bytes = match std::fs::read(path.as_path()) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        decode_entry(key_hex, &bytes).map(Some)
     }
 
     /// Publish one artifact whose payloads are the files at `sources`.
+    ///
+    /// The entry is assembled in a temp file in the destination shard and
+    /// linked into place without replacing an existing name.
     pub fn publish_files(
         &self,
         key_hex: &str,
         meta: &ArtifactIndex,
         sources: &[NormalizedPath],
     ) -> io::Result<SharedPublish> {
-        let _ = (key_hex, meta, sources);
-        Ok(SharedPublish::AlreadyPresent)
+        if self.entry_path(key_hex)?.as_path().exists() {
+            return Ok(SharedPublish::AlreadyPresent);
+        }
+        let payloads = sources
+            .iter()
+            .map(|source| std::fs::read(source.as_path()))
+            .collect::<io::Result<Vec<_>>>()?;
+        self.publish(key_hex, meta, &payloads)
     }
+
+    /// Publish one artifact from in-memory payloads (parallel to
+    /// `meta.output_names`). First writer wins; nothing is ever replaced.
+    pub fn publish(
+        &self,
+        key_hex: &str,
+        meta: &ArtifactIndex,
+        payloads: &[Vec<u8>],
+    ) -> io::Result<SharedPublish> {
+        let path = self.entry_path(key_hex)?;
+        if path.as_path().exists() {
+            return Ok(SharedPublish::AlreadyPresent);
+        }
+        if payloads.len() != meta.output_sizes.len() || payloads.len() != meta.output_names.len() {
+            return Err(invalid("shared tier publish: output count mismatch"));
+        }
+        if payloads
+            .iter()
+            .zip(&meta.output_sizes)
+            .any(|(bytes, &size)| bytes.len() as u64 != size)
+        {
+            return Err(invalid("shared tier publish: payload size mismatch"));
+        }
+        let header = SharedEntryHeader {
+            key_hex: key_hex.to_string(),
+            scope: None,
+            output_names: meta.output_names.to_vec(),
+            output_sizes: meta.output_sizes.clone(),
+            output_modes: meta.output_modes.clone(),
+            output_digests: payloads.iter().map(|bytes| digest_hex(bytes)).collect(),
+            stdout: meta.stdout.to_vec(),
+            stderr: meta.stderr.to_vec(),
+            exit_code: meta.exit_code,
+            rustc_verdicts: meta
+                .rustc_verdicts
+                .iter()
+                .map(|(k, v)| {
+                    (
+                        k.clone(),
+                        (v.stdout.to_vec(), v.stderr.to_vec(), v.exit_code),
+                    )
+                })
+                .collect(),
+        };
+        let header_bytes = header_options()
+            .serialize(&header)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+        let shard = path
+            .as_path()
+            .parent()
+            .ok_or_else(|| invalid("shared tier entry has no parent"))?;
+        std::fs::create_dir_all(shard)?;
+        let mut temp = tempfile::Builder::new()
+            .prefix(".tmp-")
+            .tempfile_in(shard)?;
+        {
+            let file = temp.as_file_mut();
+            file.write_all(ENTRY_MAGIC)?;
+            file.write_all(&ENTRY_FORMAT_VERSION.to_le_bytes())?;
+            file.write_all(&(header_bytes.len() as u64).to_le_bytes())?;
+            file.write_all(&header_bytes)?;
+            for bytes in payloads {
+                file.write_all(bytes)?;
+            }
+            file.sync_all()?;
+        }
+        match temp.persist_noclobber(path.as_path()) {
+            Ok(_) => Ok(SharedPublish::Published),
+            Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => {
+                Ok(SharedPublish::AlreadyPresent)
+            }
+            Err(error) => Err(error.error),
+        }
+    }
+}
+
+fn digest_hex(bytes: &[u8]) -> String {
+    kernal_api::hash::blake3_bytes(bytes).to_hex().to_string()
+}
+
+fn decode_entry(key_hex: &str, bytes: &[u8]) -> io::Result<SharedEntry> {
+    const PREFIX: usize = 4 + 4 + 8;
+    if bytes.len() < PREFIX || &bytes[..4] != ENTRY_MAGIC {
+        return Err(invalid("shared tier entry: bad magic"));
+    }
+    let version = u32::from_le_bytes(bytes[4..8].try_into().expect("4 bytes"));
+    if version != ENTRY_FORMAT_VERSION {
+        return Err(invalid("shared tier entry: unsupported format version"));
+    }
+    let header_len = u64::from_le_bytes(bytes[8..16].try_into().expect("8 bytes"));
+    if header_len > MAX_HEADER_BYTES || header_len > (bytes.len() - PREFIX) as u64 {
+        return Err(invalid("shared tier entry: header length out of range"));
+    }
+    let header_end = PREFIX + header_len as usize;
+    let header: SharedEntryHeader = header_options()
+        .deserialize(&bytes[PREFIX..header_end])
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    if header.key_hex != key_hex {
+        return Err(invalid("shared tier entry: key mismatch"));
+    }
+    let count = header.output_sizes.len();
+    if header.output_names.len() != count
+        || header.output_digests.len() != count
+        || (!header.output_modes.is_empty() && header.output_modes.len() != count)
+    {
+        return Err(invalid("shared tier entry: inconsistent output table"));
+    }
+    let total: u64 = header
+        .output_sizes
+        .iter()
+        .try_fold(0u64, |acc, &size| acc.checked_add(size))
+        .ok_or_else(|| invalid("shared tier entry: size overflow"))?;
+    if (bytes.len() - header_end) as u64 != total {
+        return Err(invalid("shared tier entry: payload length mismatch"));
+    }
+    let mut offset = header_end;
+    let mut payloads = Vec::with_capacity(count);
+    for (&size, digest) in header.output_sizes.iter().zip(&header.output_digests) {
+        let end = offset + size as usize;
+        let payload = &bytes[offset..end];
+        if &digest_hex(payload) != digest {
+            return Err(invalid("shared tier entry: payload digest mismatch"));
+        }
+        payloads.push(payload.to_vec());
+        offset = end;
+    }
+    let mut meta = ArtifactIndex::new(
+        header.output_names,
+        header.output_sizes,
+        header.stdout,
+        header.stderr,
+        header.exit_code,
+    );
+    meta.output_modes = header.output_modes;
+    meta.rustc_verdicts = header
+        .rustc_verdicts
+        .into_iter()
+        .map(|(k, (stdout, stderr, exit_code))| {
+            (
+                k,
+                ArtifactVerdict {
+                    stdout: Arc::new(stdout),
+                    stderr: Arc::new(stderr),
+                    exit_code,
+                },
+            )
+        })
+        .collect();
+    Ok(SharedEntry {
+        meta,
+        payloads,
+        scope: header.scope,
+    })
 }
 
 fn validate_key(key_hex: &str) -> io::Result<()> {
@@ -146,20 +313,15 @@ fn validate_key(key_hex: &str) -> io::Result<()> {
     }
 }
 
-#[allow(dead_code)]
 fn header_options() -> impl Options {
     bincode::DefaultOptions::new()
         .with_fixint_encoding()
         .with_limit(MAX_HEADER_BYTES)
 }
 
-#[allow(dead_code)]
 fn invalid(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }
-
-#[allow(dead_code)]
-fn unused_imports(_: &mut dyn Read, _: &mut dyn Write, _: Arc<()>, _: ArtifactVerdict) {}
 
 #[cfg(test)]
 #[path = "shared_tier_tests.rs"]
