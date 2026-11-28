@@ -11,6 +11,7 @@ pub mod journal;
 pub mod kv;
 mod layout;
 mod reconcile;
+pub mod shared_tier;
 mod rust_plan;
 pub mod snapshot;
 pub mod staged_lock;
@@ -26,6 +27,7 @@ pub use layout::{
     record_legacy_artifact_access, resolve_artifact_payloads, resolve_staged_artifact_files,
     LegacyArtifactAccessPurpose, ResolvedArtifactPayload, LEGACY_PATH_VALIDATE_ENV,
 };
+pub use shared_tier::{SharedEntry, SharedPublish, SharedTier, SHARED_DIR_ENV};
 pub use staged_lock::{StagedCommitGuard, StagedReadGuard};
 
 pub use reconcile::{
