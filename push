@@ -14,5 +14,7 @@ opens or reuses the PR. This file is the repository's one prooft pin.
 import os
 import sys
 
-PROOFT = "git+https://github.com/forge-ci/prooft@406c7f99b22fab11b8aee2b063eea33741e15fb5"
+PROOFT = (
+    "git+https://github.com/forge-ci/prooft@406c7f99b22fab11b8aee2b063eea33741e15fb5"
+)
 os.execvp("uvx", ["uvx", "--from", PROOFT, "prooft", "--push", "--test", *sys.argv[1:]])
