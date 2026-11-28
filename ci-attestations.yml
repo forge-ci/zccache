@@ -13,6 +13,20 @@
 # is read from the PR's base and is itself a trust surface. Pushes to main
 # always run every job, and a release always ignores attestations.
 version: 1
+# prooft runner lanes (GATE-014/GATE-017, soldr#4278): `./push` execs
+# `prooft --push --test`, which runs every lint-stage lane before any test
+# lane, then pushes and opens the PR. `py-tests` runs the full local gate
+# (ci/push_gate.py), which stamps the `Local-Gate:` trailer CI verifies.
+lanes:
+  lint:
+    stage: lint
+    run: [uv, run, --no-project, --python, "3.13", python, ci/local_gate.py, --lane, lint]
+  rust-lint:
+    stage: lint
+    run: [uv, run, --no-project, --python, "3.13", python, ci/local_gate.py, --lane, rust-lint]
+  py-tests:
+    stage: test
+    run: [uv, run, --no-project, --python, "3.13", python, ci/push_gate.py]
 gates:
   rust/all/fmt: {lane: lint}               # rustfmt --check
   python/all/static: {lane: lint}          # pyright, benchmark contract tests, CI guards
