@@ -216,3 +216,13 @@ def test_release_checks_distributions_for_sidecars() -> None:
     assert "python ci/release_symbols.py check-dist dist/wheels/*.whl" in workflow
     assert "python ci/release_symbols.py check-dist dist/sdist/*.tar.gz" in workflow
     assert "python ci/release_symbols.py check-dist crates/zccache crates/*/src" in workflow
+
+
+def test_no_debug_sidecars_are_tracked_in_the_repository(tmp_path: Path) -> None:
+    # Committed MSVC .pdb files under crates/*/python would ride into the
+    # PyPI wheel/sdist; sidecars ship only as *-symbols.tar.zst assets.
+    listing = tmp_path / "ls-files.txt"
+    with listing.open("wb") as out:
+        subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z"], check=True, stdout=out)
+    tracked = listing.read_bytes().decode().split("\0")
+    assert [path for path in tracked if path and rs.is_sidecar_member(path)] == []
