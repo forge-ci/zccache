@@ -7,7 +7,7 @@
 //! the per-daemon-version subdir layout (issues #761 / #762 Phase 0).
 
 use super::namespace::home_dir_short_hash;
-use super::{CACHE_DIR_ENV, DAEMON_NAMESPACE_ENV, DAEMON_STATE_DIR_ENV, STAGING_DIR_ENV};
+use super::{CACHE_DIR_ENV, DAEMON_STATE_DIR_ENV, STAGING_DIR_ENV};
 use crate::NormalizedPath;
 use std::ffi::OsString;
 use std::path::Path;
@@ -46,7 +46,8 @@ pub fn daemon_state_dir_from_cache_dir(cache_dir: &NormalizedPath) -> Normalized
     }
     daemon_state_dir_from_cache_dir_with_namespace(
         cache_dir,
-        std::env::var_os(DAEMON_NAMESPACE_ENV).and_then(|value| value.into_string().ok()),
+        // Includes the #2267 fallback to the scope id.
+        super::namespace::daemon_namespace(),
     )
 }
 
@@ -184,6 +185,28 @@ pub fn versioned_subdir() -> String {
 /// double-append the version segment.
 #[must_use]
 pub fn effective_cache_root_from_top_level(cache_root: &NormalizedPath) -> NormalizedPath {
+    // #2267: a scoped store lives at `<versioned root>/scopes/<id>`.
+    effective_cache_root_for_scope(cache_root, super::scope::scope().as_deref())
+}
+
+/// [`effective_cache_root_from_top_level`] for an explicit scope. Idempotent:
+/// an already-effective root (versioned, and scoped when `scope` is set) is
+/// returned unchanged.
+#[must_use]
+pub fn effective_cache_root_for_scope(
+    cache_root: &NormalizedPath,
+    scope: Option<&str>,
+) -> NormalizedPath {
+    if let Some(id) = scope {
+        let scoped_suffix = std::path::Path::new(super::scope::SCOPES_DIR).join(id);
+        if cache_root.as_path().ends_with(&scoped_suffix) {
+            return cache_root.clone();
+        }
+    }
+    super::scope::scoped_cache_root(versioned_cache_root(cache_root), scope)
+}
+
+fn versioned_cache_root(cache_root: &NormalizedPath) -> NormalizedPath {
     let version = versioned_subdir();
     if cache_root
         .file_name()

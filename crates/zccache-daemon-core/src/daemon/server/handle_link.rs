@@ -251,6 +251,10 @@ pub(super) async fn handle_link_ephemeral(
     };
 
     let mut key_builder = crate::hash::link_cache_key::LinkCacheKeyBuilder::new().tool(tool_hash);
+    // #2267: scoped stores salt every key; unscoped keys are unchanged.
+    if let Some(scope) = zccache_core::config::scope_key_salt() {
+        key_builder = key_builder.flag(format!("zccache-scope:{scope}"));
+    }
 
     if link_path_remap_key_root.is_some() {
         key_builder = key_builder.flag(LINK_PATH_REMAP_AUTO_KEY_FLAG);

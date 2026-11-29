@@ -16,7 +16,9 @@ use std::path::Path;
 /// avoid collisions.
 #[must_use]
 pub fn daemon_namespace() -> Option<String> {
+    // #2267: a scoped store gets its own daemon unless a namespace is explicit.
     daemon_namespace_from_env_value(std::env::var_os(DAEMON_NAMESPACE_ENV))
+        .or_else(super::scope::scope)
 }
 
 /// Returns the namespace label to show in diagnostics and status JSON.

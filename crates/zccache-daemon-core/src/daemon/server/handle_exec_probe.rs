@@ -162,7 +162,12 @@ fn compose_exec_probe_key(
     hasher.update(&(input_extra.len() as u64).to_le_bytes());
     hasher.update(input_extra.as_slice());
 
-    Ok(hasher.finalize().to_hex().to_string())
+    // #2267: salt the probe key with the scope; unscoped keys are unchanged.
+    let key = crate::hash::scope_salted_key(
+        crate::hash::ContentHash::from_bytes(*hasher.finalize().as_bytes()),
+        zccache_core::config::scope_key_salt(),
+    );
+    Ok(key.to_hex())
 }
 
 fn is_valid_cache_key_hex(s: &str) -> bool {

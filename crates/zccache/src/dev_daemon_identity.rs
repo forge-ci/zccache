@@ -140,6 +140,17 @@ where
 /// Establish the daemon namespace before CLI or daemon configuration is read.
 pub fn initialize() -> io::Result<()> {
     let inherited = std::env::var_os(crate::core::config::DAEMON_NAMESPACE_ENV);
+    // #2267: a scoped process uses its scope id as the namespace unless one
+    // is explicit, so dev builds do not synthesize a hash namespace instead.
+    let explicit = inherited.as_deref().and_then(|value| {
+        crate::core::config::namespace::sanitize_daemon_namespace(&value.to_string_lossy())
+    });
+    if explicit.is_none() {
+        if let Some(scope) = crate::core::config::scope() {
+            std::env::set_var(crate::core::config::DAEMON_NAMESPACE_ENV, scope);
+            return Ok(());
+        }
+    }
     if inherited
         .as_deref()
         .and_then(|value| {

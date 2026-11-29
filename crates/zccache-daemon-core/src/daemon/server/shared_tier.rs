@@ -73,7 +73,7 @@ fn publish_one(tier: &SharedTier, artifact_dir: &Path, key: &str, meta: &Artifac
                 ResolvedArtifactPayload::Bytes(bytes) => Ok(bytes.to_vec()),
             })
             .collect::<std::io::Result<Vec<_>>>()?;
-        tier.publish(key, meta, &payloads)
+        tier.publish_scoped(key, meta, &payloads, zccache_core::config::scope_key_salt())
     });
     if let Err(error) = result {
         tracing::debug!(key, %error, "shared tier publish skipped");
@@ -103,7 +103,7 @@ pub(super) fn import_shared_artifact(
     key_hex: &str,
 ) -> Option<(crate::core::sync::PublicationReadPermit, ArtifactIndex)> {
     let tier = state.shared_tier.get()?;
-    let entry = match tier.lookup(key_hex) {
+    let entry = match tier.lookup_for_scope(key_hex, zccache_core::config::scope_key_salt()) {
         Ok(Some(entry)) => entry,
         Ok(None) => return None,
         Err(error) => {

@@ -163,3 +163,22 @@ fn layout_is_version_namespaced_and_rejects_bad_keys() {
     assert!(tier.entry_path("../etc").is_err());
     assert!(tier.lookup("zz").is_err());
 }
+
+#[test]
+fn scoped_entries_only_serve_their_scope_and_shared_entries_serve_all() {
+    let work = tempfile::tempdir().unwrap();
+    let tier = SharedTier::new(work.path().join("shared"));
+    let scoped = "aa".repeat(32);
+    let shared = "bb".repeat(32);
+    tier.publish_scoped(&scoped, &meta(&[1]), &[b"s".to_vec()], Some("A"))
+        .unwrap();
+    tier.publish(&shared, &meta(&[1]), &[b"x".to_vec()])
+        .unwrap();
+
+    let hit = tier.lookup_for_scope(&scoped, Some("A")).unwrap().unwrap();
+    assert_eq!(hit.scope.as_deref(), Some("A"));
+    assert!(tier.lookup_for_scope(&scoped, Some("B")).unwrap().is_none());
+    assert!(tier.lookup_for_scope(&scoped, None).unwrap().is_none());
+    assert!(tier.lookup_for_scope(&shared, Some("B")).unwrap().is_some());
+    assert!(tier.lookup_for_scope(&shared, None).unwrap().is_some());
+}

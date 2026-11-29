@@ -12,4 +12,8 @@ pub mod link_cache_key;
 #[cfg(feature = "native")]
 mod native;
 #[cfg(feature = "native")]
+mod scope_key;
+#[cfg(feature = "native")]
 pub use native::*;
+#[cfg(feature = "native")]
+pub use scope_key::scope_salted_key;

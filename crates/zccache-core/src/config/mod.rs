@@ -14,6 +14,7 @@ pub mod namespace;
 pub mod paths;
 pub mod resolve;
 pub mod retired_store;
+pub mod scope;
 mod test_harness_admission;
 
 use super::NormalizedPath;
@@ -104,9 +105,9 @@ pub use paths::{
 pub use resolve::{
     cache_dir_override, daemon_state_dir, daemon_state_dir_from_cache_dir,
     daemon_state_dir_from_cache_dir_with_namespace, default_cache_dir,
-    effective_cache_root_from_top_level, is_version_dir_name, prune_stale_version_dirs,
-    prune_stale_version_dirs_in, read_last_version_marker, resolve_cache_root,
-    resolve_cache_root_top_level, staging_dir_override, versioned_subdir,
+    effective_cache_root_for_scope, effective_cache_root_from_top_level, is_version_dir_name,
+    prune_stale_version_dirs, prune_stale_version_dirs_in, read_last_version_marker,
+    resolve_cache_root, resolve_cache_root_top_level, staging_dir_override, versioned_subdir,
     write_last_version_marker, write_last_version_marker_in, CacheRootSource, PruneReport,
     LAST_VERSION_MARKER,
 };
@@ -117,6 +118,7 @@ pub use retired_store::{
     sweep_retired_version_stores_in_with_mode, touch_store_activity_marker,
     RetiredStoreSweepReport, RetiredSweepMode, LAST_ACTIVE_MARKER_FILE,
 };
+pub use scope::{scope, scope_key_salt, scoped_cache_root, SCOPES_DIR, SCOPE_ENV};
 pub use test_harness_admission::{TestHarnessAdmission, MAX_ADMITTED_TEST_HARNESS_BYTES};
 
 /// Top-level configuration for zccache.

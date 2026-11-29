@@ -104,7 +104,10 @@ pub fn compute_artifact_key_normalized_with_root(
         hasher.update(b"\0");
     }
 
-    ArtifactKey(ContentHash::from_bytes(*hasher.finalize().as_bytes()))
+    ArtifactKey(zccache_hash::scope_salted_key(
+        ContentHash::from_bytes(*hasher.finalize().as_bytes()),
+        zccache_core::config::scope_key_salt(),
+    ))
 }
 
 pub fn compute_artifact_key_with<P, F>(
@@ -149,5 +152,8 @@ where
         hasher.update(b"\0");
     }
 
-    ArtifactKey(ContentHash::from_bytes(*hasher.finalize().as_bytes()))
+    ArtifactKey(zccache_hash::scope_salted_key(
+        ContentHash::from_bytes(*hasher.finalize().as_bytes()),
+        zccache_core::config::scope_key_salt(),
+    ))
 }

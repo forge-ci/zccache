@@ -138,9 +138,33 @@ async fn scoped_daemons_do_not_share_entries_dirs_or_writer_locks() {
 
         let root_a = scope_root(&cache_dir, "A");
         let root_b = scope_root(&cache_dir, "B");
-        let artifacts_a = config::artifacts_dir_from_cache_dir(&root_a);
-        let artifacts_b = config::artifacts_dir_from_cache_dir(&root_b);
-        assert!(artifacts_a.as_path().is_dir(), "{}", artifacts_a.display());
+        // Daemon state (and artifacts) nest under the scope-derived namespace.
+        let artifacts_a =
+            config::daemon_state_dir_from_cache_dir_with_namespace(&root_a, Some("A".into()))
+                .join("artifacts");
+        let artifacts_b =
+            config::daemon_state_dir_from_cache_dir_with_namespace(&root_b, Some("B".into()))
+                .join("artifacts");
+        let tree = |root: &Path| -> Vec<String> {
+            let mut out = Vec::new();
+            let mut stack = vec![root.to_path_buf()];
+            while let Some(dir) = stack.pop() {
+                for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+                    let path = entry.path();
+                    out.push(path.display().to_string());
+                    if path.is_dir() && out.len() < 200 {
+                        stack.push(path);
+                    }
+                }
+            }
+            out
+        };
+        assert!(
+            artifacts_a.as_path().is_dir(),
+            "{} missing; tree: {:#?}",
+            artifacts_a.display(),
+            tree(&cache_dir)
+        );
         assert!(artifacts_b.as_path().is_dir(), "{}", artifacts_b.display());
         assert!(!artifacts_a.as_path().starts_with(artifacts_b.as_path()));
         assert!(!artifacts_b.as_path().starts_with(artifacts_a.as_path()));
