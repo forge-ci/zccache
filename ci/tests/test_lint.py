@@ -12,7 +12,8 @@ def test_parallel_dylint_jobs_gate_ordinary_pr_ci():
     workflow = (lint.SCRIPT_DIR / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     job = workflow.split("\n  dylint:", 1)[1].split("\n  msrv:", 1)[0]
     assert "name: Dylint" in job
-    assert "runs-on: ubuntu-latest" in job
+    # zccache#2273: Dells first through the lease selector, hosted fallback.
+    assert "runs-on: ${{ fromJSON(needs.pool-dylint.outputs.runs-on || '\"ubuntu-latest\"') }}" in job
     assert "dylint-platforms:" not in workflow
     assert "dylint-coverage:" not in workflow
     assert workflow.count("working-directory: ci/dylint-target-fixture") == 1

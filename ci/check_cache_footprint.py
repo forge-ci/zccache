@@ -350,8 +350,32 @@ def _triggers(doc: dict) -> set[str]:
     return set(on or {})
 
 
-def _oses(job: dict) -> frozenset[str]:
+# zccache#2273: a lease-selected Linux x64 job. The selector answers a
+# forge-pool (Linux x64 Dell) runner or the quoted hosted fallback, so the job
+# is Linux x64 either way and counts as that fallback.
+POOL_RUNS_ON = (
+    re.compile(
+        r"\$\{\{\s*fromJSON\(needs\.pool-[\w-]+\.outputs\.runs-on"
+        r"\s*\|\|\s*'\"(ubuntu-[\w.-]+)\"'\)\s*\}\}"
+    ),
+    re.compile(
+        r"\$\{\{\s*inputs\.runner\s*!=\s*''\s*&&\s*fromJSON\(inputs\.runner\)"
+        r"\s*\|\|\s*'(ubuntu-[\w.-]+)'\s*\}\}"
+    ),
+)
+
+
+def _runs_on(job: dict) -> str:
     runs_on = str(job.get("runs-on", ""))
+    for pattern in POOL_RUNS_ON:
+        match = pattern.fullmatch(runs_on)
+        if match:
+            return match.group(1)
+    return runs_on
+
+
+def _oses(job: dict) -> frozenset[str]:
+    runs_on = _runs_on(job)
     match = re.fullmatch(r"\$\{\{\s*matrix\.(\w+)\s*\}\}", runs_on)
     if match:
         matrix = (job.get("strategy") or {}).get("matrix") or {}
@@ -691,7 +715,7 @@ def _dylint_output_errors(root: Path) -> list[str]:
                         "with no budget; measure it and add it to DYLINT_OUTPUT_BUDGETS "
                         "(#1858)"
                     )
-                if not str(job.get("runs-on", "")).startswith("ubuntu"):
+                if not _runs_on(job).startswith("ubuntu"):
                     errors.append(
                         f"{where}#{index} must run on Linux: the dylint-output family is "
                         "budgeted for linux-x64 only (#1858)"
