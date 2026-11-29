@@ -66,7 +66,7 @@ jobs:
   cancel-superseded:
     name: Cancel superseded queue runs
     if: ${{ !cancelled() && github.event_name == 'merge_group' }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-24.04' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -91,7 +91,7 @@ jobs:
   # (ci/tests/test_local_gate.py keeps the two in step).
   ci-mode:
     name: CI mode
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -138,6 +138,7 @@ jobs:
     name: Formatting
     needs: [cache-pre-prune, ci-mode]
     if: ${{ needs.ci-mode.outputs.skip_fmt != 'true' }}
+    # Its Nextest guard build needs a per-job Soldr daemon shim.
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -175,6 +176,7 @@ jobs:
     # passed (see ci-mode). This is the longest job on a PR, so it is the one
     # worth skipping most.
     if: ${{ needs.ci-mode.outputs.skip_dylint != 'true' }}
+    # The Dylint workflow contract in ci/tests/test_lint.py pins this job to ubuntu-latest.
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
@@ -335,6 +337,7 @@ jobs:
     # #2202: product features run concurrently with default features. The
     # same local lane proves both jobs before either can be skipped.
     if: ${{ needs.ci-mode.outputs.skip_dylint-product != 'true' }}
+    # Product Dylint exceeded its 25-minute limit on the Dell pool.
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
@@ -480,7 +483,10 @@ jobs:
     needs: [cache-pre-prune, ci-mode]
     # GATE-008/010: skipped only for an attested PR head (see ci-mode).
     if: ${{ needs.ci-mode.outputs.skip_docs != 'true' }}
-    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        os: [ubuntu-latest]
+    runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.FORGE_POOL_LABELS) || matrix.os }}
     timeout-minutes: 10
     env:
       SOLDR_S3_CACHE_ACCESS_KEY: ${{ secrets.SOLDR_S3_CACHE_ACCESS_KEY }}
@@ -502,7 +508,7 @@ jobs:
           toolchain: 1.95.0
           cache: true
           linker: fast
-          prebuild-deps: soldr-cook
+          prebuild-deps: ${{ startsWith(matrix.os, 'ubuntu') && 'soldr-cook' || 'none' }}
           prebuild-deps-flags: ""
           verify-compile-cache: warn
           # #1677: standalone toolchain snapshots are disabled repo-wide.
@@ -520,6 +526,7 @@ jobs:
     # the compiler child's run time). The test needs clang++, which the
     # hosted Ubuntu image provides; the same fixture backs the
     # `miss_overhead` criterion bench.
+    # Keep the existing hosted timing baseline and cook-workflow contract.
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -623,7 +630,7 @@ jobs:
     name: Cache janitor
     needs: [cancel-superseded, clippy, linux, python-tests, wire-stability, feature-matrix, ci-mode, cache-pre-prune, fmt, dylint, pool-dylint-libraries, dylint-libraries, dylint-product, msrv, reflink-e2e, docs, miss-overhead, msvc-cl-cache]
     if: always() && github.event_name != 'pull_request'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-24.04' }}
     timeout-minutes: 5
     concurrency:
       group: cache-janitor
@@ -668,7 +675,7 @@ jobs:
     name: CI summary
     needs: [cancel-superseded, cache-janitor, clippy, linux, python-tests, wire-stability, feature-matrix, ci-mode, cache-pre-prune, fmt, dylint, pool-dylint-libraries, dylint-libraries, dylint-product, msrv, reflink-e2e, docs, miss-overhead, msvc-cl-cache]
     if: ${{ always() }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-24.04' }}
     timeout-minutes: 10
     permissions:
       contents: read

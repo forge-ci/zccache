@@ -22,6 +22,7 @@ jobs:
       SOLDR_S3_CACHE_ACCESS_KEY: ${{ secrets.SOLDR_S3_CACHE_ACCESS_KEY }}
       SOLDR_S3_CACHE_SECRET_KEY: ${{ secrets.SOLDR_S3_CACHE_SECRET_KEY }}
     name: Reflink e2e (btrfs)
+    # Loop devices and btrfs mounts require a GitHub-hosted VM.
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:

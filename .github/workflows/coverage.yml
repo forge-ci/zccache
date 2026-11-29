@@ -43,7 +43,10 @@ jobs:
       SOLDR_S3_CACHE_SECRET_KEY: ${{ secrets.SOLDR_S3_CACHE_SECRET_KEY }}
     needs: cache-pre-prune
     name: Code Coverage
-    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        os: [ubuntu-latest]
+    runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.FORGE_POOL_LABELS) || matrix.os }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
@@ -63,7 +66,7 @@ jobs:
           toolchain: 1.95.0
           cache: true
           linker: fast
-          prebuild-deps: soldr-cook
+          prebuild-deps: ${{ startsWith(matrix.os, 'ubuntu') && 'soldr-cook' || 'none' }}
           prebuild-deps-flags: ""
           # #240: seed the isolated coverage SOLDR_CACHE_DIR from the restored
           # build-cache so the daemon-isolated llvm-cov phase starts warm.
@@ -131,7 +134,7 @@ jobs:
     name: Main red notifier
     needs: [cache-pre-prune, coverage]
     if: ${{ always() && github.ref == 'refs/heads/main' && github.event_name != 'workflow_dispatch' }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-24.04' }}
     timeout-minutes: 5
     permissions:
       actions: read

@@ -55,7 +55,7 @@ jobs:
   pytest:
     name: ci/tests
     needs: cache-pre-prune
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-latest' }}
     # Observed wall time is ~90s; this only has to catch a genuine hang.
     # test_perf_watchdog spawns real child processes and one test shells out
     # to `docker info`, so an unbounded default of 6h is the wrong backstop.
@@ -93,6 +93,7 @@ jobs:
       SOLDR_S3_CACHE_SECRET_KEY: ${{ secrets.SOLDR_S3_CACHE_SECRET_KEY }}
     name: native Python suites (Linux)
     needs: cache-pre-prune
+    # The native Python workflow tests pin this job and its release cook profile to hosted Ubuntu.
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
