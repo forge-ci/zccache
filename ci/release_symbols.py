@@ -112,6 +112,43 @@ class MissingSidecarError(RuntimeError):
     pass
 
 
+SIDECAR_SUFFIXES = (".pdb", ".dwp", ".debug", ".dsym")
+SKIPPED_DIRS = frozenset({".git", "target", "node_modules", ".venv"})
+
+
+def is_sidecar_member(name: str) -> bool:
+    """True when an archive member or path is (inside) a debug sidecar."""
+    parts = [part for part in name.replace("\\", "/").split("/") if part]
+    return any(part.lower().endswith(SIDECAR_SUFFIXES) for part in parts)
+
+
+def distribution_members(path: Path) -> tuple[str, ...]:
+    """Member names of a wheel/zip/sdist/crate, or files under a directory."""
+    import tarfile
+    import zipfile
+
+    if path.is_dir():
+        members: list[str] = []
+        for child in sorted(path.rglob("*")):
+            relative = child.relative_to(path)
+            if SKIPPED_DIRS.intersection(relative.parts):
+                continue
+            members.append(relative.as_posix())
+        return tuple(members)
+    if zipfile.is_zipfile(path):
+        with zipfile.ZipFile(path) as archive:
+            return tuple(archive.namelist())
+    with tarfile.open(path) as archive:
+        return tuple(archive.getnames())
+
+
+def sidecars_in_distributions(paths: tuple[Path, ...]) -> tuple[str, ...]:
+    """REL-009: symbols ship only as release sidecars, never in a package."""
+    return tuple(
+        f"{path}: {member}" for path in paths for member in distribution_members(path) if is_sidecar_member(member)
+    )
+
+
 def write_symbols_archives(
     binaries: tuple[str, ...],
     version: str,
@@ -158,6 +195,9 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     package.add_argument("--debug-dir", type=Path, required=True)
     package.add_argument("--output-dir", type=Path, required=True)
     package.add_argument("--binary", action="append", required=True, dest="binaries")
+
+    check = sub.add_parser("check-dist", help="Fail if a wheel/sdist/crate (or source dir) carries debug sidecars")
+    check.add_argument("paths", nargs="+", type=Path)
     return parser.parse_args(argv)
 
 
@@ -168,6 +208,11 @@ def main(argv: list[str] | None = None) -> int:
         for binary in args.binaries:
             print(split_binary(binary, args.debug_dir, tools))
         return 0
+    if args.command == "check-dist":
+        found = sidecars_in_distributions(tuple(args.paths))
+        for entry in found:
+            print(f"::error::debug sidecar inside a distribution: {entry}", file=sys.stderr)
+        return 1 if found else 0
     try:
         archives = write_symbols_archives(
             tuple(args.binaries), args.version, args.target, args.debug_dir, args.output_dir

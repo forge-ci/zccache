@@ -581,7 +581,7 @@ runs:
       shell: bash
       run: |
         # Collect per-binary debug files into staging-debug/ for packaging as
-        # a separate "-debug" archive in the next step. Files come from the
+        # per-binary -symbols.tar.zst archives (REL-009). Files come from the
         # release profile (REL-009, docs/DEBUG_SIDECARS.md):
         #   Linux:        <bin>.debug   (post-link objcopy carve-out above)
         #   macOS:        <bin>.dSYM/   (directory)
@@ -806,13 +806,13 @@ runs:
           --target "${{ inputs.target }}" \
           --binary-ext "${{ inputs.binary_ext }}" \
           --input-dir staging \
-          --debug-input-dir staging-debug \
           --output-dir standalone
         # REL-009: one <bin>-v<version>-<triple>-symbols.tar.zst per
         # shipped binary, uploaded beside the binary archive and listed in
-        # SHA256SUMS. A missing sidecar fails the release.
-        # require_debug_sidecars=false (aarch64-pc-windows-msvc only) keeps
-        # its prior warn-only opt-out and ships no symbols archive.
+        # SHA256SUMS. It replaces the per-target "-debug" archive; a
+        # missing sidecar fails the release. Every auto-release target
+        # requires sidecars (#2266); only build.yml's aarch64 Windows PR
+        # leg still sets require_debug_sidecars=false and skips this.
         if [ "${{ inputs.require_debug_sidecars }}" = "true" ]; then
           python ci/release_symbols.py package \
             --version "$VERSION" \

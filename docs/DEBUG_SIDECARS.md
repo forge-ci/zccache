@@ -27,12 +27,21 @@ a released build can be symbolized.
 `ci/release_symbols.py package` writes one
 `<name>-v<version>-<triple>-symbols.tar.zst` per binary (`zccache`,
 `zccache-fp`) and target. Auto-Release uploads them beside the binary
-archives, so `SHA256SUMS` lists them. A missing sidecar fails the build;
-`aarch64-pc-windows-msvc` keeps its existing `require_debug_sidecars: false`
-opt-out.
+archives, so `SHA256SUMS` lists them. A missing sidecar fails the build on
+every release target, `aarch64-pc-windows-msvc` included (only `build.yml`'s
+PR leg for it stays warn-only).
 
-The older `zccache-v<version>-<triple>-debug.{tar.gz,zip}` archive still
-ships, because `zccache symbols install` downloads it. On Linux it now holds
-`.debug` files instead of `.dwp`.
+These replace the older per-target
+`zccache-v<version>-<triple>-debug.{tar.gz,zip}` archive, which is no longer
+produced. `zccache symbols install` fetches the per-binary `-symbols.tar.zst`
+assets and falls back to the legacy `-debug` archive when a release (one from
+before REL-009) has none; it accepts Linux `.debug` and legacy `.dwp` files.
+
+## Never inside a package
+
+`ci/release_symbols.py check-dist` fails when a wheel, sdist, crate source
+directory, or other distribution contains a `.pdb`/`.dwp`/`.debug`/`.dSYM`
+entry. Auto-Release runs it on every wheel, the sdist, and the published
+crate's sources (`crates/zccache` and the `crates/*/src` it amalgamates).
 
 `manifest.json` lists only the binary archives; it never references symbols.

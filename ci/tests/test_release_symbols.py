@@ -145,3 +145,74 @@ def test_build_target_action_wires_rel_009() -> None:
 def test_release_uploads_symbols_archives_into_sha256sums() -> None:
     workflow = (ROOT / ".github" / "workflows" / "auto-release.yml").read_text(encoding="utf-8")
     assert "*-symbols.tar.zst" in workflow
+
+
+def _matrix_block(workflow: str, target: str) -> str:
+    start = workflow.index(f"- target: {target}\n")
+    ends = [i for i in (workflow.find("- target:", start + 1), workflow.find("\n\n", start)) if i >= 0]
+    return workflow[start : min(ends, default=len(workflow))]
+
+
+def test_release_requires_sidecars_on_every_target() -> None:
+    # #2266: aarch64-pc-windows-msvc no longer opts out of REL-009.
+    workflow = (ROOT / ".github" / "workflows" / "auto-release.yml").read_text(encoding="utf-8")
+    assert 'require_debug_sidecars: "false"' not in workflow
+    assert "matrix.require_debug_sidecars" not in workflow
+    assert 'require_debug_sidecars: "true"' in workflow
+    assert "require_debug_sidecars" not in _matrix_block(workflow, "aarch64-pc-windows-msvc")
+
+
+def test_legacy_debug_archive_renamed_to_symbols_archives() -> None:
+    # The per-target `-debug` archive is replaced by the per-binary
+    # `-symbols.tar.zst` assets; `zccache symbols install` still reads both.
+    action = (ROOT / ".github" / "actions" / "build-target" / "action.yml").read_text(encoding="utf-8")
+    assert "--debug-input-dir" not in action
+
+
+@pytest.mark.parametrize(
+    ("member", "flagged"),
+    [
+        ("zccache/_native.abi3.so", False),
+        ("zccache-1.0.0/src/lib.rs", False),
+        ("zccache/_native.pdb", True),
+        ("zccache/bin/zccache.debug", True),
+        ("zccache.dSYM/Contents/Info.plist", True),
+        ("pkg/zccache-fp.dwp", True),
+    ],
+)
+def test_is_sidecar_member(member: str, flagged: bool) -> None:
+    assert rs.is_sidecar_member(member) is flagged
+
+
+def test_check_dist_rejects_wheel_carrying_sidecar(tmp_path: Path) -> None:
+    import zipfile
+
+    clean = tmp_path / "clean-1.0-py3-none-any.whl"
+    with zipfile.ZipFile(clean, "w") as archive:
+        archive.writestr("zccache/__init__.py", "")
+    dirty = tmp_path / "dirty-1.0.tar.gz"
+    src = tmp_path / "src" / "dirty-1.0"
+    src.mkdir(parents=True)
+    (src / "zccache.pdb").write_bytes(b"pdb")
+    with tarfile.open(dirty, "w:gz") as archive:
+        archive.add(src, arcname="dirty-1.0")
+    assert rs.main(["check-dist", str(clean)]) == 0
+    assert rs.main(["check-dist", str(clean), str(dirty)]) == 1
+    assert rs.sidecars_in_distributions((dirty,)) == (f"{dirty}: dirty-1.0/zccache.pdb",)
+
+
+def test_check_dist_walks_crate_sources_skipping_target(tmp_path: Path) -> None:
+    (tmp_path / "target" / "release").mkdir(parents=True)
+    (tmp_path / "target" / "release" / "zccache.dwp").write_bytes(b"x")
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "lib.rs").write_text("")
+    assert rs.main(["check-dist", str(tmp_path)]) == 0
+    (tmp_path / "src" / "stray.debug").write_bytes(b"x")
+    assert rs.main(["check-dist", str(tmp_path)]) == 1
+
+
+def test_release_checks_distributions_for_sidecars() -> None:
+    workflow = (ROOT / ".github" / "workflows" / "auto-release.yml").read_text(encoding="utf-8")
+    assert "python ci/release_symbols.py check-dist dist/wheels/*.whl" in workflow
+    assert "python ci/release_symbols.py check-dist dist/sdist/*.tar.gz" in workflow
+    assert "python ci/release_symbols.py check-dist crates/zccache crates/*/src" in workflow
