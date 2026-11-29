@@ -232,11 +232,15 @@ fn decode_entry(key_hex: &str, bytes: &[u8]) -> io::Result<SharedEntry> {
     if bytes.len() < PREFIX || &bytes[..4] != ENTRY_MAGIC {
         return Err(invalid("shared tier entry: bad magic"));
     }
-    let version = u32::from_le_bytes(bytes[4..8].try_into().expect("4 bytes"));
+    let version = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
     if version != ENTRY_FORMAT_VERSION {
         return Err(invalid("shared tier entry: unsupported format version"));
     }
-    let header_len = u64::from_le_bytes(bytes[8..16].try_into().expect("8 bytes"));
+    let header_len = u64::from_le_bytes(
+        bytes[8..16]
+            .try_into()
+            .map_err(|_| invalid("shared tier entry: short header"))?,
+    );
     if header_len > MAX_HEADER_BYTES || header_len > (bytes.len() - PREFIX) as u64 {
         return Err(invalid("shared tier entry: header length out of range"));
     }
