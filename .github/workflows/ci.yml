@@ -750,52 +750,14 @@ jobs:
         run: python3 -m ci_lint cache janitor --repo .
 
   # Pre-merge Clippy (was push-to-main only; see clippy.yml header).
-  pool-clippy:
-    needs: ci-mode
-    name: Select runner (Clippy)
-    # Lease selector (forge-ci/gh-runner#312, zccache#2273): a Dell when Signal
-    # grants a slot, hosted `ubuntu-latest` otherwise. Trusted events only: fork
-    # PRs and pull_request_target never reach a Dell. Same gate as soldr's
-    # _build-and-test.yml pool job.
-    if: >-
-      vars.FORGE_POOL_LABELS != ''
-      && (github.event_name == 'merge_group'
-          || github.event_name == 'workflow_dispatch'
-          || github.event_name == 'schedule'
-          || (github.event_name == 'pull_request'
-              && github.event.pull_request.head.repo.full_name == github.repository)
-          || (github.event_name == 'push'
-              && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)))
-    runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}
-    timeout-minutes: 2
-    permissions:
-      id-token: write
-    outputs:
-      runs-on: ${{ steps.select.outputs.runs-on || '"ubuntu-latest"' }}
-    steps:
-      - name: Select pool or hosted
-        id: select
-        continue-on-error: true
-        uses: forge-ci/ci.yml/actions/pool-select@52f6ada3ed0cb8622e31f1a16d506fb853b731b0
-        with:
-          labels: ${{ vars.FORGE_POOL_LABELS }}
-          fallback: ubuntu-latest
-          # The ledger still declines pull_request (allow_pr = false), so a
-          # same-repository PR selects through signal, counting the
-          # dispatchers' spare room.
-          source: ${{ vars.FORGE_POOL_LEASE_CLASS != '' && github.event_name != 'pull_request' && 'lease' || 'signal' }}
-          lease-class: ${{ vars.FORGE_POOL_LEASE_CLASS }}
-          count-room: ${{ github.event_name == 'pull_request' && 'true' || 'false' }}
-
   clippy:
     name: Clippy
-    needs: [cache-pre-prune, ci-mode, pool-clippy]
-    # Runs when the selector was skipped or failed, too: then hosted.
-    if: ${{ !cancelled() && needs.cache-pre-prune.result == 'success' && needs.ci-mode.result == 'success' && needs.ci-mode.outputs.skip_clippy != 'true' }}
+    needs: [cache-pre-prune, ci-mode]
+    # Hosted: the Dell lane lost its soldr daemon mid-build (zccache#2286,
+    # forge-ci/gh-runner#403).
+    if: ${{ needs.ci-mode.outputs.skip_clippy != 'true' }}
     uses: ./.github/workflows/clippy.yml
     secrets: inherit
-    with:
-      runner: ${{ needs.pool-clippy.outputs.runs-on }}
     permissions:
       actions: read
       contents: read
@@ -806,7 +768,7 @@ jobs:
   # Adding or renaming a CI job needs no ruleset edit; list it in `needs`.
   ci-summary:
     name: CI summary
-    needs: [cancel-superseded, cache-janitor, pool-dylint-libraries, pool-msrv, pool-docs, pool-clippy, clippy, linux, python-tests, wire-stability, feature-matrix, ci-mode, cache-pre-prune, fmt, dylint, dylint-libraries, dylint-product, msrv, reflink-e2e, docs, miss-overhead, msvc-cl-cache]
+    needs: [cancel-superseded, cache-janitor, pool-dylint-libraries, pool-msrv, pool-docs, clippy, linux, python-tests, wire-stability, feature-matrix, ci-mode, cache-pre-prune, fmt, dylint, dylint-libraries, dylint-product, msrv, reflink-e2e, docs, miss-overhead, msvc-cl-cache]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
