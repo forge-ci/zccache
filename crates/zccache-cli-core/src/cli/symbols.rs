@@ -4,9 +4,10 @@
 //! Windows, the embedded CodeView record points at compile-time paths in
 //! `target/.../release/deps/` that don't exist on the user's machine. Without
 //! the matching `.pdb` files, cdb/WinDbg cannot resolve function names and
-//! the stack trace is only RVAs. The release build now ships a separate
-//! `<root>-debug.zip` (or `.tar.gz`) archive with the per-binary sidecars;
-//! this module gives users a one-shot way to download the archive that
+//! the stack trace is only RVAs. The release build ships one
+//! `<binary>-v<version>-<target>-symbols.tar.zst` archive per binary
+//! (REL-009; releases before 1.15.25 shipped a single `-debug` archive);
+//! this module gives users a one-shot way to download the archives that
 //! matches their installed binary and drop the sidecars next to the exe so
 //! `dbghelp` finds them via its same-directory fallback.
 //!
