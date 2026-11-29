@@ -501,10 +501,11 @@ fn sysroot_library(name: &str, sysroot: &NormalizedPath) -> Result<NormalizedPat
         let Some(file) = path.file_name().and_then(|file| file.to_str()) else {
             continue;
         };
-        if file.starts_with(&prefix) && file.ends_with(".rlib") {
-            if found.replace(NormalizedPath::new(&path)).is_some() {
-                return Err("ambiguous sysroot Rust library");
-            }
+        if file.starts_with(&prefix)
+            && file.ends_with(".rlib")
+            && found.replace(NormalizedPath::new(&path)).is_some()
+        {
+            return Err("ambiguous sysroot Rust library");
         }
     }
     found.ok_or("unresolved sysroot Rust library")
