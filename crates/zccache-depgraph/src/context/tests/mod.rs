@@ -12,6 +12,7 @@ use crate::search_paths::IncludeSearchPaths;
 
 mod cc;
 mod native_inputs;
+mod registry_root;
 mod rustc;
 mod rustc_env;
 mod scope_golden;
