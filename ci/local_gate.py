@@ -16,13 +16,13 @@ Lanes (GATE-007: each is cached on its own input set):
 - `lint`: every check the remote `Formatting` job (ci.yml `fmt`) runs. That
   job runs exactly `ci/local_gate.py --lane lint` and nothing else
   (GATE-001), so this list is the single source of truth for it.
-- `py-tests`: the `ci/tests` pytest suite (python-tests.yml `ci/tests`).
 - `docs`: rustdoc with warnings denied (ci.yml `docs`).
 - `rust-lint`: `soldr lint rust --check` on the host -- fmt, Clippy, Dylint
   and the Cargo.toml `[workspace.metadata.soldr.lint]` extras. It covers
   ci.yml's `dylint` and `dylint-product` jobs and clippy.yml's `clippy` job.
   Lint never runs under bosn.
-GitHub Actions runs MSRV, Linux unit tests, and Integration (Linux).
+GitHub Actions runs every test (ci/tests, MSRV, Linux unit tests, Integration)
+on every PR; the lanes here are lint only (GATE-019).
 
 Checks in a lane run in parallel; each one's output is shown only when it
 fails, then a timing table. Exit 1 when any check fails.
@@ -48,7 +48,7 @@ ROOT = Path(__file__).resolve().parent.parent
 CI_LINT_REF = tomllib.loads((ROOT / "ci.toml").read_text(encoding="utf-8"))[
     "linter"
 ].split("@", 1)[1]
-LANES = ("lint", "py-tests", "docs", "rust-lint")
+LANES = ("lint", "docs", "rust-lint")
 PY = ("uv", "run", "--no-project", "--python", "3.13")
 # ci.yml's and integration.yml's workflow-level env: warnings are errors. It
 # also replaces .cargo/config.toml's build.rustflags, exactly as on CI.
@@ -157,28 +157,6 @@ def checks() -> list[Check]:
             "lint",
         ),
     ]
-    py_tests = [
-        Check(
-            "ci/tests",
-            (
-                *PY,
-                "--with",
-                "pytest",
-                "--with",
-                "pillow",
-                "--with",
-                "pyyaml",
-                "python",
-                "-m",
-                "pytest",
-                "ci/tests",
-                "-q",
-                "-rs",
-            ),
-            "py-tests",
-            (("PYTHONPATH", "."),),
-        )
-    ]
     rust = [
         Check(
             "rustdoc",
@@ -202,7 +180,7 @@ def checks() -> list[Check]:
             exclusive=True,
         ),
     ]
-    return lint + py_tests + rust + rust_lint
+    return lint + rust + rust_lint
 
 
 @dataclass(frozen=True)

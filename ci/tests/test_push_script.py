@@ -1,144 +1,62 @@
-"""Exercise the root publishing command without pushing to GitHub."""
+"""./push delegates to the prooft runner and attests lint only
+(ci.yml GATE-014/017/019)."""
 
+from __future__ import annotations
+
+import importlib.util
 import os
-import runpy
-import subprocess
+import re
+import sys
 from pathlib import Path
 
-import pytest
-
-from ci import local_gate
-
-PUSH = Path(__file__).resolve().parents[2] / "push"
+ROOT = Path(__file__).resolve().parents[2]
 
 
-@pytest.fixture
-def push(monkeypatch):
-    # run_path's returned dict is a copy of the script's globals.
-    monkeypatch.syspath_prepend(str(PUSH.parent / "ci"))
-    return runpy.run_path(str(PUSH))["main"].__globals__
+def _push_gate():
+    spec = importlib.util.spec_from_file_location(
+        "zccache_push_gate", ROOT / "ci" / "push_gate.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.path.insert(0, str(ROOT / "ci"))
+    spec.loader.exec_module(module)
+    return module
 
 
-@pytest.fixture
-def checkout(tmp_path, monkeypatch, push):
-    monkeypatch.setitem(push, "ROOT", tmp_path)
-
-    def git(*args):
-        subprocess.run(["git", *args], cwd=tmp_path, check=True)
-
-    tracked = tmp_path / "tracked"
-    git("init", "-q", "-b", "main")
-    tracked.write_text("committed\n")
-    git("add", "tracked")
-    git("-c", "user.name=Push Test", "-c", "user.email=push@example.invalid",
-        "commit", "-qm", "Initial commit")
-    return tmp_path, git
+def test_push_execs_prooft_from_one_pin() -> None:
+    assert os.access(ROOT / "push", os.X_OK)
+    text = (ROOT / "push").read_text(encoding="utf-8")
+    assert re.search(r"forge-ci/prooft@[0-9a-f]{40}", text)
+    assert '"prooft", "--push", *sys.argv[1:]' in text
 
 
-def test_push_uses_the_ci_lint_pin(push):
-    assert os.access(PUSH, os.X_OK)
-    assert f"git+https://github.com/zackees/ci.yml@{local_gate.CI_LINT_REF}" in push["CI_LINT"]
+def test_push_runs_no_tests_and_no_bypass() -> None:
+    text = (ROOT / "push").read_text(encoding="utf-8")
+    for flag in ("--test", "--no-lint", "--no-proof", "--no-attest"):
+        assert flag not in text, flag
 
 
-def test_refuses_default_detached_and_tracked_changes(push, checkout, monkeypatch):
-    root, git = checkout
-
-    def unexpected_step(argv):
-        pytest.fail(f"ran a command after refusal: {argv}")
-
-    monkeypatch.setitem(push, "step", unexpected_step)
-    assert push["main"]([]) == 3
-    git("switch", "-q", "--detach")
-    assert push["main"]([]) == 3
-    git("switch", "-qc", "topic")
-    git("symbolic-ref", "refs/remotes/mirror/HEAD", "refs/remotes/mirror/topic")
-    assert push["main"](["--remote", "mirror"]) == 3
-    (root / "tracked").write_text("modified\n")
-    assert push["main"]([]) == 3
-    git("add", "tracked")
-    assert push["main"]([]) == 3
+def test_lint_lane_runs_the_local_gate_at_the_ci_toml_pin() -> None:
+    gate = _push_gate()
+    argv = gate.gate_argv()
+    assert argv[-3:] == ["ci-lint", "local-gate", "run"]
+    assert any(gate.CI_LINT_REF in part for part in argv)
+    text = (ROOT / "ci-attestations.yml").read_text(encoding="utf-8")
+    assert "ci/push_gate.py]" in text
+    assert "  lint:\n    stage: lint" in text
 
 
-@pytest.mark.parametrize(
-    ("flags", "open_prs", "publish"),
-    [
-        ([], "0", ["push", "list", "create"]),
-        ([], "1", ["push", "list"]),
-        (["--no-pr"], "0", ["push"]),
-        (["--prove-only"], "0", []),
-    ],
-)
-def test_attest_and_verify_before_any_publication(
-    flags, open_prs, publish, push, checkout, monkeypatch
-):
-    root, git = checkout
-    git("switch", "-qc", "topic")
-    (root / "untracked").touch()
-    commands = []
-    original_read = push["read_command"]
-
-    def read(*argv, **kwargs):
-        if argv[:2] == ("gh", "pr"):
-            commands.append(list(argv))
-            return open_prs
-        return original_read(*argv, **kwargs)
-
-    monkeypatch.setitem(push, "read_command", read)
-    def step(argv, *, env=None):
-        commands.append(argv)
-        if env:
-            Path(env["GITHUB_OUTPUT"]).write_text("attested=true\n")
-
-    monkeypatch.setitem(push, "step", step)
-    assert push["main"](["--remote", "mirror", *flags]) == 0
-    pin = push["CI_LINT"]
-    head = original_read("git", "rev-parse", "HEAD")
-    assert commands[:2] == [
-        [*pin, "local-gate", "run"],
-        [*pin, "local-gate", "verify", "--repo", ".", "--sha", head,
-         "--base-sha", head, "--event", "pull_request", "--github-output"],
-    ]
-    requested = {
-        "push": ["git", "push", "--force-with-lease", "-u", "--", "mirror", "HEAD:refs/heads/topic"],
-        "list": ["gh", "pr", "list", "--head", "topic", "--state", "open", "--json", "number", "--jq", "length"],
-        "create": ["gh", "pr", "create", "--fill", "--head", "topic"],
-    }
-    assert commands[2:] == [requested[action] for action in publish]
+def test_lint_lane_drops_only_its_own_records_for_prooft() -> None:
+    gate = _push_gate()
+    fmt = 'Ci-Attestation: {"gate":"rust/all/fmt","lane":"lint"}'
+    doc = 'Ci-Attestation: {"gate":"rust/x86_64-unknown-linux-gnu/doc","lane":"docs"}'
+    message = f"subject\n\nLocal-Gate: v1 tree=abc\n{doc}\n{fmt}\n"
+    trimmed = gate.without_lane(message)
+    assert fmt not in trimmed
+    assert doc in trimmed and "Local-Gate: v1 tree=abc" in trimmed
 
 
-@pytest.mark.parametrize("failure", ["run", "verify"])
-def test_gate_failure_prevents_push(failure, push, checkout, monkeypatch):
-    _, git = checkout
-    git("switch", "-qc", "topic")
-    calls = []
-
-    def step(argv, *, env=None):
-        calls.append(argv)
-        if failure in argv:
-            raise subprocess.CalledProcessError(17, argv)
-
-    monkeypatch.setitem(push, "step", step)
-    assert push["main"]([]) == 1
-    actions = ["run"] if failure == "run" else ["run", "verify"]
-    assert [argv[len(push["CI_LINT"]) + 1] for argv in calls] == actions
-
-
-def test_rejects_a_successful_verifier_with_no_attestation(push, checkout, monkeypatch):
-    _, git = checkout
-    git("switch", "-qc", "topic")
-    calls = []
-
-    def step(argv, *, env=None):
-        calls.append(argv)
-        if env:
-            Path(env["GITHUB_OUTPUT"]).write_text("attested=false\nstate=missing\n")
-
-    monkeypatch.setitem(push, "step", step)
-    assert push["main"]([]) == 1
-    assert len(calls) == 2
-
-
-def test_no_attestation_bypass_flag(push):
-    with pytest.raises(SystemExit) as error:
-        push["main"](["--no-proof"])
-    assert error.value.code == 2
+def test_no_test_lane_is_attested() -> None:
+    text = (ROOT / "local-gate.toml").read_text(encoding="utf-8")
+    assert "py-tests" not in text
+    assert "python/all/test" not in (ROOT / "ci-attestations.yml").read_text(encoding="utf-8")
