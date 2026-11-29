@@ -592,6 +592,13 @@ fn extract_tar<R: io::Read>(reader: R, prefix: &Path) -> Result<Vec<PathBuf>, Sy
         let Some(dest) = safe_symbol_join(prefix, &inner) else {
             continue;
         };
+        // Record each top-level sidecar once. The release archives list a
+        // `.dSYM/` bundle root as its own directory entry; recording only
+        // single-component file entries reported a macOS install as empty.
+        let root = prefix.join(&first_inner);
+        if !installed.contains(&root) {
+            installed.push(root);
+        }
         if entry.header().entry_type().is_dir() {
             fs::create_dir_all(&dest).map_err(|e| SymbolsError::Io {
                 path: dest.clone(),
@@ -609,10 +616,6 @@ fn extract_tar<R: io::Read>(reader: R, prefix: &Path) -> Result<Vec<PathBuf>, Sy
             path: dest.clone(),
             source: e,
         })?;
-        // Record the bundle root once, not every file inside it.
-        if inner.components().count() == 1 {
-            installed.push(dest);
-        }
     }
     Ok(installed)
 }
@@ -810,6 +813,20 @@ mod tests {
         let mut tar_bytes = Vec::new();
         {
             let mut builder = tar::Builder::new(&mut tar_bytes);
+            // Real release archives list the bundle root as its own
+            // directory entry before its children (1.15.25 macOS assets).
+            let mut dir_header = tar::Header::new_gnu();
+            dir_header.set_entry_type(tar::EntryType::Directory);
+            dir_header.set_size(0);
+            dir_header.set_mode(0o755);
+            dir_header.set_cksum();
+            builder
+                .append_data(
+                    &mut dir_header,
+                    "zccache-v1.0.0-x86_64-apple-darwin-symbols/zccache.dSYM/",
+                    io::empty(),
+                )
+                .unwrap();
             let entries: [(&str, &[u8]); 2] = [
                 (
                     "zccache-v1.0.0-x86_64-apple-darwin-symbols/zccache.dSYM/Contents/Info.plist",
@@ -838,7 +855,8 @@ mod tests {
         compressed.extend_from_slice(&block_header.to_le_bytes()[..3]);
         compressed.extend_from_slice(&tar_bytes);
         let dir = tempfile::tempdir().expect("tempdir");
-        extract_tarzst(&compressed, dir.path()).expect("extract");
+        let installed = extract_tarzst(&compressed, dir.path()).expect("extract");
+        assert_eq!(installed, vec![dir.path().join("zccache.dSYM")]);
         assert_eq!(
             fs::read(dir.path().join("zccache.dSYM/Contents/Info.plist")).unwrap(),
             b"plist"
