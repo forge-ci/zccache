@@ -51,6 +51,7 @@ failed cache-root audit retain its diagnostic JSONL evidence.
 - **Embedded soldr/fbuild service integration** → [embedded-service.md](architecture/embedded-service.md)
 - **Rust metadata pipelining** → [data-flow.md](architecture/data-flow.md#rust-metadata-pipelining-1983)
 - **Shared embedded host-work admission** → [embedded-service.md § Shared host-work admission](architecture/embedded-service.md#shared-host-work-admission)
+- **`ZCCACHE_SHARED_DIR` read-only shared tier** → [artifact-store.md](architecture/artifact-store.md#shared-artifact-tier-zccache_shared_dir-1864)
 - **Compiler-store transport snapshots** → [artifact-store.md](architecture/artifact-store.md#compiler-store-transport-snapshots-ciyml362)
 - **Embedded heap snapshots** → [embedded-service.md § Heap snapshots](architecture/embedded-service.md#heap-snapshots)
 - **Embedded maintenance limits and shutdown reporting** → [embedded-service.md § Maintenance limits and task ownership](architecture/embedded-service.md#maintenance-limits-and-task-ownership)

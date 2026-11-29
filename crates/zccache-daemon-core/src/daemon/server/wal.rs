@@ -60,10 +60,21 @@ pub(super) fn wal_max_pending() -> usize {
 /// an abrupt crash (where the files-on-disk are durable but the next
 /// session's `load_all()` won't see them, forcing a one-time re-miss).
 pub(super) async fn run_index_writer(
+    rx: kernal_api::async_engine::UnboundedReceiver<IndexWriterCommand>,
+    store: Arc<ArtifactStore>,
+    shutdown: Arc<kernal_api::async_engine::Notify>,
+    root: CacheRootWriterLease,
+) {
+    run_index_writer_with_shared(rx, store, shutdown, root, None).await;
+}
+
+/// [`run_index_writer`], also offering each insert to the shared tier (#1864).
+pub(super) async fn run_index_writer_with_shared(
     mut rx: kernal_api::async_engine::UnboundedReceiver<IndexWriterCommand>,
     store: Arc<ArtifactStore>,
     shutdown: Arc<kernal_api::async_engine::Notify>,
     root: CacheRootWriterLease,
+    shared: Option<super::shared_tier::SharedPublisher>,
 ) {
     use std::collections::HashMap;
     // The actor owns its service claim; each accepted write gets an independent
@@ -108,6 +119,7 @@ pub(super) async fn run_index_writer(
                             max_pending,
                             &root,
                             &mut rx,
+                            shared.as_ref(),
                         )
                         .await;
                         // Drain whatever else is already queued in this tick.
@@ -119,6 +131,7 @@ pub(super) async fn run_index_writer(
                                 max_pending,
                                 &root,
                                 &mut rx,
+                                shared.as_ref(),
                             )
                             .await;
                         }
@@ -147,6 +160,7 @@ pub(super) async fn run_index_writer(
                         max_pending,
                         &root,
                         &mut rx,
+                        shared.as_ref(),
                     )
                     .await;
                 }
@@ -168,9 +182,13 @@ async fn process_index_writer_command(
     max_pending: usize,
     root: &Arc<CacheRootWriterLease>,
     rx: &mut kernal_api::async_engine::UnboundedReceiver<IndexWriterCommand>,
+    shared: Option<&super::shared_tier::SharedPublisher>,
 ) {
     match command {
         IndexWriterCommand::Insert(k, v) => {
+            if let Some(publisher) = shared {
+                publisher.offer(&k, &v);
+            }
             wal.insert(k, v);
             if wal.len() >= max_pending {
                 flush_wal_to_disk(store, wal, root).await;
@@ -665,6 +683,7 @@ mod tests {
             usize::MAX,
             &root,
             &mut rx,
+            None,
         )
         .await;
         process_index_writer_command(
@@ -674,6 +693,7 @@ mod tests {
             usize::MAX,
             &root,
             &mut rx,
+            None,
         )
         .await;
 
@@ -709,6 +729,7 @@ mod tests {
             usize::MAX,
             &root,
             &mut rx,
+            None,
         )
         .await;
         assert!(wal.contains_key(&key));
@@ -720,6 +741,7 @@ mod tests {
             usize::MAX,
             &root,
             &mut rx,
+            None,
         )
         .await;
 

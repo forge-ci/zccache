@@ -375,7 +375,15 @@ pub(super) fn lookup_artifact_with_disk_fallback(
             .artifact_store_loaded
             .store(true, std::sync::atomic::Ordering::Release);
     }
-    let meta = state.artifact_store.get(key_hex)?;
+    let (publication_guard, meta) = match state.artifact_store.get(key_hex) {
+        Some(meta) => (publication_guard, meta),
+        None => {
+            // #1864: release publication before the shared-tier read so slow
+            // shared storage never holds a watched permit.
+            drop(publication_guard);
+            super::shared_tier::import_shared_artifact(state, key_hex)?
+        }
+    };
     let cached = CachedArtifact::from_index(meta);
     let cached = state
         .artifacts
