@@ -174,52 +174,15 @@ jobs:
       - name: Local gate (lint lane)
         run: uv run --no-project --python 3.13 python ci/local_gate.py --lane lint
 
-  pool-dylint:
-    needs: ci-mode
-    name: Select runner (Dylint)
-    # Lease selector (forge-ci/gh-runner#312, zccache#2273): a Dell when Signal
-    # grants a slot, hosted `ubuntu-latest` otherwise. Trusted events only: fork
-    # PRs and pull_request_target never reach a Dell. Same gate as soldr's
-    # _build-and-test.yml pool job.
-    if: >-
-      vars.FORGE_POOL_LABELS != ''
-      && (github.event_name == 'merge_group'
-          || github.event_name == 'workflow_dispatch'
-          || github.event_name == 'schedule'
-          || (github.event_name == 'pull_request'
-              && github.event.pull_request.head.repo.full_name == github.repository)
-          || (github.event_name == 'push'
-              && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)))
-    runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}
-    timeout-minutes: 2
-    permissions:
-      id-token: write
-    outputs:
-      runs-on: ${{ steps.select.outputs.runs-on || '"ubuntu-latest"' }}
-    steps:
-      - name: Select pool or hosted
-        id: select
-        continue-on-error: true
-        uses: forge-ci/ci.yml/actions/pool-select@52f6ada3ed0cb8622e31f1a16d506fb853b731b0
-        with:
-          labels: ${{ vars.FORGE_POOL_LABELS }}
-          fallback: ubuntu-latest
-          # The ledger still declines pull_request (allow_pr = false), so a
-          # same-repository PR selects through signal, counting the
-          # dispatchers' spare room.
-          source: ${{ vars.FORGE_POOL_LEASE_CLASS != '' && github.event_name != 'pull_request' && 'lease' || 'signal' }}
-          lease-class: ${{ vars.FORGE_POOL_LEASE_CLASS }}
-          count-room: ${{ github.event_name == 'pull_request' && 'true' || 'false' }}
-
   dylint:
     name: Dylint
-    needs: [cache-pre-prune, ci-mode, pool-dylint]
+    needs: [cache-pre-prune, ci-mode]
     # GATE-008/010: skipped only for an attested PR head whose `dylint` lane
     # passed (see ci-mode). This is the longest job on a PR, so it is the one
     # worth skipping most.
-    # Runs when the selector was skipped or failed, too: then hosted.
+    # Hosted on purpose: on a Dell both Dylint jobs exceeded the 25-minute timeout (zccache#2286).
     if: ${{ !cancelled() && needs.cache-pre-prune.result == 'success' && needs.ci-mode.result == 'success' && needs.ci-mode.outputs.skip_dylint != 'true' }}
-    runs-on: ${{ fromJSON(needs.pool-dylint.outputs.runs-on || '"ubuntu-latest"') }}
+    runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
       SOLDR_S3_CACHE_ACCESS_KEY: ${{ secrets.SOLDR_S3_CACHE_ACCESS_KEY }}
@@ -388,51 +351,14 @@ jobs:
       - name: Format-check and test every Dylint library
         run: uv run --no-project python -m ci.lint --dylint-libraries
 
-  pool-dylint-product:
-    needs: ci-mode
-    name: Select runner (Dylint product)
-    # Lease selector (forge-ci/gh-runner#312, zccache#2273): a Dell when Signal
-    # grants a slot, hosted `ubuntu-latest` otherwise. Trusted events only: fork
-    # PRs and pull_request_target never reach a Dell. Same gate as soldr's
-    # _build-and-test.yml pool job.
-    if: >-
-      vars.FORGE_POOL_LABELS != ''
-      && (github.event_name == 'merge_group'
-          || github.event_name == 'workflow_dispatch'
-          || github.event_name == 'schedule'
-          || (github.event_name == 'pull_request'
-              && github.event.pull_request.head.repo.full_name == github.repository)
-          || (github.event_name == 'push'
-              && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)))
-    runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}
-    timeout-minutes: 2
-    permissions:
-      id-token: write
-    outputs:
-      runs-on: ${{ steps.select.outputs.runs-on || '"ubuntu-latest"' }}
-    steps:
-      - name: Select pool or hosted
-        id: select
-        continue-on-error: true
-        uses: forge-ci/ci.yml/actions/pool-select@52f6ada3ed0cb8622e31f1a16d506fb853b731b0
-        with:
-          labels: ${{ vars.FORGE_POOL_LABELS }}
-          fallback: ubuntu-latest
-          # The ledger still declines pull_request (allow_pr = false), so a
-          # same-repository PR selects through signal, counting the
-          # dispatchers' spare room.
-          source: ${{ vars.FORGE_POOL_LEASE_CLASS != '' && github.event_name != 'pull_request' && 'lease' || 'signal' }}
-          lease-class: ${{ vars.FORGE_POOL_LEASE_CLASS }}
-          count-room: ${{ github.event_name == 'pull_request' && 'true' || 'false' }}
-
   dylint-product:
     name: Dylint (product features)
-    needs: [cache-pre-prune, ci-mode, pool-dylint-product]
+    needs: [cache-pre-prune, ci-mode]
     # #2202: product features run concurrently with default features. The
     # same local lane proves both jobs before either can be skipped.
-    # Runs when the selector was skipped or failed, too: then hosted.
+    # Hosted on purpose, like Dylint above (zccache#2286).
     if: ${{ !cancelled() && needs.cache-pre-prune.result == 'success' && needs.ci-mode.result == 'success' && needs.ci-mode.outputs.skip_dylint-product != 'true' }}
-    runs-on: ${{ fromJSON(needs.pool-dylint-product.outputs.runs-on || '"ubuntu-latest"') }}
+    runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
       SOLDR_S3_CACHE_ACCESS_KEY: ${{ secrets.SOLDR_S3_CACHE_ACCESS_KEY }}
@@ -880,7 +806,7 @@ jobs:
   # Adding or renaming a CI job needs no ruleset edit; list it in `needs`.
   ci-summary:
     name: CI summary
-    needs: [cancel-superseded, cache-janitor, pool-dylint, pool-dylint-libraries, pool-dylint-product, pool-msrv, pool-docs, pool-clippy, clippy, linux, python-tests, wire-stability, feature-matrix, ci-mode, cache-pre-prune, fmt, dylint, dylint-libraries, dylint-product, msrv, reflink-e2e, docs, miss-overhead, msvc-cl-cache]
+    needs: [cancel-superseded, cache-janitor, pool-dylint-libraries, pool-msrv, pool-docs, pool-clippy, clippy, linux, python-tests, wire-stability, feature-matrix, ci-mode, cache-pre-prune, fmt, dylint, dylint-libraries, dylint-product, msrv, reflink-e2e, docs, miss-overhead, msvc-cl-cache]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
