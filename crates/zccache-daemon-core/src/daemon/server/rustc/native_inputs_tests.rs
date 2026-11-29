@@ -127,7 +127,10 @@ fn metadata_only_does_not_scan_unrelated_files_in_native_search_directories() {
 
     let link = [metadata[0], metadata[1], "--emit=dep-info,metadata,link"];
     let (args, raw) = parsed(&link, temp.path());
-    assert!(inputs(&args, &raw, temp.path()).is_err());
+    // A linked unit scans the directory, but a build-script source is not a
+    // link input (zccache#2270): only the archive is keyed.
+    let linked = inputs(&args, &raw, temp.path()).expect("resolved");
+    assert!(linked.iter().all(|input| input.path == explicit));
 }
 
 #[test]
