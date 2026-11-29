@@ -150,6 +150,9 @@ def parse_json_findings(output: str) -> tuple[Counter[tuple[str, str]], list[str
     findings: Counter[tuple[str, str]] = Counter()
     strict: list[str] = []
     seen = False
+    # rustc's human emitter drops an exact repeat (same span and message);
+    # the JSON stream does not, so dedupe the same way.
+    emitted: set[tuple[object, ...]] = set()
     for line in output.splitlines():
         if not line.startswith("{"):
             if line.strip():
@@ -164,15 +167,22 @@ def parse_json_findings(output: str) -> tuple[Counter[tuple[str, str]], list[str
             continue
         seen = True
         message = record.get("message") or {}
-        if message.get("rendered"):
-            print(message["rendered"], end="")
         if message.get("level") != "warning":
+            if message.get("rendered"):
+                print(message["rendered"], end="")
             continue
         spans = [s for s in message.get("spans") or () if s.get("is_primary")]
         if not spans:
             continue
         path = str(spans[0]["file_name"]).replace("\\", "/")
         code = (message.get("code") or {}).get("code")
+        identity = (path, spans[0].get("line_start"), spans[0].get("column_start"),
+                    code, message.get("message"))
+        if identity in emitted:
+            continue
+        emitted.add(identity)
+        if message.get("rendered"):
+            print(message["rendered"], end="")
         if code in STRICT_PRODUCT_LINTS:
             strict.append(f"{path}: {message.get('message')} ({code})")
         else:

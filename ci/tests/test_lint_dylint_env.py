@@ -54,12 +54,12 @@ def test_ratchet_rejects_new_findings_and_stale_entries() -> None:
     assert "shrink" in lint.compare_feature_findings(Counter(), Counter({key: 1}))[0]
 
 
-def _json_warning(path: str, message: str, code: str) -> str:
+def _json_warning(path: str, message: str, code: str, line: int = 1) -> str:
     import json
 
     return json.dumps({"reason": "compiler-message", "message": {
         "level": "warning", "message": message, "code": {"code": code}, "rendered": "",
-        "spans": [{"is_primary": True, "file_name": path}]}})
+        "spans": [{"is_primary": True, "file_name": path, "line_start": line, "column_start": 1}]}})
 
 
 def test_product_pass_keeps_verdicts_and_reruns_only_on_a_silent_hit(monkeypatch, tmp_path) -> None:
@@ -109,6 +109,7 @@ def test_json_findings_split_ratcheted_from_strict() -> None:
     out = "\n".join([
         _json_warning("crates/a/src/x.rs", "use NormalizedPath", "ban_std_pathbuf"),
         _json_warning("crates/a/src/x.rs", "use NormalizedPath", "ban_std_pathbuf"),
+        _json_warning("crates/a/src/x.rs", "use NormalizedPath", "ban_std_pathbuf", line=9),
         _json_warning("crates/b/src/y.rs", "guard", "ban_guard_across_await"),
         "   Compiling a v0.1.0",
     ])
