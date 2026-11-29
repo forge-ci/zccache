@@ -428,52 +428,15 @@ jobs:
         # Keep strict timeout lints and baseline aggregation across every OS.
         run: uv run python -m ci.lint --dylint-only --pass product
 
-  pool-msrv:
-    needs: ci-mode
-    name: Select runner (MSRV)
-    # Lease selector (forge-ci/gh-runner#312, zccache#2273): a Dell when Signal
-    # grants a slot, hosted `ubuntu-latest` otherwise. Trusted events only: fork
-    # PRs and pull_request_target never reach a Dell. Same gate as soldr's
-    # _build-and-test.yml pool job.
-    if: >-
-      vars.FORGE_POOL_LABELS != ''
-      && (github.event_name == 'merge_group'
-          || github.event_name == 'workflow_dispatch'
-          || github.event_name == 'schedule'
-          || (github.event_name == 'pull_request'
-              && github.event.pull_request.head.repo.full_name == github.repository)
-          || (github.event_name == 'push'
-              && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)))
-    runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}
-    timeout-minutes: 2
-    permissions:
-      id-token: write
-    outputs:
-      runs-on: ${{ steps.select.outputs.runs-on || '"ubuntu-latest"' }}
-    steps:
-      - name: Select pool or hosted
-        id: select
-        continue-on-error: true
-        uses: forge-ci/ci.yml/actions/pool-select@52f6ada3ed0cb8622e31f1a16d506fb853b731b0
-        with:
-          labels: ${{ vars.FORGE_POOL_LABELS }}
-          fallback: ubuntu-latest
-          # The ledger still declines pull_request (allow_pr = false), so a
-          # same-repository PR selects through signal, counting the
-          # dispatchers' spare room.
-          source: ${{ vars.FORGE_POOL_LEASE_CLASS != '' && github.event_name != 'pull_request' && 'lease' || 'signal' }}
-          lease-class: ${{ vars.FORGE_POOL_LEASE_CLASS }}
-          count-room: ${{ github.event_name == 'pull_request' && 'true' || 'false' }}
-
   msrv:
     env: # setup-soldr#629: S3 remote build cache credentials
       SOLDR_S3_CACHE_ACCESS_KEY: ${{ secrets.SOLDR_S3_CACHE_ACCESS_KEY }}
       SOLDR_S3_CACHE_SECRET_KEY: ${{ secrets.SOLDR_S3_CACHE_SECRET_KEY }}
     name: MSRV (1.95.0)
-    needs: [cache-pre-prune, ci-mode, pool-msrv]
-    # Runs when the selector was skipped or failed, too: then hosted.
+    needs: [cache-pre-prune, ci-mode]
+    # Hosted: two Dell attempts exceeded the 15-minute timeout (zccache#2286).
     if: ${{ !cancelled() && needs.cache-pre-prune.result == 'success' && needs.ci-mode.result == 'success' }}
-    runs-on: ${{ fromJSON(needs.pool-msrv.outputs.runs-on || '"ubuntu-latest"') }}
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     # setup-soldr#347: opt this job into post-step cache eviction.
     # actions: write is required for cache.deleteActionsCacheById.
@@ -768,7 +731,7 @@ jobs:
   # Adding or renaming a CI job needs no ruleset edit; list it in `needs`.
   ci-summary:
     name: CI summary
-    needs: [cancel-superseded, cache-janitor, pool-dylint-libraries, pool-msrv, pool-docs, clippy, linux, python-tests, wire-stability, feature-matrix, ci-mode, cache-pre-prune, fmt, dylint, dylint-libraries, dylint-product, msrv, reflink-e2e, docs, miss-overhead, msvc-cl-cache]
+    needs: [cancel-superseded, cache-janitor, pool-dylint-libraries, pool-docs, clippy, linux, python-tests, wire-stability, feature-matrix, ci-mode, cache-pre-prune, fmt, dylint, dylint-libraries, dylint-product, msrv, reflink-e2e, docs, miss-overhead, msvc-cl-cache]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
