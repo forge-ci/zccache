@@ -35,10 +35,14 @@ runs:
               branch: "main",
             })).data.commit.sha;
             const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-            // The pre-prune job allows 320 minutes for its producer barrier,
-            // then up to 20 minutes for inventory convergence. Keep this waiter
-            // bounded to 355 minutes, below the caller's 360-minute ceiling.
-            const maxAttempts = 1420;
+            // Check, then give up: this step holds the caller's runner slot.
+            // It used to wait up to 355 minutes, and on the free plan's
+            // ~20 hosted slots that deadlocked against the older runs the
+            // pre-prune waits for (Auto-Release run 46289417856). A pre-prune
+            // that skips the writer barrier (#1822) finishes in minutes. One
+            // still unfinished after 20 minutes refuses this job's cache writes
+            // (restore-only), which fails closed and never fails the job.
+            const maxAttempts = 80;
 
             for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
               const currentHead = await branchHead();

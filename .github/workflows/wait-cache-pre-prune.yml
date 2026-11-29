@@ -10,12 +10,36 @@ permissions:
 jobs:
   wait:
     name: Wait for exact-SHA cache pre-prune
-    runs-on: ubuntu-latest
-    timeout-minutes: 360
+    # An ordering hint, not the write gate. Each cache-writing job still runs
+    # the ./.github/actions/wait-cache-pre-prune step, and that step alone
+    # decides ZCCACHE_CACHE_WRITES. This job used to poll on a hosted slot for
+    # up to 6 hours. On the free plan (about 20 hosted slots) that deadlocked:
+    # waiters held the slots that the older runs they waited on needed
+    # (Auto-Release run 46289417856). Now it checks for about 90 seconds,
+    # then exits successfully. It runs on forge-quick through the RUN-004
+    # kill switch (soldr#4373 pattern). It has no checkout, only `gh api`,
+    # to stay inside the 256 MiB quick budget. Fork PRs and an unset
+    # FORGE_QUICK_LABELS stay on hosted runners.
+    runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}
+    timeout-minutes: 2
     steps:
-      - uses: actions/checkout@v6
+      - name: Check the exact-SHA cache pre-prune run (bounded, never fails)
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        with:
-          ref: ${{ github.sha }}
-      - uses: ./.github/actions/wait-cache-pre-prune
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        shell: bash
+        run: |
+          set -uo pipefail
+          for attempt in 1 2 3 4 5 6 7; do
+            status="$(gh api "repos/${REPO}/actions/workflows/cache-pre-prune.yml/runs?branch=main&event=push&head_sha=${SHA}&per_page=1" \
+              --jq '.workflow_runs[0].status // "missing"' 2>/dev/null || echo api-error)"
+            if [ "$status" = "completed" ]; then
+              echo "Cache pre-prune for ${SHA} completed (check ${attempt})."
+              exit 0
+            fi
+            echo "Cache pre-prune for ${SHA}: ${status} (check ${attempt})."
+            [ "$attempt" -lt 7 ] && sleep 13
+          done
+          echo "::notice::Cache pre-prune for ${SHA} is not done yet. Releasing anyway: each writer's own bounded wait step gates cache writes."

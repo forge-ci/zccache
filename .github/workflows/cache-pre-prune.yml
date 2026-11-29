@@ -26,7 +26,7 @@ jobs:
   pre-prune:
     name: Forecast cache transition and prune before producers
     runs-on: ubuntu-latest
-    timeout-minutes: 360
+    timeout-minutes: 60
     permissions:
       actions: write
       contents: read
@@ -126,14 +126,17 @@ jobs:
             const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
             let priorRunIds = "";
             let quietSince = 0;
-            // Reserve time inside the six-hour job limit for inventory
-            // convergence and the final delete verification.
-            // Bound producer waiting to 320 minutes. The remaining 40-minute
-            // job budget covers two 10-minute inventory convergence phases,
-            // API/delete overhead, and a safety margin. The 2-minute quiet
-            // window is inside this bound. Longer producer runs fail closed
-            // rather than consuming the cleanup job's entire Actions timeout.
-            const maxAttempts = 640;
+            // Check, then fail closed. This job holds a hosted slot. A
+            // 320-minute wait deadlocked the free plan's ~20 slots against
+            // the very writers it waited on, since their jobs were queued
+            // behind the waiters (Auto-Release run 46289417856). The
+            // producer wait is now bounded to 15 minutes, which includes the
+            // 2-minute quiet window. Writers that are still active after that
+            // fail this run: pruning is skipped and this SHA's main-push
+            // cache writes are refused (restore-only). The next main push
+            // tries again. The 60-minute job cap also covers two 10-minute
+            // inventory convergence phases and API/delete overhead.
+            const maxAttempts = 30;
 
             for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
               if (await branchHead() !== expectedSha) {
@@ -184,7 +187,10 @@ jobs:
               }
               if (attempt + 1 < maxAttempts) await sleep(30_000);
             }
-            throw new Error(`older main cache writers did not settle for ${expectedSha}`);
+            throw new Error(
+              `older main cache writers did not settle within 15 minutes for ${expectedSha}; ` +
+              "refusing to prune, so this SHA's cache writes stay disabled (the next main push retries)",
+            );
 
       - name: Forecast and retire old-lock cache generations
         if: steps.early-forecast.outputs.skip != 'true' && steps.writer-barrier.outputs.ready == 'true'
