@@ -230,7 +230,7 @@ mod tests {
         file[4] = 2;
         file[5] = 1;
         file[16] = 3;
-        let mut place = |file: &mut Vec<u8>, data: &[u8]| {
+        let place = |file: &mut Vec<u8>, data: &[u8]| {
             let offset = file.len();
             file.extend_from_slice(data);
             (offset as u64, data.len() as u64)
