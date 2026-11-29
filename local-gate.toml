@@ -3,7 +3,7 @@
 #
 # Before every push, from a clean, committed tree:
 #
-#   ./push
+#   ./push   (prooft --push: ci/push_gate.py runs `ci-lint local-gate run`)
 #
 # runs `run` below and, on success, stamps HEAD with a tree-bound
 # `Local-Gate:` trailer and one `Ci-Attestation:` trailer per gate of each
@@ -34,19 +34,11 @@ mode = "shadow"
 # `ci-lint local-gate lanes --simulate N`); Rust tests read files under ci/,
 # docs/ and .github/, so the Rust lanes exclude nothing yet.
 
+# Lint only (GATE-019): every lane here is lint/static; tests run in CI.
 # Everything the remote Formatting job runs (GATE-001 mirror).
 [gate.lanes.lint]
 run = ["uv", "run", "--no-project", "--python", "3.13", "python", "ci/local_gate.py", "--lane", "lint"]
 tools = ["soldr", "uv"]
-
-# The ci/tests pytest suite (python-tests.yml `ci/tests`).
-[gate.lanes.py-tests]
-run = ["uv", "run", "--no-project", "--python", "3.13", "python", "ci/local_gate.py", "--lane", "py-tests"]
-tools = ["uv"]
-weight = "light"
-# Current CI contract tests read workflows, crate sources/manifests and docs.
-# The October 21 audit found 438 excluded-but-read paths under the original
-# broad exclusions, so this lane keeps all inputs rather than reuse stale tests.
 
 # rustdoc, warnings denied.
 [gate.lanes.docs]

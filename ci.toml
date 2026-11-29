@@ -11,7 +11,7 @@
 # count -- over-stating the budget for every small shape.
 schema  = 3
 profile = "rust-cli"
-linter  = "zackees/ci.yml@635fb1262b59702b9293a145e7201410612104e5"
+linter  = "zackees/ci.yml@8774959be58a4cc1cd1c1dd006616a50103ff8ba"
 
 # ── Platforms ─────────────────────────────────────────────────────────────────
 # The set is exactly the (runs-on, target) pairs the workflows actually build.
@@ -36,7 +36,7 @@ macos-arm64      = { target = "aarch64-apple-darwin",       runs-on = "macos-15"
 # so its remote skip is the mechanism GATE-008/#190 turns on.
 [suites]
 lint     = { run = "ci/local_gate.py --lane lint",     required = true }
-py-tests = { run = "ci/local_gate.py --lane py-tests", required = true }
+py-tests = { run = "uv run --no-project --python 3.13 --with pytest --with pillow --with pyyaml python -m pytest ci/tests", required = true }
 check    = { run = "soldr cargo check --workspace",    required = true }
 docs     = { run = "ci/local_gate.py --lane docs",     required = true }
 dylint   = { run = "ci/local_gate.py --lane rust-lint",   required = true }
