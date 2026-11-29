@@ -66,34 +66,84 @@ jobs:
       actions: read
       contents: read
 
-  # Forge pool (forge-ci/gh-runner docs/pool.md): picks the self-hosted Dell
-  # pool for the x86 Check/Test jobs when the repo variable FORGE_POOL_LABELS
-  # is set and the pool has an idle runner, else hosted. pool-select keeps
-  # fork PRs and pull_request_target hosted (trusted-only, the default).
-  # Unset FORGE_POOL_LABELS to send every job back to hosted at once.
-  pool:
-    name: Select runner
-    # Skipped while routing is off: the job below then runs hosted.
-    if: vars.FORGE_POOL_LABELS != '' || inputs.forge_pool
+  # Lease selectors (forge-ci/gh-runner#312, zccache#2273; same pattern and
+  # pin as soldr's _build-and-test.yml): each x86 job asks Signal for its own
+  # Dell lease and falls back to hosted ubuntu-latest when the Dells are full,
+  # down or slow. Fork PRs and pull_request_target never reach a Dell (the
+  # `if` below plus pool-select's trusted-only default). Unset
+  # FORGE_POOL_LABELS to send every job back to hosted at once.
+  pool-check:
+    name: Select runner (Check)
+    if: >-
+      (vars.FORGE_POOL_LABELS != '' || inputs.forge_pool)
+      && (github.event_name == 'merge_group'
+          || github.event_name == 'workflow_dispatch'
+          || github.event_name == 'schedule'
+          || (github.event_name == 'pull_request'
+              && github.event.pull_request.head.repo.full_name == github.repository)
+          || (github.event_name == 'push'
+              && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)))
     # forge-quick through the kill switch (RUN-004).
     runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}
     timeout-minutes: 2
-    permissions: {}
+    permissions:
+      id-token: write
     outputs:
       runs-on: ${{ steps.select.outputs.runs-on || '"ubuntu-latest"' }}
     steps:
       - name: Select pool or hosted
         id: select
         continue-on-error: true
-        uses: forge-ci/ci.yml/actions/pool-select@a36bc81ad6ada5fb17398e3e7ba38435cc67a951 # ci.yml#550, tokenless signal source
+        uses: forge-ci/ci.yml/actions/pool-select@52f6ada3ed0cb8622e31f1a16d506fb853b731b0
         with:
           # The variable is the kill switch; a manual `forge_pool` dispatch
           # proves one real job on the pool before the variable is set.
           labels: ${{ vars.FORGE_POOL_LABELS || (inputs.forge_pool && '["self-hosted","forge-pool"]' || '') }}
           fallback: ubuntu-latest
+          # The ledger still declines pull_request (allow_pr = false), so a
+          # same-repository PR selects through signal, counting the
+          # dispatchers' spare room.
+          source: ${{ vars.FORGE_POOL_LEASE_CLASS != '' && github.event_name != 'pull_request' && 'lease' || 'signal' }}
+          lease-class: ${{ vars.FORGE_POOL_LEASE_CLASS }}
+          count-room: ${{ github.event_name == 'pull_request' && 'true' || 'false' }}
+
+  pool-test:
+    name: Select runner (Test)
+    if: >-
+      (vars.FORGE_POOL_LABELS != '' || inputs.forge_pool)
+      && (github.event_name == 'merge_group'
+          || github.event_name == 'workflow_dispatch'
+          || github.event_name == 'schedule'
+          || (github.event_name == 'pull_request'
+              && github.event.pull_request.head.repo.full_name == github.repository)
+          || (github.event_name == 'push'
+              && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)))
+    # forge-quick through the kill switch (RUN-004).
+    runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}
+    timeout-minutes: 2
+    permissions:
+      id-token: write
+    outputs:
+      runs-on: ${{ steps.select.outputs.runs-on || '"ubuntu-latest"' }}
+    steps:
+      - name: Select pool or hosted
+        id: select
+        continue-on-error: true
+        uses: forge-ci/ci.yml/actions/pool-select@52f6ada3ed0cb8622e31f1a16d506fb853b731b0
+        with:
+          # The variable is the kill switch; a manual `forge_pool` dispatch
+          # proves one real job on the pool before the variable is set.
+          labels: ${{ vars.FORGE_POOL_LABELS || (inputs.forge_pool && '["self-hosted","forge-pool"]' || '') }}
+          fallback: ubuntu-latest
+          # The ledger still declines pull_request (allow_pr = false), so a
+          # same-repository PR selects through signal, counting the
+          # dispatchers' spare room.
+          source: ${{ vars.FORGE_POOL_LEASE_CLASS != '' && github.event_name != 'pull_request' && 'lease' || 'signal' }}
+          lease-class: ${{ vars.FORGE_POOL_LEASE_CLASS }}
+          count-room: ${{ github.event_name == 'pull_request' && 'true' || 'false' }}
 
   x86:
-    needs: [cache-pre-prune, pool]
+    needs: [cache-pre-prune, pool-check, pool-test]
     # Runs when the selector was skipped (routing off) or failed, too: an
     # empty runner input means hosted `os`.
     if: ${{ !cancelled() && needs.cache-pre-prune.result == 'success' }}
@@ -103,7 +153,8 @@ jobs:
       os: ubuntu-latest
       # The pool's runs-on JSON, or "ubuntu-latest"; `os` keeps naming the
       # lane (cache keys and Linux-only steps read it).
-      runner: ${{ needs.pool.outputs.runs-on }}
+      runner: ${{ needs.pool-check.outputs.runs-on }}
+      test-runner: ${{ needs.pool-test.outputs.runs-on }}
 
   arm:
     needs: cache-pre-prune

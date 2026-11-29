@@ -39,6 +39,8 @@ jobs:
     permissions:
       actions: read
       contents: read
+      # ci-linux.yml's lease selectors mint a GitHub OIDC token for Signal.
+      id-token: write
       pull-requests: read
     uses: ./.github/workflows/ci-linux.yml
     secrets: inherit
@@ -168,14 +170,51 @@ jobs:
       - name: Local gate (lint lane)
         run: uv run --no-project --python 3.13 python ci/local_gate.py --lane lint
 
+  pool-dylint:
+    name: Select runner (Dylint)
+    # Lease selector (forge-ci/gh-runner#312, zccache#2273): a Dell when Signal
+    # grants a slot, hosted `ubuntu-latest` otherwise. Trusted events only: fork
+    # PRs and pull_request_target never reach a Dell. Same gate as soldr's
+    # _build-and-test.yml pool job.
+    if: >-
+      vars.FORGE_POOL_LABELS != ''
+      && (github.event_name == 'merge_group'
+          || github.event_name == 'workflow_dispatch'
+          || github.event_name == 'schedule'
+          || (github.event_name == 'pull_request'
+              && github.event.pull_request.head.repo.full_name == github.repository)
+          || (github.event_name == 'push'
+              && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)))
+    runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}
+    timeout-minutes: 2
+    permissions:
+      id-token: write
+    outputs:
+      runs-on: ${{ steps.select.outputs.runs-on || '"ubuntu-latest"' }}
+    steps:
+      - name: Select pool or hosted
+        id: select
+        continue-on-error: true
+        uses: forge-ci/ci.yml/actions/pool-select@52f6ada3ed0cb8622e31f1a16d506fb853b731b0
+        with:
+          labels: ${{ vars.FORGE_POOL_LABELS }}
+          fallback: ubuntu-latest
+          # The ledger still declines pull_request (allow_pr = false), so a
+          # same-repository PR selects through signal, counting the
+          # dispatchers' spare room.
+          source: ${{ vars.FORGE_POOL_LEASE_CLASS != '' && github.event_name != 'pull_request' && 'lease' || 'signal' }}
+          lease-class: ${{ vars.FORGE_POOL_LEASE_CLASS }}
+          count-room: ${{ github.event_name == 'pull_request' && 'true' || 'false' }}
+
   dylint:
     name: Dylint
-    needs: [cache-pre-prune, ci-mode]
+    needs: [cache-pre-prune, ci-mode, pool-dylint]
     # GATE-008/010: skipped only for an attested PR head whose `dylint` lane
     # passed (see ci-mode). This is the longest job on a PR, so it is the one
     # worth skipping most.
-    if: ${{ needs.ci-mode.outputs.skip_dylint != 'true' }}
-    runs-on: ubuntu-latest
+    # Runs when the selector was skipped or failed, too: then hosted.
+    if: ${{ !cancelled() && needs.cache-pre-prune.result == 'success' && needs.ci-mode.result == 'success' && needs.ci-mode.outputs.skip_dylint != 'true' }}
+    runs-on: ${{ fromJSON(needs.pool-dylint.outputs.runs-on || '"ubuntu-latest"') }}
     timeout-minutes: 25
     env:
       SOLDR_S3_CACHE_ACCESS_KEY: ${{ secrets.SOLDR_S3_CACHE_ACCESS_KEY }}
@@ -266,20 +305,35 @@ jobs:
   pool-dylint-libraries:
     name: Select runner (Dylint library tests)
     needs: ci-mode
-    if: vars.FORGE_POOL_LABELS != ''
+    if: >-
+      vars.FORGE_POOL_LABELS != ''
+      && (github.event_name == 'merge_group'
+          || github.event_name == 'workflow_dispatch'
+          || github.event_name == 'schedule'
+          || (github.event_name == 'pull_request'
+              && github.event.pull_request.head.repo.full_name == github.repository)
+          || (github.event_name == 'push'
+              && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)))
     runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}
     timeout-minutes: 2
-    permissions: {}
+    permissions:
+      id-token: write
     outputs:
       runs-on: ${{ steps.select.outputs.runs-on || '"ubuntu-latest"' }}
     steps:
       - name: Select pool or hosted
         id: select
         continue-on-error: true
-        uses: forge-ci/ci.yml/actions/pool-select@a36bc81ad6ada5fb17398e3e7ba38435cc67a951 # ci.yml#550, tokenless signal source
+        uses: forge-ci/ci.yml/actions/pool-select@52f6ada3ed0cb8622e31f1a16d506fb853b731b0
         with:
           labels: ${{ vars.FORGE_POOL_LABELS }}
           fallback: ubuntu-latest
+          # The ledger still declines pull_request (allow_pr = false), so a
+          # same-repository PR selects through signal, counting the
+          # dispatchers' spare room.
+          source: ${{ vars.FORGE_POOL_LEASE_CLASS != '' && github.event_name != 'pull_request' && 'lease' || 'signal' }}
+          lease-class: ${{ vars.FORGE_POOL_LEASE_CLASS }}
+          count-room: ${{ github.event_name == 'pull_request' && 'true' || 'false' }}
 
   dylint-libraries:
     name: Dylint library tests
@@ -329,13 +383,50 @@ jobs:
       - name: Format-check and test every Dylint library
         run: uv run --no-project python -m ci.lint --dylint-libraries
 
+  pool-dylint-product:
+    name: Select runner (Dylint product)
+    # Lease selector (forge-ci/gh-runner#312, zccache#2273): a Dell when Signal
+    # grants a slot, hosted `ubuntu-latest` otherwise. Trusted events only: fork
+    # PRs and pull_request_target never reach a Dell. Same gate as soldr's
+    # _build-and-test.yml pool job.
+    if: >-
+      vars.FORGE_POOL_LABELS != ''
+      && (github.event_name == 'merge_group'
+          || github.event_name == 'workflow_dispatch'
+          || github.event_name == 'schedule'
+          || (github.event_name == 'pull_request'
+              && github.event.pull_request.head.repo.full_name == github.repository)
+          || (github.event_name == 'push'
+              && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)))
+    runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}
+    timeout-minutes: 2
+    permissions:
+      id-token: write
+    outputs:
+      runs-on: ${{ steps.select.outputs.runs-on || '"ubuntu-latest"' }}
+    steps:
+      - name: Select pool or hosted
+        id: select
+        continue-on-error: true
+        uses: forge-ci/ci.yml/actions/pool-select@52f6ada3ed0cb8622e31f1a16d506fb853b731b0
+        with:
+          labels: ${{ vars.FORGE_POOL_LABELS }}
+          fallback: ubuntu-latest
+          # The ledger still declines pull_request (allow_pr = false), so a
+          # same-repository PR selects through signal, counting the
+          # dispatchers' spare room.
+          source: ${{ vars.FORGE_POOL_LEASE_CLASS != '' && github.event_name != 'pull_request' && 'lease' || 'signal' }}
+          lease-class: ${{ vars.FORGE_POOL_LEASE_CLASS }}
+          count-room: ${{ github.event_name == 'pull_request' && 'true' || 'false' }}
+
   dylint-product:
     name: Dylint (product features)
-    needs: [cache-pre-prune, ci-mode]
+    needs: [cache-pre-prune, ci-mode, pool-dylint-product]
     # #2202: product features run concurrently with default features. The
     # same local lane proves both jobs before either can be skipped.
-    if: ${{ needs.ci-mode.outputs.skip_dylint-product != 'true' }}
-    runs-on: ubuntu-latest
+    # Runs when the selector was skipped or failed, too: then hosted.
+    if: ${{ !cancelled() && needs.cache-pre-prune.result == 'success' && needs.ci-mode.result == 'success' && needs.ci-mode.outputs.skip_dylint-product != 'true' }}
+    runs-on: ${{ fromJSON(needs.pool-dylint-product.outputs.runs-on || '"ubuntu-latest"') }}
     timeout-minutes: 25
     env:
       SOLDR_S3_CACHE_ACCESS_KEY: ${{ secrets.SOLDR_S3_CACHE_ACCESS_KEY }}
@@ -405,13 +496,51 @@ jobs:
         # Keep strict timeout lints and baseline aggregation across every OS.
         run: uv run python -m ci.lint --dylint-only --pass product
 
+  pool-msrv:
+    name: Select runner (MSRV)
+    # Lease selector (forge-ci/gh-runner#312, zccache#2273): a Dell when Signal
+    # grants a slot, hosted `ubuntu-latest` otherwise. Trusted events only: fork
+    # PRs and pull_request_target never reach a Dell. Same gate as soldr's
+    # _build-and-test.yml pool job.
+    if: >-
+      vars.FORGE_POOL_LABELS != ''
+      && (github.event_name == 'merge_group'
+          || github.event_name == 'workflow_dispatch'
+          || github.event_name == 'schedule'
+          || (github.event_name == 'pull_request'
+              && github.event.pull_request.head.repo.full_name == github.repository)
+          || (github.event_name == 'push'
+              && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)))
+    runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}
+    timeout-minutes: 2
+    permissions:
+      id-token: write
+    outputs:
+      runs-on: ${{ steps.select.outputs.runs-on || '"ubuntu-latest"' }}
+    steps:
+      - name: Select pool or hosted
+        id: select
+        continue-on-error: true
+        uses: forge-ci/ci.yml/actions/pool-select@52f6ada3ed0cb8622e31f1a16d506fb853b731b0
+        with:
+          labels: ${{ vars.FORGE_POOL_LABELS }}
+          fallback: ubuntu-latest
+          # The ledger still declines pull_request (allow_pr = false), so a
+          # same-repository PR selects through signal, counting the
+          # dispatchers' spare room.
+          source: ${{ vars.FORGE_POOL_LEASE_CLASS != '' && github.event_name != 'pull_request' && 'lease' || 'signal' }}
+          lease-class: ${{ vars.FORGE_POOL_LEASE_CLASS }}
+          count-room: ${{ github.event_name == 'pull_request' && 'true' || 'false' }}
+
   msrv:
     env: # setup-soldr#629: S3 remote build cache credentials
       SOLDR_S3_CACHE_ACCESS_KEY: ${{ secrets.SOLDR_S3_CACHE_ACCESS_KEY }}
       SOLDR_S3_CACHE_SECRET_KEY: ${{ secrets.SOLDR_S3_CACHE_SECRET_KEY }}
     name: MSRV (1.95.0)
-    needs: [cache-pre-prune, ci-mode]
-    runs-on: ubuntu-latest
+    needs: [cache-pre-prune, ci-mode, pool-msrv]
+    # Runs when the selector was skipped or failed, too: then hosted.
+    if: ${{ !cancelled() && needs.cache-pre-prune.result == 'success' && needs.ci-mode.result == 'success' }}
+    runs-on: ${{ fromJSON(needs.pool-msrv.outputs.runs-on || '"ubuntu-latest"') }}
     timeout-minutes: 15
     # setup-soldr#347: opt this job into post-step cache eviction.
     # actions: write is required for cache.deleteActionsCacheById.
@@ -475,12 +604,49 @@ jobs:
     uses: ./.github/workflows/reflink-e2e.yml
     secrets: inherit # SOLDR_S3_CACHE_* for setup-soldr's S3 build cache
 
+  pool-docs:
+    name: Select runner (Documentation)
+    # Lease selector (forge-ci/gh-runner#312, zccache#2273): a Dell when Signal
+    # grants a slot, hosted `ubuntu-latest` otherwise. Trusted events only: fork
+    # PRs and pull_request_target never reach a Dell. Same gate as soldr's
+    # _build-and-test.yml pool job.
+    if: >-
+      vars.FORGE_POOL_LABELS != ''
+      && (github.event_name == 'merge_group'
+          || github.event_name == 'workflow_dispatch'
+          || github.event_name == 'schedule'
+          || (github.event_name == 'pull_request'
+              && github.event.pull_request.head.repo.full_name == github.repository)
+          || (github.event_name == 'push'
+              && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)))
+    runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}
+    timeout-minutes: 2
+    permissions:
+      id-token: write
+    outputs:
+      runs-on: ${{ steps.select.outputs.runs-on || '"ubuntu-latest"' }}
+    steps:
+      - name: Select pool or hosted
+        id: select
+        continue-on-error: true
+        uses: forge-ci/ci.yml/actions/pool-select@52f6ada3ed0cb8622e31f1a16d506fb853b731b0
+        with:
+          labels: ${{ vars.FORGE_POOL_LABELS }}
+          fallback: ubuntu-latest
+          # The ledger still declines pull_request (allow_pr = false), so a
+          # same-repository PR selects through signal, counting the
+          # dispatchers' spare room.
+          source: ${{ vars.FORGE_POOL_LEASE_CLASS != '' && github.event_name != 'pull_request' && 'lease' || 'signal' }}
+          lease-class: ${{ vars.FORGE_POOL_LEASE_CLASS }}
+          count-room: ${{ github.event_name == 'pull_request' && 'true' || 'false' }}
+
   docs:
     name: Documentation
-    needs: [cache-pre-prune, ci-mode]
+    needs: [cache-pre-prune, ci-mode, pool-docs]
     # GATE-008/010: skipped only for an attested PR head (see ci-mode).
-    if: ${{ needs.ci-mode.outputs.skip_docs != 'true' }}
-    runs-on: ubuntu-latest
+    # Runs when the selector was skipped or failed, too: then hosted.
+    if: ${{ !cancelled() && needs.cache-pre-prune.result == 'success' && needs.ci-mode.result == 'success' && needs.ci-mode.outputs.skip_docs != 'true' }}
+    runs-on: ${{ fromJSON(needs.pool-docs.outputs.runs-on || '"ubuntu-latest"') }}
     timeout-minutes: 10
     env:
       SOLDR_S3_CACHE_ACCESS_KEY: ${{ secrets.SOLDR_S3_CACHE_ACCESS_KEY }}
@@ -650,12 +816,51 @@ jobs:
         run: python3 -m ci_lint cache janitor --repo .
 
   # Pre-merge Clippy (was push-to-main only; see clippy.yml header).
+  pool-clippy:
+    name: Select runner (Clippy)
+    # Lease selector (forge-ci/gh-runner#312, zccache#2273): a Dell when Signal
+    # grants a slot, hosted `ubuntu-latest` otherwise. Trusted events only: fork
+    # PRs and pull_request_target never reach a Dell. Same gate as soldr's
+    # _build-and-test.yml pool job.
+    if: >-
+      vars.FORGE_POOL_LABELS != ''
+      && (github.event_name == 'merge_group'
+          || github.event_name == 'workflow_dispatch'
+          || github.event_name == 'schedule'
+          || (github.event_name == 'pull_request'
+              && github.event.pull_request.head.repo.full_name == github.repository)
+          || (github.event_name == 'push'
+              && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)))
+    runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}
+    timeout-minutes: 2
+    permissions:
+      id-token: write
+    outputs:
+      runs-on: ${{ steps.select.outputs.runs-on || '"ubuntu-latest"' }}
+    steps:
+      - name: Select pool or hosted
+        id: select
+        continue-on-error: true
+        uses: forge-ci/ci.yml/actions/pool-select@52f6ada3ed0cb8622e31f1a16d506fb853b731b0
+        with:
+          labels: ${{ vars.FORGE_POOL_LABELS }}
+          fallback: ubuntu-latest
+          # The ledger still declines pull_request (allow_pr = false), so a
+          # same-repository PR selects through signal, counting the
+          # dispatchers' spare room.
+          source: ${{ vars.FORGE_POOL_LEASE_CLASS != '' && github.event_name != 'pull_request' && 'lease' || 'signal' }}
+          lease-class: ${{ vars.FORGE_POOL_LEASE_CLASS }}
+          count-room: ${{ github.event_name == 'pull_request' && 'true' || 'false' }}
+
   clippy:
     name: Clippy
-    needs: [cache-pre-prune, ci-mode]
-    if: ${{ needs.ci-mode.outputs.skip_clippy != 'true' }}
+    needs: [cache-pre-prune, ci-mode, pool-clippy]
+    # Runs when the selector was skipped or failed, too: then hosted.
+    if: ${{ !cancelled() && needs.cache-pre-prune.result == 'success' && needs.ci-mode.result == 'success' && needs.ci-mode.outputs.skip_clippy != 'true' }}
     uses: ./.github/workflows/clippy.yml
     secrets: inherit
+    with:
+      runner: ${{ needs.pool-clippy.outputs.runs-on }}
     permissions:
       actions: read
       contents: read
@@ -666,7 +871,7 @@ jobs:
   # Adding or renaming a CI job needs no ruleset edit; list it in `needs`.
   ci-summary:
     name: CI summary
-    needs: [cancel-superseded, cache-janitor, clippy, linux, python-tests, wire-stability, feature-matrix, ci-mode, cache-pre-prune, fmt, dylint, pool-dylint-libraries, dylint-libraries, dylint-product, msrv, reflink-e2e, docs, miss-overhead, msvc-cl-cache]
+    needs: [cancel-superseded, cache-janitor, pool-dylint, pool-dylint-libraries, pool-dylint-product, pool-msrv, pool-docs, pool-clippy, clippy, linux, python-tests, wire-stability, feature-matrix, ci-mode, cache-pre-prune, fmt, dylint, dylint-libraries, dylint-product, msrv, reflink-e2e, docs, miss-overhead, msvc-cl-cache]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10

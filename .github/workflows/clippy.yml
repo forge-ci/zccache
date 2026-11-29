@@ -7,6 +7,13 @@ name: Clippy
 # cache pre-prune barrier (`needs: cache-pre-prune`).
 on:
   workflow_call:
+    inputs:
+      # JSON runs-on value from ci.yml's pool-clippy lease selector, e.g.
+      # '["self-hosted","forge-pool"]' or '"ubuntu-latest"'. Empty: hosted.
+      runner:
+        required: false
+        type: string
+        default: ""
 
 permissions:
   actions: read
@@ -32,7 +39,7 @@ jobs:
       SOLDR_S3_CACHE_ACCESS_KEY: ${{ secrets.SOLDR_S3_CACHE_ACCESS_KEY }}
       SOLDR_S3_CACHE_SECRET_KEY: ${{ secrets.SOLDR_S3_CACHE_SECRET_KEY }}
     name: Clippy
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runner != '' && fromJSON(inputs.runner) || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
