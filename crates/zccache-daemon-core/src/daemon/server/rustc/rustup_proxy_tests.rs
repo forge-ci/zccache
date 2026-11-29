@@ -7,7 +7,10 @@ fn toolchain_rustc() -> NormalizedPath {
     let rustc = crate::test_support::find_rustc().expect("real rustc required");
     let output = crate::core::small_tool::output_for_recorded(
         "rustc",
-        kernal_api::SpawnSpec::new(rustc.as_path()).arg("--print=sysroot"),
+        super::super::super::compiler_spawn::compiler_identity_probe_spawn(
+            rustc.as_path(),
+            "--print=sysroot",
+        ),
         PROBE_WAIT,
     )
     .unwrap();
@@ -65,15 +68,13 @@ fn proxy_resolves_to_the_requested_toolchain_and_metadata_parses() {
     std::fs::write(&source, "pub fn f() {}\n").unwrap();
     let output = crate::core::small_tool::output_for_recorded(
         "rustc",
-        kernal_api::SpawnSpec::new(real.as_path())
-            .args([
-                "--crate-type=rlib",
-                "--crate-name=probe2294",
-                "--emit=metadata",
-                "-o",
-            ])
-            .arg(fixture.path().join("libprobe2294.rmeta"))
-            .arg(&source),
+        super::super::super::compiler_spawn::compiler_identity_probe_spawn(
+            real.as_path(),
+            "--crate-type=rlib",
+        )
+        .args(["--crate-name=probe2294", "--emit=metadata", "-o"])
+        .arg(fixture.path().join("libprobe2294.rmeta"))
+        .arg(&source),
         PROBE_WAIT,
     )
     .unwrap();
