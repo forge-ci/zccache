@@ -175,9 +175,10 @@ pub(crate) enum MesonCommands {
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum SymbolsCommands {
-    /// Download the matching `-debug` archive from the GitHub release and
-    /// drop the per-binary sidecars next to the running zccache executable
-    /// so cdb/WinDbg (or perf/lldb) can resolve symbols.
+    /// Download the matching per-binary `-symbols.tar.zst` archives from the
+    /// GitHub release (falling back to the single `-debug` archive of
+    /// releases before 1.15.25) and drop the sidecars next to the running
+    /// zccache executable so cdb/WinDbg, gdb or lldb can resolve symbols.
     Install {
         /// Override the release version to fetch (defaults to the running
         /// binary's compile-time `CARGO_PKG_VERSION`).
