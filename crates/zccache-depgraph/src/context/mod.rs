@@ -262,6 +262,22 @@ fn normalize_cxx_prefix_map_flag_for_key(flag: &str, key_root: Option<&Path>) ->
     flag.to_string()
 }
 
+/// The context's flags normalized for the key, in sorted order.
+///
+/// `CompileContext` stores flags sorted by their raw text, so two prefix maps
+/// for different roots (`OUT_DIR` and the package directory, zccache#2275)
+/// sort differently in two target dirs even though they normalize to the
+/// same strings. Sorting after normalization keeps the key independent of
+/// the root's path; the raw order was already not significant.
+fn sorted_normalized_flags(flags: &[String], key_root: Option<&Path>) -> Vec<String> {
+    let mut normalized: Vec<String> = flags
+        .iter()
+        .map(|flag| normalize_cxx_prefix_map_flag_for_key(flag, key_root))
+        .collect();
+    normalized.sort();
+    normalized
+}
+
 /// Compute the context key for a C/C++ compilation context.
 ///
 /// When `key_root` is provided, paths under that root are hashed relative to it
@@ -413,8 +429,7 @@ where
     }
 
     hasher.update(b"flags\0");
-    for flag in &ctx.flags {
-        let flag = normalize_cxx_prefix_map_flag_for_key(flag, key_root);
+    for flag in sorted_normalized_flags(&ctx.flags, key_root) {
         hasher.update(flag.as_bytes());
         hasher.update(b"\0");
     }
@@ -426,8 +441,7 @@ where
     }
 
     hasher.update(b"unknown\0");
-    for flag in &ctx.unknown_flags {
-        let flag = normalize_cxx_prefix_map_flag_for_key(flag, key_root);
+    for flag in sorted_normalized_flags(&ctx.unknown_flags, key_root) {
         hasher.update(flag.as_bytes());
         hasher.update(b"\0");
     }

@@ -464,7 +464,7 @@ fn build_script_cc_compile_keys_relative_to_out_dir() {
                 out_dir.to_string_lossy().into_owned(),
             ),
         ];
-        let root = build_script_out_dir_root(cc, &out_dir.join("build/src"), Some(&env))
+        let root = build_script_out_dir_root(cc, &out_dir.join("build/src"), &[], Some(&env), None)
             .expect("OUT_DIR root");
         assert_eq!(root.as_path(), out_dir.as_path());
         let include = out_dir.join("build/src/include");
@@ -488,15 +488,18 @@ fn out_dir_key_root_needs_auto_remap_a_cc_compiler_and_a_cwd_inside_it() {
     };
     let auto = env(&[("ZCCACHE_PATH_REMAP", "auto")]);
     let cc = Path::new("/usr/bin/cc");
-    assert!(build_script_out_dir_root(cc, &inside, Some(&env(&[]))).is_none());
-    assert!(build_script_out_dir_root(Path::new("/bin/rustc"), &inside, Some(&auto)).is_none());
+    assert!(build_script_out_dir_root(cc, &inside, &[], Some(&env(&[])), None).is_none());
+    assert!(
+        build_script_out_dir_root(Path::new("/bin/rustc"), &inside, &[], Some(&auto), None)
+            .is_none()
+    );
     // cc-rs compiling registry sources writes into OUT_DIR but runs elsewhere.
-    assert!(build_script_out_dir_root(cc, &ws.join("registry"), Some(&auto)).is_none());
+    assert!(build_script_out_dir_root(cc, &ws.join("registry"), &[], Some(&auto), None).is_none());
     let ws_str = ws.to_string_lossy().into_owned();
     let explicit = env(&[
         ("ZCCACHE_PATH_REMAP", "auto"),
         ("ZCCACHE_WORKTREE_ROOT", ws_str.as_str()),
     ]);
-    assert!(build_script_out_dir_root(cc, &inside, Some(&explicit)).is_none());
-    assert!(build_script_out_dir_root(cc, &inside, Some(&auto)).is_some());
+    assert!(build_script_out_dir_root(cc, &inside, &[], Some(&explicit), None).is_none());
+    assert!(build_script_out_dir_root(cc, &inside, &[], Some(&auto), None).is_some());
 }

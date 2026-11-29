@@ -14,6 +14,10 @@ mod compiler_probe_diagnostics;
 mod connection_disconnect;
 mod connection_self_profile;
 #[cfg(target_os = "linux")]
+mod cross_target_cc;
+#[cfg(target_os = "linux")]
+mod cross_target_proc_macro;
+#[cfg(target_os = "linux")]
 mod cross_worktree_depfile;
 #[cfg(target_os = "linux")]
 mod cross_worktree_embedded_env;
