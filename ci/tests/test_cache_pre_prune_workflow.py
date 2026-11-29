@@ -476,11 +476,16 @@ def test_pre_prune_is_push_only_and_waiter_is_read_only_and_exact_sha() -> None:
     assert set(reusable_triggers) == {"workflow_call"}
     assert reusable_wait["permissions"] == {"actions": "read", "contents": "read"}
     wait_job = reusable_wait["jobs"]["wait"]
-    assert wait_job["timeout-minutes"] == 360
+    # The barrier job is a bounded check on forge-quick (RUN-004), never a
+    # long poll on a hosted slot (Auto-Release run 46289417856 deadlock).
+    assert wait_job["timeout-minutes"] <= 2
+    assert "fromJSON(vars.FORGE_QUICK_LABELS)" in wait_job["runs-on"]
+    assert wait_job["runs-on"].endswith("|| 'ubuntu-latest' }}")
     assert all(
         step.get("if") == "github.event_name == 'push' && github.ref == 'refs/heads/main'"
         for step in wait_job["steps"]
     )
+    assert not any("uses" in step for step in wait_job["steps"])
 
     action = yaml.safe_load(
         (ROOT / ".github/actions/wait-cache-pre-prune/action.yml").read_text(
@@ -502,18 +507,18 @@ def test_pre_prune_is_push_only_and_waiter_is_read_only_and_exact_sha() -> None:
     barrier = next(step for step in pre_prune if step.get("id") == "writer-barrier")
     assert 'run.event === "push"' in barrier["with"]["script"]
     assert "MAIN_CACHE_WRITER_WORKFLOW_NAMES" in barrier["with"]["script"]
-    assert "maxAttempts = 640" in barrier["with"]["script"]
+    assert "maxAttempts = 30" in barrier["with"]["script"]
     assert 'const activeStatuses = ["queued", "in_progress", "requested", "waiting", "pending"]' in barrier["with"]["script"]
     assert "if (!activeStatusSet.has(run.status))" in barrier["with"]["script"]
     assert '"completed"' not in barrier["with"]["script"]
     assert "completed runs cannot race" in barrier["with"]["script"]
     assert "const active = olderWriters.filter" not in barrier["with"]["script"]
-    assert workflow["jobs"]["pre-prune"]["timeout-minutes"] == 360
-    assert "maxAttempts = 1420" in scripts
-    # 320m barrier + 20m max convergence + 15m API/delete allowance stays
-    # within the 360m job cap; the exact-SHA waiter also exits by 355m.
-    assert 640 * 30 / 60 + 2 * 10 + 15 <= 360
-    assert 1420 * 15 / 60 < 360
+    assert workflow["jobs"]["pre-prune"]["timeout-minutes"] == 60
+    assert "maxAttempts = 80" in scripts
+    # 15m bounded barrier + 20m max convergence + 15m API/delete allowance
+    # stays within the 60m job cap; the exact-SHA waiter exits by 20m.
+    assert 30 * 30 / 60 + 2 * 10 + 15 <= 60
+    assert 80 * 15 / 60 <= 20
     retire = next(step for step in pre_prune if step.get("name") == "Forecast and retire old-lock cache generations")
     assert "error.status !== 404" in retire["with"]["script"]
     assert "convergeAfterDeletes(stale.map((cache) => cache.id))" in retire["with"]["script"]
