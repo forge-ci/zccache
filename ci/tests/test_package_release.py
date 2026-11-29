@@ -317,17 +317,6 @@ def test_cross_prerequisites_cover_vendored_c_and_macos_debug_info() -> None:
     assert "test -x /usr/local/bin/dsymutil" in action
 
 
-def test_linux_cross_build_repairs_debug_sidecars_missing_from_cache_hits() -> None:
-    action = _repo_text(".github/actions/build-target/action.yml")
-
-    assert "name: Repair missing Linux debug sidecars" in action
-    assert ("if: inputs.cross_compile == 'true' && contains(inputs.target, 'unknown-linux')") in action
-    assert 'soldr cargo clean -p zccache --release --target "$TARGET"' in action
-    assert "soldr --no-cache build --jobs 1 -j 1" in action
-    assert 'test -e "$TARGET_DIR/zccache.dwp"' in action
-    assert 'test -e "$TARGET_DIR/zccache-fp.dwp"' in action
-
-
 def test_xwin_arm64_lane_injects_no_global_cxx_language_mode() -> None:
     """zccache#1439: `CFLAGS` reaches every `cc-rs` build script.
 
@@ -462,15 +451,18 @@ def test_release_and_build_workflows_disable_cook_cache_for_linux_cross_matrix()
     for workflow in (build_workflow, release_workflow):
         assert "prebuild_deps: ${{ matrix.prebuild_deps || 'soldr-cook' }}" in workflow
         assert ("clear_target_after_setup: ${{ matrix.clear_target_after_setup || 'false' }}") in workflow
-        assert ("require_debug_sidecars: ${{ matrix.require_debug_sidecars || 'true' }}") in workflow
 
         for target in cross_targets:
             block = _matrix_entry(workflow, target)
             assert "prebuild_deps: none" in block
             assert 'clear_target_after_setup: "true"' in block
 
-        windows_arm_block = _matrix_entry(workflow, "aarch64-pc-windows-msvc")
-        assert 'require_debug_sidecars: "false"' in windows_arm_block
+    # PR builds keep aarch64 Windows warn-only; the release requires
+    # sidecars on every target (REL-009, #2266).
+    assert ("require_debug_sidecars: ${{ matrix.require_debug_sidecars || 'true' }}") in build_workflow
+    windows_arm_block = _matrix_entry(build_workflow, "aarch64-pc-windows-msvc")
+    assert 'require_debug_sidecars: "false"' in windows_arm_block
+    assert 'require_debug_sidecars: "true"' in release_workflow
 
 
 def test_release_workflow_uses_manual_dispatch_to_resume_existing_github_release() -> None:

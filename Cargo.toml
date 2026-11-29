@@ -167,7 +167,9 @@ debug = "line-tables-only"
 # backtrace or a profiler to attribute a sample to source, and nothing
 # else (no DWARF variable/type tables). The info is split into a
 # per-binary sidecar so the shipped binary stays slim:
-#   - Linux:        `<binary>.dwp`  (DWARF package, requires rust-dwp)
+#   - Linux:        `<binary>.debug` (REL-009: the release build overrides
+#                   split-debuginfo to "off" and ci/release_symbols.py carves
+#                   the DWARF out post-link; see docs/DEBUG_SIDECARS.md)
 #   - macOS:        `<binary>.dSYM/` (dsymutil bundle)
 #   - Windows MSVC: `<binary>.pdb`  (always emitted by msvc, kept explicit)
 # The release workflow stages each sidecar alongside its binary

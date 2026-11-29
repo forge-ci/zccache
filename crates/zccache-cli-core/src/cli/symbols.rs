@@ -90,7 +90,7 @@ pub enum SymbolsError {
     },
     #[error("zip error: {0}")]
     Zip(#[from] zip::result::ZipError),
-    #[error("archive contained no debug sidecars (expected .pdb/.dwp/.dSYM entries)")]
+    #[error("archive contained no debug sidecars (expected .pdb/.dwp/.debug/.dSYM entries)")]
     EmptyArchive,
     #[error("tokio runtime error: {0}")]
     Runtime(#[source] io::Error),
@@ -102,7 +102,8 @@ enum ArchiveKind {
     WindowsPdb,
     /// macOS `-debug.tar.gz` containing `.dSYM` bundles.
     MacOsDsym,
-    /// Linux `-debug.tar.gz` containing `.dwp` files.
+    /// Linux `-debug.tar.gz` containing `.debug` files (REL-009's post-link
+    /// objcopy carve-out; releases before it shipped `.dwp`).
     LinuxDwp,
 }
 
@@ -124,18 +125,42 @@ impl ArchiveKind {
         }
     }
 
-    /// Sidecar filenames expected next to the binaries after extraction.
-    /// Matches `.github/actions/build-target/action.yml` — the producer
-    /// side. Keep in sync.
-    fn expected_sidecars(self) -> &'static [&'static str] {
+    /// Sidecar filenames accepted next to `binary` after extraction, current
+    /// name first. Matches `ci/release_symbols.py::sidecar_name` — the
+    /// producer side. Keep in sync.
+    fn sidecar_names(self, binary: &str) -> Vec<String> {
         match self {
             // rustc's MSVC linker writes PDBs using the underscored crate
-            // name (zccache#276): `zccache-daemon.exe` -> `zccache_daemon.pdb`.
-            Self::WindowsPdb => &["zccache.pdb", "zccache_daemon.pdb", "zccache_fp.pdb"],
-            Self::MacOsDsym => &["zccache.dSYM", "zccache-daemon.dSYM", "zccache-fp.dSYM"],
-            Self::LinuxDwp => &["zccache.dwp", "zccache-daemon.dwp", "zccache-fp.dwp"],
+            // name (zccache#276): `zccache-fp.exe` -> `zccache_fp.pdb`.
+            Self::WindowsPdb => vec![format!("{}.pdb", binary.replace('-', "_"))],
+            Self::MacOsDsym => vec![format!("{binary}.dSYM")],
+            // Releases before REL-009 shipped packed `.dwp` files.
+            Self::LinuxDwp => vec![format!("{binary}.debug"), format!("{binary}.dwp")],
         }
     }
+}
+
+/// Binaries the release ships, one REL-009 symbols archive each (#2266).
+/// Matches the `--binary` list in `.github/actions/build-target/action.yml`.
+const SHIPPED_BINARIES: &[&str] = &["zccache", "zccache-fp"];
+
+/// REL-009 asset: `<name>-v<version>-<triple>-symbols.tar.zst`.
+fn symbols_asset_name(binary: &str, version: &str, target: &str) -> String {
+    format!("{binary}-v{version}-{target}-symbols.tar.zst")
+}
+
+/// The single per-target `-debug` archive releases before REL-009 shipped.
+fn legacy_asset_name(version: &str, target: &str, kind: ArchiveKind) -> String {
+    format!(
+        "zccache-v{version}-{target}-debug.{ext}",
+        ext = kind.file_extension()
+    )
+}
+
+fn asset_url(version: &str, asset: &str) -> String {
+    // GitHub release tags omit the `v` (e.g. `1.6.0`) but asset filenames
+    // include it (e.g. `zccache-v1.6.0-...`).
+    format!("{RELEASE_BASE_URL}/{version}/{asset}")
 }
 
 fn resolved_prefix(opts_prefix: Option<&Path>) -> Result<PathBuf, SymbolsError> {
@@ -150,20 +175,15 @@ fn resolved_prefix(opts_prefix: Option<&Path>) -> Result<PathBuf, SymbolsError> 
 }
 
 fn build_url(version: &str, target: &str, kind: ArchiveKind) -> String {
-    // GitHub release tags omit the `v` (e.g. `1.6.0`) but asset filenames
-    // include it (e.g. `zccache-v1.6.0-...`). Build both sides correctly.
-    let tag = version;
-    let ext = kind.file_extension();
-    format!(
-        "{base}/{tag}/zccache-v{version}-{target}-debug.{ext}",
-        base = RELEASE_BASE_URL,
-    )
+    asset_url(version, &legacy_asset_name(version, target, kind))
 }
 
 fn all_sidecars_present(prefix: &Path, kind: ArchiveKind) -> bool {
-    kind.expected_sidecars()
-        .iter()
-        .all(|name| prefix.join(name).exists())
+    SHIPPED_BINARIES.iter().all(|binary| {
+        kind.sidecar_names(binary)
+            .iter()
+            .any(|name| prefix.join(name).exists())
+    })
 }
 
 /// Synchronous entry point. Wraps the async download in a private tokio
@@ -192,7 +212,10 @@ pub async fn install_async(opts: InstallOptions) -> Result<InstallReport, Symbol
         .unwrap_or_else(|| BUILD_TARGET.to_string());
     let prefix = resolved_prefix(opts.prefix.as_deref())?;
     let kind = ArchiveKind::for_target(&target);
-    let url = build_url(&version, &target, kind);
+    let url = asset_url(
+        &version,
+        &symbols_asset_name(SHIPPED_BINARIES[0], &version, &target),
+    );
 
     // Lock-free fast path: avoids creating a lockfile when symbols are
     // already installed (the common steady-state).
@@ -248,12 +271,26 @@ pub async fn install_async(opts: InstallOptions) -> Result<InstallReport, Symbol
         });
     }
 
-    let (bytes, cache_hit) = fetch_archive(&url, &version, &target, kind, opts.force).await?;
-
-    let installed = match kind {
-        ArchiveKind::WindowsPdb => extract_zip(&bytes, &prefix)?,
-        ArchiveKind::MacOsDsym | ArchiveKind::LinuxDwp => extract_targz(&bytes, &prefix)?,
-    };
+    let (installed, url, cache_hit) =
+        match install_symbols_archives(&version, &target, &prefix, opts.force).await {
+            Ok(fetched) => (fetched.installed, fetched.url, fetched.cache_hit),
+            // A release from before REL-009 has no `-symbols.tar.zst`
+            // assets: fall back to its single `-debug` archive.
+            Err(SymbolsError::HttpStatus { status: 404, .. }) => {
+                let legacy_url = build_url(&version, &target, kind);
+                let cache_path = archive_cache_path(&legacy_asset_name(&version, &target, kind));
+                let (bytes, cache_hit) =
+                    fetch_archive(&legacy_url, &cache_path, opts.force).await?;
+                let installed = match kind {
+                    ArchiveKind::WindowsPdb => extract_zip(&bytes, &prefix)?,
+                    ArchiveKind::MacOsDsym | ArchiveKind::LinuxDwp => {
+                        extract_targz(&bytes, &prefix)?
+                    }
+                };
+                (installed, legacy_url, cache_hit)
+            }
+            Err(err) => return Err(err),
+        };
 
     if installed.is_empty() {
         return Err(SymbolsError::EmptyArchive);
@@ -274,6 +311,41 @@ pub async fn install_async(opts: InstallOptions) -> Result<InstallReport, Symbol
     })
 }
 
+/// Sidecars one install extracted, and where they came from.
+struct Fetched {
+    installed: Vec<PathBuf>,
+    /// The (first) archive URL, reported back to the caller.
+    url: String,
+    /// Every archive came from the on-disk cache.
+    cache_hit: bool,
+}
+
+/// REL-009 path: fetch and extract one `-symbols.tar.zst` per shipped
+/// binary.
+async fn install_symbols_archives(
+    version: &str,
+    target: &str,
+    prefix: &Path,
+    force: bool,
+) -> Result<Fetched, SymbolsError> {
+    let mut fetched = Fetched {
+        installed: Vec::new(),
+        url: String::new(),
+        cache_hit: true,
+    };
+    for binary in SHIPPED_BINARIES {
+        let asset = symbols_asset_name(binary, version, target);
+        let url = asset_url(version, &asset);
+        let (bytes, cache_hit) = fetch_archive(&url, &archive_cache_path(&asset), force).await?;
+        fetched.cache_hit &= cache_hit;
+        fetched.installed.extend(extract_tarzst(&bytes, prefix)?);
+        if fetched.url.is_empty() {
+            fetched.url = url;
+        }
+    }
+    Ok(fetched)
+}
+
 /// Returns the bytes of the matching debug archive plus a flag indicating
 /// whether they came from the on-disk archive cache rather than the network.
 ///
@@ -284,15 +356,11 @@ pub async fn install_async(opts: InstallOptions) -> Result<InstallReport, Symbol
 /// that looks like a cache hit to the next caller.
 async fn fetch_archive(
     url: &str,
-    version: &str,
-    target: &str,
-    kind: ArchiveKind,
+    cache_path: &Path,
     force: bool,
 ) -> Result<(Vec<u8>, bool), SymbolsError> {
-    let cache_path = archive_cache_path(version, target, kind);
-
     if !force {
-        if let Ok(bytes) = fs::read(&cache_path) {
+        if let Ok(bytes) = fs::read(cache_path) {
             if !bytes.is_empty() {
                 return Ok((bytes, true));
             }
@@ -333,21 +401,17 @@ async fn fetch_archive(
     // can extract them.
     if let Some(parent) = cache_path.parent() {
         if fs::create_dir_all(parent).is_ok() {
-            let _ = write_atomically(&cache_path, &mut io::Cursor::new(&bytes));
+            let _ = write_atomically(cache_path, &mut io::Cursor::new(&bytes));
         }
     }
 
     Ok((bytes, false))
 }
 
-fn archive_cache_path(version: &str, target: &str, kind: ArchiveKind) -> PathBuf {
-    let filename = format!(
-        "zccache-v{version}-{target}-debug.{ext}",
-        ext = kind.file_extension(),
-    );
+fn archive_cache_path(asset: &str) -> PathBuf {
     crate::core::config::symbols_cache_dir()
         .into_path_buf()
-        .join(filename)
+        .join(asset)
 }
 
 fn open_lockfile(path: &Path) -> Result<File, SymbolsError> {
@@ -464,9 +528,21 @@ fn write_atomically(dest: &Path, src: &mut dyn io::Read) -> Result<(), SymbolsEr
 
 /// Extract `.dwp` files or `.dSYM` bundles from a gzip-compressed tarball.
 fn extract_targz(bytes: &[u8], prefix: &Path) -> Result<Vec<PathBuf>, SymbolsError> {
-    let cursor = io::Cursor::new(bytes);
-    let decoder = flate2::read::GzDecoder::new(cursor);
-    let mut archive = tar::Archive::new(decoder);
+    extract_tar(flate2::read::GzDecoder::new(io::Cursor::new(bytes)), prefix)
+}
+
+/// Extract a REL-009 `-symbols.tar.zst` archive.
+fn extract_tarzst(bytes: &[u8], prefix: &Path) -> Result<Vec<PathBuf>, SymbolsError> {
+    let decoder =
+        ruzstd::StreamingDecoder::new(io::Cursor::new(bytes)).map_err(|e| SymbolsError::Io {
+            path: prefix.to_path_buf(),
+            source: io::Error::new(io::ErrorKind::InvalidData, e.to_string()),
+        })?;
+    extract_tar(decoder, prefix)
+}
+
+fn extract_tar<R: io::Read>(reader: R, prefix: &Path) -> Result<Vec<PathBuf>, SymbolsError> {
+    let mut archive = tar::Archive::new(reader);
     let mut installed = Vec::new();
     for entry in archive.entries().map_err(|e| SymbolsError::Io {
         path: prefix.to_path_buf(),
@@ -571,7 +647,7 @@ fn safe_symbol_join(base: &Path, entry: &Path) -> Option<PathBuf> {
 fn is_debug_sidecar(leaf: &Path) -> bool {
     matches!(
         leaf.extension().and_then(|s| s.to_str()),
-        Some("pdb" | "dwp" | "dSYM")
+        Some("pdb" | "dwp" | "debug" | "dSYM")
     )
 }
 
@@ -673,19 +749,108 @@ mod tests {
     }
 
     #[test]
-    fn expected_sidecars_use_underscored_pdb_names_on_windows() {
+    fn sidecar_names_use_underscored_pdb_names_on_windows() {
         // Regression guard for zccache#276: rustc's MSVC PDB filename uses
         // the underscored crate name, not the [[bin]] name.
-        let names = ArchiveKind::WindowsPdb.expected_sidecars();
-        assert!(names.contains(&"zccache.pdb"));
-        assert!(names.contains(&"zccache_daemon.pdb"));
-        assert!(names.contains(&"zccache_fp.pdb"));
+        assert_eq!(
+            ArchiveKind::WindowsPdb.sidecar_names("zccache-fp"),
+            vec!["zccache_fp.pdb".to_string()]
+        );
+        assert_eq!(
+            ArchiveKind::WindowsPdb.sidecar_names("zccache"),
+            vec!["zccache.pdb".to_string()]
+        );
+    }
+
+    /// #2266: the release ships only `zccache` and `zccache-fp`; expecting a
+    /// `zccache-daemon` sidecar made every install look incomplete forever.
+    #[test]
+    fn expected_sidecars_cover_only_shipped_binaries() {
+        assert_eq!(SHIPPED_BINARIES, &["zccache", "zccache-fp"]);
+        for kind in [
+            ArchiveKind::WindowsPdb,
+            ArchiveKind::MacOsDsym,
+            ArchiveKind::LinuxDwp,
+        ] {
+            let dir = tempfile::tempdir().expect("tempdir");
+            for binary in SHIPPED_BINARIES {
+                let name = &kind.sidecar_names(binary)[0];
+                fs::write(dir.path().join(name), b"stub").unwrap();
+            }
+            assert!(all_sidecars_present(dir.path(), kind), "{kind:?}");
+        }
+    }
+
+    /// Releases before REL-009 shipped Linux `.dwp` files; an install from
+    /// one of those must still count as complete.
+    #[test]
+    fn legacy_linux_dwp_sidecars_count_as_present() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        fs::write(dir.path().join("zccache.dwp"), b"stub").unwrap();
+        fs::write(dir.path().join("zccache-fp.debug"), b"stub").unwrap();
+        assert!(all_sidecars_present(dir.path(), ArchiveKind::LinuxDwp));
+    }
+
+    /// REL-009 asset name: `<name>-v<version>-<triple>-symbols.tar.zst`.
+    #[test]
+    fn symbols_asset_url_uses_rel_009_name() {
+        assert_eq!(
+            asset_url(
+                "1.16.0",
+                &symbols_asset_name("zccache-fp", "1.16.0", "x86_64-unknown-linux-musl")
+            ),
+            "https://github.com/zackees/zccache/releases/download/1.16.0/zccache-fp-v1.16.0-x86_64-unknown-linux-musl-symbols.tar.zst"
+        );
+    }
+
+    /// A `-symbols.tar.zst` archive (`<root>/<sidecar>`) extracts its
+    /// sidecar, including a `.dSYM` bundle, directly under the prefix.
+    #[test]
+    fn extract_tarzst_installs_sidecars_under_prefix() {
+        let mut tar_bytes = Vec::new();
+        {
+            let mut builder = tar::Builder::new(&mut tar_bytes);
+            let entries: [(&str, &[u8]); 2] = [
+                (
+                    "zccache-v1.0.0-x86_64-apple-darwin-symbols/zccache.dSYM/Contents/Info.plist",
+                    b"plist",
+                ),
+                (
+                    "zccache-v1.0.0-x86_64-apple-darwin-symbols/README.md",
+                    b"no",
+                ),
+            ];
+            for (path, data) in entries {
+                let mut header = tar::Header::new_gnu();
+                header.set_size(data.len() as u64);
+                header.set_mode(0o644);
+                header.set_cksum();
+                builder.append_data(&mut header, path, data).unwrap();
+            }
+            builder.finish().unwrap();
+        }
+        // A single-segment zstd frame of one raw (stored) block: ruzstd 0.7
+        // ships no encoder, and the decoder is what is under test.
+        assert!(tar_bytes.len() < 128 * 1024);
+        let mut compressed = vec![0x28, 0xB5, 0x2F, 0xFD, 0xA0];
+        compressed.extend_from_slice(&(tar_bytes.len() as u32).to_le_bytes());
+        let block_header = ((tar_bytes.len() as u32) << 3) | 1;
+        compressed.extend_from_slice(&block_header.to_le_bytes()[..3]);
+        compressed.extend_from_slice(&tar_bytes);
+        let dir = tempfile::tempdir().expect("tempdir");
+        extract_tarzst(&compressed, dir.path()).expect("extract");
+        assert_eq!(
+            fs::read(dir.path().join("zccache.dSYM/Contents/Info.plist")).unwrap(),
+            b"plist"
+        );
+        assert!(!dir.path().join("README.md").exists());
     }
 
     #[test]
     fn is_debug_sidecar_recognizes_extensions() {
         assert!(is_debug_sidecar(Path::new("zccache.pdb")));
         assert!(is_debug_sidecar(Path::new("zccache-daemon.dwp")));
+        assert!(is_debug_sidecar(Path::new("zccache-fp.debug")));
         assert!(is_debug_sidecar(Path::new("zccache-fp.dSYM")));
         assert!(!is_debug_sidecar(Path::new("zccache.exe")));
         assert!(!is_debug_sidecar(Path::new("README.md")));
@@ -694,7 +859,8 @@ mod tests {
     #[test]
     fn skips_install_when_sidecars_already_present() {
         let dir = tempfile::tempdir().expect("tempdir");
-        for name in ArchiveKind::WindowsPdb.expected_sidecars() {
+        for binary in SHIPPED_BINARIES {
+            let name = &ArchiveKind::WindowsPdb.sidecar_names(binary)[0];
             fs::write(dir.path().join(name), b"stub").unwrap();
         }
         assert!(all_sidecars_present(dir.path(), ArchiveKind::WindowsPdb));
@@ -704,7 +870,7 @@ mod tests {
     fn detects_missing_sidecar() {
         let dir = tempfile::tempdir().expect("tempdir");
         fs::write(dir.path().join("zccache.pdb"), b"stub").unwrap();
-        // missing daemon + fp
+        // missing fp
         assert!(!all_sidecars_present(dir.path(), ArchiveKind::WindowsPdb));
     }
 
@@ -792,8 +958,11 @@ mod tests {
         const CHILD_MARKER: &str = "ZCCACHE_TEST_SYMBOLS_NAMESPACE_CHILD";
 
         if std::env::var_os(CHILD_MARKER).is_some() {
-            let path =
-                archive_cache_path("1.6.0", "x86_64-pc-windows-msvc", ArchiveKind::WindowsPdb);
+            let path = archive_cache_path(&legacy_asset_name(
+                "1.6.0",
+                "x86_64-pc-windows-msvc",
+                ArchiveKind::WindowsPdb,
+            ));
             let expected_leaf = "zccache-v1.6.0-x86_64-pc-windows-msvc-debug.zip";
             assert_eq!(
                 path.file_name().and_then(|s| s.to_str()),
@@ -833,7 +1002,11 @@ mod tests {
 
     #[test]
     fn archive_cache_path_has_expected_filename() {
-        let path = archive_cache_path("1.6.0", "x86_64-pc-windows-msvc", ArchiveKind::WindowsPdb);
+        let path = archive_cache_path(&legacy_asset_name(
+            "1.6.0",
+            "x86_64-pc-windows-msvc",
+            ArchiveKind::WindowsPdb,
+        ));
         let expected_leaf = "zccache-v1.6.0-x86_64-pc-windows-msvc-debug.zip";
         assert_eq!(
             path.file_name().and_then(|s| s.to_str()),

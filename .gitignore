@@ -65,3 +65,9 @@ local-notes.md
 .extern-repos/
 .clud/
 .gate-nonce
+
+# REL-009 (#2266): debug sidecars ship only as *-symbols.tar.zst release assets,
+# never inside a wheel, sdist or crate.
+*.pdb
+*.dwp
+*.dSYM/

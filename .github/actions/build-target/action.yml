@@ -104,6 +104,18 @@ runs:
         echo "staging_dir=${{ github.workspace }}/staging" >> "$GITHUB_OUTPUT"
         echo "standalone_dir=${{ github.workspace }}/standalone" >> "$GITHUB_OUTPUT"
 
+    - name: Build Linux release binaries with split-debuginfo off
+      if: contains(inputs.target, 'unknown-linux')
+      shell: bash
+      run: |
+        # REL-009 (forge-ci/zccache#2266): rustc's "packed" split only
+        # splits crates rustc compiles here; std and cc-built C deps keep
+        # their DWARF in the binary. Link everything in, then carve it out
+        # post-link in "Stage artifacts" (ci/release_symbols.py split).
+        # macOS (packed .dSYM) and Windows MSVC (.pdb) keep Cargo.toml's
+        # "packed"; MSVC accepts no other value on stable.
+        echo "CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO=off" >> "$GITHUB_ENV"
+
     - name: Setup Python
       uses: actions/setup-python@v6
       with:
@@ -435,33 +447,6 @@ runs:
         "${cargo_build[@]}" --release --target ${{ inputs.target }} -p zccache-watcher-py --lib
         "${cargo_build[@]}" --release --target ${{ inputs.target }} -p zccache-fingerprint-py --lib
 
-    - name: Repair missing Linux debug sidecars
-      if: inputs.cross_compile == 'true' && contains(inputs.target, 'unknown-linux')
-      shell: bash
-      env:
-        PYO3_PYTHON: python
-      run: |
-        set -euo pipefail
-        TARGET="${{ inputs.target }}"
-        TARGET_DIR="target/$TARGET/release"
-        if [ -e "$TARGET_DIR/zccache.dwp" ] && [ -e "$TARGET_DIR/zccache-fp.dwp" ]; then
-          echo "Linux debug sidecars were produced by the cache-first build"
-          exit 0
-        fi
-
-        # A cached rustc link can restore the executable without the packed
-        # split-debuginfo sidecar. Preserve the normal cache-first build and
-        # its warm dependencies, then rebuild only the shipped umbrella
-        # package without the wrapper so rustc emits both .dwp files locally.
-        echo "Packed Linux debug sidecars are missing; rebuilding zccache locally"
-        soldr cargo clean -p zccache --release --target "$TARGET"
-        soldr --no-cache build --jobs 1 -j 1 \
-          --release --target "$TARGET" -p zccache \
-          --features zccache-bin,fingerprint-bin \
-          --bin zccache --bin zccache-fp
-        test -e "$TARGET_DIR/zccache.dwp"
-        test -e "$TARGET_DIR/zccache-fp.dwp"
-
     - name: Stage artifacts
       shell: bash
       run: |
@@ -564,8 +549,22 @@ runs:
               esac
               ls -l "$1"
             }
-            do_strip staging/zccache${{ inputs.binary_ext }}
-            do_strip staging/zccache-fp${{ inputs.binary_ext }}
+            case "$TARGET" in
+              *-linux-*)
+                # REL-009: keep the DWARF as <bin>.debug, strip it from the
+                # binary and add a .gnu_debuglink. objcopy is derived beside
+                # the target-matching strip resolved above.
+                rm -rf staging-split-debug
+                python ci/release_symbols.py split --strip-tool "$STRIP" \
+                  --debug-dir staging-split-debug \
+                  staging/zccache staging/zccache-fp
+                ls -l staging/zccache staging/zccache-fp staging-split-debug
+                ;;
+              *)
+                do_strip staging/zccache${{ inputs.binary_ext }}
+                do_strip staging/zccache-fp${{ inputs.binary_ext }}
+                ;;
+            esac
             if [ "${{ inputs.include_python }}" = "true" ]; then
               for native in staging/python/zccache/_native.* \
                             staging/python/zccache/fingerprint/_native.* \
@@ -582,9 +581,9 @@ runs:
       shell: bash
       run: |
         # Collect per-binary debug files into staging-debug/ for packaging as
-        # a separate "-debug" archive in the next step. Files come from the
-        # split-debuginfo = "packed" profile setting:
-        #   Linux:        <bin>.dwp
+        # per-binary -symbols.tar.zst archives (REL-009). Files come from the
+        # release profile (REL-009, docs/DEBUG_SIDECARS.md):
+        #   Linux:        <bin>.debug   (post-link objcopy carve-out above)
         #   macOS:        <bin>.dSYM/   (directory)
         #   Windows MSVC: <bin>.pdb
         #
@@ -633,8 +632,8 @@ runs:
             copy_or_create_dsym "zccache-fp" "zccache-fp.dSYM"
             ;;
           *)
-            copy_debug "$TARGET_DIR/zccache.dwp"
-            copy_debug "$TARGET_DIR/zccache-fp.dwp"
+            copy_debug "staging-split-debug/zccache.debug"
+            copy_debug "staging-split-debug/zccache-fp.debug"
             ;;
         esac
         echo "Staged debug sidecars:"
@@ -658,7 +657,7 @@ runs:
         case "$TARGET" in
           *pc-windows-msvc) require=("zccache.pdb" "zccache_fp.pdb") ;;
           *apple-darwin)    require=("zccache.dSYM" "zccache-fp.dSYM") ;;
-          *)                require=("zccache.dwp" "zccache-fp.dwp") ;;
+          *)                require=("zccache.debug" "zccache-fp.debug") ;;
         esac
         missing=()
         for entry in "${require[@]}"; do
@@ -807,5 +806,18 @@ runs:
           --target "${{ inputs.target }}" \
           --binary-ext "${{ inputs.binary_ext }}" \
           --input-dir staging \
-          --debug-input-dir staging-debug \
           --output-dir standalone
+        # REL-009: one <bin>-v<version>-<triple>-symbols.tar.zst per
+        # shipped binary, uploaded beside the binary archive and listed in
+        # SHA256SUMS. It replaces the per-target "-debug" archive; a
+        # missing sidecar fails the release. Every auto-release target
+        # requires sidecars (#2266); only build.yml's aarch64 Windows PR
+        # leg still sets require_debug_sidecars=false and skips this.
+        if [ "${{ inputs.require_debug_sidecars }}" = "true" ]; then
+          python ci/release_symbols.py package \
+            --version "$VERSION" \
+            --target "${{ inputs.target }}" \
+            --debug-dir staging-debug \
+            --output-dir standalone \
+            --binary zccache --binary zccache-fp
+        fi

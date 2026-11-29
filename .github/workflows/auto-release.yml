@@ -311,7 +311,6 @@ jobs:
             binary_ext: ".exe"
             prebuild_deps: none
             clear_target_after_setup: "true"
-            require_debug_sidecars: "false"
             include_python: "true"
             upload_binaries: "true"
             upload_release: "true"
@@ -349,7 +348,8 @@ jobs:
           cross_compile: "true"
           prebuild_deps: ${{ matrix.prebuild_deps || 'soldr-cook' }}
           clear_target_after_setup: ${{ matrix.clear_target_after_setup || 'false' }}
-          require_debug_sidecars: ${{ matrix.require_debug_sidecars || 'true' }}
+          # REL-009: every release target ships symbols; no opt-out (#2266).
+          require_debug_sidecars: "true"
           include_python: ${{ matrix.include_python }}
           version: ${{ needs.preflight.outputs.version }}
           authenticode_sign: ${{ contains(matrix.target, 'pc-windows-msvc') }}
@@ -371,7 +371,11 @@ jobs:
         if: matrix.upload_release == 'true'
         with:
           name: release-${{ matrix.target }}
-          path: ${{ format('{0}/*{1}', steps.build_target.outputs.standalone_dir, matrix.binary_ext == '.exe' && '.zip' || '.tar.gz') }}
+          # REL-009: the per-binary *-symbols.tar.zst sidecars ride along
+          # and land in SHA256SUMS with every other release asset.
+          path: |
+            ${{ format('{0}/*{1}', steps.build_target.outputs.standalone_dir, matrix.binary_ext == '.exe' && '.zip' || '.tar.gz') }}
+            ${{ steps.build_target.outputs.standalone_dir }}/*-symbols.tar.zst
           if-no-files-found: error
 
   publish-release:
@@ -473,6 +477,8 @@ jobs:
           prebuild-deps: none
       - name: Build, budget and install source distribution
         run: uv run --no-project python -m ci.source_dist --verify
+      - name: Verify no debug sidecars ship in the PyPI sdist
+        run: uv run --no-project python ci/release_symbols.py check-dist dist/sdist/*.tar.gz
       - uses: actions/upload-artifact@v7
         with:
           name: pypi-sdist
@@ -505,6 +511,10 @@ jobs:
       # or blow the size budget before they can be uploaded.
       - name: Check wheel contents and size budget
         run: python ci/wheel_check.py dist/wheels/*.whl
+
+      - name: Verify no debug sidecars ship in PyPI wheels
+        # REL-009: symbols ship only as release *-symbols.tar.zst assets.
+        run: python ci/release_symbols.py check-dist dist/wheels/*.whl
 
       - uses: actions/upload-artifact@v7
         with:
@@ -739,6 +749,10 @@ jobs:
           solo-toolchain-cache: false
           cook-delta: false
           prebuild-deps: none
+
+      - name: Verify no debug sidecars ship in published crates
+        # REL-009: crate sources must never carry .pdb/.dwp/.debug/.dSYM.
+        run: python ci/release_symbols.py check-dist crates/zccache crates/*/src
 
       - name: Publish crates to crates.io
         env:
