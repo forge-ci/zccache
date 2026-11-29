@@ -83,16 +83,6 @@ fn volume_supports_hardlinks(temp: &TempDir) -> bool {
     linked
 }
 
-fn volume_supports_reflink(temp: &TempDir) -> bool {
-    let probe = temp.path().join("reflink-probe");
-    std::fs::write(&probe, b"x").expect("probe");
-    let clone = temp.path().join("reflink-probe-2");
-    let cloned = kernal_api::platform::fs::reflink_file(&probe, &clone).is_ok();
-    let _ = std::fs::remove_file(clone);
-    let _ = std::fs::remove_file(probe);
-    cloned
-}
-
 /// (service default, request env, whether the hit must share the cache inode
 /// on a volume that can hardlink but not reflink; a reflink volume never
 /// shares, #1792)
@@ -142,10 +132,11 @@ async fn a_hit_is_delivered_by_the_resolved_mode() {
         std::fs::create_dir_all(temp.path().join("out")).expect("out dir");
         let rlib = temp.path().join("out").join("libmodecrate.rlib");
         let label = format!("default {service_default}, request {request_env:?}");
-        // LINK never clones; every other shared case clones first where it can.
-        let expect_shared = expect_shared
-            && (service_default == MaterializationMode::Link
-                || request_env.is_empty() && !volume_supports_reflink(&temp));
+        // soldr#4382: a rustc output is never delivered by hardlink, in any
+        // mode, so every case — LINK included — must deliver an independent
+        // writable rlib.
+        let _ = expect_shared;
+        let expect_shared = false;
 
         let cold = start_service(&temp).await;
         cold.set_materialization_mode(Some(service_default));

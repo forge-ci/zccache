@@ -389,3 +389,84 @@ fn native_output_delivery_only_promotes_atomic_replace_outputs_under_link() {
         }
     }
 }
+
+/// soldr#4382 guard: no requested mode can make a rustc request hardlink,
+/// neither on delivery (any delivery policy, any volume, any link count)
+/// nor on the store direction. Reflink stays available wherever the mode
+/// and volume allow it.
+#[test]
+fn rustc_requests_never_hardlink_in_any_mode() {
+    for requested in MaterializationMode::ALL {
+        let mode = for_rustc_outputs(requested);
+        assert!(
+            !plan_store_tiers(mode).hardlink,
+            "{requested}: rustc store must not hardlink the target/ output"
+        );
+        for eligible in [false, true] {
+            assert!(!hardlink_permitted(mode, eligible), "{requested}");
+            for (reflink, hardlink) in [FULL, HL, RL, NONE] {
+                let plan = plan_tiers(mode, eligible, caps(reflink, hardlink), 0);
+                assert!(!plan.hardlink, "{requested} eligible={eligible}");
+                assert_eq!(
+                    plan.reflink,
+                    reflink && requested != Copy,
+                    "{requested}: reflink must stay the first tier where possible"
+                );
+            }
+        }
+    }
+}
+
+/// soldr#4382 guard: a `hard_link(` call may appear in zccache's
+/// production sources only where a documented, explicit non-rustc opt-in
+/// owns it. A new call site (for example in `zccache warm`, which restores
+/// rustc outputs into `target/`) fails here until it is reviewed.
+#[test]
+fn hard_link_call_sites_are_allowlisted() {
+    const ALLOWED: &[&str] = &[
+        // Native (C/C++) delivery under explicit ZCCACHE_MODE=LINK only.
+        "zccache-daemon-core/src/daemon/server/persist/write_cached.rs",
+        // Native store direction under LINK / REFLINK_OR_LINK_OR_COPY only.
+        "zccache-daemon-core/src/daemon/server/persist/artifact_io.rs",
+        // Capability probe on a scratch file it creates and removes.
+        "zccache-daemon-core/src/daemon/server/persist/fs_caps.rs",
+    ];
+    let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let mut offenders = Vec::new();
+    let mut stack = vec![crates.clone()];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if path.is_dir() {
+                if !matches!(name.as_str(), "tests" | "benches" | "target" | "examples") {
+                    stack.push(path);
+                }
+                continue;
+            }
+            if !name.ends_with(".rs") || name.contains("test") {
+                continue;
+            }
+            let rel = path
+                .strip_prefix(&crates)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            let text = std::fs::read_to_string(&path).unwrap();
+            let calls = text
+                .lines()
+                .filter(|line| !line.trim_start().starts_with("//"))
+                .any(|line| line.contains("::hard_link(") || line.contains(" hard_link("));
+            if calls && !ALLOWED.contains(&rel.as_str()) {
+                offenders.push(rel);
+            }
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "soldr#4382: unreviewed std::fs::hard_link call sites: {offenders:?}"
+    );
+}

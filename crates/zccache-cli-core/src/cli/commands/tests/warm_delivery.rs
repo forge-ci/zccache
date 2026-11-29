@@ -29,26 +29,15 @@ fn same_file(a: &Path, b: &Path) -> bool {
     kernal_api::platform::fs::path_file::same_file(a, b).unwrap()
 }
 
-fn hardlinks_supported(dir: &Path) -> bool {
-    let probe = dir.join("probe");
-    std::fs::write(&probe, b"x").unwrap();
-    let linked = std::fs::hard_link(&probe, dir.join("probe-link")).is_ok();
-    let _ = std::fs::remove_file(dir.join("probe-link"));
-    let _ = std::fs::remove_file(probe);
-    linked
-}
-
-/// COPY and REFLINK restore an independent, writable output and still stamp
+/// Every mode restores an independent, writable output and still stamp
 /// the cache file as recently used (the eviction LRU signal), even when the
 /// cache file is read-only.
 #[test]
 fn independent_modes_restore_a_private_output_and_touch_the_cache_file() {
-    // #1792: AUTO (reflink-else-copy) restores a private output too.
-    for mode in [
-        MaterializationMode::Auto,
-        MaterializationMode::Copy,
-        MaterializationMode::Reflink,
-    ] {
+    // #1792: AUTO (reflink-else-copy) restores a private output too, and
+    // soldr#4382: warm never hardlinks into a target dir, so LINK and
+    // REFLINK_OR_LINK_OR_COPY restore a private, writable output as well.
+    for mode in MaterializationMode::ALL {
         for cache_readonly in [false, true] {
             let (_dir, src, dst) = fixture();
             kernal_api::platform::fs::set_readonly(&src, cache_readonly).unwrap();
@@ -75,39 +64,5 @@ fn independent_modes_restore_a_private_output_and_touch_the_cache_file() {
             );
             kernal_api::platform::fs::set_readonly(&src, false).unwrap();
         }
-    }
-}
-
-#[test]
-fn link_mode_shares_the_cache_inode() {
-    let (dir, src, dst) = fixture();
-    if !hardlinks_supported(dir.path()) {
-        eprintln!("SKIP link_mode_shares_the_cache_inode: no hardlinks on this volume");
-        return;
-    }
-    deliver_warm_file(
-        &src,
-        &dst,
-        MaterializationMode::Link,
-        std::time::SystemTime::now(),
-    )
-    .unwrap();
-    assert!(same_file(&src, &dst));
-}
-
-/// REFLINK_OR_LINK_OR_COPY (the pre-#1792 AUTO) keeps warm's historical
-/// order: it links wherever hardlinks work and never attempts a clone first.
-#[test]
-fn reflink_or_link_or_copy_links_first_like_before() {
-    let (dir, src, dst) = fixture();
-    let now = std::time::SystemTime::now();
-    deliver_warm_file(&src, &dst, MaterializationMode::ReflinkOrLinkOrCopy, now).unwrap();
-    assert_eq!(std::fs::read(&dst).unwrap(), BYTES);
-    if hardlinks_supported(dir.path()) {
-        assert!(
-            same_file(&src, &dst),
-            "REFLINK_OR_LINK_OR_COPY must hardlink where it can"
-        );
-        assert!(recent(&src, now), "the shared inode carries the LRU stamp");
     }
 }
