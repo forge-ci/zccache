@@ -352,3 +352,37 @@ fn native_search_keys_system_shared_libraries() {
         .iter()
         .any(|input| input.path == NormalizedPath::new(ssl.clone())));
 }
+
+/// zccache#2294 (x11-dl): `-l dl` with no native dir. An rlib only records a
+/// dylib's name, so the compile is cacheable; every linking crate type, and
+/// an explicit `static=` request, still refuses.
+#[test]
+fn unresolved_dylib_name_on_an_rlib_is_not_an_input_but_still_refuses_to_link() {
+    let temp = tempfile::tempdir().expect("fixture");
+    for crate_type in ["lib", "rlib"] {
+        let (args, raw) = parsed(&["--crate-type", crate_type, "-l", "dl"], temp.path());
+        assert_eq!(
+            inputs(&args, &raw, temp.path()).expect("an rlib records the name only"),
+            Vec::new()
+        );
+    }
+    for (crate_type, library) in [
+        ("bin", "dl"),
+        ("dylib", "dl"),
+        ("cdylib", "dl"),
+        ("proc-macro", "dl"),
+        ("staticlib", "dl"),
+        ("lib", "static=dl"),
+    ] {
+        let (args, raw) = parsed(&["--crate-type", crate_type, "-l", library], temp.path());
+        assert!(
+            inputs(&args, &raw, temp.path()).is_err(),
+            "{crate_type} -l {library} must stay uncacheable"
+        );
+    }
+    let (args, raw) = parsed(&["-l", "dl"], temp.path());
+    assert!(
+        inputs(&args, &raw, temp.path()).is_err(),
+        "no --crate-type is a bin"
+    );
+}

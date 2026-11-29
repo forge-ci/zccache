@@ -519,6 +519,7 @@ pub(in crate::daemon::server) async fn complete_context(
     compilation: &crate::compiler::CacheableCompilation,
     result: &mut BuildContextResult,
     cwd: &Path,
+    client_env: &[(String, String)],
 ) -> Result<(), &'static str> {
     let BuildContextResult::Rustc {
         rustc_args,
@@ -547,7 +548,20 @@ pub(in crate::daemon::server) async fn complete_context(
         .filter(|path| seen.insert(*path))
         .cloned()
         .collect::<Vec<_>>();
-    let compiler = super::rustc_identity_path(compilation, cwd);
+    // Same resolved toolchain binary that keyed `compiler_hash` (zccache#2294).
+    let invoked = super::rustc_invoked_path(compilation, cwd);
+    let compiler = {
+        let (invoked, cwd, env) = (
+            invoked.clone(),
+            NormalizedPath::new(cwd),
+            client_env.to_vec(),
+        );
+        kernal_api::async_engine::launch_blocking(move || {
+            super::rustup_proxy::resolve(invoked, cwd.as_path(), &env)
+        })
+        .await
+    }
+    .unwrap_or(invoked);
     let compiler_hash = rustc_ctx.compiler_hash;
     let inventory_link = rustc_args.crate_types == ["staticlib"]
         && rustc_args.target.is_none()

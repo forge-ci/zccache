@@ -18,6 +18,18 @@ fn native_search_dirs(parsed: &RustcParsedArgs) -> Vec<NormalizedPath> {
         .collect()
 }
 
+const NOT_RESOLVED: &str = "native archive not resolved in explicit native search paths";
+
+/// Every crate type is an rlib: rustc bundles only `static` libraries and
+/// links nothing, so a dylib `-l` contributes its name alone.
+fn records_native_names_only(parsed: &RustcParsedArgs) -> bool {
+    !parsed.crate_types.is_empty()
+        && parsed
+            .crate_types
+            .iter()
+            .all(|kind| matches!(kind.as_str(), "lib" | "rlib"))
+}
+
 fn archive_name(spec: &str) -> Result<Option<(&str, bool)>, &'static str> {
     let Some((kind, name)) = spec.split_once('=') else {
         return Ok(Some((spec, false)));
@@ -90,7 +102,7 @@ fn resolve_archive(
             (None, None) => {}
         }
     }
-    Err("native archive not resolved in explicit native search paths")
+    Err(NOT_RESOLVED)
 }
 
 /// Unlike output discovery, archive selection cannot overapproximate a
@@ -144,16 +156,27 @@ fn inputs(
         let Some((name, static_only)) = archive_name(spec)? else {
             continue;
         };
+        let path = match resolve_target_archive(
+            name,
+            static_only,
+            &dirs,
+            cwd,
+            parsed.target.as_deref(),
+            crate::platform::host::is_windows(),
+        ) {
+            Ok(path) => path,
+            // A default-kind `-l` is a dylib. An rlib only records its name
+            // (already in argv and the key) and never opens a file, so a
+            // library outside the explicit native dirs (`-l dl`, x11-dl) is
+            // not an input there. Linking crate types still refuse: the
+            // system linker would pick it from unmodeled directories
+            // (zccache#2294).
+            Err(NOT_RESOLVED) if !static_only && records_native_names_only(parsed) => continue,
+            Err(error) => return Err(error),
+        };
         inputs.push(ExternCrate {
             name: format!("{NATIVE_INPUT_PREFIX}{index}:{spec}"),
-            path: resolve_target_archive(
-                name,
-                static_only,
-                &dirs,
-                cwd,
-                parsed.target.as_deref(),
-                crate::platform::host::is_windows(),
-            )?,
+            path,
         });
     }
     // Codegen can bundle a source-declared static library without an argv -l.

@@ -7,6 +7,7 @@ mod library_inventory;
 mod library_metadata;
 mod link_key;
 mod native_inputs;
+mod rustup_proxy;
 
 /// Fallback compiler-identity hash used only when `CompilerHashCache`
 /// cannot even `stat` the compiler binary (the initial `std::fs::metadata`
@@ -147,7 +148,7 @@ pub(super) fn build_rustc_compile_context(
     compiler_hash_cache: &CompilerHashCache,
 ) -> BuildContextResult {
     let mut rustc_args = crate::depgraph::parse_rustc_args(rustc_args(compilation), cwd);
-    let compiler_identity_path = rustc_identity_path(compilation, cwd);
+    let compiler_identity_path = rustc_identity_path(compilation, cwd, client_env);
 
     // Compiler identity for the cache key. Different rustc versions
     // produce different output for the same source, so the identity
@@ -209,7 +210,21 @@ pub(super) async fn build_rustc_compile_context_async(
     compiler_hash_cache: &CompilerHashCache,
 ) -> BuildContextResult {
     let mut rustc_args = crate::depgraph::parse_rustc_args(rustc_args(compilation), cwd);
-    let compiler_identity_path = rustc_identity_path(compilation, cwd);
+    // A cold proxy resolution spawns `rustc --print=sysroot`: keep it off the
+    // async worker.
+    let invoked = rustc_invoked_path(compilation, cwd);
+    let compiler_identity_path = {
+        let (invoked, cwd, env) = (
+            invoked.clone(),
+            NormalizedPath::new(cwd),
+            client_env.to_vec(),
+        );
+        kernal_api::async_engine::launch_blocking(move || {
+            rustup_proxy::resolve(invoked, cwd.as_path(), &env)
+        })
+        .await
+    }
+    .unwrap_or(invoked);
 
     let compiler_hash = compiler_hash_cache
         .get_or_hash_rustc_identity_async(compiler_identity_path.as_path())
@@ -314,7 +329,19 @@ fn rustc_args(compilation: &crate::compiler::CacheableCompilation) -> &[String] 
     .map_or(compilation.original_args.as_ref(), |(_, args)| args)
 }
 
+/// The compiler binary whose identity keys this request. A rustup proxy is
+/// resolved to the toolchain the request selects (zccache#2294), so the
+/// identity, `-Zls` and target-libdir probes describe that toolchain rather
+/// than the daemon's default.
 fn rustc_identity_path(
+    compilation: &crate::compiler::CacheableCompilation,
+    cwd: &Path,
+    client_env: &[(String, String)],
+) -> NormalizedPath {
+    rustup_proxy::resolve(rustc_invoked_path(compilation, cwd), cwd, client_env)
+}
+
+fn rustc_invoked_path(
     compilation: &crate::compiler::CacheableCompilation,
     cwd: &Path,
 ) -> NormalizedPath {
