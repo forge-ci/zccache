@@ -4,31 +4,18 @@ on:
   workflow_dispatch:
   schedule:
     - cron: "17 6 * * 0"
-  push:
-    branches: [main]
-    paths-ignore:
-      - "**/*.md"
-      - "LICENSE*"
-      - "NOTICE*"
-      - "AUTHORS*"
-      - "CODEOWNERS"
-      - "CONTRIBUTING*"
-      - ".gitignore"
-      - ".gitattributes"
-      - ".editorconfig"
-      - "tasks/**"
-  # pull_request deliberately absent: expensive lane deferred to main push,
-  # nightly schedule and workflow_dispatch (PR queue is Linux-only; CI summary gate).
+  # push and pull_request deliberately absent (soldr#4395): hosted macOS and
+  # windows-11-arm capacity is shared org-wide, so this lane runs nightly,
+  # on dispatch, and (macOS) as the auto-release.yml macOS release gate.
 
 permissions:
   actions: read
   contents: read
 
 concurrency:
-  # run_id fallback on non-PR events: GitHub keeps at most ONE pending run
-  # per group, so a ref-only group silently cancels queued main-push SHAs.
-  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  # Nightly/dispatch only: a newer run supersedes an older one on the same ref.
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   cache-pre-prune:
