@@ -3,16 +3,9 @@ name: Test zccache-action
 on:
   schedule:
     - cron: "24 7 * * *"
-  push:
-    branches: [main]
-    paths:
-      - "action.yml"
-      - "action/**"
-      - "crates/zccache-cli/**"
-      - "crates/zccache/**"
-      - ".github/workflows/test-action.yml"
-  # pull_request deliberately absent: expensive lane deferred to main push,
-  # nightly schedule and workflow_dispatch (PR queue is Linux-only; CI summary gate).
+  # push and pull_request deliberately absent (soldr#4395): hosted macOS and
+  # windows-11-arm capacity is shared org-wide, so this lane runs nightly,
+  # on dispatch, and (macOS) as the auto-release.yml macOS release gate.
   workflow_dispatch:
 
 permissions:
@@ -20,8 +13,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  # Nightly/dispatch only: a newer run supersedes an older one on the same ref.
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   cache-pre-prune:

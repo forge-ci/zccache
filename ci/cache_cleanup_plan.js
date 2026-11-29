@@ -75,17 +75,12 @@ const TRANSITION_BUILD_CACHE_PROFILES = [
 const MAIN_CACHE_WRITER_WORKFLOW_NAMES = [
   "CI",
   "Linux",
-  "macOS",
-  "Windows",
-  "Wrapper end-to-end",
   "Clippy",
   "Integration",
   "Coverage",
   "Python Tests",
   "Perf Guard",
-  "Filesystem Matrix",
   "Soldr Broker Stress",
-  "Test zccache-action",
   "Feature Matrix Check",
   "Auto-Release",
 ];

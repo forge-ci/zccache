@@ -378,14 +378,31 @@ jobs:
             ${{ steps.build_target.outputs.standalone_dir }}/*-symbols.tar.zst
           if-no-files-found: error
 
+  # soldr#4395: ci-macos.yml no longer runs on every push to main, so the
+  # release runs the macOS test cell itself, on the exact release commit, and
+  # nothing publishes until it passes. One arm64 cell (macos-15) only: the
+  # Intel pool is the one that never scheduled during 1.13.14 (#1535).
+  macos-release-gate:
+    name: macOS release gate
+    needs: [preflight, cache-pre-prune]
+    uses: ./.github/workflows/ci-check.yml
+    secrets: inherit # SOLDR_S3_CACHE_* for setup-soldr's S3 build cache
+    permissions:
+      actions: read
+      contents: read
+    with:
+      os: macos-15
+      run_check: false
+
   publish-release:
     name: Publish GitHub Release
     runs-on: ubuntu-latest
-    needs: [preflight, build]
+    needs: [preflight, build, macos-release-gate]
     if: |
       always()
       && needs.preflight.result == 'success'
       && needs.build.result == 'success'
+      && needs.macos-release-gate.result == 'success'
     steps:
       - uses: actions/checkout@v6
         with:
