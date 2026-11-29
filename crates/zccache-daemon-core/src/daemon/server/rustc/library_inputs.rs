@@ -409,7 +409,11 @@ fn named_inputs(
             })
             .collect::<Result<Vec<_>, _>>()?;
         for (dependency, paths) in dependencies.iter().zip(&groups) {
-            lookups.push((metadata.triple.as_str(), dependency.stem.as_str(), paths.clone()));
+            lookups.push((
+                metadata.triple.as_str(),
+                dependency.stem.as_str(),
+                paths.clone(),
+            ));
         }
         for paths in groups {
             for path in paths {

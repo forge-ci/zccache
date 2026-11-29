@@ -540,8 +540,11 @@ async fn test_registry_build_script_crate_hits_across_checkouts() {
             let deps = target.join("debug/deps");
             std::fs::create_dir_all(&out_dir).unwrap();
             std::fs::create_dir_all(&deps).unwrap();
-            std::fs::write(out_dir.join("generated.rs"), "pub const GENERATED: u32 = 7;\n")
-                .unwrap();
+            std::fs::write(
+                out_dir.join("generated.rs"),
+                "pub const GENERATED: u32 = 7;\n",
+            )
+            .unwrap();
             std::fs::write(out_dir.join("libnative_probe.a"), b"!<arch>\n").unwrap();
             std::fs::write(out_dir.join("flag_check.c"), b"int main(void){return 0;}\n").unwrap();
             let mut exec = vec![0u8; 64];
@@ -581,11 +584,17 @@ async fn test_registry_build_script_crate_hits_across_checkouts() {
             ));
             let mut client = zccache::ipc::connect(&endpoint).await.unwrap();
             let session = start_session_in(&mut client, &root).await;
-            let outcome =
-                compile_with_env(&mut client, &session, &rustc_str, &args, &registry, Some(env))
-                    .await;
-            let depinfo = std::fs::read_to_string(deps.join("dep-0123456789abcdef.d"))
-                .unwrap_or_default();
+            let outcome = compile_with_env(
+                &mut client,
+                &session,
+                &rustc_str,
+                &args,
+                &registry,
+                Some(env),
+            )
+            .await;
+            let depinfo =
+                std::fs::read_to_string(deps.join("dep-0123456789abcdef.d")).unwrap_or_default();
             outcomes.push((outcome, out_dir, depinfo));
         }
 

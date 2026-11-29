@@ -139,7 +139,9 @@ pub fn file_identity(class_path: &Path, file: &Path) -> std::io::Result<ContentH
 #[must_use]
 pub fn identity(bytes: &[u8]) -> Option<ContentHash> {
     let sections = sections(bytes)?;
-    let dynamic = sections.iter().find(|section| section.name == b".dynamic")?;
+    let dynamic = sections
+        .iter()
+        .find(|section| section.name == b".dynamic")?;
     let dynstr = sections.iter().find(|section| section.name == b".dynstr")?;
     let mut runpaths = Vec::new();
     for entry in dynamic.data.chunks_exact(16) {
@@ -278,7 +280,9 @@ mod tests {
     #[test]
     fn non_elf_and_candidate_names() {
         assert!(identity(b"!<arch>\n").is_none());
-        assert!(is_candidate(Path::new("/t/debug/deps/libserde_derive-1.so")));
+        assert!(is_candidate(Path::new(
+            "/t/debug/deps/libserde_derive-1.so"
+        )));
         assert!(!is_candidate(Path::new("/t/debug/build/libx.so")));
         assert!(!is_candidate(Path::new("/t/debug/deps/libx.rlib")));
     }

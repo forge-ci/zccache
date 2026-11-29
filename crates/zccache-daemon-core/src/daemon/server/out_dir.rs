@@ -176,7 +176,8 @@ pub(super) fn recorded_root_relative_out_dir(
 ) -> Option<String> {
     let graph = state.dep_graph.load();
     let key_root = graph.get_key_root(context_key);
-    let candidate = root_relative_out_dir_value(client_env, key_root.as_ref().map(|r| r.as_path()))?;
+    let candidate =
+        root_relative_out_dir_value(client_env, key_root.as_ref().map(|r| r.as_path()))?;
     let recorded = graph
         .get_rustc_env_deps(context_key)?
         .into_iter()
@@ -935,7 +936,9 @@ mod tests {
             values[0].as_deref(),
             Some("zccache:target-relative-out-dir:v1:build/dep-0123456789abcdef/out")
         );
-        let current = temp.path().join("b/target/debug/build/dep-0123456789abcdef/out");
+        let current = temp
+            .path()
+            .join("b/target/debug/build/dep-0123456789abcdef/out");
         let recorded = temp
             .path()
             .join("a/target/debug/build/dep-0123456789abcdef/out/gen/x.rs");
