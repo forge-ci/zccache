@@ -206,7 +206,10 @@ where
         hasher.update(b"\0");
     }
 
-    ArtifactKey(ContentHash::from_bytes(*hasher.finalize().as_bytes()))
+    ArtifactKey(zccache_hash::scope_salted_key(
+        ContentHash::from_bytes(*hasher.finalize().as_bytes()),
+        zccache_core::config::scope_key_salt(),
+    ))
 }
 
 /// Fold rustc env-dep values into an already-computed rustc artifact key
@@ -250,5 +253,6 @@ pub fn fold_rustc_env_deps_into_artifact_key(
         };
         hasher.update(b"\0");
     }
+    // `base` is already scope-salted.
     ArtifactKey(ContentHash::from_bytes(*hasher.finalize().as_bytes()))
 }

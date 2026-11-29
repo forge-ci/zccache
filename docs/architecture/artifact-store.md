@@ -541,6 +541,35 @@ directory. Owner: `crates/zccache-artifact/src/shared_tier.rs`; daemon glue in
 - **Trust.** Any process that can write the tier can plant bytes under a valid
   key. Point it only at directories written by trusted builds.
 
+## Per-scope stores (`ZCCACHE_SCOPE`, #2267)
+
+`ZCCACHE_SCOPE=<id>` (soldr sets it from its own scope) partitions one cache
+dir into independent stores. Unset or blank keeps today's layout and keys
+bit-for-bit; `crates/zccache-depgraph/src/context/tests/scope_golden.rs` pins an
+unscoped key. Owner: `crates/zccache-core/src/config/scope.rs`.
+
+- **Store root.** `<cache dir>/v<version>/scopes/<id>`, applied in
+  `effective_cache_root_from_top_level`. Each scope therefore has its own
+  index, artifacts, `.writer.lock` and daemon state.
+- **Daemon.** The daemon namespace defaults to the scope id, so each scope
+  gets its own socket and daemon. An explicit `ZCCACHE_DAEMON_NAMESPACE` wins.
+- **Keys.** `zccache_hash::scope_salted_key` mixes the id into C/C++ and rustc
+  artifact keys, link keys and generic-exec keys (the primary key, so the full
+  key too). A store mounted at the wrong path still cannot produce a hit. The
+  id is read once per process.
+- **Seed tier.** A read-only seed is the `ZCCACHE_SHARED_DIR` tier above.
+  Entries carry the publishing scope; an entry without one is the `shared`
+  marker. A scoped daemon accepts only its own scope's entries and `shared`
+  entries (`SharedTier::lookup_for_scope`). Lookups never write to the seed.
+  Because shared reads hold no permit, the lock watchdog applies only to the
+  writable store.
+- **Stable in-guest paths.** Keys include source paths unless paths are
+  remapped. For a seed built on one checkout to hit in another (for example
+  inside a guest with a different mount point), build both with
+  `ZCCACHE_PATH_REMAP=auto` and the same scope id. Also use the same compiler
+  binaries, because the compiler hash is in the key. See
+  [data-flow.md](data-flow.md) for the remap rules.
+
 ## Corruption Detection
 
 On artifact lookup:

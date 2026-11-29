@@ -14,6 +14,7 @@ mod cc;
 mod native_inputs;
 mod rustc;
 mod rustc_env;
+mod scope_golden;
 
 /// Fixed test `ContentHash` used by shared fixtures below that don't care
 /// about a specific compiler-identity value. Tests that assert

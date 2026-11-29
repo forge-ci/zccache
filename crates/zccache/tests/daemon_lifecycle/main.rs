@@ -19,6 +19,7 @@ mod daemon_exit_window_respawn_test;
 mod daemon_idle_cpu_budget_test;
 mod daemon_integration_test;
 mod daemon_lockfile_ownership_test;
+mod daemon_scope_isolation_test;
 mod daemon_session_stats_test;
 mod daemon_spawn_lockfile_budget_test;
 mod daemon_spawn_storm_test;

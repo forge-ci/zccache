@@ -128,6 +128,19 @@ impl SharedTier {
         decode_entry(key_hex, &bytes).map(Some)
     }
 
+    /// [`Self::lookup`] for a daemon running in `scope` (#2267): an entry
+    /// stamped with a different scope is a miss. Unstamped (`shared`) entries
+    /// serve every scope. Like `lookup`, this never writes.
+    pub fn lookup_for_scope(
+        &self,
+        key_hex: &str,
+        scope: Option<&str>,
+    ) -> io::Result<Option<SharedEntry>> {
+        Ok(self
+            .lookup(key_hex)?
+            .filter(|entry| entry.scope.is_none() || entry.scope.as_deref() == scope))
+    }
+
     /// Publish one artifact whose payloads are the files at `sources`.
     ///
     /// The entry is assembled in a temp file in the destination shard and
@@ -156,6 +169,18 @@ impl SharedTier {
         meta: &ArtifactIndex,
         payloads: &[Vec<u8>],
     ) -> io::Result<SharedPublish> {
+        self.publish_scoped(key_hex, meta, payloads, None)
+    }
+
+    /// [`Self::publish`], stamping the entry with `scope` (#2267). `None`
+    /// is the `shared` marker: any scope may consume the entry.
+    pub fn publish_scoped(
+        &self,
+        key_hex: &str,
+        meta: &ArtifactIndex,
+        payloads: &[Vec<u8>],
+        scope: Option<&str>,
+    ) -> io::Result<SharedPublish> {
         let path = self.entry_path(key_hex)?;
         if path.as_path().exists() {
             return Ok(SharedPublish::AlreadyPresent);
@@ -172,7 +197,7 @@ impl SharedTier {
         }
         let header = SharedEntryHeader {
             key_hex: key_hex.to_string(),
-            scope: None,
+            scope: scope.map(str::to_string),
             output_names: meta.output_names.to_vec(),
             output_sizes: meta.output_sizes.clone(),
             output_modes: meta.output_modes.clone(),

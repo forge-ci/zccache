@@ -64,7 +64,11 @@ pub(super) fn compose_primary_key(
     hasher.update(&(input_extra.len() as u64).to_le_bytes());
     hasher.update(input_extra);
 
-    ContentHash::from_bytes(*hasher.finalize().as_bytes())
+    // #2267: the full key extends the primary, so salting here covers both.
+    crate::hash::scope_salted_key(
+        ContentHash::from_bytes(*hasher.finalize().as_bytes()),
+        zccache_core::config::scope_key_salt(),
+    )
 }
 
 /// Compose the full key by extending the primary with depfile-derived deps.
