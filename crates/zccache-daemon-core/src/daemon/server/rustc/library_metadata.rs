@@ -50,6 +50,46 @@ pub(super) fn probe_count() -> u64 {
     PROBE_COUNT.with(std::cell::Cell::get)
 }
 
+static DURABLE: OnceLock<NormalizedPath> = OnceLock::new();
+
+/// Persist probe output across daemon restarts and generations, keyed by the
+/// compiler identity and the library's content identity (soldr#4333: a
+/// restart re-snapshotted and re-probed every rlib on the host at once).
+pub(in crate::daemon::server) fn set_durable_dir(dir: &Path) {
+    let _ = DURABLE.set(NormalizedPath::new(dir.join("rust-library-metadata-v1")));
+}
+
+fn durable_path(key: (ContentHash, ContentHash)) -> Option<NormalizedPath> {
+    DURABLE.get().map(|dir| {
+        NormalizedPath::new(
+            dir.as_path()
+                .join(format!("{}-{}.ls", key.0.to_hex(), key.1.to_hex())),
+        )
+    })
+}
+
+fn durable_read(key: (ContentHash, ContentHash)) -> Option<Metadata> {
+    parse(&std::fs::read_to_string(durable_path(key)?.as_path()).ok()?).ok()
+}
+
+fn durable_write(key: (ContentHash, ContentHash), text: &str) {
+    let Some(path) = durable_path(key) else {
+        return;
+    };
+    let Some(dir) = path.as_path().parent() else {
+        return;
+    };
+    if std::fs::create_dir_all(dir).is_err() {
+        return;
+    }
+    if let Ok(mut file) = tempfile::NamedTempFile::new_in(dir) {
+        use std::io::Write;
+        if file.write_all(text.as_bytes()).is_ok() {
+            let _ = file.persist(path.as_path());
+        }
+    }
+}
+
 fn parsed_cache() -> &'static State<ParsedCache> {
     PARSED.get_or_init(|| State::new(HashMap::new()))
 }
@@ -156,7 +196,9 @@ fn snapshot(
     }
     // This runs under a per-key gate on a Rayon worker. Parallel hashing can
     // let that worker run a waiter for its own gate before the hash returns.
-    let snapshot_digest = std::fs::File::open(&snapshot).and_then(crate::hash::hash_reader);
+    // Same identity rule as the metadata cache that produced `digest`
+    // (`deps/lib*.so` keyed without its checkout runpath, zccache#2269).
+    let snapshot_digest = crate::fscache::relocatable::file_identity(library, &snapshot);
     if snapshot_digest.ok() != Some(digest) {
         return Err("Rust library changed while snapshotting metadata");
     }
@@ -199,6 +241,9 @@ pub(super) fn inspect(
         .map_err(|_| "unreadable Rust library")?;
     let (metadata, recheck_digest) =
         cached_probe(parsed_cache(), (compiler_hash, digest), PROBE_WAIT, || {
+            if let Some(metadata) = durable_read((compiler_hash, digest)) {
+                return Ok(metadata);
+            }
             // Inspect an immutable private copy whose digest is the memo key. Merely
             // hashing the original before/after a child would allow an ABA replacement
             // to memoize another file's metadata under the original digest.
@@ -214,7 +259,10 @@ pub(super) fn inspect(
                 &snapshot,
                 probe_dir,
             );
-            parse(&probe(spec, compiler.as_path())?)
+            let text = probe(spec, compiler.as_path())?;
+            let metadata = parse(&text)?;
+            durable_write((compiler_hash, digest), &text);
+            Ok(metadata)
         })?;
     // The shared result describes the verified snapshot. Each caller that
     // probed or waited still checks that its own path has the expected bytes.

@@ -47,3 +47,23 @@ fn native_archive_paths_keep_equivalent_worktree_keys_equal() {
         second.check_metadata_compat_key_with_root(root_b)
     );
 }
+
+/// zccache#2269: a registry crate's native archives live in each checkout's
+/// own `<target>/debug/build/<pkg>-<hash>/out`, outside the remapped root.
+/// The archive bytes are content-keyed; the target directory must not be.
+#[test]
+fn native_archive_outside_root_keys_by_name_not_checkout() {
+    let mut first = make_rustc_context("/registry/blake3/src/lib.rs", "2021");
+    first.extern_crates = vec![(
+        format!("{}search:0:libblake3_sse2.a", crate::NATIVE_INPUT_PREFIX),
+        "/checkout-a/target/debug/build/blake3-1/out/libblake3_sse2.a".into(),
+    )];
+    let mut second = first.clone();
+    second.extern_crates[0].1 =
+        "/checkout-b/target/proof/debug/build/blake3-1/out/libblake3_sse2.a".into();
+    let root = Some(Path::new("/registry/blake3"));
+    assert_eq!(
+        first.context_key_with_root(root),
+        second.context_key_with_root(root)
+    );
+}

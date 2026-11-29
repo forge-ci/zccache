@@ -8,6 +8,7 @@ pub mod clock;
 pub mod identity;
 pub mod metadata;
 pub mod persistence;
+pub mod relocatable;
 pub mod verify;
 
 pub use cache_system::CacheSystem;

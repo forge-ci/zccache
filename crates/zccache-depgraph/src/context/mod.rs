@@ -193,7 +193,19 @@ fn extern_path_key<'a>(
     root: Option<&Path>,
 ) -> std::borrow::Cow<'a, str> {
     if name.starts_with(crate::NATIVE_INPUT_PREFIX) {
-        return normalize_key_path(Path::new(path), root).into();
+        // Under the remapped root the relative path is location-free. Outside
+        // it (a registry crate's `<target>/build/<pkg>-<hash>/out`), the
+        // synthetic name already carries the search index and file name and
+        // the bytes are content-hashed like every extern; the absolute
+        // target directory would only re-key each checkout (zccache#2269).
+        if let Some(stripped) = root.and_then(|root| Path::new(path).strip_prefix(root).ok()) {
+            return normalize_for_key(stripped).into();
+        }
+        return Path::new(path)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(path)
+            .into();
     }
     Path::new(path)
         .file_name()

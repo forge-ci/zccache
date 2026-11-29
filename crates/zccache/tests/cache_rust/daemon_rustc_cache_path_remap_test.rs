@@ -498,3 +498,126 @@ async fn test_rustc_include_only_out_dir_hits_across_sibling_git_roots() {
     })
     .await;
 }
+
+/// zccache#2269 / #2270: a registry crate with a build script, compiled from
+/// the shared registry source by two checkouts whose target directories
+/// differ. Its `OUT_DIR` (generated include, native archive, and the probe
+/// executable/source blake3-style build scripts leave behind) lives in each
+/// checkout's own target dir. The second checkout must hit, and its dep-info
+/// must name its own `OUT_DIR`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore] // integration-level: starts real daemon with IPC + rustc
+async fn test_registry_build_script_crate_hits_across_checkouts() {
+    let Some(rustc) = zccache::test_support::find_rustc() else {
+        eprintln!("skipping test: rustc not found");
+        return;
+    };
+
+    zccache::test_support::test_timeout(async move {
+        let tmp = tempfile::tempdir().unwrap();
+        let rustc_str = rustc.to_string_lossy().to_string();
+        let registry = tmp.path().join("registry/src/index/dep-1.0.0");
+        std::fs::create_dir_all(registry.join("src")).unwrap();
+        std::fs::write(
+            registry.join("src/lib.rs"),
+            "include!(concat!(env!(\"OUT_DIR\"), \"/generated.rs\"));\n",
+        )
+        .unwrap();
+        let (endpoint, server_handle, shutdown) = start_daemon().await;
+
+        let mut outcomes = Vec::new();
+        for checkout in ["checkout-a", "checkout-b-longer"] {
+            let root = tmp.path().join(checkout);
+            if !init_git_root(&root) {
+                return;
+            }
+            let target = if checkout == "checkout-a" {
+                root.join("target")
+            } else {
+                root.join("target/proof-1")
+            };
+            let out_dir = target.join("debug/build/dep-0123456789abcdef/out");
+            let deps = target.join("debug/deps");
+            std::fs::create_dir_all(&out_dir).unwrap();
+            std::fs::create_dir_all(&deps).unwrap();
+            std::fs::write(
+                out_dir.join("generated.rs"),
+                "pub const GENERATED: u32 = 7;\n",
+            )
+            .unwrap();
+            std::fs::write(out_dir.join("libnative_probe.a"), b"!<arch>\n").unwrap();
+            std::fs::write(out_dir.join("flag_check.c"), b"int main(void){return 0;}\n").unwrap();
+            let mut exec = vec![0u8; 64];
+            exec[..4].copy_from_slice(b"\x7fELF");
+            exec[4] = 2;
+            exec[5] = 1;
+            exec[16] = 3;
+            std::fs::write(out_dir.join("flag_check"), exec).unwrap();
+
+            let deps_text = deps.to_string_lossy().into_owned();
+            let native = format!("native={}", out_dir.display());
+            let dependency = format!("dependency={deps_text}");
+            let src = registry.join("src/lib.rs").to_string_lossy().into_owned();
+            let args = [
+                "--crate-name",
+                "dep",
+                "--edition=2021",
+                &src,
+                "--crate-type",
+                "lib",
+                "--emit=dep-info,metadata,link",
+                "-C",
+                "metadata=0123456789abcdef",
+                "-C",
+                "extra-filename=-0123456789abcdef",
+                "--out-dir",
+                &deps_text,
+                "-L",
+                &dependency,
+                "-L",
+                &native,
+            ];
+            let mut env = path_remap_auto_env();
+            env.push((
+                "OUT_DIR".to_string(),
+                out_dir.to_string_lossy().into_owned(),
+            ));
+            let mut client = zccache::ipc::connect(&endpoint).await.unwrap();
+            let session = start_session_in(&mut client, &root).await;
+            let outcome = compile_with_env(
+                &mut client,
+                &session,
+                &rustc_str,
+                &args,
+                &registry,
+                Some(env),
+            )
+            .await;
+            let depinfo =
+                std::fs::read_to_string(deps.join("dep-0123456789abcdef.d")).unwrap_or_default();
+            outcomes.push((outcome, out_dir, depinfo));
+        }
+
+        let ((exit_a, cached_a), out_a, _) = &outcomes[0];
+        assert_eq!(*exit_a, 0, "checkout A compile should succeed");
+        assert!(!cached_a, "checkout A compile should be a cold miss");
+        let ((exit_b, cached_b), out_b, depinfo_b) = &outcomes[1];
+        assert_eq!(*exit_b, 0, "checkout B compile should succeed");
+        assert!(
+            *cached_b,
+            "the same registry build-script unit must hit in a second checkout"
+        );
+        assert!(
+            depinfo_b.contains(&format!("# env-dep:OUT_DIR={}", out_b.display())),
+            "B's dep-info must name B's OUT_DIR:\n{depinfo_b}"
+        );
+        assert!(
+            !depinfo_b.contains(&out_a.to_string_lossy().into_owned()),
+            "B's dep-info must not leak A's OUT_DIR:\n{depinfo_b}"
+        );
+
+        shutdown.notify_one();
+        server_handle.await.unwrap();
+    })
+    .await;
+}

@@ -141,6 +141,10 @@ pub fn gcc_message_locale(env: &[(String, String)]) -> Option<String> {
 ///   `--extern` directory prefixes that cargo derives from it are already
 ///   non-cache-key state (out_dir excluded; search_paths excluded; extern
 ///   paths reduced to file-name identity). See issue #396.
+/// - `CARGO_TARGET_TMPDIR` — `<target>/tmp`, set by cargo for integration
+///   tests and benches only, so every test target of a second checkout
+///   cold-missed (soldr#4333). A test that embeds it with `env!()` records
+///   it as a rustc env-dep, which stays keyed by its real value.
 /// - `CARGO` / `CARGO_HOME` — Cargo's executable and package/tool state
 ///   directory. Soldr deliberately relocates both beneath each cache root, so
 ///   restoring an otherwise identical cache into a new root must not re-key
@@ -156,6 +160,7 @@ const VOLATILE_CARGO_ENV_VARS: &[&str] = &[
     "CARGO_MANIFEST_DIR",
     "CARGO_MANIFEST_PATH",
     "CARGO_TARGET_DIR",
+    "CARGO_TARGET_TMPDIR",
 ];
 
 /// Whether a Cargo environment variable describes orchestration or relocated
@@ -481,6 +486,13 @@ mod tests {
             let got = keyed_cc_env(&e, CcEnvScope::Msvc);
             assert_eq!(got, vec![(*name, "x")], "{name}");
         }
+    }
+
+    #[test]
+    fn integration_test_tmpdir_is_checkout_state_not_key_material() {
+        assert!(is_volatile_cargo_env_var("CARGO_TARGET_TMPDIR"));
+        assert!(!is_conservatively_keyed_cargo_env("CARGO_TARGET_TMPDIR"));
+        assert!(!is_volatile_cargo_env_var("CARGO_PKG_VERSION"));
     }
 
     #[test]

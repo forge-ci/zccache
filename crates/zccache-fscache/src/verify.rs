@@ -190,7 +190,18 @@ fn hash_file_snapshot(path: &Path) -> Result<(FileMetadata, ContentHash, FileMet
     let file = std::fs::File::open(path)?;
     let pre = MetadataCache::metadata_from_fs(file.metadata()?)?;
     let hashed_at = SystemTime::now();
-    let hash = zccache_hash::hash_open_file(&file, pre.size)?;
+    let mut hash = zccache_hash::hash_open_file(&file, pre.size)?;
+    if crate::relocatable::is_candidate(path) {
+        // zccache#2269: key Cargo dependency dylibs without their checkout
+        // runpath; the bytes are re-read only for this narrow file class.
+        if let Some(identity) = std::fs::read(path)
+            .ok()
+            .filter(|bytes| bytes.len() as u64 == pre.size)
+            .and_then(|bytes| crate::relocatable::identity(&bytes))
+        {
+            hash = identity;
+        }
+    }
     let mut post = MetadataCache::stat_file(path)?;
     post.hashed_at = Some(hashed_at);
     Ok((pre, hash, post))

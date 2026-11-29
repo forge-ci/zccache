@@ -34,7 +34,7 @@
 //! ## Forward/backward compatibility
 //!
 //! The on-disk format embeds a `version: u32` (currently
-//! [`FORMAT_VERSION`] = `3`; v3 added hash-start time, #1989). On a version mismatch
+//! [`FORMAT_VERSION`] = `4`; v3 added hash-start time, #1989; v4 keys Cargo `deps/lib*.so` by relocatable identity, #2269). On a version mismatch
 //! [`MetadataCache::load_from_disk`] returns `Err`; callers (the daemon)
 //! treat that as "start with an empty cache" and log a warning. Old
 //! daemons reading a future snapshot will silently fall back to empty;
@@ -62,7 +62,7 @@ use zccache_core::NormalizedPath;
 /// `PersistedEntry` changes in a way that older daemons cannot read.
 /// Mismatches are handled by [`MetadataCache::load_from_disk`] returning
 /// `Err`; the caller (daemon) treats that as "start empty".
-pub const FORMAT_VERSION: u32 = 3;
+pub const FORMAT_VERSION: u32 = 4;
 
 /// Persisted form of one [`FileMetadata`] entry.
 ///
