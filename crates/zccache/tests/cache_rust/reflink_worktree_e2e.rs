@@ -122,6 +122,57 @@ fn parent_then_child_hit(
     child.join(RLIB)
 }
 
+/// soldr#4382: a plain rustc (no wrapper, the way rust-analyzer or a
+/// `ZCCACHE_DISABLE=1` cargo runs) must be able to rebuild over every output
+/// the cache delivered, and doing so must leave every cache blob untouched.
+fn plain_rustc_rebuild_over(
+    compiler: &zccache::core::NormalizedPath,
+    worktree: &Path,
+    blobs: &[PathBuf],
+    cached_bytes: &[u8],
+    label: &str,
+) {
+    for output in ["target/libe2ecrate.rlib", "target/libe2ecrate.rmeta"] {
+        let path = worktree.join(output);
+        if path.exists() {
+            assert_eq!(links(&path), 1, "{label}: {output} shares an inode");
+            assert!(
+                !std::fs::metadata(&path).unwrap().permissions().readonly(),
+                "{label}: {output} was delivered read-only"
+            );
+        }
+    }
+    std::fs::write(
+        worktree.join("src/lib.rs"),
+        "pub fn answer() -> u32 { 43 }\n",
+    )
+    .unwrap();
+    let status = std::process::Command::new(compiler.as_path())
+        .current_dir(worktree)
+        .args([
+            "--crate-name",
+            "e2ecrate",
+            "--crate-type=rlib",
+            "--emit=metadata,link",
+            "--out-dir",
+            "target",
+            "src/lib.rs",
+        ])
+        .status()
+        .expect("spawn plain rustc");
+    assert!(
+        status.success(),
+        "{label}: plain rustc could not rebuild over the delivered outputs"
+    );
+    for blob in blobs {
+        assert_eq!(
+            std::fs::read(blob).unwrap(),
+            cached_bytes,
+            "{label}: the plain rebuild mutated the cache store"
+        );
+    }
+}
+
 fn links(path: &Path) -> u64 {
     zccache::core::config::file_link_count(path).expect("link count")
 }
@@ -173,9 +224,12 @@ fn reflink_e2e_parent_child_worktrees_per_mode() {
         let blobs = cache_copies_of(&cache_root, &bytes);
         assert!(!blobs.is_empty(), "{mode}: the cache must hold the rlib");
 
+        // soldr#4382: no mode ever hardlinks a rustc output into target/;
+        // LINK and REFLINK_OR_LINK_OR_COPY take the reflink-else-copy ladder.
         match mode {
             MaterializationMode::Reflink
             | MaterializationMode::Auto
+            | MaterializationMode::Link
             | MaterializationMode::ReflinkOrLinkOrCopy => {
                 assert_eq!(links(&rlib), 1, "{mode}: a clone is its own inode");
                 assert_eq!(
@@ -200,9 +254,6 @@ fn reflink_e2e_parent_child_worktrees_per_mode() {
                     "COPY output must own its blocks"
                 );
             }
-            MaterializationMode::Link => {
-                assert!(links(&rlib) >= 2, "LINK shares the cache inode");
-            }
         }
 
         println!(
@@ -210,7 +261,7 @@ fn reflink_e2e_parent_child_worktrees_per_mode() {
             links(&rlib),
             extent_sharing(&rlib)
         );
-        if mode != MaterializationMode::Link {
+        {
             // An in-place edit in the child (a later non-wrapped rustc)
             // reaches neither the parent nor the cache.
             std::fs::write(&rlib, b"child edits its own copy").unwrap();
@@ -226,11 +277,15 @@ fn reflink_e2e_parent_child_worktrees_per_mode() {
                 "{mode}: the child's edit reached the cache"
             );
         }
+        std::fs::remove_file(&rlib).unwrap();
+        let _ = parent_then_child_hit(&compiler, &cache_root, &parent, &child, mode);
+        plain_rustc_rebuild_over(&compiler, &child, &blobs, &parent_bytes, mode.as_str());
     }
 }
 
 /// Cache and child on different filesystems: nothing can clone or link, so
-/// REFLINK and AUTO deliver an independent copy.
+/// every mode (LINK included, soldr#4382) delivers an independent copy that a
+/// plain rustc can rebuild over.
 #[test]
 #[ignore = "e2e: needs ZCCACHE_REFLINK_E2E_ROOT and ZCCACHE_REFLINK_E2E_OTHER_ROOT"]
 fn reflink_e2e_cross_device_falls_back_to_copy() {
@@ -246,7 +301,7 @@ fn reflink_e2e_cross_device_falls_back_to_copy() {
         return;
     };
     let compiler = zccache::test_support::find_rustc().expect("rustc on PATH");
-    for mode in [MaterializationMode::Reflink, MaterializationMode::Auto] {
+    for mode in MaterializationMode::ALL {
         let run = tempfile::tempdir_in(&root).unwrap();
         let other_run = tempfile::tempdir_in(&other).unwrap();
         let parent = worktree(&run.path().join("repo"), "parent");
@@ -262,9 +317,9 @@ fn reflink_e2e_cross_device_falls_back_to_copy() {
             !matches!(extent_sharing(&rlib), Ok(ExtentSharing::Shared)),
             "{mode}: nothing can share extents across devices"
         );
-        assert_eq!(
-            std::fs::read(&rlib).unwrap(),
-            std::fs::read(parent.join(RLIB)).unwrap()
-        );
+        let parent_bytes = std::fs::read(parent.join(RLIB)).unwrap();
+        assert_eq!(std::fs::read(&rlib).unwrap(), parent_bytes);
+        let blobs = cache_copies_of(&cache_root, &parent_bytes);
+        plain_rustc_rebuild_over(&compiler, &child, &blobs, &parent_bytes, mode.as_str());
     }
 }

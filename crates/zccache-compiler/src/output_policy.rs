@@ -71,12 +71,12 @@ impl OutputClassification {
             CompilerFamily::Rustc if matches!(extension, "rmeta") => Self {
                 role: OutputRole::RustMetadata,
                 mutation: MutationContract::ImmutableConsumer,
-                delivery: DeliveryPolicy::HardlinkEligible,
+                delivery: DeliveryPolicy::ReflinkPreferred,
             },
             CompilerFamily::Rustc if matches!(extension, "rlib") => Self {
                 role: OutputRole::RustArchive,
                 mutation: MutationContract::ImmutableConsumer,
-                delivery: DeliveryPolicy::HardlinkEligible,
+                delivery: DeliveryPolicy::ReflinkPreferred,
             },
             CompilerFamily::Gcc | CompilerFamily::Clang | CompilerFamily::Msvc
                 if extension == "o" || extension == "obj" =>
@@ -122,10 +122,11 @@ impl OutputClassification {
     }
 }
 
-/// Return the semantic delivery policy for a rustc output. The `.rlib`
-/// allowlist is gated by parsed crate type, so `--crate-type bin -o fake.rlib`
-/// remains independent. Rust metadata is a read-only compiler interface for
-/// every cacheable crate type.
+/// Return the semantic delivery policy for a rustc output. No rustc output
+/// is ever hardlink-eligible (soldr#4382): rustc outputs land in a cargo
+/// `target/`, and a plain rustc refuses to replace a read-only shared inode
+/// (#1791). `.rmeta` and crate-type-gated `.rlib` prefer a reflink; every
+/// other rustc output is independent-only.
 #[must_use]
 pub fn rustc_output_delivery(
     archive_hardlink_eligible: bool,
@@ -133,13 +134,13 @@ pub fn rustc_output_delivery(
 ) -> DeliveryPolicy {
     let extension = output.extension().and_then(|ext| ext.to_str());
     if extension == Some("rmeta") {
-        return DeliveryPolicy::HardlinkEligible;
+        return DeliveryPolicy::ReflinkPreferred;
     }
     if extension != Some("rlib") {
         return DeliveryPolicy::IndependentOnly;
     }
     if archive_hardlink_eligible {
-        DeliveryPolicy::HardlinkEligible
+        DeliveryPolicy::ReflinkPreferred
     } else {
         DeliveryPolicy::IndependentOnly
     }
@@ -173,11 +174,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_proven_rust_interfaces_are_hardlink_candidates() {
-        assert_eq!(
-            OutputClassification::for_compiler(CompilerFamily::Rustc, "libx.rlib").delivery,
-            DeliveryPolicy::HardlinkEligible
-        );
+    fn rust_outputs_are_never_hardlink_candidates() {
+        for name in ["libx.rlib", "libx.rmeta", "x", "x.d"] {
+            assert_ne!(
+                OutputClassification::for_compiler(CompilerFamily::Rustc, name).delivery,
+                DeliveryPolicy::HardlinkEligible,
+                "{name}"
+            );
+        }
+        for (eligible, name) in [(true, "x.rlib"), (true, "x.rmeta"), (false, "x.rmeta")] {
+            assert_ne!(
+                rustc_output_delivery(eligible, std::path::Path::new(name)),
+                DeliveryPolicy::HardlinkEligible,
+                "{name}"
+            );
+        }
         assert_eq!(
             OutputClassification::for_compiler(CompilerFamily::Rustc, "x.exe").delivery,
             DeliveryPolicy::IndependentOnly
@@ -208,7 +219,7 @@ mod tests {
     fn rust_archive_policy_requires_semantic_crate_type() {
         assert_eq!(
             rustc_output_delivery(true, std::path::Path::new("x.rlib")),
-            DeliveryPolicy::HardlinkEligible
+            DeliveryPolicy::ReflinkPreferred
         );
         assert_eq!(
             rustc_output_delivery(false, std::path::Path::new("x.rlib")),
@@ -216,7 +227,7 @@ mod tests {
         );
         assert_eq!(
             rustc_output_delivery(false, std::path::Path::new("x.rmeta")),
-            DeliveryPolicy::HardlinkEligible
+            DeliveryPolicy::ReflinkPreferred
         );
         assert!(rustc_archive_hardlink_eligible(&[
             "--crate-type=rlib".into()

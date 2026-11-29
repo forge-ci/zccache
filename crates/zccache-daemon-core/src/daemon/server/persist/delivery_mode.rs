@@ -75,6 +75,24 @@ pub(in crate::daemon::server) const fn for_non_rustc_outputs(
     }
 }
 
+/// soldr#4382: nothing zccache materializes into a cargo `target/` may share
+/// an inode with a cache blob. Every rustc request therefore demotes the
+/// hardlinking modes (`LINK`, `REFLINK_OR_LINK_OR_COPY`) to AUTO's
+/// reflink-else-copy ladder, for delivery *and* for the store direction (a
+/// hardlinked store would leave the `target/` output sharing the blob).
+/// An explicit `LINK` for a Rust output therefore delivers a writable,
+/// independent file. Non-rustc outputs keep their explicit opt-in.
+pub(in crate::daemon::server) const fn for_rustc_outputs(
+    mode: MaterializationMode,
+) -> MaterializationMode {
+    match mode {
+        MaterializationMode::Link | MaterializationMode::ReflinkOrLinkOrCopy => {
+            MaterializationMode::Auto
+        }
+        other => other,
+    }
+}
+
 /// Delivery policy for one C/C++ compile output on a cache hit (#1764).
 ///
 /// A native object or PCH/module is classified `AtomicReplaceOnly`: the
@@ -249,13 +267,22 @@ impl SharedState {
         &self,
         client_env: Option<&[(String, String)]>,
     ) -> MaterializationMode {
-        for_non_rustc_outputs(self.materialization_mode(client_env))
+        for_non_rustc_outputs(self.requested_materialization_mode(client_env))
     }
 
-    /// The materialization mode for one request (see [`resolve_request_mode`]).
+    /// The mode for a rustc request: the requested mode with every
+    /// hardlinking tier removed ([`for_rustc_outputs`], soldr#4382).
+    pub(in crate::daemon::server) fn materialization_mode(
+        &self,
+        client_env: Option<&[(String, String)]>,
+    ) -> MaterializationMode {
+        for_rustc_outputs(self.requested_materialization_mode(client_env))
+    }
+
+    /// The materialization mode a request asked for (see [`resolve_request_mode`]).
     /// Handlers call [`Self::check_request_mode`] on entry, so an invalid
     /// value never reaches here; the default is only a defensive floor.
-    pub(in crate::daemon::server) fn materialization_mode(
+    pub(in crate::daemon::server) fn requested_materialization_mode(
         &self,
         client_env: Option<&[(String, String)]>,
     ) -> MaterializationMode {
