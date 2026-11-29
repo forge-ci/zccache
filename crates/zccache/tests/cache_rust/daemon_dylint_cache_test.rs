@@ -799,3 +799,98 @@ async fn dylint_cdylib_restores_primary_and_toolchain_sidecar(out_dir_rel: &str)
     })
     .await;
 }
+
+/// zccache#2270: Cargo hands every proc-macro a pathless `--extern
+/// proc_macro`. That was refused as an unmodeled library input, so each
+/// Dylint (and plain rustc) proc-macro unit was a passthrough and was
+/// recompiled in every checkout. The sysroot crate is now resolved and
+/// content-keyed, so the second checkout hits.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "integration-level: starts a real daemon and rustc"]
+async fn nested_dylint_proc_macro_hits_across_checkouts() {
+    let Some(rustc) = zccache::test_support::find_rustc() else {
+        eprintln!("skipping test: rustc not found");
+        return;
+    };
+
+    zccache::test_support::test_timeout(async move {
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = tmp.path().join("cache");
+        let _cache_env = CacheDirEnvGuard::set(&cache);
+        let driver = tmp.path().join("dylint-driver");
+        write_driver(&driver, "workspace lint diagnostic");
+        let roots = [tmp.path().join("checkout-a"), tmp.path().join("checkout-b")];
+        for root in &roots {
+            std::fs::create_dir_all(root.join("src")).unwrap();
+            std::fs::create_dir_all(root.join(".git")).unwrap();
+            std::fs::write(
+                root.join("src/lib.rs"),
+                "extern crate proc_macro;\n\
+                 #[proc_macro]\n\
+                 pub fn same(input: proc_macro::TokenStream) -> proc_macro::TokenStream { input }\n",
+            )
+            .unwrap();
+            std::fs::write(root.join("libworkspace_lint.so"), b"same-lint-library").unwrap();
+        }
+
+        let (endpoint, server_handle, shutdown) = start_daemon().await;
+        let mut client = zccache::ipc::connect(&endpoint).await.unwrap();
+        let session_log = tmp.path().join("proc-macro-session.log");
+        let session_id = start_session(&mut client, Some(session_log.clone().into())).await;
+        let mut outcomes = Vec::new();
+        for root in &roots {
+            let deps = root.join("target/dylint/target/nightly/debug/deps");
+            std::fs::create_dir_all(&deps).unwrap();
+            let args = vec![
+                rustc.display().to_string(),
+                "--crate-name".to_string(),
+                "same_macro".to_string(),
+                "--edition=2021".to_string(),
+                "src/lib.rs".to_string(),
+                "--error-format=json".to_string(),
+                "--json=diagnostic-rendered-ansi,artifacts,future-incompat".to_string(),
+                "--crate-type".to_string(),
+                "proc-macro".to_string(),
+                "--emit=dep-info,metadata".to_string(),
+                "-C".to_string(),
+                "metadata=fixture".to_string(),
+                "-C".to_string(),
+                "extra-filename=-fixture".to_string(),
+                "--out-dir".to_string(),
+                deps.display().to_string(),
+                "-L".to_string(),
+                format!("dependency={}", deps.display()),
+                "--extern".to_string(),
+                "proc_macro".to_string(),
+            ];
+            let dylint_libs =
+                serde_json::to_string(&vec![root.join("libworkspace_lint.so")]).unwrap();
+            outcomes.push(
+                compile(
+                    &mut client,
+                    &session_id,
+                    &driver,
+                    &args,
+                    root,
+                    &dylint_libs,
+                    "same-metadata",
+                    true,
+                )
+                .await,
+            );
+        }
+
+        assert_eq!(outcomes[0].0, 0, "{}", String::from_utf8_lossy(&outcomes[0].3));
+        assert!(!outcomes[0].1);
+        assert_eq!(outcomes[1].0, 0);
+        assert!(
+            outcomes[1].1,
+            "a Dylint proc-macro unit must hit across checkouts\n{}",
+            std::fs::read_to_string(session_log).unwrap_or_default()
+        );
+
+        shutdown.notify_one();
+        server_handle.await.unwrap();
+    })
+    .await;
+}

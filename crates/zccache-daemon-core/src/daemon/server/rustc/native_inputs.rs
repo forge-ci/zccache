@@ -61,13 +61,13 @@ fn resolve_archive(
     };
     for dir in dirs {
         let search = std::slice::from_ref(dir);
-        if !static_only
-            && [format!(":lib{name}.so"), format!(":lib{name}.dylib")]
+        let shared = if static_only {
+            None
+        } else {
+            [format!(":lib{name}.so"), format!(":lib{name}.dylib")]
                 .iter()
-                .any(|n| resolve_link_library(n, search, cwd).is_some())
-        {
-            return Err("ambiguous default native library kind");
-        }
+                .find_map(|n| resolve_link_library(n, search, cwd))
+        };
         let mut found = None;
         for candidate in &names {
             if let Some(path) = resolve_link_library(candidate, search, cwd) {
@@ -76,8 +76,18 @@ fn resolve_archive(
                 }
             }
         }
-        if let Some(path) = found {
-            return Ok(path);
+        match (found, shared) {
+            (Some(_), Some(_)) => return Err("ambiguous default native library kind"),
+            // A plain `-l ssl` beside only `libssl.so` is a dynamic link:
+            // key the shared library's bytes (soldr#4333, openssl-sys).
+            (None, Some(path)) => {
+                if looks_like_linker_script(path.as_path())? {
+                    return Err("native input format has unmodeled indirect inputs");
+                }
+                return Ok(path);
+            }
+            (Some(path), None) => return Ok(path),
+            (None, None) => {}
         }
     }
     Err("native archive not resolved in explicit native search paths")
@@ -275,11 +285,56 @@ fn require_self_contained_native(path: &Path) -> Result<(), &'static str> {
     Err("native input format has unmodeled indirect inputs")
 }
 
+enum LinkSelectable {
+    Other,
+    Static,
+    Shared,
+}
+
+/// GNU ld accepts a text linker script wherever it accepts a library.
+fn looks_like_linker_script(path: &Path) -> Result<bool, &'static str> {
+    use std::io::Read;
+    let mut head = [0; 256];
+    let size = std::fs::File::open(path)
+        .and_then(|mut file| file.read(&mut head))
+        .map_err(|_| "unreadable native input header")?;
+    let text = String::from_utf8_lossy(&head[..size]);
+    Ok(["INPUT", "GROUP", "SEARCH_DIR", "OUTPUT_FORMAT", "/*"]
+        .iter()
+        .any(|keyword| text.trim_start().starts_with(keyword)))
+}
+
+/// What a linker `-l name` could pick from a native search directory:
+/// `libname.a` / `name.lib` (static) or `libname.so*` / `.dylib` / `.dll`
+/// (shared). Every other file is invisible to library selection.
+fn link_selectable_kind(path: &Path) -> LinkSelectable {
+    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+        return LinkSelectable::Static;
+    };
+    if name.ends_with(".o") || name.ends_with(".obj") {
+        return LinkSelectable::Static;
+    }
+    let lower = name.to_ascii_lowercase();
+    if lower.ends_with(".lib") || (lower.starts_with("lib") && lower.ends_with(".a")) {
+        return LinkSelectable::Static;
+    }
+    if lower.ends_with(".dylib")
+        || lower.ends_with(".dll")
+        || (lower.starts_with("lib") && (lower.ends_with(".so") || lower.contains(".so.")))
+    {
+        return LinkSelectable::Shared;
+    }
+    LinkSelectable::Other
+}
+
 /// A plain `-l foo` or `static:-bundle=foo` can defer linking to a downstream
 /// binary without changing the rlib bytes. Cargo forwards its native search
 /// directories, but not its `-l` flags, to that binary. Track every static
 /// archive in those explicit directories rather than guessing which extern
 /// introduced it. This deliberately does not search sysroots or implicit paths.
+/// Bound per-directory hashing; a broad system directory stays uncached.
+const MAX_NATIVE_SEARCH_INPUTS: usize = 256;
+
 fn add_transitive_archives(
     dirs: &[NormalizedPath],
     cwd: &Path,
@@ -301,8 +356,35 @@ fn add_transitive_archives(
             {
                 continue;
             }
-            require_self_contained_native(&path)?;
+            match link_selectable_kind(&path) {
+                // A system/package library directory (openssl-sys's
+                // `-L native=<prefix>/lib`) holds shared libraries the final
+                // link may select. Key their bytes like archives instead of
+                // refusing the unit (soldr#4333); any library change re-keys.
+                LinkSelectable::Shared => {
+                    if looks_like_linker_script(&path)? {
+                        return Err("native input format has unmodeled indirect inputs");
+                    }
+                }
+                LinkSelectable::Static => require_self_contained_native(&path)?,
+                // Build scripts leave probes and sources beside their archives
+                // (blake3's `flag_check` executable and `flag_check.c`). A
+                // `+verbatim` link can name any file, so keep every
+                // self-contained archive/object and refuse linker scripts,
+                // but a file no linker consumes is not an input (zccache#2270).
+                LinkSelectable::Other => {
+                    if require_self_contained_native(&path).is_err() {
+                        if looks_like_linker_script(&path)? {
+                            return Err("native input format has unmodeled indirect inputs");
+                        }
+                        continue;
+                    }
+                }
+            }
             paths.push(NormalizedPath::new(path));
+        }
+        if paths.len() > MAX_NATIVE_SEARCH_INPUTS {
+            return Err("native search directory holds too many link inputs");
         }
         paths.sort();
         for path in paths {

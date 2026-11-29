@@ -46,6 +46,9 @@ pub(super) struct CertifiedOutDir {
 /// Identity value for an `OUT_DIR` proven to be an input lookup location
 /// under the worktree root. Versioned so a rule change re-keys cleanly.
 const ROOT_RELATIVE_OUT_DIR_PREFIX: &str = "zccache:root-relative-out-dir:v1:";
+/// Identity value for a Cargo `OUT_DIR` outside the remapped root, proven to
+/// be an input lookup location (zccache#2269).
+const TARGET_RELATIVE_OUT_DIR_PREFIX: &str = "zccache:target-relative-out-dir:v1:";
 
 const PATH_ONLY_OUT_DIR_VALUE: &str = "zccache:path-only-out-dir:libsqlite3-sys-0.30.1:v1";
 const LIBSQLITE3_SYS_SOURCES: &[(&str, &str)] = &[
@@ -172,8 +175,8 @@ pub(super) fn recorded_root_relative_out_dir(
     client_env: Option<&[(String, String)]>,
 ) -> Option<String> {
     let graph = state.dep_graph.load();
-    let key_root = graph.get_key_root(context_key)?;
-    let candidate = root_relative_out_dir_value(client_env, Some(key_root.as_path()))?;
+    let key_root = graph.get_key_root(context_key);
+    let candidate = root_relative_out_dir_value(client_env, key_root.as_ref().map(|r| r.as_path()))?;
     let recorded = graph
         .get_rustc_env_deps(context_key)?
         .into_iter()
@@ -195,9 +198,51 @@ fn root_relative_out_dir_value(
     if !out_dir.is_absolute() {
         return None;
     }
-    let relative = out_dir.strip_prefix(key_root?).ok()?;
-    let relative = crate::core::path::normalize_for_key(relative);
-    (!relative.is_empty()).then(|| format!("{ROOT_RELATIVE_OUT_DIR_PREFIX}{relative}"))
+    if let Some(relative) = key_root.and_then(|root| out_dir.strip_prefix(root).ok()) {
+        let relative = crate::core::path::normalize_for_key(relative);
+        return (!relative.is_empty()).then(|| format!("{ROOT_RELATIVE_OUT_DIR_PREFIX}{relative}"));
+    }
+    // zccache#2269: a registry/git dependency's root is its own source
+    // directory, while its `OUT_DIR` lives in each checkout's target dir.
+    // Cargo names it `<target>/[<triple>/]<profile>/build/<pkg>-<hash>/out`,
+    // where `<hash>` already covers the profile, target and build-script
+    // unit. The same output-text proof as the root-relative rule applies.
+    target_relative_out_dir_suffix(out_dir)
+        .map(|suffix| format!("{TARGET_RELATIVE_OUT_DIR_PREFIX}{suffix}"))
+}
+
+/// `build/<pkg>-<hash>/out` for a Cargo build-script `OUT_DIR`.
+fn target_relative_out_dir_suffix(out_dir: &Path) -> Option<String> {
+    let out = out_dir.file_name()?;
+    let unit = out_dir.parent()?;
+    let build = unit.parent()?;
+    if out != "out" || build.file_name()? != "build" {
+        return None;
+    }
+    let unit = unit.file_name()?.to_str()?;
+    let (_, hash) = unit.rsplit_once('-')?;
+    (hash.len() == 16 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then(|| format!("build/{unit}/out"))
+}
+
+/// Map a recorded dependency path beneath another checkout's `OUT_DIR` for
+/// the same build-script unit onto this request's `OUT_DIR`, so a shared
+/// entry verifies *this* checkout's generated files (zccache#2269).
+/// `None` when the path needs no rebase.
+pub(super) fn rebase_into_current_out_dir(
+    path: &Path,
+    client_env: Option<&[(String, String)]>,
+) -> Option<NormalizedPath> {
+    let current = Path::new(rustc_env_dep_value(client_env, "OUT_DIR")?);
+    if path.starts_with(current) {
+        return None;
+    }
+    let suffix = target_relative_out_dir_suffix(current)?;
+    let text = crate::core::path::normalize_for_key(path);
+    let marker = format!("/{suffix}/");
+    let index = text.find(&marker)?;
+    let rest = &text[index + marker.len()..];
+    Some(NormalizedPath::new(current.join(rest)))
 }
 
 /// True when no compiler output other than dep-info contains `text`, in
@@ -859,6 +904,48 @@ mod tests {
         assert_eq!(
             store(&remap_env(&out_dir), &root, &[rmeta, missing]),
             physical
+        );
+    }
+
+    /// zccache#2269: a registry crate (root = its source dir) built in two
+    /// checkouts records the same target-relative `OUT_DIR`, and a recorded
+    /// generated file is verified at this checkout's `OUT_DIR`.
+    #[test]
+    fn registry_out_dir_is_target_relative_across_checkouts() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let registry = temp.path().join("registry/dep-1.0.0");
+        let mut values = Vec::new();
+        for checkout in ["a/target", "b-longer/target/proof-1"] {
+            let out_dir = temp
+                .path()
+                .join(checkout)
+                .join("debug/build/dep-0123456789abcdef/out");
+            let rmeta = output(&temp.path().join(checkout).join("libdep.rmeta"), b"clean");
+            values.push(rustc_env_dep_store_value(
+                Some(&remap_env(&out_dir)),
+                "OUT_DIR",
+                &registry.join("src/lib.rs"),
+                &[],
+                Some(&registry),
+                &[rmeta],
+            ));
+        }
+        assert_eq!(values[0], values[1]);
+        assert_eq!(
+            values[0].as_deref(),
+            Some("zccache:target-relative-out-dir:v1:build/dep-0123456789abcdef/out")
+        );
+        let current = temp.path().join("b/target/debug/build/dep-0123456789abcdef/out");
+        let recorded = temp
+            .path()
+            .join("a/target/debug/build/dep-0123456789abcdef/out/gen/x.rs");
+        assert_eq!(
+            rebase_into_current_out_dir(&recorded, Some(&remap_env(&current))),
+            Some(NormalizedPath::new(current.join("gen/x.rs")))
+        );
+        assert_eq!(
+            rebase_into_current_out_dir(&current.join("x.rs"), Some(&remap_env(&current))),
+            None
         );
     }
 }

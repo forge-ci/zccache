@@ -313,3 +313,39 @@ fn link_arg_indirect_or_unknown_files_refuse_caching() {
         assert!(args.externs.is_empty(), "{flag}");
     }
 }
+
+/// zccache#2270: blake3's build script leaves a `flag_check` executable and
+/// its `flag_check.c` source beside the archives; they are not link inputs.
+#[test]
+fn native_search_ignores_build_script_probes_and_sources() {
+    let temp = tempfile::tempdir().expect("fixture");
+    let lib = archive(temp.path(), "out", "libblake3_sse2.a");
+    let object = relocatable_object(&temp.path().join("out"), "x-blake3_sse2.o");
+    std::fs::write(temp.path().join("out/flag_check.c"), b"int main(void){}").expect("source");
+    let mut exec = vec![0u8; 64];
+    exec[..4].copy_from_slice(b"\x7fELF");
+    exec[4] = 2;
+    exec[5] = 1;
+    exec[16] = 3;
+    std::fs::write(temp.path().join("out/flag_check"), exec).expect("probe");
+    let (args, raw) = parsed(&["--crate-type=rlib", "-Lnative=out"], temp.path());
+    let paths: Vec<_> = inputs(&args, &raw, temp.path())
+        .expect("resolved")
+        .into_iter()
+        .map(|input| input.path)
+        .collect();
+    assert_eq!(paths, vec![lib, object]);
+}
+
+#[test]
+fn native_search_keys_system_shared_libraries() {
+    let temp = tempfile::tempdir().expect("fixture");
+    std::fs::create_dir_all(temp.path().join("prefix/lib")).expect("dir");
+    let ssl = temp.path().join("prefix/lib/libssl.so.3");
+    std::fs::write(&ssl, b"\x7fELF shared").expect("lib");
+    let (args, raw) = parsed(&["--crate-type=rlib", "-Lnative=prefix/lib"], temp.path());
+    let resolved = inputs(&args, &raw, temp.path()).expect("shared libraries are keyed");
+    assert!(resolved
+        .iter()
+        .any(|input| input.path == NormalizedPath::new(ssl.clone())));
+}

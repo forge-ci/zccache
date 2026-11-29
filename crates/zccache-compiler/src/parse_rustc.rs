@@ -425,6 +425,19 @@ pub(crate) fn parse_rustc_plan(
     )
 }
 
+/// Toolchain crates Cargo names without a path (`--extern proc_macro` for
+/// every proc-macro). The daemon resolves each one in the default sysroot and
+/// keys the selected library bytes like any other transitive input, so these
+/// stay cacheable (zccache#2270). A `--sysroot` override is still refused.
+pub const SYSROOT_EXTERN_CRATES: &[&str] = &["proc_macro", "std", "core", "alloc", "test"];
+
+/// Whether a pathless `--extern` names a crate the default sysroot provides.
+#[must_use]
+pub fn is_sysroot_extern(spec: &str) -> bool {
+    let name = spec.strip_prefix("noprelude:").unwrap_or(spec);
+    SYSROOT_EXTERN_CRATES.contains(&name)
+}
+
 /// Refuse library selections whose concrete bytes are not verified (#1930).
 /// Keep this at admission so every hit path, including request hits, obeys it.
 /// Cargo's explicit extern files retain their existing content hashes and
@@ -442,7 +455,7 @@ fn unmodeled_rustc_library_inputs(args: &[String]) -> Option<&'static str> {
             arg.strip_prefix("--extern=")
         };
         if let Some(spec) = extern_spec {
-            if !spec.contains('=') {
+            if !spec.contains('=') && !is_sysroot_extern(spec) {
                 return Some("implicit Rust extern library input is not modeled");
             }
             continue;

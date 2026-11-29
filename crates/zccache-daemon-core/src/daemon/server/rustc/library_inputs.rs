@@ -67,6 +67,48 @@ fn verify_directory_inventories(search: &[SearchDirectory]) -> Result<(), &'stat
     Ok(())
 }
 
+/// Precise recheck after a directory stamp change: every resolved stem must
+/// still select exactly the files chosen during resolution. Relocated
+/// selections (no preferred name existed) must still have no preferred name.
+fn reverify_lookups<'a>(
+    search: &[SearchDirectory],
+    lookups: impl Iterator<Item = &'a (&'a str, &'a str, Vec<NormalizedPath>)>,
+) -> Result<(), &'static str> {
+    const CHANGED: &str = "Rust search directory changed after inventory";
+    let direct: Vec<SearchDirectory> = search
+        .iter()
+        .map(|(path, _)| {
+            if std::fs::metadata(path.as_path()).is_err() {
+                return Err("Rust search directory disappeared after inventory");
+            }
+            Ok((path.clone(), None))
+        })
+        .collect::<Result<_, _>>()?;
+    for (_, stem, selected) in lookups {
+        match candidates(stem, &direct) {
+            Ok(paths) if paths == *selected => {}
+            Ok(_) => {
+                // A relocated selection never matches its own stem's files,
+                // so a preferred name appearing here is a genuine change.
+                return Err(CHANGED);
+            }
+            Err(UNRESOLVED_LIBRARY) if !selected_matches_stem(stem, selected) => {}
+            Err(_) => return Err(CHANGED),
+        }
+    }
+    Ok(())
+}
+
+/// Whether `paths` were selected by `stem`'s own filename (not relocated).
+fn selected_matches_stem(stem: &str, paths: &[NormalizedPath]) -> bool {
+    paths.iter().any(|path| {
+        path.file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| name.rsplit_once('.'))
+            .is_some_and(|(base, _)| base == stem || base.strip_prefix("lib") == Some(stem))
+    })
+}
+
 fn candidates(stem: &str, dirs: &[SearchDirectory]) -> Result<Vec<NormalizedPath>, &'static str> {
     let mut selected = Vec::new();
     let mut selected_directory = None;
@@ -314,6 +356,7 @@ fn named_inputs(
         .collect::<Result<Vec<_>, _>>()?;
     let mut inspected = HashSet::new();
     let mut searches = std::collections::HashMap::new();
+    let mut lookups: Vec<(&str, &str, Vec<NormalizedPath>)> = Vec::new();
     for metadata in &roots {
         // Each root carries the complete closure. Workspace links often repeat
         // the same sysroot crates in dozens of roots: verify each identity once
@@ -365,6 +408,9 @@ fn named_inputs(
                 )
             })
             .collect::<Result<Vec<_>, _>>()?;
+        for (dependency, paths) in dependencies.iter().zip(&groups) {
+            lookups.push((metadata.triple.as_str(), dependency.stem.as_str(), paths.clone()));
+        }
         for paths in groups {
             for path in paths {
                 if path
@@ -398,11 +444,66 @@ fn named_inputs(
     }
     // A parallel Cargo job can publish a preferred name after the snapshot.
     // Refuse cache reuse if any directory used for a negative lookup changed.
-    for search in searches.values() {
-        verify_directory_inventories(search)?;
+    for (triple, search) in &searches {
+        if verify_directory_inventories(search).is_err() {
+            // A sibling Cargo unit finishing into the shared `deps/` directory
+            // changes its stamp without touching this unit's inputs
+            // (zccache#2270). Re-run only the lookups this unit performed,
+            // by direct stat, and refuse only if one of them now selects a
+            // different file set.
+            reverify_lookups(search, lookups.iter().filter(|(t, _, _)| t == triple))?;
+        }
     }
     resolved.sort_by(|left, right| left.name.cmp(&right.name));
     Ok(resolved)
+}
+
+/// Pathless `--extern` names admitted by
+/// [`crate::compiler::is_sysroot_extern`], in argv order without duplicates.
+fn sysroot_extern_names(args: &[String]) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        let spec = if arg == "--extern" {
+            args.next().map(String::as_str)
+        } else {
+            arg.strip_prefix("--extern=")
+        };
+        let Some(spec) = spec.filter(|spec| !spec.contains('=')) else {
+            continue;
+        };
+        if crate::compiler::is_sysroot_extern(spec) {
+            let name = spec.strip_prefix("noprelude:").unwrap_or(spec).to_owned();
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+    }
+    names
+}
+
+/// The single library rustc selects for a toolchain crate in its default
+/// target directory. The sysroot ships exactly one `lib<name>-<hash>` rlib
+/// per crate; anything else is refused rather than guessed.
+fn sysroot_library(name: &str, sysroot: &NormalizedPath) -> Result<NormalizedPath, &'static str> {
+    let prefix = format!("lib{name}-");
+    let mut found = None;
+    for entry in std::fs::read_dir(sysroot.as_path())
+        .map_err(|_| "unreadable default Rust target libraries")?
+    {
+        let path = entry
+            .map_err(|_| "unreadable default Rust target libraries")?
+            .path();
+        let Some(file) = path.file_name().and_then(|file| file.to_str()) else {
+            continue;
+        };
+        if file.starts_with(&prefix) && file.ends_with(".rlib") {
+            if found.replace(NormalizedPath::new(&path)).is_some() {
+                return Err("ambiguous sysroot Rust library");
+            }
+        }
+    }
+    found.ok_or("unresolved sysroot Rust library")
 }
 
 /// Resolution runs on the blocking lane, without retaining any data guard.
@@ -428,7 +529,8 @@ pub(in crate::daemon::server) async fn complete_context(
         .filter(|input| !input.name.starts_with(NATIVE_INPUT_PREFIX))
         .cloned()
         .collect();
-    if externs.is_empty() {
+    let sysroot_names = sysroot_extern_names(&compilation.original_args);
+    if externs.is_empty() && sysroot_names.is_empty() {
         return Ok(());
     }
     let mut seen = HashSet::new();
@@ -446,15 +548,54 @@ pub(in crate::daemon::server) async fn complete_context(
         && rustc_args.target.is_none()
         && !rustc_args.emit_types.iter().any(|kind| kind == "metadata")
         && !super::library_inventory::candidate(compilation.output_file.as_path());
+    library_metadata::set_durable_dir(state.cache_dir.as_path());
     let state = Arc::clone(state);
+    let target = rustc_args.target.clone();
     let resolved = kernal_api::async_engine::launch_blocking(move || {
         let files = state.cache_system.metadata();
         let probe_dir = state.depfile_tmpdir.as_path();
-        if inventory_link {
+        let mut sysroot_inputs = Vec::new();
+        if !sysroot_names.is_empty() {
+            let sysroot = library_metadata::target_directory(
+                &compiler,
+                compiler_hash,
+                target.as_deref(),
+                probe_dir,
+            )?;
+            for name in &sysroot_names {
+                let path = sysroot_library(name, &sysroot)?;
+                let hash = files
+                    .lookup_normalized(&path)
+                    .map_err(|_| "unreadable sysroot Rust library")?;
+                let filename = path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .ok_or("invalid Rust library filename")?
+                    .to_owned();
+                // Rustc resolves the pathless extern in this sysroot. Shipped
+                // sysroot rlibs need not carry inspectable metadata, and the
+                // closure (std/core/alloc) is the same toolchain the compiler
+                // identity already keys, so key the selected bytes only.
+                sysroot_inputs.push(ExternCrate {
+                    name: format!("{INPUT_PREFIX}{filename}:{hash}"),
+                    path,
+                });
+            }
+        }
+        let mut resolved = if externs.is_empty() {
+            Ok(Vec::new())
+        } else if inventory_link {
             inputs(&externs, &dirs, &compiler, compiler_hash, files, probe_dir)
         } else {
             named_inputs(&externs, &dirs, &compiler, compiler_hash, files, probe_dir)
+        }?;
+        for input in sysroot_inputs {
+            if !resolved.iter().any(|known| known.path == input.path) {
+                resolved.push(input);
+            }
         }
+        resolved.sort_by(|left, right| left.name.cmp(&right.name));
+        Ok(resolved)
     })
     .await;
     match resolved {

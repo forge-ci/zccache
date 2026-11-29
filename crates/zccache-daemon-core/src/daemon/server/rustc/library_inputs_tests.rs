@@ -361,3 +361,53 @@ fn resolves_renamed_metadata_used_by_a_transitive_compiler_request() {
         Err("ambiguous relocated Rust dependency search")
     );
 }
+
+/// zccache#2270: a sibling unit finishing into the shared `deps/` directory
+/// must not invalidate a resolution that its new file cannot affect.
+#[test]
+#[cfg(target_os = "linux")]
+fn unrelated_sibling_publication_keeps_resolution_cacheable() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root: NormalizedPath = fixture.path().into();
+    std::fs::write(root.join("libchoice-exact.rmeta"), b"dep").unwrap();
+    let search = [(root.clone(), indexed_names(&root))];
+    let selected = candidates("choice-exact", &search).unwrap();
+    std::fs::write(root.join("libsibling-other.rmeta"), b"sibling").unwrap();
+    assert!(verify_directory_inventories(&search).is_err());
+    let lookups = [("x86_64-unknown-linux-gnu", "choice-exact", selected)];
+    reverify_lookups(&search, lookups.iter()).unwrap();
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn preferred_name_published_after_relocation_is_still_refused() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root: NormalizedPath = fixture.path().into();
+    std::fs::write(root.join("libchoice-relocated.rmeta"), b"dep").unwrap();
+    let search = [(root.clone(), indexed_names(&root))];
+    let relocated = vec![root.join("libchoice-relocated.rmeta")];
+    std::fs::write(root.join("libchoice-exact.rmeta"), b"preferred").unwrap();
+    let lookups = [("x86_64-unknown-linux-gnu", "choice-exact", relocated)];
+    assert_eq!(
+        reverify_lookups(&search, lookups.iter()),
+        Err("Rust search directory changed after inventory")
+    );
+}
+
+#[test]
+fn sysroot_extern_names_and_library_selection() {
+    let args: Vec<String> = ["--extern", "proc_macro", "--extern=serde=/x/libserde.rlib"]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+    assert_eq!(sysroot_extern_names(&args), vec!["proc_macro".to_owned()]);
+    let fixture = tempfile::tempdir().unwrap();
+    let root: NormalizedPath = fixture.path().into();
+    std::fs::write(root.join("libproc_macro-abc.rlib"), b"!<arch>\n").unwrap();
+    std::fs::write(root.join("libproc_macro2-def.rlib"), b"!<arch>\n").unwrap();
+    assert_eq!(
+        sysroot_library("proc_macro", &root).unwrap(),
+        root.join("libproc_macro-abc.rlib")
+    );
+    assert!(sysroot_library("std", &root).is_err());
+}

@@ -118,11 +118,26 @@ pub(super) fn hash_and_verify(input: HashVerifyInput<'_>) -> HashSourceOutcome {
         verdict = crate::depgraph::CacheVerdict::Cold;
         diag_reason = "cold_skip".to_string();
     } else {
-        let includes = state
+        // Resolved before the depgraph check: its callbacks run under a held
+        // context guard, and a graph read from there deadlocks (zccache#1955).
+        let recorded_out_dir = recorded_root_relative_out_dir(state, &context_key, client_env);
+        // A target-relative `OUT_DIR` entry may have been recorded by another
+        // checkout: verify this checkout's generated files (zccache#2269).
+        let rebase = |path: &Path| -> NormalizedPath {
+            recorded_out_dir
+                .as_deref()
+                .filter(|value| value.starts_with("zccache:target-relative-out-dir:"))
+                .and_then(|_| rebase_into_current_out_dir(path, client_env))
+                .unwrap_or_else(|| NormalizedPath::new(path))
+        };
+        let includes: Vec<NormalizedPath> = state
             .dep_graph
             .load()
             .get_includes(&context_key)
-            .unwrap_or_default();
+            .unwrap_or_default()
+            .iter()
+            .map(|path| rebase(path.as_path()))
+            .collect();
         // Hash includes + force-includes in parallel (PCH-aware).
         let headers_count: usize;
         {
@@ -192,9 +207,6 @@ pub(super) fn hash_and_verify(input: HashVerifyInput<'_>) -> HashSourceOutcome {
         // Fast path: recompute artifact key from fresh hashes and compare
         // with the stored key.  Skips redundant journal freshness checks
         // and path clones that check_diagnostic performs.
-        // Resolved before the depgraph check: its callbacks run under a held
-        // context guard, and a graph read from there deadlocks (zccache#1955).
-        let recorded_out_dir = recorded_root_relative_out_dir(state, &context_key, client_env);
         let env_value = |name: &str| -> Option<String> {
             rustc_env_dep_lookup_value(
                 recorded_out_dir.as_deref(),
@@ -206,10 +218,7 @@ pub(super) fn hash_and_verify(input: HashVerifyInput<'_>) -> HashSourceOutcome {
         };
         if let Some(artifact_key) = state.dep_graph.load().try_fast_hit_with_env(
             &context_key,
-            |p| {
-                let path = NormalizedPath::new(p);
-                hash_map.get(&path).copied()
-            },
+            |p| hash_map.get(&rebase(p)).copied(),
             env_value,
         ) {
             depgraph_check_ns = 0;
@@ -218,13 +227,9 @@ pub(super) fn hash_and_verify(input: HashVerifyInput<'_>) -> HashSourceOutcome {
         } else {
             let t4 = std::time::Instant::now();
             let is_fresh = |p: &Path| {
-                let path = NormalizedPath::new(p);
-                journal_proves_fresh(state.cache_system.journal(), &path, snap_clock)
+                journal_proves_fresh(state.cache_system.journal(), &rebase(p), snap_clock)
             };
-            let get_hash = |p: &Path| {
-                let path = NormalizedPath::new(p);
-                hash_map.get(&path).copied()
-            };
+            let get_hash = |p: &Path| hash_map.get(&rebase(p)).copied();
             let graph = state.dep_graph.load();
             let result =
                 graph.check_diagnostic_with_env(&context_key, is_fresh, get_hash, env_value);

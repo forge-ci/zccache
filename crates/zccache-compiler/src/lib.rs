@@ -74,7 +74,10 @@ pub use output_policy::{
 pub use parse::{parse_invocation, parse_invocation_with_admission, side_output_compilations};
 #[cfg(feature = "native")]
 pub use parse_rustc::parse_rustc_invocation_with_host;
-pub use parse_rustc::{parse_rustc_plan_with_syntax, RustcHost, RustcOutputPlan, RustcPlan};
+pub use parse_rustc::{
+    is_sysroot_extern, parse_rustc_plan_with_syntax, RustcHost, RustcOutputPlan, RustcPlan,
+    SYSROOT_EXTERN_CRATES,
+};
 pub use rustc_path::RustcPathSyntax;
 #[cfg(feature = "native")]
 pub use side_outputs::unmodeled_side_output_flag;
