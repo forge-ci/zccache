@@ -265,6 +265,7 @@ jobs:
   # pool when it has an idle runner, else hosted.
   pool-dylint-libraries:
     name: Select runner (Dylint library tests)
+    needs: ci-mode
     if: vars.FORGE_POOL_LABELS != ''
     runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}
     timeout-minutes: 2
@@ -282,7 +283,7 @@ jobs:
 
   dylint-libraries:
     name: Dylint library tests
-    needs: [cache-pre-prune, pool-dylint-libraries]
+    needs: [cache-pre-prune, ci-mode, pool-dylint-libraries]
     if: ${{ !cancelled() && needs.cache-pre-prune.result == 'success' }}
     runs-on: ${{ fromJSON(needs.pool-dylint-libraries.outputs.runs-on || '"ubuntu-latest"') }}
     timeout-minutes: 25

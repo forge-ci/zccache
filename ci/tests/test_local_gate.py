@@ -91,7 +91,7 @@ def test_dylint_library_tests_run_in_ci_never_skipped() -> None:
     assert not any("--dylint-libraries" in extra for extra in metadata["soldr"]["lint"]["extra"])
     job = _job_block("ci.yml", "dylint-libraries")
     assert "ci.lint --dylint-libraries" in job
-    assert "ci-mode" not in job
+    assert "skip_dylint-libraries" not in job and "outputs.skip_" not in job
 
 
 def test_skippable_jobs_consume_their_ci_mode_decision() -> None:

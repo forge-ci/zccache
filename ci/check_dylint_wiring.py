@@ -213,6 +213,11 @@ def check(root: Path = ROOT) -> list[str]:
     # its .cargo/config.toml applies -- ci-lint RUST-016), and every
     # discovered library must appear as a working-directory so none is
     # silently dropped from formatting/test coverage.
+    # Since the library suites moved to the pool `dylint-libraries` job, that
+    # job runs them all through `ci.lint --dylint-libraries`, which discovers
+    # every dylints/*/Cargo.toml and tests each from its own directory.
+    if "ci.lint --dylint-libraries" in workflow:
+        expected = set()
     for manifest in sorted(expected):
         if f"working-directory: {Path(manifest).parent.as_posix()}\n" not in workflow:
             errors.append(f"CI dylint job must format and test {manifest}")
