@@ -79,9 +79,15 @@ def test_product_clippy_1967_rides_the_hosted_union() -> None:
     assert not any("ci/check_log_audit_registry.py" in argv for argv in argvs)
 
 
-def test_shared_target_dir_is_per_lane_and_off_on_ci() -> None:
+def test_shared_target_dir_is_per_checkout_per_lane_and_off_on_ci(tmp_path: Path) -> None:
     env = {"SOLDR_HOME": "/s"}
-    assert local_gate.shared_target_dir("lint", env) == "/s/cargo-target/zccache/lint"
+    a, b = tmp_path / "zccache", tmp_path / "zccache2"
+    dir_a = local_gate.shared_target_dir("lint", env, a)
+    assert dir_a is not None and dir_a.startswith("/s/cargo-target/zccache-")
+    assert dir_a.endswith("/lint")
+    assert dir_a == local_gate.shared_target_dir("lint", env, a)
+    assert dir_a != local_gate.shared_target_dir("lint", env, b)
+    assert local_gate.shared_target_dir("docs", env, a) != dir_a
     assert local_gate.shared_target_dir("lint", {**env, "CI": "true"}) is None
     assert local_gate.shared_target_dir("lint", {**env, "CARGO_TARGET_DIR": "/t"}) is None
 
