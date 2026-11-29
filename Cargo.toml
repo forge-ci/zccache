@@ -131,7 +131,6 @@ steps = ["fmt", "clippy", "dylint"]
 extra = [
     ["uv", "run", "--no-project", "python", "ci/check_dylint_wiring.py"],
     ["uv", "run", "--no-project", "python", "-m", "ci.lint", "--clippy-hosted"],
-    ["uv", "run", "--no-project", "python", "-m", "ci.lint", "--dylint-libraries"],
     ["uv", "run", "--no-project", "python", "-m", "ci.lint", "--dylint-only", "--pass", "cross"],
     ["uv", "run", "--no-project", "python", "-m", "ci.lint", "--dylint-only", "--pass", "product"],
     ["uv", "run", "--no-project", "python", "-m", "ci.lint", "--dylint-fixture"],

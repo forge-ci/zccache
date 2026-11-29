@@ -44,7 +44,7 @@ jobs:
         uses: actions/checkout@v6
         with:
           repository: zackees/ci.yml
-          ref: 8774959be58a4cc1cd1c1dd006616a50103ff8ba
+          ref: eebef02a4828467adde0ab97df15c7672683c45c
           path: .ci-lint
           persist-credentials: false
       - name: Verified reuse decision (GEN-021, shadow)

@@ -68,9 +68,30 @@ def test_lint_lane_builds_cli_core_with_only_download_client() -> None:
     ) in argvs
 
 
-def test_product_clippy_1967_is_in_the_real_lint_lane() -> None:
+def test_product_clippy_1967_rides_the_hosted_union() -> None:
+    """One Clippy run over hosted+product features (soldr lint's
+    `--clippy-hosted` extra) replaces the lint lane's duplicate passes."""
+    from ci import lint
+
+    assert set(lint.DYLINT_PRODUCT_FEATURES) <= set(lint.CLIPPY_HOSTED_FEATURES)
     argvs = [c.argv for c in local_gate.checks() if c.lane == "lint"]
-    assert ("uv", "run", "--no-project", "python", "-m", "ci.lint", "--clippy-only") in argvs
+    assert not any("--clippy-only" in argv for argv in argvs)
+    assert not any("ci/check_log_audit_registry.py" in argv for argv in argvs)
+
+
+def test_shared_target_dir_is_per_lane_and_off_on_ci() -> None:
+    env = {"SOLDR_HOME": "/s"}
+    assert local_gate.shared_target_dir("lint", env) == "/s/cargo-target/zccache/lint"
+    assert local_gate.shared_target_dir("lint", {**env, "CI": "true"}) is None
+    assert local_gate.shared_target_dir("lint", {**env, "CARGO_TARGET_DIR": "/t"}) is None
+
+
+def test_dylint_library_tests_run_in_ci_never_skipped() -> None:
+    metadata = tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]["metadata"]
+    assert not any("--dylint-libraries" in extra for extra in metadata["soldr"]["lint"]["extra"])
+    job = _job_block("ci.yml", "dylint-libraries")
+    assert "ci.lint --dylint-libraries" in job
+    assert "skip_dylint-libraries" not in job and "outputs.skip_" not in job
 
 
 def test_skippable_jobs_consume_their_ci_mode_decision() -> None:
@@ -206,7 +227,6 @@ def test_soldr_lint_covers_the_skipped_lint_jobs() -> None:
     extras = [" ".join(extra) for extra in config["extra"]]
     for job, workflow, command in (
         ("dylint", "ci.yml", "ci/check_dylint_wiring.py"),
-        ("dylint", "ci.yml", "ci.lint --dylint-libraries"),
         ("dylint", "ci.yml", "ci.lint --dylint-only --pass cross"),
         ("dylint", "ci.yml", "ci.lint --dylint-fixture"),
         ("dylint-product", "ci.yml", "ci.lint --dylint-only --pass product"),

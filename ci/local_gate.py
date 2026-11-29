@@ -24,6 +24,12 @@ Lanes (GATE-007: each is cached on its own input set):
 GitHub Actions runs every test (ci/tests, MSRV, Linux unit tests, Integration)
 on every PR; the lanes here are lint only (GATE-019).
 
+Build output: off CI, every lane builds into one per-repository target root
+shared by all zccache clones on the host (`$SOLDR_HOME/cargo-target/zccache/
+<lane>`, see `shared_target_dir`), so a fresh clone starts warm. Each lane keeps
+its own subdirectory because the lanes build with different RUSTFLAGS and run
+concurrently; two clones linting at once queue on cargo's own build lock.
+
 Checks in a lane run in parallel; each one's output is shown only when it
 fails, then a timing table. Exit 1 when any check fails.
 """
@@ -53,6 +59,20 @@ PY = ("uv", "run", "--no-project", "--python", "3.13")
 # ci.yml's and integration.yml's workflow-level env: warnings are errors. It
 # also replaces .cargo/config.toml's build.rustflags, exactly as on CI.
 RUST_ENV = (("RUSTFLAGS", "-D warnings"),)
+REPO_TARGET_NAME = "zccache"
+
+
+def shared_target_dir(lane: str, environ: dict[str, str] | None = None) -> str | None:
+    """The per-repository, per-lane target dir shared by every local clone.
+
+    None on CI (runners keep their own cached target) or when the caller
+    already chose CARGO_TARGET_DIR.
+    """
+    environ = os.environ if environ is None else environ
+    if environ.get("CI") or environ.get("CARGO_TARGET_DIR"):
+        return None
+    home = environ.get("SOLDR_HOME") or str(Path.home() / ".soldr")
+    return str(Path(home) / "cargo-target" / REPO_TARGET_NAME / lane)
 
 
 @dataclass(frozen=True)
@@ -70,12 +90,6 @@ def checks() -> list[Check]:
         Check(
             "rustfmt",
             ("soldr", "cargo", "fmt", "--all", "--", "--check"),
-            "lint",
-            RUST_ENV,
-        ),
-        Check(
-            "Clippy (default and shipped product features)",
-            ("uv", "run", "--no-project", "python", "-m", "ci.lint", "--clippy-only"),
             "lint",
             RUST_ENV,
         ),
@@ -116,11 +130,6 @@ def checks() -> list[Check]:
             ),
             "lint",
             (("PYTHONPATH", "."),),
-        ),
-        Check(
-            "Log-audit registry snapshot",
-            ("uv", "run", "python", "ci/check_log_audit_registry.py"),
-            "lint",
         ),
         Check(
             "setup-soldr cache footprint",
@@ -221,7 +230,9 @@ def _run(check: Check) -> Result:
     tool = shutil.which(check.argv[0])
     if tool is None:
         return Result(check, 127, 0.0, f"{check.argv[0]}: not found on PATH")
-    env = {**os.environ, **dict(check.env)} if check.env else None
+    target = shared_target_dir(check.lane)
+    extra = {**dict(check.env), **({"CARGO_TARGET_DIR": target} if target else {})}
+    env = {**os.environ, **extra} if extra else None
     proc = run_captured(list(check.argv), env)
     return Result(check, proc.returncode, time.monotonic() - start, proc.output)
 

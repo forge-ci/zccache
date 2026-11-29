@@ -191,18 +191,11 @@ def test_cfg_coverage_os_set_matches_the_lint_targets() -> None:
 def test_dylint_library_tests_share_one_target_dir() -> None:
     """Each lint library is its own workspace; without a shared target dir every
     step rebuilt dylint_linting/clippy_utils/dylint_testing (~30 s each)."""
-    import re as _re
-
     root = Path(__file__).resolve().parents[2]
-    workflow = (root / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    steps = _re.findall(
-        r"      - name: Test Dylint Library \([a-z_]+\)\n(.*?)(?=\n      - name: |\Z)",
-        workflow,
-        flags=_re.DOTALL,
-    )
-    assert steps
-    for step in steps:
-        assert "CARGO_TARGET_DIR: ${{ runner.temp }}/dylint-library-tests" in step
+    lint_py = (root / "ci" / "lint.py").read_text(encoding="utf-8")
+    # The pool `dylint-libraries` job runs every library through ci.lint,
+    # which tests them all in one target dir.
+    assert 'env["CARGO_TARGET_DIR"] = str(SCRIPT_DIR / "target" / "dylint-library-tests")' in lint_py
 
 
 def test_check_rejects_a_feature_hidden_from_the_product_pass(tmp_path: Path) -> None:
