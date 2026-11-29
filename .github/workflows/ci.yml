@@ -36,10 +36,14 @@ jobs:
   linux:
     name: Linux
     needs: ci-mode
+    # Same as the implicit success(); spelled out so GATE-012 reviews the
+    # id-token grant below (lease selectors fall back to hosted without OIDC).
+    if: ${{ needs.ci-mode.result == 'success' }}
     permissions:
       actions: read
       contents: read
       # ci-linux.yml's lease selectors mint a GitHub OIDC token for Signal.
+      # Only ci-linux.yml's pool-select jobs use it; without OIDC they select hosted.
       id-token: write
       pull-requests: read
     uses: ./.github/workflows/ci-linux.yml
@@ -171,6 +175,7 @@ jobs:
         run: uv run --no-project --python 3.13 python ci/local_gate.py --lane lint
 
   pool-dylint:
+    needs: ci-mode
     name: Select runner (Dylint)
     # Lease selector (forge-ci/gh-runner#312, zccache#2273): a Dell when Signal
     # grants a slot, hosted `ubuntu-latest` otherwise. Trusted events only: fork
@@ -384,6 +389,7 @@ jobs:
         run: uv run --no-project python -m ci.lint --dylint-libraries
 
   pool-dylint-product:
+    needs: ci-mode
     name: Select runner (Dylint product)
     # Lease selector (forge-ci/gh-runner#312, zccache#2273): a Dell when Signal
     # grants a slot, hosted `ubuntu-latest` otherwise. Trusted events only: fork
@@ -497,6 +503,7 @@ jobs:
         run: uv run python -m ci.lint --dylint-only --pass product
 
   pool-msrv:
+    needs: ci-mode
     name: Select runner (MSRV)
     # Lease selector (forge-ci/gh-runner#312, zccache#2273): a Dell when Signal
     # grants a slot, hosted `ubuntu-latest` otherwise. Trusted events only: fork
@@ -605,6 +612,7 @@ jobs:
     secrets: inherit # SOLDR_S3_CACHE_* for setup-soldr's S3 build cache
 
   pool-docs:
+    needs: ci-mode
     name: Select runner (Documentation)
     # Lease selector (forge-ci/gh-runner#312, zccache#2273): a Dell when Signal
     # grants a slot, hosted `ubuntu-latest` otherwise. Trusted events only: fork
@@ -817,6 +825,7 @@ jobs:
 
   # Pre-merge Clippy (was push-to-main only; see clippy.yml header).
   pool-clippy:
+    needs: ci-mode
     name: Select runner (Clippy)
     # Lease selector (forge-ci/gh-runner#312, zccache#2273): a Dell when Signal
     # grants a slot, hosted `ubuntu-latest` otherwise. Trusted events only: fork
