@@ -11,7 +11,7 @@
 # count -- over-stating the budget for every small shape.
 schema  = 3
 profile = "rust-cli"
-linter  = "zackees/ci.yml@8774959be58a4cc1cd1c1dd006616a50103ff8ba"
+linter  = "zackees/ci.yml@eebef02a4828467adde0ab97df15c7672683c45c"
 
 # ── Platforms ─────────────────────────────────────────────────────────────────
 # The set is exactly the (runs-on, target) pairs the workflows actually build.

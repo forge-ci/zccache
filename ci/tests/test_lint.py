@@ -83,7 +83,9 @@ def test_dylint_workflow_rehydrates_the_pinned_toolchain_for_driver_builds():
     assert 'export RUSTUP_TOOLCHAIN="%s"' in dylint_job
     assert 'exec soldr "${subcommand}" run "%s" cargo "$@"' in dylint_job
     assert 'echo "DYLINT_CARGO_SHIM=${shim_dir}" >> "${GITHUB_ENV}"' in dylint_job
-    assert 'export PATH="${DYLINT_CARGO_SHIM}:${PATH}"' in dylint_job
+    # The library test suites moved to the pool `dylint-libraries` job, which
+    # runs them through ci.lint's own nightly Cargo shim.
+    assert "ci.lint --dylint-libraries" in dylint_job
     assert "--target x86_64-unknown-linux-gnu" in dylint_job
     library_tests = dylint_job.split("\n      - name: Run Dylint\n", 1)[0]
     assert "export PATH=\"${CARGO_HOME}/bin:${PATH}\"" not in library_tests

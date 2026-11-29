@@ -26,7 +26,7 @@ BLOCKING = frozenset(
 # Only the running aggregate itself is outside the verdict.
 EXEMPT_PREFIXES = ("CI summary",)
 # #2202: keep 20% headroom under each Dylint job's 25-minute hang bound.
-DYLINT_JOBS = frozenset({"Dylint", "Dylint (product features)"})
+DYLINT_JOBS = frozenset({"Dylint", "Dylint (product features)", "Dylint library tests"})
 DYLINT_RUNTIME_BUDGET_NS = 20 * 60 * 1_000_000_000
 
 

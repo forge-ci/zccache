@@ -38,11 +38,15 @@ mode = "shadow"
 # Everything the remote Formatting job runs (GATE-001 mirror).
 [gate.lanes.lint]
 run = ["uv", "run", "--no-project", "--python", "3.13", "python", "ci/local_gate.py", "--lane", "lint"]
+# Own heavy-lane group: each lane builds into its own target subdir
+# (ci/local_gate.py shared_target_dir), so the three run concurrently.
+group = "lint"
 tools = ["soldr", "uv"]
 
 # rustdoc, warnings denied.
 [gate.lanes.docs]
 run = ["uv", "run", "--no-project", "--python", "3.13", "python", "ci/local_gate.py", "--lane", "docs"]
+group = "docs"
 tools = ["soldr"]
 # `soldr cargo doc` reads crate sources, not CI plumbing or prose. Measured
 # with `ci-lint local-gate lanes --audit docs`: 854 tracked files opened, 0
@@ -56,6 +60,7 @@ exclude = ["docs/**", ".github/**"]
 # `dylint` and `dylint-product` jobs and clippy.yml's `clippy` job.
 [gate.lanes.rust-lint]
 run = ["uv", "run", "--no-project", "--python", "3.13", "python", "ci/local_gate.py", "--lane", "rust-lint"]
+group = "rust-lint"
 tools = ["soldr", "uv"]
 
 # zackees/ci.yml#190 (GATE-008) and #198 (GATE-010): an attested PR head

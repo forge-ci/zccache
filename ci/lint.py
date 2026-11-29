@@ -20,6 +20,7 @@ never runs under bosn:
 
 import argparse
 import filecmp
+import json
 import os
 import re
 import shutil
@@ -86,6 +87,10 @@ CLIPPY_HOSTED_FEATURES = [
     "zccache/tokio-console",
     "zccache/test-support",
     "zccache/heap-profile",
+    # The shipped product selection (#1967) not already above: one Clippy run
+    # over the union replaces a separate product-feature pass.
+    "zccache/mimalloc-allocator",
+    "zccache-cli/python",
 ]
 DYLINT_FIXTURE = SCRIPT_DIR / "ci" / "dylint-target-fixture"
 DYLINT_FIXTURE_FINDING = "use zccache_core::path::NormalizedPath instead of std::path::PathBuf"
@@ -132,54 +137,95 @@ def compare_feature_findings(
     return errors
 
 
+# Timeout policy is deny-level even while unrelated feature findings are
+# ratcheted: a finding of these ban_unbounded_sync lints fails the product
+# pass outright and never enters the baseline.
+STRICT_PRODUCT_LINTS = frozenset({"ban_unbounded_sync", "ban_guard_across_await"})
+
+
+def parse_json_findings(output: str) -> tuple[Counter[tuple[str, str]], list[str], bool]:
+    """Read `--message-format=json` lines: (baseline findings, strict
+    findings, whether any compiler message was seen). Prints each rendered
+    diagnostic so the log reads like a human-format run."""
+    findings: Counter[tuple[str, str]] = Counter()
+    strict: list[str] = []
+    seen = False
+    for line in output.splitlines():
+        if not line.startswith("{"):
+            if line.strip():
+                print(line)
+            continue
+        try:
+            record = json.loads(line)
+        except ValueError:
+            print(line)
+            continue
+        if record.get("reason") != "compiler-message":
+            continue
+        seen = True
+        message = record.get("message") or {}
+        if message.get("rendered"):
+            print(message["rendered"], end="")
+        if message.get("level") != "warning":
+            continue
+        spans = [s for s in message.get("spans") or () if s.get("is_primary")]
+        if not spans:
+            continue
+        path = str(spans[0]["file_name"]).replace("\\", "/")
+        code = (message.get("code") or {}).get("code")
+        if code in STRICT_PRODUCT_LINTS:
+            strict.append(f"{path}: {message.get('message')} ({code})")
+        else:
+            findings[(path, str(message.get("message", "")).strip())] += 1
+    return findings, strict, seen
+
+
 def dylint_product_pass(env: dict[str, str], targets: list[str | None]) -> int:
     """Lint product features per OS against the shrinking baseline.
 
-    Capping lints to warnings on workspace crates keeps one crate's findings
-    from hiding its dependents. A key's count is its maximum across OSes.
+    One capped run per OS: capping lints to warnings on workspace crates
+    keeps one crate's findings from hiding its dependents, and the JSON lint
+    codes separate the deny-level timeout lints (STRICT_PRODUCT_LINTS) from
+    the ratcheted ones, so no second strict build is needed. A key's count is
+    its maximum across OSes.
     """
-    # A soldr verdict hit skips the run and prints no diagnostics, which would
-    # read as every finding having been fixed.
-    capped = {**env, "DYLINT_RUSTFLAGS": "--cap-lints=warn", "SOLDR_VERDICTS": "off"}
+    capped = {**env, "DYLINT_RUSTFLAGS": "--cap-lints=warn"}
     findings: Counter[tuple[str, str]] = Counter()
     for target in targets:
-        # Timeout policy is deny-level even while unrelated feature findings
-        # are ratcheted below. Never admit a raw wait into that baseline.
-        strict_env = {**env, "SOLDR_VERDICTS": "off"}
-        strict_env.pop("DYLINT_RUSTFLAGS", None)
-        strict = subprocess.run(
-            [
-                "soldr", "dylint", "--path", "dylints/ban_unbounded_sync", "--",
-                "--workspace", "--lib", "--bins",
-                "--keep-going",
-                "--features", ",".join(DYLINT_PRODUCT_FEATURES),
-                *(["--target", target] if target else []),
-            ],
-            cwd=str(SCRIPT_DIR),
-            env=strict_env,
-        )
-        if strict.returncode != 0:
-            return strict.returncode
         command = [
             "soldr", "dylint", "--all", "--",
             "--workspace", "--lib", "--bins",
             "--features", ",".join(DYLINT_PRODUCT_FEATURES),
             *(["--target", target] if target else []),
+            "--message-format=json",
         ]
-        result = subprocess.run(
-            command,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            cwd=str(SCRIPT_DIR),
-            env=capped,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-        )
-        print(result.stdout)
-        if result.returncode != 0:
-            return result.returncode
-        findings |= parse_feature_findings(result.stdout)
+        run_env = capped
+        for _attempt in range(2):
+            result = subprocess.run(
+                command,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                cwd=str(SCRIPT_DIR),
+                env=run_env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+            )
+            if result.returncode != 0:
+                print(result.stdout)
+                return result.returncode
+            found, strict, seen = parse_json_findings(result.stdout)
+            if seen or run_env.get("SOLDR_VERDICTS") == "off":
+                break
+            # A soldr verdict hit prints no diagnostics, which would read as
+            # every finding fixed. Cargo replays its cached diagnostics, so a
+            # verdict-off rerun on the same target dir is cheap.
+            run_env = {**capped, "SOLDR_VERDICTS": "off"}
+        if strict:
+            for line in strict:
+                print(f"dylint product features: deny-level finding: {line}", file=sys.stderr)
+            return 1
+        findings |= found
     errors = compare_feature_findings(
         findings, load_feature_baseline(DYLINT_FEATURE_BASELINE)
     )
@@ -576,7 +622,7 @@ def lint_single_file(file_path):
 
 def lint_clippy_only() -> int:
     """Check both default and shipped feature selections through one owner."""
-    for features in ([], ["--features", ",".join(DYLINT_PRODUCT_FEATURES)]):
+    for features in ([], ["--features", ",".join(CLIPPY_HOSTED_FEATURES)]):
         result = run_cmd(cargo_command(
             "clippy", "--workspace", "--all-targets", *features,
             "--", "-D", "warnings",
