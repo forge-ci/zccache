@@ -538,6 +538,9 @@ impl Default for DepGraph {
 #[path = "tests/dirty_flag.rs"]
 mod dirty_flag_tests;
 #[cfg(test)]
+#[path = "tests/extern_drift.rs"]
+mod extern_drift_tests;
+#[cfg(test)]
 #[path = "tests/hash_precedence.rs"]
 mod hash_precedence_tests;
 #[cfg(test)]

@@ -141,19 +141,35 @@ pub(super) fn compile_worktree_root(
     None
 }
 
-/// The key root for a C/C++ compile launched from a Cargo build script that
-/// runs inside its `OUT_DIR` (openssl-src copies its tree there and runs
-/// make, #1982). Keying such a compile relative to the worktree root names
-/// the target directory, so every fresh `CARGO_TARGET_DIR` path missed.
-/// Rooting it at `OUT_DIR` keys it relative to that directory, and the
-/// prefix maps `effective_compile_args` then injects for the root and cwd
-/// keep the object itself free of the target-dir path. Applies only under
-/// `ZCCACHE_PATH_REMAP=auto`, never to rustc, and never over an explicit
-/// `ZCCACHE_WORKTREE_ROOT`.
+/// The key root for a C/C++ compile launched from a Cargo build script.
+///
+/// Two shapes key relative to the build script's `OUT_DIR` instead of the
+/// worktree root, so a fresh `CARGO_TARGET_DIR` path does not re-key them:
+///
+/// * the compile runs inside `OUT_DIR` (openssl-src copies its tree there and
+///   runs make, #1982), where keying relative to the worktree root names the
+///   target directory;
+/// * cc-rs compiles registry (or other out-of-worktree) sources from the
+///   package directory and writes the object into `OUT_DIR` (libdbus-sys's
+///   vendored dbus, zccache#2275). The worktree root, derived from that
+///   package directory, does not contain `OUT_DIR`, so `-o`, `-I$OUT_DIR/...`
+///   and generated headers were keyed by their absolute target-dir path.
+///
+/// Rooting at `OUT_DIR` keys paths under it relative to that directory, and
+/// the prefix maps `effective_compile_args` injects for the root and cwd keep
+/// the object free of both paths. Everything outside `OUT_DIR` (the registry
+/// sources) stays keyed by its absolute path, so nothing is shared that was
+/// not compiled from the same files. Applies only under
+/// `ZCCACHE_PATH_REMAP=auto`, never to rustc, never over an explicit
+/// `ZCCACHE_WORKTREE_ROOT`, and the second shape only to clang/GCC (whose
+/// prefix maps can scrub the object) when `OUT_DIR` lies outside the
+/// worktree root, so an in-tree target keeps sharing across checkouts.
 pub(super) fn build_script_out_dir_root(
     compiler_path: &Path,
     cwd: &Path,
+    args: &[String],
     client_env: Option<&[(String, String)]>,
+    worktree_root: Option<&NormalizedPath>,
 ) -> Option<NormalizedPath> {
     if compiler_is_rustc_like(compiler_path)
         || !path_remap_auto_enabled(client_env)
@@ -162,7 +178,31 @@ pub(super) fn build_script_out_dir_root(
         return None;
     }
     let out_dir = Path::new(client_env_value(client_env, "OUT_DIR")?);
-    (out_dir.is_absolute() && cwd.starts_with(out_dir)).then(|| out_dir.into())
+    if !out_dir.is_absolute() {
+        return None;
+    }
+    if cwd.starts_with(out_dir) {
+        return Some(out_dir.into());
+    }
+    let writes_into_out_dir = compiler_supports_ffile_prefix_map(compiler_path)
+        && cc_output_path(args).is_some_and(|output| cwd.join(output).starts_with(out_dir));
+    let out_dir_outside_root =
+        worktree_root.is_none_or(|root| !out_dir.starts_with(root.as_path()));
+    (writes_into_out_dir && out_dir_outside_root).then(|| out_dir.into())
+}
+
+/// The `-o` operand of a GCC/clang command line (`-o <path>` or `-o<path>`).
+pub(super) fn cc_output_path(args: &[String]) -> Option<&Path> {
+    let mut iter = args.iter();
+    let mut output = None;
+    while let Some(arg) = iter.next() {
+        if arg == "-o" {
+            output = iter.next().map(|path| Path::new(path.as_str()));
+        } else if let Some(path) = arg.strip_prefix("-o").filter(|path| !path.is_empty()) {
+            output = Some(Path::new(path));
+        }
+    }
+    output
 }
 
 pub(super) fn normalize_path_for_request_key(path: &Path, key_root: Option<&Path>) -> String {

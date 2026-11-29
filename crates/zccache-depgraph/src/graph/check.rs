@@ -54,6 +54,23 @@ fn input_matches(
     }
 }
 
+/// zccache#2275: a warm rustc context whose recomputed key differs while
+/// every recorded source/module hash still matches and no env-dep moved.
+///
+/// The remaining key input is the `--extern` set, so only a dependency's
+/// bytes changed (another target directory built it differently). The
+/// include set rustc reads cannot depend on an extern that no recorded file
+/// changed for, and the key covers the current extern hashes, so the key for
+/// the current inputs is a legitimate lookup key, exactly like the env-dep
+/// case. Returning `Cold` instead skipped the lookup: alternating two target
+/// directories recompiled every time and journaled `context_not_found`.
+///
+/// The recorded hashes must be present, so an empty post-restart snapshot
+/// (which `drifted_paths` cannot judge) keeps the conservative recompile.
+fn extern_only_change(has_rustc_externs: bool, entry: &ContextEntry) -> bool {
+    has_rustc_externs && entry.artifact_key.is_some() && !entry.last_file_hashes.is_empty()
+}
+
 impl DepGraph {
     /// [`Self::check_rustc_metadata_compat_diagnostic_with_env`] without an
     /// env lookup. For contexts with recorded env-deps this conservatively
@@ -459,6 +476,14 @@ impl DepGraph {
                 return CacheVerdict::SourceChanged { artifact_key };
             }
 
+            // zccache#2275: only an extern's bytes moved. See
+            // `extern_only_change`.
+            if extern_only_change(rustc_externs.is_some(), &entry) {
+                entry.artifact_key = Some(artifact_key);
+                self.hits.fetch_add(1, Ordering::Relaxed);
+                return CacheVerdict::SourceChanged { artifact_key };
+            }
+
             self.misses.fetch_add(1, Ordering::Relaxed);
             CacheVerdict::Cold
         } else {
@@ -710,6 +735,17 @@ impl DepGraph {
                     CacheVerdict::SourceChanged { artifact_key },
                     "rustc env dependency values changed; looking up the key for the current values"
                         .to_string(),
+                );
+            }
+
+            if extern_only_change(rustc_externs.is_some(), &entry) {
+                self.hits.fetch_add(1, Ordering::Relaxed);
+                entry.artifact_key = Some(artifact_key);
+                return (
+                    CacheVerdict::SourceChanged { artifact_key },
+                    format!(
+                        "rustc extern inputs changed (was={old_hex}); looking up the key for the current externs"
+                    ),
                 );
             }
 
