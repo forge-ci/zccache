@@ -1,6 +1,6 @@
 //! Compiler executable hash memoization.
 //!
-//! Caches `(mtime, size) -> ContentHash` for compiler binaries to skip
+//! Caches executable stat signatures and content hashes for compiler binaries to skip
 //! the per-request blake3 over multi-MB executables.
 //!
 //! ## On-disk persistence (issue #517)
@@ -10,9 +10,9 @@
 //! measured in `benchmark-stats/latest.json`. The cache is persisted to
 //! disk alongside `metadata.bin` so a daemon restart (CI runner restart,
 //! Stop hook tear-down, soldr-driven daemon recycle) does not refill it
-//! from zero. The stored `(path, mtime, size, hash)` quad is exactly the
+//! from zero. The stored `(path, stat, hash)` record is exactly the
 //! in-memory shape; correctness on load relies on the same stat-verify
-//! that the in-memory `get_or_hash_with` already enforces — a (mtime, size)
+//! that the in-memory `get_or_hash_with` already enforces — a stat-signature
 //! mismatch silently downgrades the loaded entry to a re-hash, so a stale
 //! snapshot cannot poison the cache key.
 
@@ -24,7 +24,7 @@ use std::io::Write as _;
 ///
 /// Bump on any layout change to the `Persisted*` types so the loader
 /// rejects older / newer snapshots instead of mis-decoding them.
-pub(super) const FORMAT_VERSION: u32 = 2;
+pub(super) const FORMAT_VERSION: u32 = 3;
 
 /// Env override (milliseconds) for the `<compiler> -vV` identity probe
 /// timeout. See [`rustc_probe_timeout`].
@@ -151,35 +151,67 @@ async fn output_within_async(
     }
 }
 
-/// The provenance of a cached compiler identity.
-///
-/// A rustc `-vV` identity is the only rustc flavor that may survive a
-/// daemon restart. File-content fallbacks are intentionally ephemeral: a
-/// transient probe failure must not pin an otherwise healthy toolchain into
-/// a second cache-key space (#1167).
-#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// Each probe mode has its own cache entry, even when it uses the same executable.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub(super) enum CompilerIdentityFlavor {
     Generic,
     RustcVv,
+    RustcLinker,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+type CompilerHashKey = (NormalizedPath, CompilerIdentityFlavor);
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct CompilerFileStamp {
+    mtime: std::time::SystemTime,
+    size: u64,
+    file_identity: zccache_fscache::FileIdentity,
+}
+
+impl CompilerFileStamp {
+    pub(super) fn read(path: &Path) -> Option<Self> {
+        let metadata = std::fs::metadata(path).ok()?;
+        Some(Self {
+            mtime: metadata.modified().ok()?,
+            size: metadata.len(),
+            file_identity: zccache_fscache::FileIdentity::from_metadata(&metadata),
+        })
+    }
+
+    pub(super) fn hash_request(self, hash: &mut crate::hash::StreamHasher) {
+        let modified = self.mtime.duration_since(std::time::UNIX_EPOCH);
+        hash.update(b"zccache-request-tool\0");
+        hash.update(&self.size.to_le_bytes());
+        hash.update(&self.file_identity.file_id.to_le_bytes());
+        hash.update(&self.file_identity.change_ns.to_le_bytes());
+        hash.update(&[u8::from(modified.is_err())]);
+        hash.update(
+            &modified
+                .unwrap_or_else(|err| err.duration())
+                .as_nanos()
+                .to_le_bytes(),
+        );
+    }
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
 pub(super) struct CompilerHashEntry {
-    pub(super) mtime: std::time::SystemTime,
-    pub(super) size: u64,
+    pub(super) stamp: CompilerFileStamp,
     pub(super) hash: ContentHash,
-    pub(super) flavor: CompilerIdentityFlavor,
+    // Failed version probes yield a file hash for this request. A later
+    // request retries the probe so a transient failure cannot pin a key.
+    pub(super) reusable: bool,
 }
 
 #[derive(Serialize, Deserialize)]
 struct PersistedCompilerHashes {
     version: u32,
-    entries: Vec<(NormalizedPath, CompilerHashEntry)>,
+    entries: Vec<(CompilerHashKey, CompilerHashEntry)>,
 }
 
 #[derive(Default)]
 pub(super) struct CompilerHashCache {
-    pub(super) entries: DashMap<NormalizedPath, CompilerHashEntry>,
+    pub(super) entries: DashMap<CompilerHashKey, CompilerHashEntry>,
     /// Single-flight gates for the async identity probe (FastLED/fbuild#1466).
     probes: KeyedLocks,
     /// Set by every successful hash insert; cleared by [`Self::take_dirty`].
@@ -239,14 +271,12 @@ impl CompilerHashCache {
     where
         F: FnOnce(&Path) -> Option<ContentHash>,
     {
-        let metadata = std::fs::metadata(path).ok()?;
-        let mtime = metadata.modified().ok()?;
-        let size = metadata.len();
-        let key = NormalizedPath::new(path);
+        let stamp = CompilerFileStamp::read(path)?;
+        let key = (NormalizedPath::new(path), CompilerIdentityFlavor::Generic);
 
-        let previous = self.entries.get(&key).map(|entry| entry.clone());
+        let previous = self.entries.get(&key).map(|entry| *entry);
         if let Some(entry) = &previous {
-            if entry.mtime == mtime && entry.size == size {
+            if entry.stamp == stamp {
                 return Some(entry.hash);
             }
         }
@@ -257,20 +287,16 @@ impl CompilerHashCache {
                 crate::daemon::compile_journal::miss_reason::VERSION_SKEW,
             );
         }
-        let post_metadata = std::fs::metadata(path).ok()?;
-        let post_mtime = post_metadata.modified().ok()?;
-        let post_size = post_metadata.len();
-        if post_mtime != mtime || post_size != size {
+        if CompilerFileStamp::read(path)? != stamp {
             return Some(hash);
         }
 
         self.entries.insert(
             key,
             CompilerHashEntry {
-                mtime,
-                size,
+                stamp,
                 hash,
-                flavor: CompilerIdentityFlavor::Generic,
+                reusable: true,
             },
         );
         self.mark_dirty();
@@ -286,25 +312,24 @@ impl CompilerHashCache {
         F: FnOnce(std::path::PathBuf) -> Fut,
         Fut: std::future::Future<Output = Option<ContentHash>>,
     {
-        let metadata = std::fs::metadata(path).ok()?;
-        let mtime = metadata.modified().ok()?;
-        let size = metadata.len();
-        let key = NormalizedPath::new(path);
+        let stamp = CompilerFileStamp::read(path)?;
+        let key = (NormalizedPath::new(path), CompilerIdentityFlavor::Generic);
 
-        let previous = self.entries.get(&key).map(|entry| entry.clone());
+        let previous = self.entries.get(&key).map(|entry| *entry);
         if let Some(entry) = &previous {
-            if entry.mtime == mtime && entry.size == size {
+            if entry.stamp == stamp {
                 return Some(entry.hash);
             }
         }
 
         // FastLED/fbuild#1466: single-flight the `--version` probe per path
         // so a cold burst of compiles spawns it once; waiters re-check.
-        let probe_gate = self.probes.get(&key);
+        let probe_gate = self.probes.get(&key.0);
         let _probe_guard = probe_gate.acquire_for(OPERATION_TIMEOUT).await;
-        let previous = self.entries.get(&key).map(|entry| entry.clone());
+        let stamp = CompilerFileStamp::read(path)?;
+        let previous = self.entries.get(&key).map(|entry| *entry);
         if let Some(entry) = &previous {
-            if entry.mtime == mtime && entry.size == size {
+            if entry.stamp == stamp {
                 return Some(entry.hash);
             }
         }
@@ -315,20 +340,16 @@ impl CompilerHashCache {
                 crate::daemon::compile_journal::miss_reason::VERSION_SKEW,
             );
         }
-        let post_metadata = std::fs::metadata(path).ok()?;
-        let post_mtime = post_metadata.modified().ok()?;
-        let post_size = post_metadata.len();
-        if post_mtime != mtime || post_size != size {
+        if CompilerFileStamp::read(path)? != stamp {
             return Some(hash);
         }
 
         self.entries.insert(
             key,
             CompilerHashEntry {
-                mtime,
-                size,
+                stamp,
                 hash,
-                flavor: CompilerIdentityFlavor::Generic,
+                reusable: true,
             },
         );
         self.mark_dirty();
@@ -342,112 +363,124 @@ impl CompilerHashCache {
     /// split. The persisted `RustcVv` flavor is therefore also a preference:
     /// once a binary has produced a valid `-vV` result, restarts reuse that
     /// result; a fallback is always retried on the next request.
-    pub(super) fn get_or_hash_rustc_with<F>(&self, path: &Path, hasher: F) -> Option<ContentHash>
+    fn get_or_hash_versioned<F>(
+        &self,
+        path: &Path,
+        flavor: CompilerIdentityFlavor,
+        hasher: F,
+    ) -> Option<ContentHash>
     where
         F: FnOnce(&Path) -> Option<RustcIdentity>,
     {
-        let metadata = std::fs::metadata(path).ok()?;
-        let mtime = metadata.modified().ok()?;
-        let size = metadata.len();
-        let key = NormalizedPath::new(path);
+        let stamp = CompilerFileStamp::read(path)?;
+        let key = (NormalizedPath::new(path), flavor);
 
-        let previous = self.entries.get(&key).map(|entry| entry.clone());
+        let previous = self.entries.get(&key).map(|entry| *entry);
         if let Some(entry) = &previous {
-            if entry.mtime == mtime
-                && entry.size == size
-                && entry.flavor == CompilerIdentityFlavor::RustcVv
-            {
+            if entry.stamp == stamp && entry.reusable {
                 return Some(entry.hash);
             }
         }
 
         let identity = hasher(path)?;
         let hash = identity.hash();
-        if previous.is_some_and(|entry| {
-            entry.flavor == CompilerIdentityFlavor::RustcVv && entry.hash != hash
-        }) {
+        if previous.is_some_and(|entry| entry.reusable && entry.hash != hash) {
             crate::daemon::compile_journal::record_miss_reason(
                 crate::daemon::compile_journal::miss_reason::VERSION_SKEW,
             );
         }
-        let post_metadata = std::fs::metadata(path).ok()?;
-        let post_mtime = post_metadata.modified().ok()?;
-        let post_size = post_metadata.len();
-        if post_mtime != mtime || post_size != size {
-            return Some(hash);
+        if CompilerFileStamp::read(path)? != stamp {
+            return None;
         }
 
         self.entries.insert(
             key,
             CompilerHashEntry {
-                mtime,
-                size,
+                stamp,
                 hash,
-                flavor: if identity.is_verified_vv() {
-                    CompilerIdentityFlavor::RustcVv
-                } else {
-                    // Keep the fallback value stable for a broken/stub
-                    // compiler and across a restart, but never fast-hit it:
-                    // the `RustcVv`-only early return above retries `-vV`
-                    // on every request and upgrades this marker on success.
-                    CompilerIdentityFlavor::Generic
-                },
+                reusable: identity.is_verified_version(),
             },
         );
         self.mark_dirty();
         Some(hash)
     }
 
+    #[cfg(test)]
+    pub(super) fn get_or_hash_rustc_with<F>(&self, path: &Path, hasher: F) -> Option<ContentHash>
+    where
+        F: FnOnce(&Path) -> Option<RustcIdentity>,
+    {
+        self.get_or_hash_versioned(path, CompilerIdentityFlavor::RustcVv, hasher)
+    }
+
     pub(super) fn get_or_hash_rustc_identity(&self, path: &Path) -> Option<ContentHash> {
-        self.get_or_hash_rustc_with(path, rustc_identity)
+        self.get_or_hash_versioned(path, CompilerIdentityFlavor::RustcVv, |path| {
+            versioned_identity(path, "-vV")
+        })
+    }
+
+    pub(super) fn get_or_hash_rustc_linker(&self, path: &Path) -> Option<ContentHash> {
+        self.get_or_hash_versioned(path, CompilerIdentityFlavor::RustcLinker, |path| {
+            versioned_identity(path, "--version")
+        })
     }
 
     pub(super) async fn get_or_hash_rustc_identity_async(
         &self,
         path: &Path,
     ) -> Option<ContentHash> {
-        let metadata = std::fs::metadata(path).ok()?;
-        let mtime = metadata.modified().ok()?;
-        let size = metadata.len();
-        let key = NormalizedPath::new(path);
+        self.get_or_hash_versioned_async(path, CompilerIdentityFlavor::RustcVv, "-vV")
+            .await
+    }
 
-        let previous = self.entries.get(&key).map(|entry| entry.clone());
+    pub(super) async fn get_or_hash_rustc_linker_async(&self, path: &Path) -> Option<ContentHash> {
+        self.get_or_hash_versioned_async(path, CompilerIdentityFlavor::RustcLinker, "--version")
+            .await
+    }
+
+    async fn get_or_hash_versioned_async(
+        &self,
+        path: &Path,
+        flavor: CompilerIdentityFlavor,
+        version_flag: &'static str,
+    ) -> Option<ContentHash> {
+        let stamp = CompilerFileStamp::read(path)?;
+        let key = (NormalizedPath::new(path), flavor);
+
+        let previous = self.entries.get(&key).map(|entry| *entry);
         if let Some(entry) = &previous {
-            if entry.mtime == mtime
-                && entry.size == size
-                && entry.flavor == CompilerIdentityFlavor::RustcVv
-            {
+            if entry.stamp == stamp && entry.reusable {
                 return Some(entry.hash);
             }
         }
 
-        let identity = rustc_identity_async(path.to_path_buf()).await?;
+        let gate = self.probes.get(&key.0);
+        let _guard = gate.acquire_for(OPERATION_TIMEOUT).await;
+        let stamp = CompilerFileStamp::read(path)?;
+        let previous = self.entries.get(&key).map(|entry| *entry);
+        if let Some(entry) = &previous {
+            if entry.stamp == stamp && entry.reusable {
+                return Some(entry.hash);
+            }
+        }
+
+        let identity = versioned_identity_async(path.to_path_buf(), version_flag).await?;
         let hash = identity.hash();
-        if previous.is_some_and(|entry| {
-            entry.flavor == CompilerIdentityFlavor::RustcVv && entry.hash != hash
-        }) {
+        if previous.is_some_and(|entry| entry.reusable && entry.hash != hash) {
             crate::daemon::compile_journal::record_miss_reason(
                 crate::daemon::compile_journal::miss_reason::VERSION_SKEW,
             );
         }
-        let post_metadata = std::fs::metadata(path).ok()?;
-        let post_mtime = post_metadata.modified().ok()?;
-        let post_size = post_metadata.len();
-        if post_mtime != mtime || post_size != size {
-            return Some(hash);
+        if CompilerFileStamp::read(path)? != stamp {
+            return None;
         }
 
         self.entries.insert(
             key,
             CompilerHashEntry {
-                mtime,
-                size,
+                stamp,
                 hash,
-                flavor: if identity.is_verified_vv() {
-                    CompilerIdentityFlavor::RustcVv
-                } else {
-                    CompilerIdentityFlavor::Generic
-                },
+                reusable: identity.is_verified_version(),
             },
         );
         self.mark_dirty();
@@ -467,10 +500,10 @@ impl CompilerHashCache {
     /// Returns I/O errors from `create_dir_all`, `write`, `rename`, or
     /// bincode serialization.
     pub(super) fn save_to_disk(&self, path: &Path) -> std::io::Result<()> {
-        let entries: Vec<(NormalizedPath, CompilerHashEntry)> = self
+        let entries: Vec<(CompilerHashKey, CompilerHashEntry)> = self
             .entries
             .iter()
-            .map(|e| (e.key().clone(), e.value().clone()))
+            .map(|e| (e.key().clone(), *e.value()))
             .collect();
 
         if entries.is_empty() {
@@ -574,21 +607,22 @@ fn write_atomic_durable(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
     Ok(())
 }
 
-/// A rustc identity together with whether it was proven by `-vV`.
+/// A tool identity together with whether its version probe succeeded.
+#[derive(Clone, Copy)]
 pub(super) enum RustcIdentity {
-    VerifiedVv(ContentHash),
+    VerifiedVersion(ContentHash),
     FileFallback(ContentHash),
 }
 
 impl RustcIdentity {
-    fn hash(&self) -> ContentHash {
+    fn hash(self) -> ContentHash {
         match self {
-            Self::VerifiedVv(hash) | Self::FileFallback(hash) => *hash,
+            Self::VerifiedVersion(hash) | Self::FileFallback(hash) => hash,
         }
     }
 
-    fn is_verified_vv(&self) -> bool {
-        matches!(self, Self::VerifiedVv(_))
+    fn is_verified_version(self) -> bool {
+        matches!(self, Self::VerifiedVersion(_))
     }
 }
 
@@ -610,94 +644,77 @@ fn warn_rustc_identity_fallback(path: &Path, reason: &'static str) {
     );
 }
 
-fn rustc_identity(path: &Path) -> Option<RustcIdentity> {
-    let cmd = super::compiler_spawn::compiler_identity_probe_spawn(path, "-vV");
-    let timeout = rustc_probe_timeout();
-    match output_within(path, cmd, timeout) {
-        ProbeOutcome::Completed(output) if output.success && !output.stdout.is_empty() => Some(
-            RustcIdentity::VerifiedVv(crate::hash::hash_bytes(&output.stdout)),
-        ),
-        ProbeOutcome::TimedOut => {
-            warn_probe_timeout(path, timeout);
-            warn_rustc_identity_fallback(path, "probe_timeout");
-            crate::hash::hash_file(path)
-                .ok()
-                .map(RustcIdentity::FileFallback)
-        }
-        ProbeOutcome::SpawnFailed => {
-            warn_rustc_identity_fallback(path, "probe_spawn_failed");
-            crate::hash::hash_file(path)
-                .ok()
-                .map(RustcIdentity::FileFallback)
-        }
-        ProbeOutcome::Completed(_) => {
-            warn_rustc_identity_fallback(path, "probe_degenerate_output");
-            crate::hash::hash_file(path)
-                .ok()
-                .map(RustcIdentity::FileFallback)
-        }
-    }
-}
-
-async fn rustc_identity_async(path: std::path::PathBuf) -> Option<RustcIdentity> {
-    let cmd = super::compiler_spawn::compiler_identity_probe_spawn(&path, "-vV");
-    let timeout = rustc_probe_timeout();
-    match output_within_async(&path, cmd, timeout).await {
-        ProbeOutcome::Completed(output) if output.success && !output.stdout.is_empty() => Some(
-            RustcIdentity::VerifiedVv(crate::hash::hash_bytes(&output.stdout)),
-        ),
-        ProbeOutcome::TimedOut => {
-            warn_probe_timeout(&path, timeout);
-            warn_rustc_identity_fallback(&path, "probe_timeout");
-            crate::hash::hash_file(&path)
-                .ok()
-                .map(RustcIdentity::FileFallback)
-        }
-        ProbeOutcome::SpawnFailed => {
-            warn_rustc_identity_fallback(&path, "probe_spawn_failed");
-            crate::hash::hash_file(&path)
-                .ok()
-                .map(RustcIdentity::FileFallback)
-        }
-        ProbeOutcome::Completed(_) => {
-            warn_rustc_identity_fallback(&path, "probe_degenerate_output");
-            crate::hash::hash_file(&path)
-                .ok()
-                .map(RustcIdentity::FileFallback)
-        }
-    }
-}
-
-/// Compute a content hash that uniquely identifies a rustc /
-/// clippy-driver / rustfmt build, preferring `<compiler> -vV` output
-/// over a full blake3 over the binary. `-vV` prints the toolchain
-/// version + commit hash + LLVM version + host triple — all the bits
-/// the cache key must vary on — and runs in ~10 ms vs ~50-60 ms for
-/// the ~150 MB binary blake3 (issue #517).
-///
-/// Falls back to the file-content hash on spawn failure, non-zero
-/// exit, or empty stdout so cache keys are still well-defined for
-/// stubbed binaries (unit tests) or broken toolchains.
-#[allow(dead_code)] // Direct helper retained for the identity-output unit test.
-pub(super) fn hash_rustc_identity(path: &Path) -> Option<ContentHash> {
-    let cmd = super::compiler_spawn::compiler_identity_probe_spawn(path, "-vV");
-    // The running-process boundary makes this cold-path probe consoleless.
-    let timeout = rustc_probe_timeout();
-    match output_within(path, cmd, timeout) {
+fn versioned_identity_from_probe(
+    path: &Path,
+    version_flag: &str,
+    timeout: Duration,
+    probe: ProbeOutcome,
+    binary: ContentHash,
+) -> RustcIdentity {
+    let reason = match probe {
         ProbeOutcome::Completed(output) if output.success && !output.stdout.is_empty() => {
-            Some(crate::hash::hash_bytes(&output.stdout))
+            return RustcIdentity::VerifiedVersion(version_and_binary(&output.stdout, binary));
         }
-        // A hung wrapper compiler: log it, then fall through to the
-        // file-content hash so cache-key computation is never blocked (#972).
         ProbeOutcome::TimedOut => {
             warn_probe_timeout(path, timeout);
-            crate::hash::hash_file(path).ok()
+            "probe_timeout"
         }
-        // Spawn failure (stub binaries in unit tests), non-zero exit, or empty
-        // stdout — fall through to the file-content hash so keys stay
-        // well-defined. Not logged: these are expected, not stalls.
-        _ => crate::hash::hash_file(path).ok(),
+        ProbeOutcome::SpawnFailed => "probe_spawn_failed",
+        ProbeOutcome::Completed(_) => "probe_degenerate_output",
+    };
+    if version_flag == "-vV" {
+        warn_rustc_identity_fallback(path, reason);
     }
+    RustcIdentity::FileFallback(binary)
+}
+
+pub(super) fn version_and_binary(version: &[u8], binary: ContentHash) -> ContentHash {
+    let mut hash = crate::hash::StreamHasher::new();
+    hash.update(b"zccache-versioned-tool-v1\0");
+    hash.update(binary.as_bytes());
+    hash.update(version);
+    hash.finalize()
+}
+
+fn versioned_identity(path: &Path, version_flag: &str) -> Option<RustcIdentity> {
+    let binary = crate::hash::hash_file(path).ok()?;
+    let cmd = super::compiler_spawn::compiler_identity_probe_spawn(path, version_flag);
+    let timeout = rustc_probe_timeout();
+    let probe = output_within(path, cmd, timeout);
+    Some(versioned_identity_from_probe(
+        path,
+        version_flag,
+        timeout,
+        probe,
+        binary,
+    ))
+}
+
+async fn versioned_identity_async(
+    path: std::path::PathBuf,
+    version_flag: &'static str,
+) -> Option<RustcIdentity> {
+    let cmd = super::compiler_spawn::compiler_identity_probe_spawn(&path, version_flag);
+    let timeout = rustc_probe_timeout();
+    let probe = output_within_async(&path, cmd, timeout).await;
+    kernal_api::async_engine::launch_blocking(move || {
+        let binary = crate::hash::hash_file(&path).ok()?;
+        Some(versioned_identity_from_probe(
+            &path,
+            version_flag,
+            timeout,
+            probe,
+            binary,
+        ))
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+#[cfg(test)]
+pub(super) fn hash_rustc_identity(path: &Path) -> Option<ContentHash> {
+    versioned_identity(path, "-vV").map(RustcIdentity::hash)
 }
 
 /// Compute a content hash that uniquely identifies a C/C++ compiler build
@@ -786,23 +803,11 @@ pub(super) async fn hash_dylint_driver_identity_async(
     }
 }
 
-#[allow(dead_code)] // The cache calls `rustc_identity_async` to retain provenance.
+#[cfg(test)]
 pub(super) async fn hash_rustc_identity_async(path: std::path::PathBuf) -> Option<ContentHash> {
-    let cmd = super::compiler_spawn::compiler_identity_probe_spawn(&path, "-vV");
-    let timeout = rustc_probe_timeout();
-    match output_within_async(&path, cmd, timeout).await {
-        ProbeOutcome::Completed(output) if output.success && !output.stdout.is_empty() => {
-            Some(crate::hash::hash_bytes(&output.stdout))
-        }
-        ProbeOutcome::TimedOut => {
-            warn_probe_timeout(&path, timeout);
-            crate::hash::hash_file(&path).ok()
-        }
-        // Spawn error, non-zero exit, or empty stdout — fall through to the
-        // file-content hash so cache keys stay well-defined for stubbed
-        // binaries (unit tests) and broken toolchains.
-        _ => crate::hash::hash_file(&path).ok(),
-    }
+    versioned_identity_async(path, "-vV")
+        .await
+        .map(RustcIdentity::hash)
 }
 
 #[cfg(test)]

@@ -6,6 +6,7 @@
 
 use super::super::compiler_hash::{
     hash_cc_identity, hash_cc_identity_async, hash_rustc_identity, hash_rustc_identity_async,
+    version_and_binary,
 };
 use super::CacheDirEnvGuard;
 use std::path::{Path, PathBuf};
@@ -114,9 +115,11 @@ fn successful_probe_keeps_stdout_identity_and_retains_stderr() {
         .enable_all()
         .build()
         .unwrap();
+    let binary = crate::hash::hash_file(&noisy).unwrap();
     let noisy_hash = runtime.block_on(hash_rustc_identity_async(noisy)).unwrap();
 
-    assert_eq!(quiet_hash, noisy_hash, "stderr must not enter the identity");
+    assert_eq!(noisy_hash, version_and_binary(b"rustc 1.95.0\n", binary));
+    assert_ne!(quiet_hash, noisy_hash, "the script bytes differ");
     let events = diagnostics(dir.path());
     assert_eq!(events.len(), 1, "{events:?}");
     assert_eq!(events[0]["exit_code"], 0);

@@ -497,6 +497,11 @@ pub(super) async fn parse_single_compile_request(
     .await;
     // Check known bypass conditions before scanning the transitive library closure.
     let reason = match &build_result {
+        BuildContextResult::Rustc { rustc_ctx, .. }
+            if rustc_ctx.compiler_hash == COMPILER_HASH_UNAVAILABLE =>
+        {
+            Some("Rust compiler identity is unavailable".to_string())
+        }
         BuildContextResult::Rustc {
             native_inputs_complete: false,
             ..
