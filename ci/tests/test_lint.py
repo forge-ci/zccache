@@ -12,7 +12,13 @@ def test_parallel_dylint_jobs_gate_ordinary_pr_ci():
     workflow = (lint.SCRIPT_DIR / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     job = workflow.split("\n  dylint:", 1)[1].split("\n  msrv:", 1)[0]
     assert "name: Dylint" in job
-    assert "runs-on: ubuntu-latest" in job
+    for job_id in ("dylint", "dylint-product"):
+        lint_job = re.split(
+            r"\n  \S", workflow.split(f"\n  {job_id}:", 1)[1], maxsplit=1
+        )[0]
+        assert "needs: [cache-pre-prune, ci-mode]" in lint_job
+        assert "needs.cache-pre-prune.outputs.pool-unavailable != 'true'" in lint_job
+        assert "fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-latest'" in lint_job
     assert "dylint-platforms:" not in workflow
     assert "dylint-coverage:" not in workflow
     assert workflow.count("working-directory: ci/dylint-target-fixture") == 1

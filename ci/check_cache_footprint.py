@@ -361,6 +361,21 @@ def _triggers(doc: dict) -> set[str]:
 
 def _oses(job: dict) -> frozenset[str]:
     runs_on = str(job.get("runs-on", ""))
+    # FORGE_POOL_LABELS selects the fleet's Linux x64 pool. Match the
+    # guarded selector exactly, then classify its hosted fallback as usual.
+    pool = (
+        "vars.FORGE_POOL_MODE!='hosted'&&vars.FORGE_POOL_LABELS!=''&&"
+        "github.event_name!='pull_request_target'&&"
+        "(github.event_name!='pull_request'||github.event.pull_request.head.repo.full_name==github.repository)&&"
+        "(github.event_name!='workflow_run'||github.event.workflow_run.head_repository.full_name==github.repository)&&"
+        "needs.cache-pre-prune.outputs.pool-unavailable!='true'&&fromJSON(vars.FORGE_POOL_LABELS)"
+    )
+    fallback = re.fullmatch(
+        r"\$\{\{" + re.escape(pool) + r"\|\|'(ubuntu-(?:latest|[0-9.]+))'\}\}",
+        _normal_expression(runs_on),
+    )
+    if fallback:
+        return frozenset({fallback.group(1)})
     match = re.fullmatch(r"\$\{\{\s*matrix\.(\w+)\s*\}\}", runs_on)
     if match:
         matrix = (job.get("strategy") or {}).get("matrix") or {}
@@ -700,7 +715,7 @@ def _dylint_output_errors(root: Path) -> list[str]:
                         "with no budget; measure it and add it to DYLINT_OUTPUT_BUDGETS "
                         "(#1858)"
                     )
-                if not str(job.get("runs-on", "")).startswith("ubuntu"):
+                if not all(os.startswith("ubuntu") for os in _oses(job)):
                     errors.append(
                         f"{where}#{index} must run on Linux: the dylint-output family is "
                         "budgeted for linux-x64 only (#1858)"
