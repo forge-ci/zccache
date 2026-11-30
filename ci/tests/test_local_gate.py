@@ -92,6 +92,31 @@ def test_dylint_library_tests_run_in_ci_never_skipped() -> None:
     job = _job_block("ci.yml", "dylint-libraries")
     assert "ci.lint --dylint-libraries" in job
     assert "skip_dylint-libraries" not in job and "outputs.skip_" not in job
+    assert any(
+        check.lane == "dylint-libraries"
+        and check.argv[-3:] == ("-m", "ci.lint", "--dylint-libraries")
+        for check in local_gate.checks()
+    )
+
+
+def test_linux_check_lane_matches_hosted_commands() -> None:
+    native = _job_block("ci-check.yml", "check")
+    cross = (ROOT / ".github/workflows/ci-check-cross.yml").read_text()
+    linux = yaml.safe_load((ROOT / ".github/workflows/ci-linux.yml").read_text())
+    targets = [
+        job["with"]["target"]
+        for job in linux["jobs"].values()
+        if job.get("uses") == "./.github/workflows/ci-check-cross.yml"
+    ]
+    assert "soldr cargo check --workspace\n" in native
+    assert "soldr cargo check --workspace --target ${{ inputs.target }}" in cross
+    checks = [check for check in local_gate.checks() if check.lane == "linux-check"]
+    command = ("soldr", "cargo", "check", "--workspace")
+    assert {check.argv for check in checks} == {
+        command,
+        *(command + ("--target", target) for target in targets),
+    }
+    assert all(dict(check.env)["RUSTFLAGS"] == "-D warnings" for check in checks)
 
 
 def test_skippable_jobs_consume_their_ci_mode_decision() -> None:

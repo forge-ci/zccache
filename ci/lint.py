@@ -260,7 +260,7 @@ def is_soldr_cargo_command(cmd):
     )
 
 
-def run_cmd(cmd):
+def run_cmd(cmd, *, env_overrides=None):
     """Run a command rooted at the project directory."""
     env = self_build_env() if is_soldr_cargo_command(cmd) else clean_env()
     return subprocess.run(
@@ -269,7 +269,7 @@ def run_cmd(cmd):
         encoding="utf-8",
         errors="replace",
         cwd=str(SCRIPT_DIR),
-        env=env,
+        env={**env, **env_overrides} if env_overrides else env,
     )
 
 
@@ -531,12 +531,17 @@ def _dylint_cargo_shim(env: dict[str, str]) -> Path:
 
 
 def lint_dylint_libraries() -> int:
-    """Format-check and test every dylints/* library (ci.yml `dylint` job)."""
+    """Format-check and test every dylints/* library (ci.yml `dylint-libraries` job)."""
     if sys.platform == "win32":
         print("dylint library tests need a POSIX shell for the Cargo shim", file=sys.stderr)
         return 1
     for manifest in dylint_manifests():
-        result = run_cmd(cargo_command("fmt", "--manifest-path", manifest, "--all", "--check"))
+        # These manifests are independent workspaces. Changed-member
+        # selection can inject the root workspace's package names.
+        result = run_cmd(
+            cargo_command("fmt", "--manifest-path", manifest, "--all", "--check"),
+            env_overrides={"SOLDR_VERDICTS": "off"},
+        )
         if result.returncode != 0:
             print(f"Dylint library formatting issues found in {manifest}.", file=sys.stderr)
             return result.returncode

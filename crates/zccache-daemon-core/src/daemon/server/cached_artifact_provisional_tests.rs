@@ -95,8 +95,8 @@ fn legacy_migration_publishes_only_durable_payloads() {
     assert_eq!(report.failures, 0);
 }
 
-/// Differential latency assertion: both entries use the same warmed resolver;
-/// 3x headroom absorbs scheduler noise without adding a second benchmark system.
+/// Compare median batches of the same warmed resolver to limit the effect of
+/// scheduler pauses on either side of the comparison.
 #[test]
 fn perf_demoted_warm_resolver_matches_existing_file_backed_budget() {
     let temp = tempfile::tempdir().unwrap();
@@ -114,27 +114,32 @@ fn perf_demoted_warm_resolver_matches_existing_file_backed_budget() {
     for cached in [&demoted, &baseline] {
         drop(ensure_payloads_for_materialization(cached, temp.path(), &key).unwrap());
     }
-    let mut demoted_ns = 0;
-    let mut baseline_ns = 0;
-    for iteration in 0..256 {
-        // Alternate the order to control for cache and scheduler effects.
-        for is_demoted in [iteration % 2 == 0, iteration % 2 != 0] {
-            let cached = if is_demoted { &demoted } else { &baseline };
-            let start = Instant::now();
-            let payloads = ensure_payloads_for_materialization(cached, temp.path(), &key).unwrap();
-            assert!(matches!(payloads[0], CachedPayload::File(_)));
-            drop(payloads);
-            let elapsed_ns = start.elapsed().as_nanos();
-            if is_demoted {
-                demoted_ns += elapsed_ns;
-            } else {
-                baseline_ns += elapsed_ns;
+    let mut demoted_ns = [0; 9];
+    let mut baseline_ns = [0; 9];
+    for (demoted_batch_ns, baseline_batch_ns) in demoted_ns.iter_mut().zip(&mut baseline_ns) {
+        for iteration in 0..32 {
+            let mut pair = [
+                (&demoted, &mut *demoted_batch_ns),
+                (&baseline, &mut *baseline_batch_ns),
+            ];
+            if iteration % 2 != 0 {
+                pair.reverse();
+            }
+            for (cached, batch_ns) in pair {
+                let start = Instant::now();
+                let payloads =
+                    ensure_payloads_for_materialization(cached, temp.path(), &key).unwrap();
+                assert!(matches!(payloads[0], CachedPayload::File(_)));
+                drop(payloads);
+                *batch_ns += start.elapsed().as_nanos();
             }
         }
     }
-    let demoted_time = Duration::from_nanos(u64::try_from(demoted_ns).unwrap());
-    let budget =
-        Duration::from_nanos(u64::try_from(baseline_ns * 3).unwrap()) + Duration::from_millis(10);
+    demoted_ns.sort_unstable();
+    baseline_ns.sort_unstable();
+    let demoted_time = Duration::from_nanos(u64::try_from(demoted_ns[4]).unwrap());
+    let budget = Duration::from_nanos(u64::try_from(baseline_ns[4] * 3).unwrap())
+        + Duration::from_micros(1_250);
     assert!(
         demoted_time <= budget,
         "demoted resolver {demoted_time:?} exceeds {budget:?}"

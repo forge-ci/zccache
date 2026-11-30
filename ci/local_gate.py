@@ -21,8 +21,10 @@ Lanes (GATE-007: each is cached on its own input set):
   and the Cargo.toml `[workspace.metadata.soldr.lint]` extras. It covers
   ci.yml's `dylint` and `dylint-product` jobs and clippy.yml's `clippy` job.
   Lint never runs under bosn.
-GitHub Actions runs every test (ci/tests, MSRV, Linux unit tests, Integration)
-on every PR; the lanes here are lint only (GATE-019).
+- `dylint-libraries`: format and exercise the lint rules themselves.
+- `linux-check`: check workspace compilation with default features on the
+  host and on both Linux musl targets exercised by CI.
+GitHub Actions still runs the product test suites (GATE-019).
 
 Build output: off CI, every lane builds into one per-repository target root
 shared by all zccache clones on the host (`$SOLDR_HOME/cargo-target/zccache/
@@ -54,7 +56,7 @@ ROOT = Path(__file__).resolve().parent.parent
 CI_LINT_REF = tomllib.loads((ROOT / "ci.toml").read_text(encoding="utf-8"))[
     "linter"
 ].split("@", 1)[1]
-LANES = ("lint", "docs", "rust-lint")
+LANES = ("lint", "docs", "rust-lint", "dylint-libraries", "linux-check")
 PY = ("uv", "run", "--no-project", "--python", "3.13")
 # ci.yml's and integration.yml's workflow-level env: warnings are errors. It
 # also replaces .cargo/config.toml's build.rustflags, exactly as on CI.
@@ -177,7 +179,7 @@ def checks() -> list[Check]:
     ]
     # Lint never runs under bosn. `soldr lint` runs fmt, Clippy and the host
     # Dylint pass, then the Cargo.toml extras: clippy.yml's hosted features
-    # and spawn ownership, the dylints/* library tests, the cross-OS and
+    # and spawn ownership, the cross-OS and
     # product-feature Dylint passes and the per-OS selection proof. `--lib
     # --bins` is the Dylint scope ci.lint has always used (#1740); Clippy
     # keeps `--all-targets`.
@@ -189,7 +191,27 @@ def checks() -> list[Check]:
             exclusive=True,
         ),
     ]
-    return lint + rust + rust_lint
+    dylint_libraries = Check(
+        "Format-check and test every Dylint library",
+        (*PY, "python", "-m", "ci.lint", "--dylint-libraries"),
+        "dylint-libraries",
+        RUST_ENV,
+    )
+    workspace_check = ("soldr", "cargo", "check", "--workspace")
+    linux_checks = [
+        Check("Workspace check", workspace_check, "linux-check", RUST_ENV, exclusive=True),
+        *(
+            Check(
+                f"Workspace check ({target})",
+                (*workspace_check, "--target", target),
+                "linux-check",
+                RUST_ENV,
+                exclusive=True,
+            )
+            for target in ("x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl")
+        ),
+    ]
+    return lint + rust + rust_lint + [dylint_libraries] + linux_checks
 
 
 @dataclass(frozen=True)

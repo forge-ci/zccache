@@ -17,7 +17,7 @@ other remote failure exits immediately without local fallback.
 Set `SOLDR_PUSH_LOCAL=1` (or pass `--local`) to force local execution, or
 `SOLDR_REMOTE_GATE_HOST=<host>` to target a specific fleet host instead of
 `auto`. `SOLDR_REMOTE_GATE=1` disables offload as a recursion guard inside
-remote gate units. Tests run in CI on the self-hosted pool, never here. This
+remote gate units. Product tests run in CI on the self-hosted pool. This
 file is the repository's one prooft pin.
 """
 
