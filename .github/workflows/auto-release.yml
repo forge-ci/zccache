@@ -157,7 +157,7 @@ jobs:
         with:
           python-version: "3.13"
 
-      - uses: zackees/setup-soldr@4e3a44497eb88880af87296957204db23452c2fe # Match the setup-soldr ref on main.
+      - uses: zackees/setup-soldr@86a9353d52cc7b052cc9cbdd1ff76cbb8c29c424 # Match the setup-soldr ref on main.
         with:
           toolchain: 1.95.0
           job-status: ${{ job.status }}
@@ -200,7 +200,7 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: ./.github/actions/wait-cache-pre-prune
 
-      - uses: zackees/setup-soldr@4e3a44497eb88880af87296957204db23452c2fe # Match the setup-soldr ref on main.
+      - uses: zackees/setup-soldr@86a9353d52cc7b052cc9cbdd1ff76cbb8c29c424 # Match the setup-soldr ref on main.
         with:
           toolchain: 1.95.0
           job-status: ${{ job.status }}
@@ -482,7 +482,7 @@ jobs:
       - name: Wait for current-main cache pre-prune
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: ./.github/actions/wait-cache-pre-prune
-      - uses: zackees/setup-soldr@4e3a44497eb88880af87296957204db23452c2fe
+      - uses: zackees/setup-soldr@86a9353d52cc7b052cc9cbdd1ff76cbb8c29c424
         # Read-only builds still wait for the common main-push cache barrier.
         with:
           toolchain: 1.95.0
@@ -757,7 +757,7 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: ./.github/actions/wait-cache-pre-prune
 
-      - uses: zackees/setup-soldr@4e3a44497eb88880af87296957204db23452c2fe # Match the setup-soldr ref on main.
+      - uses: zackees/setup-soldr@86a9353d52cc7b052cc9cbdd1ff76cbb8c29c424 # Match the setup-soldr ref on main.
         with:
           toolchain: 1.95.0
           job-status: ${{ job.status }}

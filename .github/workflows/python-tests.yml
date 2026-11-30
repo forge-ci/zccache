@@ -115,7 +115,7 @@ jobs:
           enable-cache: true
           cache-dependency-glob: ".github/workflows/python-tests.yml"
 
-      - uses: zackees/setup-soldr@4e3a44497eb88880af87296957204db23452c2fe # setup-soldr#729
+      - uses: zackees/setup-soldr@86a9353d52cc7b052cc9cbdd1ff76cbb8c29c424 # setup-soldr#735
         with:
           s3-bucket: forge-ci-cache # setup-soldr#629 S3 remote build cache
           s3-endpoint: sfo3.digitaloceanspaces.com
