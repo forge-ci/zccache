@@ -22,6 +22,9 @@ on:
       os:
         required: true
         type: string
+      runner:
+        type: string
+        default: ''
       target:
         required: true
         type: string
@@ -43,7 +46,7 @@ jobs:
       SOLDR_S3_CACHE_ACCESS_KEY: ${{ secrets.SOLDR_S3_CACHE_ACCESS_KEY }}
       SOLDR_S3_CACHE_SECRET_KEY: ${{ secrets.SOLDR_S3_CACHE_SECRET_KEY }}
     name: Check (${{ inputs.label }})
-    runs-on: ${{ inputs.os }}
+    runs-on: ${{ inputs.runner != '' && fromJSON(inputs.runner) || inputs.os }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
