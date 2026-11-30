@@ -17,5 +17,4 @@ serde_json = "1"
 anyhow = "1"
 
 [profile.release]
-codegen-units = 16
 lto = false

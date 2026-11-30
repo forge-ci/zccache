@@ -25,5 +25,4 @@ uuid = { version = "1", features = ["v4", "serde"] }
 [profile.release]
 # Keep codegen units > 1 so the cache exercises parallel unit hashing
 # rather than one giant fat-LTO unit.
-codegen-units = 16
 lto = false
