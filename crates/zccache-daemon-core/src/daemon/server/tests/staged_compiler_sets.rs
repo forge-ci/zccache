@@ -43,7 +43,10 @@ fn assert_compile(response: Option<Response>, expected_cached: bool) {
 }
 
 #[cfg(not(windows))]
-async fn assert_staged_multi_source_include_heavy_hit(compiler: NormalizedPath) {
+async fn assert_staged_multi_source_include_heavy_hit(
+    compiler: NormalizedPath,
+    first_source: &str,
+) {
     crate::test_support::test_timeout(async move {
         let temp = tempfile::tempdir().unwrap();
         let work_dir = temp.path().join("work");
@@ -55,9 +58,9 @@ async fn assert_staged_multi_source_include_heavy_hit(compiler: NormalizedPath) 
                 "#pragma once\ninline int shared_value() { return 7; }\n",
             )
             .unwrap();
-            for (name, offset) in [("first", 1), ("second", 2)] {
+            for (source, name, offset) in [(first_source, "first", 1), ("second.cpp", "second", 2)] {
                 std::fs::write(
-                    work_dir.join(format!("{name}.cpp")),
+                    work_dir.join(source),
                     format!(
                         "#include \"common.h\"\n#include <cmath>\nint {name}() {{ return shared_value() + static_cast<int>(std::sin({offset}.0)); }}\n"
                     ),
@@ -92,7 +95,7 @@ async fn assert_staged_multi_source_include_heavy_hit(compiler: NormalizedPath) 
                 session_id: session_id.clone(),
                 args: vec![
                     "-c".into(),
-                    "first.cpp".into(),
+                    first_source.into(),
                     "-Iinclude".into(),
                     "-O2".into(),
                     "-std=c++17".into(),
@@ -118,7 +121,7 @@ async fn assert_staged_multi_source_include_heavy_hit(compiler: NormalizedPath) 
             session_id: session_id.clone(),
             args: vec![
                 "-c".into(),
-                "first.cpp".into(),
+                first_source.into(),
                 "second.cpp".into(),
                 "-Iinclude".into(),
                 "-O2".into(),
@@ -130,8 +133,12 @@ async fn assert_staged_multi_source_include_heavy_hit(compiler: NormalizedPath) 
             stdin: Vec::new(),
         };
         client.send(&request()).await.unwrap();
-        assert_compile(client.recv().await.unwrap(), false);
-        let first_object = work_dir.join("first.o");
+        let response = tokio::time::timeout(Duration::from_secs(10), client.recv())
+            .await
+            .expect("staged children must finish before joining outputs")
+            .unwrap();
+        assert_compile(response, false);
+        let first_object = work_dir.join(Path::new(first_source).with_extension("o"));
         let second_object = work_dir.join("second.o");
         let expected_first = std::fs::read(&first_object).unwrap();
         let expected_second = std::fs::read(&second_object).unwrap();
@@ -191,7 +198,18 @@ async fn staged_multi_source_hits_after_clear_and_include_heavy_cold_compile() {
     let Some(compiler) = crate::test_support::find_clang() else {
         return;
     };
-    assert_staged_multi_source_include_heavy_hit(compiler).await;
+    assert_staged_multi_source_include_heavy_hit(compiler, "first.cpp").await;
+}
+
+#[cfg(not(windows))]
+#[tokio::test]
+#[ignore = "integration: real clang++ + daemon IPC"]
+async fn staged_exclusive_child_releases_resource_admission_before_batch_joins() {
+    let _staged = super::staged_env::StagedArtifactsEnvGuard::set("c-cpp");
+    let Some(compiler) = crate::test_support::find_clang() else {
+        return;
+    };
+    assert_staged_multi_source_include_heavy_hit(compiler, "rocksdb.cc").await;
 }
 
 #[cfg(not(windows))]
@@ -202,7 +220,7 @@ async fn staged_empp_multi_source_hits_after_include_heavy_cold_compile() {
     let Some(compiler) = crate::test_support::find_on_path("em++") else {
         return;
     };
-    assert_staged_multi_source_include_heavy_hit(compiler).await;
+    assert_staged_multi_source_include_heavy_hit(compiler, "first.cpp").await;
 }
 
 #[cfg(windows)]

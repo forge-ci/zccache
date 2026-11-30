@@ -86,7 +86,7 @@ fn perf_loaded_staged_reference_refresh_is_bounded() {
 #[tokio::test]
 async fn admitted_compiler_can_publish_during_a_maintenance_scan() {
     use crate::daemon::server::compile_resource_gate::{
-        acquire_compiler_admission, HostAdmissionPermit,
+        acquire_compiler_admission, acquire_resource_admission,
     };
     use crate::daemon::server::persist::{
         persist_staged_artifact_payloads, StagedHookGuard, StagedHookPoint,
@@ -130,11 +130,20 @@ async fn admitted_compiler_can_publish_during_a_maintenance_scan() {
 
     let key = "a".repeat(64);
     let publication = tokio::time::timeout(Duration::from_secs(2), async {
-        let admission =
-            acquire_compiler_admission(&daemon.state, true, HostAdmissionPermit::default())
-                .await
-                .unwrap()
-                .0;
+        let resource = acquire_resource_admission(
+            &daemon.state,
+            crate::compiler::CompilerFamily::Rustc,
+            &[],
+            None,
+            true,
+            None,
+        )
+        .await
+        .unwrap();
+        let admission = acquire_compiler_admission(&daemon.state, resource)
+            .await
+            .unwrap()
+            .0;
         assert!(admission.is_exclusive());
         let _resource = admission.release_compiler_slot();
         let _publication = begin_artifact_publication(&daemon.state).await.unwrap();

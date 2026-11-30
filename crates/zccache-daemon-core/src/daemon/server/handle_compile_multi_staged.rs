@@ -56,7 +56,7 @@ struct StagedCompilerOutput {
     unit_index: usize,
     output: std::process::Output,
     elapsed_ns: u64,
-    resource_admission: crate::daemon::server::compile_resource_gate::CompileResourcePermit,
+    exclusive: bool,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -219,8 +219,8 @@ pub(super) async fn try_handle_staged_misses(
                 &compiler_args,
                 miss.source_path.as_path(),
             );
-        let (exclusive, host_admission) =
-            match crate::daemon::server::compile_resource_gate::host_admission(
+        let resource_admission =
+            match crate::daemon::server::compile_resource_gate::acquire_resource_admission(
                 state.as_ref(),
                 family,
                 &compiler_args,
@@ -230,7 +230,7 @@ pub(super) async fn try_handle_staged_misses(
             )
             .await
             {
-                Ok(exclusive) => exclusive,
+                Ok(admission) => admission,
                 Err(error) => {
                     return Some(Response::Error {
                         message: format!("host compiler admission failed: {error}"),
@@ -247,8 +247,7 @@ pub(super) async fn try_handle_staged_misses(
             let (compiler_admission, available_before) =
                 crate::daemon::server::compile_resource_gate::acquire_compiler_admission(
                     &admission_state,
-                    exclusive,
-                    host_admission,
+                    resource_admission,
                 )
                 .await.map_err(|error| format!("compiler admission timed out: {error}"))?;
             if let Some(available_before) = available_before {
@@ -284,13 +283,17 @@ pub(super) async fn try_handle_staged_misses(
             let output = output.map_err(|error| {
                 format!("failed to run staged multi-source compiler: {error}")
             })?;
-            let resource_admission = compiler_admission.release_compiler_slot();
+            let exclusive = compiler_admission.is_exclusive();
+            // The batch joins all children before processing outputs. Keeping
+            // this permit in a completed task could block a queued writer and
+            // in turn prevent a later child from acquiring shared admission.
+            drop(compiler_admission.release_compiler_slot());
             drop(rsp_guard);
             Ok::<_, String>(StagedCompilerOutput {
                 unit_index,
                 output,
                 elapsed_ns,
-                resource_admission,
+                exclusive,
             })
         });
     }
@@ -319,20 +322,20 @@ pub(super) async fn try_handle_staged_misses(
         return Some(Response::Error { message });
     }
 
-    let mut _resource_admissions = Vec::with_capacity(misses.len());
+    let exclusive = compiler_outputs
+        .iter()
+        .flatten()
+        .any(|output| output.exclusive);
+    let _resource_admission = state.compile_resource_gate.acquire(exclusive).await;
     for miss in &mut misses {
         let Some(StagedCompilerOutput {
-            output,
-            elapsed_ns,
-            resource_admission,
-            ..
+            output, elapsed_ns, ..
         }) = compiler_outputs[miss.unit_index].take()
         else {
             return Some(Response::Error {
                 message: "staged multi-source compiler produced no result".to_string(),
             });
         };
-        _resource_admissions.push(resource_admission);
         state
             .profiler
             .staged

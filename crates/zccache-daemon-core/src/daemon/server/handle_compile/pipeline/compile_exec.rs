@@ -373,8 +373,8 @@ pub(super) async fn run_compile_exec(req: CompileExecRequest<'_>) -> CompileExec
             effective_args,
             source_path.as_path(),
         );
-    let (exclusive, host_admission) =
-        match crate::daemon::server::compile_resource_gate::host_admission(
+    let resource_admission =
+        match crate::daemon::server::compile_resource_gate::acquire_resource_admission(
             state,
             compilation.family,
             effective_args,
@@ -384,18 +384,18 @@ pub(super) async fn run_compile_exec(req: CompileExecRequest<'_>) -> CompileExec
         )
         .await
         {
-            Ok(exclusive) => exclusive,
+            Ok(admission) => admission,
             Err(error) => {
                 return CompileExecResult::Error(Response::Error {
                     message: format!("host compiler admission failed: {error}"),
                 });
             }
         };
+    let exclusive_requested = resource_admission.exclusive_requested;
     let (compiler_admission, available_before) =
         match crate::daemon::server::compile_resource_gate::acquire_compiler_admission(
             state,
-            exclusive,
-            host_admission,
+            resource_admission,
         )
         .await
         {
@@ -447,7 +447,7 @@ pub(super) async fn run_compile_exec(req: CompileExecRequest<'_>) -> CompileExec
         let pre_source = source_path.clone();
         let pre_externs: Vec<NormalizedPath> = rustc_extern_paths.to_vec();
         let pre_clock = snap_clock;
-        schedule_pre_hash(exclusive, move || {
+        schedule_pre_hash(exclusive_requested, move || {
             use rayon::prelude::*;
             let all_paths: Vec<&NormalizedPath> = std::iter::once(&pre_source)
                 .chain(pre_externs.iter())

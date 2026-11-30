@@ -433,8 +433,8 @@ pub(super) async fn handle_compile_multi(
                 UnitCacheResult::Hit { .. } => None,
             }),
         );
-    let (exclusive, host_admission) =
-        match crate::daemon::server::compile_resource_gate::host_admission(
+    let resource_admission =
+        match crate::daemon::server::compile_resource_gate::acquire_resource_admission(
             &state,
             compilations[0].family,
             &compiler_args,
@@ -444,7 +444,7 @@ pub(super) async fn handle_compile_multi(
         )
         .await
         {
-            Ok(exclusive) => exclusive,
+            Ok(admission) => admission,
             Err(error) => {
                 return Response::Error {
                     message: format!("host compiler admission failed: {error}"),
@@ -454,8 +454,7 @@ pub(super) async fn handle_compile_multi(
     let (compiler_admission, _) =
         match crate::daemon::server::compile_resource_gate::acquire_compiler_admission(
             &state,
-            exclusive,
-            host_admission,
+            resource_admission,
         )
         .await
         {

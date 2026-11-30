@@ -455,7 +455,9 @@ pub(super) async fn parse_single_compile_request(
             source_indices,
         } => {
             wait_for_startup_depgraph_load(state, sid).await;
-            return Err(handle_compile_multi(
+            // Keep the staged batch's nested admission waits off the
+            // single-request future's stack.
+            return Err(Box::pin(handle_compile_multi(
                 Arc::clone(state_arc),
                 *sid,
                 compiler.clone(),
@@ -469,7 +471,7 @@ pub(super) async fn parse_single_compile_request(
                 stdin,
                 compile_start,
                 dependency_mode,
-            )
+            ))
             .await);
         }
     };

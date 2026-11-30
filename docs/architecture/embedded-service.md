@@ -270,13 +270,12 @@ hit therefore neither invokes the host policy nor waits for compiler
 admission. The host result is ORed with zccache's built-in large-C and known
 Rust-amalgamation predicate, so either owner can request exclusive execution.
 
-Zccache remains the sole owner of scheduling. It acquires the bounded compile
-semaphore first and then its fair shared/exclusive `RwLock`; policies cannot
-reverse that order or retain permits during cancellation or shutdown. Hosts
-should keep classification pure and quick, and own the product-specific
-predicate and its regression tests. A classifier error rejects the request
-before either admission layer is acquired, so it cannot leak a permit or
-silently change the host's intended scheduling policy.
+Zccache acquires its fair shared/exclusive resource gate first, then the
+optional host-owned capacity lease, then its bounded FIFO compiler semaphore.
+Requests waiting on the resource gate leave both capacity pools available.
+Hosts should keep classification pure and quick and own the product-specific
+predicate and its regression tests. Classification errors reject the request
+before any permit is acquired.
 
 ## API Sketch
 
