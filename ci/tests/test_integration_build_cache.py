@@ -14,7 +14,7 @@ def test_integration_publishes_its_own_store_after_all_consumers() -> None:
         (ROOT / ".github/workflows/integration.yml").read_text(encoding="utf-8")
     )
     steps = workflow["jobs"]["integration"]["steps"]
-    setup_ref = "zackees/setup-soldr@86a9353d52cc7b052cc9cbdd1ff76cbb8c29c424"
+    setup_ref = "zackees/setup-soldr@804cb8af4e397c755b22c38292a341428fcbca68"
     setup = next(step for step in steps if step.get("uses") == setup_ref)
     assert setup["with"]["job-status"] == "${{ job.status }}"
     assert setup.get("id") == "soldr"

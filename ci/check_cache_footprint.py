@@ -80,6 +80,7 @@ JUSTIFIED_SUFFIXES: dict[str, str] = {
 # (zackees/setup-soldr#527).  Add the new ref on each pin bump.
 SAVE_CACHE_REFS: dict[str, str] = {
     "86a9353d52cc7b052cc9cbdd1ff76cbb8c29c424": "setup-soldr with public node toolchain cache (#735)",
+    "804cb8af4e397c755b22c38292a341428fcbca68": "setup-soldr with verified PUBLIC Rust toolchain fallback (#737)",
     "4e3a44497eb88880af87296957204db23452c2fe": "setup-soldr with node-local cache (#729)",
     "v0": "setup-soldr v0 (floating major, v0.9.82 or later)",
     "a07bab94f16124b5c6857b137a237a53a61e06d1": "setup-soldr v0.9.82",
@@ -92,6 +93,7 @@ SAVE_CACHE_REFS: dict[str, str] = {
 # (zackees/setup-soldr#528).  Add the new ref on each pin bump.
 COOK_DELTA_REFS: dict[str, str] = {
     "86a9353d52cc7b052cc9cbdd1ff76cbb8c29c424": "setup-soldr with public node toolchain cache (#735)",
+    "804cb8af4e397c755b22c38292a341428fcbca68": "setup-soldr with verified PUBLIC Rust toolchain fallback (#737)",
     "4e3a44497eb88880af87296957204db23452c2fe": "setup-soldr with node-local cache (#729)",
     "v0": "setup-soldr v0 (floating major, v0.9.82 or later)",
     "a07bab94f16124b5c6857b137a237a53a61e06d1": "setup-soldr v0.9.82",
@@ -123,6 +125,7 @@ REMOTE_SAVE_CACHE_POLICY = MAIN_PUSH_ONLY_SAVE
 COMPOSITE_SAVE_CACHE_POLICY = "${{ inputs.save_cache }}"
 REMOTE_SAVE_CACHE_REFS: dict[str, str] = {
     "86a9353d52cc7b052cc9cbdd1ff76cbb8c29c424": "setup-soldr with public node toolchain cache (#735)",
+    "804cb8af4e397c755b22c38292a341428fcbca68": "setup-soldr with verified PUBLIC Rust toolchain fallback (#737)",
     "4e3a44497eb88880af87296957204db23452c2fe": "setup-soldr with node-local cache (#729)",
     "v0": "gated setup-soldr v0 promotion with #565 remote permission",
     "d17a58eb2cea17a89af0824fb7c6b24ee68f5083": "published setup-soldr #565",
