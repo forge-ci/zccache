@@ -3,7 +3,6 @@
 //! avoids re-hashing the compiler binary on every request.
 
 use super::super::*;
-use std::time::SystemTime;
 
 #[test]
 fn compiler_hash_cache_reuses_hash_for_unchanged_compiler() {
@@ -212,7 +211,7 @@ fn cc_context_build_reuses_compiler_hash_cache() {
     );
 }
 
-// ── Issue #517 Option 3: rustc -vV identity instead of binary hash ─────
+// ── Issue #517 Option 3: rustc -vV and binary identity ─────
 
 /// `hash_rustc_identity` against a real rustc on PATH. Skips on hosts
 /// without rustc (e.g. minimal CI containers); the assertion only
@@ -226,20 +225,13 @@ fn hash_rustc_identity_matches_rustc_vv_output_when_rustc_available() {
 
     let identity = hash_rustc_identity(rustc.as_path()).expect("rustc -vV must produce a hash");
 
-    // Recompute the expected hash from rustc's own -vV output. If
-    // production code matches, identity == expected.
     let output = std::process::Command::new(rustc.as_path())
         .arg("-vV")
         .output()
         .expect("rustc -vV must spawn");
     assert!(output.status.success());
-    let expected = crate::hash::hash_bytes(&output.stdout);
-
-    assert_eq!(identity, expected);
-    // And it must NOT match the full-binary hash — that's the whole
-    // point: the version-string hash is the cheaper alternative.
-    let binary_hash = crate::hash::hash_file(rustc.as_path()).ok();
-    assert_ne!(Some(identity), binary_hash);
+    let binary = crate::hash::hash_file(rustc.as_path()).unwrap();
+    assert_eq!(identity, version_and_binary(&output.stdout, binary));
 }
 
 /// Stubbed binary that can't be spawned falls back to the file-content
@@ -320,7 +312,9 @@ fn rustc_identity_fallback_is_not_cached_and_next_success_converges() {
     );
 
     assert_eq!(
-        cache.get_or_hash_rustc_with(&compiler, |_| Some(RustcIdentity::VerifiedVv(verified))),
+        cache.get_or_hash_rustc_with(&compiler, |_| Some(RustcIdentity::VerifiedVersion(
+            verified
+        ))),
         Some(verified),
     );
     assert_eq!(cache.len(), 1, "verified -vV identity must be memoized");
@@ -352,7 +346,9 @@ fn rustc_verified_identity_persists_across_restart() {
     let verified = ContentHash::from_bytes([3; 32]);
 
     let cache = CompilerHashCache::new();
-    cache.get_or_hash_rustc_with(&compiler, |_| Some(RustcIdentity::VerifiedVv(verified)));
+    cache.get_or_hash_rustc_with(&compiler, |_| {
+        Some(RustcIdentity::VerifiedVersion(verified))
+    });
     cache.save_to_disk(&snapshot).unwrap();
 
     let restored = CompilerHashCache::load_from_disk(&snapshot).unwrap();
@@ -581,25 +577,22 @@ fn compiler_hash_cache_merge_from_drains_other() {
     std::fs::write(&b, b"b").unwrap();
 
     let live = CompilerHashCache::new();
-    let mtime = SystemTime::now();
     live.entries.insert(
-        crate::core::NormalizedPath::new(&a),
+        (NormalizedPath::new(&a), CompilerIdentityFlavor::Generic),
         CompilerHashEntry {
-            mtime,
-            size: 1,
+            stamp: CompilerFileStamp::read(&a).unwrap(),
             hash: ContentHash::from_bytes([1; 32]),
-            flavor: CompilerIdentityFlavor::Generic,
+            reusable: true,
         },
     );
 
     let loaded = CompilerHashCache::new();
     loaded.entries.insert(
-        crate::core::NormalizedPath::new(&b),
+        (NormalizedPath::new(&b), CompilerIdentityFlavor::Generic),
         CompilerHashEntry {
-            mtime,
-            size: 1,
+            stamp: CompilerFileStamp::read(&b).unwrap(),
             hash: ContentHash::from_bytes([2; 32]),
-            flavor: CompilerIdentityFlavor::Generic,
+            reusable: true,
         },
     );
 
@@ -608,10 +601,10 @@ fn compiler_hash_cache_merge_from_drains_other() {
     assert_eq!(live.entries.len(), 2);
     assert!(live
         .entries
-        .contains_key(&crate::core::NormalizedPath::new(&a)));
+        .contains_key(&(NormalizedPath::new(&a), CompilerIdentityFlavor::Generic)));
     assert!(live
         .entries
-        .contains_key(&crate::core::NormalizedPath::new(&b)));
+        .contains_key(&(NormalizedPath::new(&b), CompilerIdentityFlavor::Generic)));
 }
 
 /// FastLED/fbuild#1466: concurrent cold requests for one compiler must run
@@ -643,4 +636,204 @@ async fn compiler_hash_cache_single_flights_concurrent_async_probes() {
         assert_eq!(hash.unwrap(), Some(ContentHash::from_bytes([5; 32])));
     }
     assert_eq!(probes.load(Ordering::Relaxed), 1);
+}
+
+#[cfg(unix)]
+fn managed_tool(path: &Path, marker: char) {
+    use std::os::unix::fs::PermissionsExt;
+
+    std::fs::write(
+        path,
+        format!("#!/bin/sh\nprintf 'fixture version\\n'\n# {marker}\n"),
+    )
+    .unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[cfg(unix)]
+fn managed_rust_key(
+    runtime: &Path,
+    workspace: &Path,
+    remap: bool,
+    cache: &CompilerHashCache,
+) -> crate::depgraph::ContextKey {
+    let compiler = runtime.join("rustc");
+    let linker = runtime.join("cc");
+    let source = workspace.join("main.rs");
+    let output = workspace.join("main");
+    let mut args = vec![
+        "main.rs".into(),
+        "--emit=dep-info,link".into(),
+        format!("-Clinker={}", linker.display()),
+        "-o".into(),
+        "main".into(),
+    ];
+    if remap {
+        args.push(format!("--remap-path-prefix={}=.", workspace.display()));
+    }
+    let compilation = crate::compiler::CacheableCompilation {
+        compiler: compiler.into(),
+        family: crate::compiler::CompilerFamily::Rustc,
+        source_file: source.into(),
+        output_file: output.into(),
+        original_args: args.into(),
+        unknown_flags: Vec::new(),
+    };
+    let BuildContextResult::Rustc {
+        rustc_ctx,
+        rustc_args,
+        ..
+    } = build_rustc_compile_context(&compilation, workspace, &[], cache)
+    else {
+        panic!("expected Rust context");
+    };
+    let workspace = NormalizedPath::new(workspace);
+    let root = super::super::rustc::rustc_context_key_root(
+        &rustc_args.remap_path_prefixes,
+        Some(&workspace),
+    );
+    rustc_ctx.context_key_with_root(root.as_deref())
+}
+
+#[test]
+#[cfg(unix)]
+fn managed_rust_keys_track_tool_bytes_across_roots() {
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    for root in [a.path(), b.path()] {
+        managed_tool(&root.join("rustc"), 'a');
+        managed_tool(&root.join("cc"), 'a');
+        std::fs::write(root.join("main.rs"), "fn main() {}").unwrap();
+    }
+    let cache = CompilerHashCache::new();
+    let key = |root, remap| managed_rust_key(root, root, remap, &cache);
+    assert_eq!(key(a.path(), true), key(b.path(), true));
+    assert_ne!(key(a.path(), false), key(b.path(), false));
+
+    let linker = b.path().join("cc");
+    let mtime = std::fs::metadata(&linker).unwrap().modified().unwrap();
+    managed_tool(&linker, 'b');
+    std::fs::File::open(&linker)
+        .unwrap()
+        .set_times(std::fs::FileTimes::new().set_modified(mtime))
+        .unwrap();
+    assert_ne!(key(a.path(), true), key(b.path(), true), "linker bytes");
+    managed_tool(&linker, 'a');
+    assert_eq!(key(a.path(), true), key(b.path(), true));
+    managed_tool(&b.path().join("rustc"), 'b');
+    assert_ne!(key(a.path(), true), key(b.path(), true), "rustc bytes");
+}
+
+#[test]
+#[cfg(unix)]
+fn warm_rust_tool_identity_reuses_distinct_probe_modes() {
+    use std::time::{Duration, Instant};
+
+    let temp = tempfile::tempdir().unwrap();
+    let tool = temp.path().join("tool");
+    managed_tool(&tool, 'a');
+    let cache = CompilerHashCache::new();
+    let rust = cache.get_or_hash_rustc_identity(&tool).unwrap();
+    let linker = cache.get_or_hash_rustc_linker(&tool).unwrap();
+    let c = cache.get_or_hash_with(&tool, hash_cc_identity).unwrap();
+    assert_ne!(linker, c);
+    let start = Instant::now();
+    for _ in 0..256 {
+        assert_eq!(cache.get_or_hash_rustc_identity(&tool), Some(rust));
+        assert_eq!(cache.get_or_hash_rustc_linker(&tool), Some(linker));
+        assert_eq!(
+            cache.get_or_hash_with(&tool, |_| panic!("re-probed")),
+            Some(c)
+        );
+    }
+    assert!(start.elapsed() < Duration::from_secs(2));
+}
+
+#[cfg(target_os = "linux")]
+async fn compile_relocated_linker(
+    state: &std::sync::Arc<SharedState>,
+    rustc: &Path,
+    workspace: &Path,
+    runtime: &Path,
+) -> bool {
+    let linker = runtime.join("cc");
+    let args = [
+        "--crate-name".to_owned(),
+        "replay".into(),
+        "--emit=dep-info,link".into(),
+        format!("-Clinker={}", linker.display()),
+        format!("--remap-path-prefix={}=/managed", runtime.display()),
+        "main.rs".into(),
+    ];
+    let env = vec![
+        (
+            "PATH".into(),
+            std::env::var("PATH").expect("host linker PATH"),
+        ),
+        ("SOLDR_CACHE_DIR".into(), runtime.display().to_string()),
+        ("ZCCACHE_PATH_REMAP".into(), "auto".into()),
+    ];
+    let response = handle_compile_ephemeral(
+        state,
+        std::process::id(),
+        workspace,
+        rustc,
+        &args,
+        workspace,
+        Some(env),
+        Vec::new(),
+    )
+    .await;
+    let Response::CompileResult {
+        exit_code,
+        cached,
+        stderr,
+        ..
+    } = response
+    else {
+        panic!("expected a compile result: {response:?}");
+    };
+    assert_eq!(exit_code, 0, "{}", String::from_utf8_lossy(&stderr));
+    assert!(
+        pending_writes::await_all(
+            &state.pending_cache_writes,
+            std::time::Duration::from_secs(30)
+        )
+        .await
+    );
+    cached
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+#[ignore = "requires the real Rust toolchain and a host C linker"]
+async fn rustc_compile_cache_replays_with_relocated_linker() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let rustc = crate::test_support::find_rustc().expect("rustc");
+    let tmp = tempfile::tempdir().unwrap();
+    let cache_root: NormalizedPath = tmp.path().join("cache").into();
+    let server =
+        DaemonServer::bind_with_cache_dir(&crate::ipc::unique_test_endpoint(), &cache_root)
+            .unwrap();
+
+    for phase in ["cold", "warm"] {
+        let workspace = tmp.path().join(phase).join("workspace");
+        let runtime = tmp.path().join(phase).join("runtime");
+        std::fs::create_dir_all(&workspace).unwrap();
+        std::fs::create_dir_all(&runtime).unwrap();
+        std::fs::write(workspace.join("main.rs"), "fn main() {}").unwrap();
+        let linker = runtime.join("cc");
+        std::fs::write(&linker, "#!/bin/sh\nexec cc \"$@\"\n").unwrap();
+        std::fs::set_permissions(&linker, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(
+            compile_relocated_linker(&server.state, &rustc, &workspace, &runtime).await,
+            phase == "warm",
+            "{phase} compile"
+        );
+        if phase == "warm" {
+            std::fs::write(&linker, "#!/bin/sh\nexec cc \"$@\"\n# new bytes\n").unwrap();
+            assert!(!compile_relocated_linker(&server.state, &rustc, &workspace, &runtime).await);
+        }
+    }
 }

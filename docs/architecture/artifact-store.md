@@ -836,6 +836,25 @@ uncached. A hit checks the recorded payload before writing anything and the
 delivered bytes after, and any failure is a miss that invalidates the depgraph
 link, which also covers entries already persisted with bad depfiles.
 
+## Managed Rust tool relocation (#2301)
+
+Rust compile artifacts key the rustc or Clippy executable digest and its
+`-vV` output. A linked Rust output also keys the explicit linker's digest,
+`--version` output, and filename. The filename preserves modes selected by
+the invocation name. The daemon memoizes tool probes by path and file stat,
+including inode and change time where available. These local observations also
+invalidate the in-memory request shortcut when a tool changes.
+
+The durable key can replace an exact, non-overlapping `--remap-path-prefix`
+source matching `SOLDR_CACHE_DIR`, `CARGO_HOME`, or `RUSTUP_HOME` with a
+placeholder specific to that root. The destination and execution arguments
+retain their original values. Workspace reuse requires the existing workspace
+remap. The existing Rust environment policy filters Cargo's home and target
+linker selectors as orchestration state. The executable delivered to the
+daemon supplies the compiler identity. Recorded Rust environment dependencies,
+library search settings, and arbitrary linker arguments retain their literal
+values. Custom Rust sysroots continue to bypass caching.
+
 ## Rustc diagnostic rendering keys (#1929)
 
 Cached stderr must match the rendering the request asked for. rustc's flags fall

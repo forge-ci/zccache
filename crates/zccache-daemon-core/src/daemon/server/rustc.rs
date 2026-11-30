@@ -7,6 +7,9 @@ mod library_inventory;
 mod library_metadata;
 mod link_key;
 mod native_inputs;
+mod tool_keys;
+
+pub(super) use tool_keys::salt_request_with_tool_stamps;
 
 /// Fallback compiler-identity hash used only when `CompilerHashCache`
 /// cannot even `stat` the compiler binary (the initial `std::fs::metadata`
@@ -146,43 +149,32 @@ pub(super) fn build_rustc_compile_context(
     client_env: &[(String, String)],
     compiler_hash_cache: &CompilerHashCache,
 ) -> BuildContextResult {
-    let mut rustc_args = crate::depgraph::parse_rustc_args(rustc_args(compilation), cwd);
+    let raw_args = rustc_args(compilation);
+    let mut rustc_args = crate::depgraph::parse_rustc_args(raw_args, cwd);
     let compiler_identity_path = rustc_identity_path(compilation, cwd);
 
-    // Compiler identity for the cache key. Different rustc versions
-    // produce different output for the same source, so the identity
-    // hash must vary with the toolchain build.
-    //
-    // Issue #517: prefer `rustc -vV` output (~10 ms spawn) over a full
-    // blake3 over the ~150 MB binary (~50-60 ms on Linux). The cache
-    // is still keyed by the binary's (path, mtime, size); only the
-    // identity bytes that get hashed change. A probe fallback is safe for
-    // this request but deliberately not memoized, so a transient failure
-    // cannot persist a second toolchain identity flavor (#1167).
     let compiler_hash = compiler_hash_cache
         .get_or_hash_rustc_identity(compiler_identity_path.as_path())
         .unwrap_or(COMPILER_HASH_UNAVAILABLE);
     if let Some(product) = link_key::linked_product(&rustc_args) {
-        let linker_hash = rustc_args.linker.clone().map(|linker| {
+        let linker_hash = rustc_args.linker.as_ref().map(|linker| {
             compiler_hash_cache
-                .get_or_hash_with(&linker, hash_cc_identity)
+                .get_or_hash_rustc_linker(linker.as_path())
                 .unwrap_or(COMPILER_HASH_UNAVAILABLE)
         });
         link_key::add_link_key_material(&mut rustc_args, product, linker_hash);
     }
 
-    let native_inputs_complete =
-        native_inputs::add_inputs(&mut rustc_args, self::rustc_args(compilation), cwd);
+    let native_inputs_complete = native_inputs::add_inputs(&mut rustc_args, raw_args, cwd);
 
-    let rustc_ctx = crate::depgraph::RustcCompileContext::from_parsed_args_with_driver(
+    let mut rustc_ctx = crate::depgraph::RustcCompileContext::from_parsed_args_with_driver(
         &rustc_args,
         client_env,
         compiler_hash,
         is_plain_rustc_driver(compilation),
     );
+    tool_keys::normalize_managed_remaps(&mut rustc_ctx.remap_path_prefixes, client_env, raw_args);
 
-    // Create a "compatible" CompileContext for dep_graph storage.
-    // Only source_file is used by the dep_graph for freshness checks.
     let compat_ctx = CompileContext {
         source_file: rustc_args.source_file.clone(),
         include_search: Default::default(),
@@ -208,7 +200,8 @@ pub(super) async fn build_rustc_compile_context_async(
     client_env: &[(String, String)],
     compiler_hash_cache: &CompilerHashCache,
 ) -> BuildContextResult {
-    let mut rustc_args = crate::depgraph::parse_rustc_args(rustc_args(compilation), cwd);
+    let raw_args = rustc_args(compilation);
+    let mut rustc_args = crate::depgraph::parse_rustc_args(raw_args, cwd);
     let compiler_identity_path = rustc_identity_path(compilation, cwd);
 
     let compiler_hash = compiler_hash_cache
@@ -216,10 +209,10 @@ pub(super) async fn build_rustc_compile_context_async(
         .await
         .unwrap_or(COMPILER_HASH_UNAVAILABLE);
     if let Some(product) = link_key::linked_product(&rustc_args) {
-        let linker_hash = match rustc_args.linker.clone() {
+        let linker_hash = match rustc_args.linker.as_ref() {
             Some(linker) => Some(
                 compiler_hash_cache
-                    .get_or_hash_with_async(&linker, hash_cc_identity_async)
+                    .get_or_hash_rustc_linker_async(linker.as_path())
                     .await
                     .unwrap_or(COMPILER_HASH_UNAVAILABLE),
             ),
@@ -229,14 +222,15 @@ pub(super) async fn build_rustc_compile_context_async(
     }
 
     let native_inputs_complete =
-        native_inputs::add_inputs_async(&mut rustc_args, self::rustc_args(compilation), cwd).await;
+        native_inputs::add_inputs_async(&mut rustc_args, raw_args, cwd).await;
 
-    let rustc_ctx = crate::depgraph::RustcCompileContext::from_parsed_args_with_driver(
+    let mut rustc_ctx = crate::depgraph::RustcCompileContext::from_parsed_args_with_driver(
         &rustc_args,
         client_env,
         compiler_hash,
         is_plain_rustc_driver(compilation),
     );
+    tool_keys::normalize_managed_remaps(&mut rustc_ctx.remap_path_prefixes, client_env, raw_args);
 
     let compat_ctx = CompileContext {
         source_file: rustc_args.source_file.clone(),

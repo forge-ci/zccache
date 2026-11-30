@@ -610,6 +610,7 @@ pub(super) fn request_fingerprint(
     client_env: Option<&[(String, String)]>,
 ) -> ContentHash {
     let mut h = crate::hash::StreamHasher::new();
+    let tool = compiler;
     let compiler = crate::core::path::normalize_for_key(compiler);
     let mut remap_value = false;
     let normalized_args = args.iter().map(|arg| {
@@ -626,13 +627,13 @@ pub(super) fn request_fingerprint(
             std::borrow::Cow::Owned(normalize_request_arg(arg, key_root))
         }
     });
-    let cwd = normalize_path_for_request_key(cwd, key_root);
+    let request_cwd = normalize_path_for_request_key(cwd, key_root);
     let env = request_env_fingerprint_vars(client_env, &compiler, args);
     if let Err(never) = crate::hash::request_fingerprint::emit_request_fingerprint(
         &compiler,
         normalized_args,
         args,
-        &cwd,
+        &request_cwd,
         &env,
         |bytes| {
             h.update(bytes);
@@ -640,6 +641,9 @@ pub(super) fn request_fingerprint(
         },
     ) {
         match never {}
+    }
+    if compiler_is_rustc_like(tool) {
+        salt_request_with_tool_stamps(&mut h, tool, args, cwd);
     }
     h.finalize()
 }

@@ -14,9 +14,8 @@
 //!   *and* linker-produced, so switching either flag previously served the
 //!   previously linked artifact.
 //!
-//! `dylib`/`cdylib` stay out on purpose — they are not cached — and a `lib` /
-//! `rlib` / `proc-macro` unit must keep returning `None` here: over-keying an
-//! rlib on linker inputs would cost cache hits for no correctness gain.
+//! Proc macros also link a shared library. Metadata-only invocations and rlibs
+//! retain their linker-independent keys.
 
 use crate::depgraph::RustcParsedArgs;
 use crate::hash::ContentHash;
@@ -51,11 +50,14 @@ fn links_output(crate_types: &[String]) -> bool {
     crate_types.is_empty()
         || crate_types
             .iter()
-            .any(|ct| matches!(ct.as_str(), "bin" | "staticlib"))
+            .any(|ct| matches!(ct.as_str(), "bin" | "staticlib" | "proc-macro"))
 }
 
 /// Which linked product `args` builds, if its key needs linker inputs.
 pub(super) fn linked_product(args: &RustcParsedArgs) -> Option<LinkedProduct> {
+    if !args.emit_types.is_empty() && !args.emit_types.iter().any(|kind| kind == "link") {
+        return None;
+    }
     if super::is_dylint_cdylib_args(args) {
         Some(LinkedProduct::DylintCdylib)
     } else if args.unknown_flags.iter().any(|flag| flag == "--test") {
@@ -90,6 +92,12 @@ pub(super) fn add_link_key_material(
         ),
     };
     args.codegen_flags.push(identity);
+    if let Some(linker) = &args.linker {
+        // Identical binaries can select a different linker mode by argv[0].
+        let name = linker.file_name().unwrap_or(linker.as_os_str());
+        args.codegen_flags
+            .push(format!("rustc-linker-name={}", name.to_string_lossy()));
+    }
     args.codegen_flags.extend(args.linker_args.iter().cloned());
 }
 

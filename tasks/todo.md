@@ -1968,3 +1968,10 @@ Review: fixed journal writer race with a bounded wait; retained the 1000-line re
 - [ ] Review, ci-full PR, merge queue, release-worker handoff for 1.15.19.
 
 Review: private snapshots now retire through the existing staging sweeper on every drop, including cancellation/admission rejection. Narrow host Clippy passed; final cleanup change is being rechecked with the same isolated target suite.
+
+# #2301 managed Rust tool identity
+
+- [x] Reproduce the same-version linker collision in isolated Docker.
+- [x] Key tool content and preserve remap and input boundaries.
+- [ ] Validate the real-linker replay and Linux Docker matrix.
+- [ ] Land the PR and hand Dell acceptance back to the replay owner.
