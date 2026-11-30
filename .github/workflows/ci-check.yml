@@ -46,7 +46,7 @@ jobs:
         uses: ./.github/actions/wait-cache-pre-prune
       # Job 125776804471 hit soldr's 5 GiB build-volume block; free unused SDKs first.
       - name: Reclaim hosted runner disk
-        if: startsWith(inputs.os, 'ubuntu')
+        if: runner.environment == 'github-hosted' && startsWith(inputs.os, 'ubuntu')
         shell: bash
         run: python3 ci/reclaim_runner_disk.py
       - uses: zackees/setup-soldr@86a9353d52cc7b052cc9cbdd1ff76cbb8c29c424 # setup-soldr#735
