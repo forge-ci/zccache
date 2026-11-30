@@ -17,6 +17,7 @@ use crate::hash::ContentHash;
 const MAX_FILES: usize = 1024;
 const MAX_DIRECTORIES: usize = 64;
 const STATE_WAIT: Duration = Duration::from_secs(1);
+const CACHE_TIMEOUT: &str = "timed out acquiring Rust library inventory cache";
 
 struct Inventory {
     stamp: FileMetadata,
@@ -46,22 +47,25 @@ pub(super) fn directory(
     let observed_at = SystemTime::now();
     let stamp = MetadataCache::stat_file(path).map_err(|_| "unreadable Rust search directory")?;
     let cache = DIRECTORIES.get_or_init(|| State::new(HashMap::new()));
-    if let Some(paths) = cache.with_blocking_for(STATE_WAIT, |cache| {
-        cache
-            .get(path)
-            .filter(|entry| {
-                // Do not memoize membership observed inside the filesystem's racy
-                // timestamp tick, including platforms without ctime/inode identity.
-                entry.stamp.identity.change_ns != 0
-                    && entry.stamp.identity.file_id != 0
-                    && entry.stamp.same_stamp(&stamp)
-                    && entry
-                        .observed_at
-                        .checked_sub(Duration::from_secs(1))
-                        .is_some_and(|floor| entry.stamp.mtime < floor)
-            })
-            .map(|entry| Arc::clone(&entry.paths))
-    }) {
+    if let Some(paths) = cache
+        .try_with_blocking_for(STATE_WAIT, |cache| {
+            cache
+                .get(path)
+                .filter(|entry| {
+                    // Do not memoize membership observed inside the filesystem's racy
+                    // timestamp tick, including platforms without ctime/inode identity.
+                    entry.stamp.identity.change_ns != 0
+                        && entry.stamp.identity.file_id != 0
+                        && entry.stamp.same_stamp(&stamp)
+                        && entry
+                            .observed_at
+                            .checked_sub(Duration::from_secs(1))
+                            .is_some_and(|floor| entry.stamp.mtime < floor)
+                })
+                .map(|entry| Arc::clone(&entry.paths))
+        })
+        .map_err(|_| CACHE_TIMEOUT)?
+    {
         return Ok(Some(paths));
     }
     let mut paths = Vec::new();
@@ -91,18 +95,20 @@ pub(super) fn directory(
         observed_at,
         paths: Arc::clone(&paths),
     };
-    let retired = cache.with_blocking_for(STATE_WAIT, |cache| {
-        let evicted = if cache.len() >= MAX_DIRECTORIES {
-            cache
-                .keys()
-                .next()
-                .cloned()
-                .and_then(|key| cache.remove(&key))
-        } else {
-            None
-        };
-        (evicted, cache.insert(path.clone(), entry))
-    });
+    let retired = cache
+        .try_with_blocking_for(STATE_WAIT, |cache| {
+            let evicted = if cache.len() >= MAX_DIRECTORIES {
+                cache
+                    .keys()
+                    .next()
+                    .cloned()
+                    .and_then(|key| cache.remove(&key))
+            } else {
+                None
+            };
+            (evicted, cache.insert(path.clone(), entry))
+        })
+        .map_err(|_| CACHE_TIMEOUT)?;
     drop(retired);
     Ok(Some(paths))
 }

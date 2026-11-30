@@ -13,6 +13,7 @@ use crate::fscache::MetadataCache;
 use crate::hash::ContentHash;
 
 const STATE_WAIT: Duration = Duration::from_secs(1);
+const CACHE_TIMEOUT: &str = "timed out acquiring Rust library metadata cache";
 const PROBE_WAIT: Duration = Duration::from_secs(30);
 const MAX_ENTRIES: usize = 512;
 
@@ -212,19 +213,24 @@ pub(super) fn regular_archive(
     probe_dir: &Path,
 ) -> Result<(), &'static str> {
     let cache = REGULAR_ARCHIVES.get_or_init(|| State::new(HashSet::new()));
-    if cache.with_blocking_for(STATE_WAIT, |cache| cache.contains(&digest)) {
+    if cache
+        .try_with_blocking_for(STATE_WAIT, |cache| cache.contains(&digest))
+        .map_err(|_| CACHE_TIMEOUT)?
+    {
         return Ok(());
     }
     let (_snapshot_dir, snapshot) = snapshot(library, digest, probe_dir)?;
     super::native_inputs::require_regular_archive(&snapshot)?;
-    cache.with_blocking_for(STATE_WAIT, |cache| {
-        if cache.len() >= MAX_ENTRIES {
-            if let Some(old) = cache.iter().next().copied() {
-                cache.remove(&old);
+    cache
+        .try_with_blocking_for(STATE_WAIT, |cache| {
+            if cache.len() >= MAX_ENTRIES {
+                if let Some(old) = cache.iter().next().copied() {
+                    cache.remove(&old);
+                }
             }
-        }
-        cache.insert(digest);
-    });
+            cache.insert(digest);
+        })
+        .map_err(|_| CACHE_TIMEOUT)?;
     Ok(())
 }
 
@@ -278,27 +284,29 @@ fn cached_probe(
     wait: Duration,
     inspect: impl FnOnce() -> Result<Metadata, &'static str>,
 ) -> Result<(Arc<Metadata>, bool), &'static str> {
-    let (entry, retired) = cache.with_blocking_for(STATE_WAIT, |cache| {
-        if let Some(entry) = cache.get(&key) {
-            return (Arc::clone(entry), None);
-        }
+    let (entry, retired) = cache
+        .try_with_blocking_for(STATE_WAIT, |cache| {
+            if let Some(entry) = cache.get(&key) {
+                return (Arc::clone(entry), None);
+            }
 
-        let retired = if cache.len() >= MAX_ENTRIES {
-            // An active reader or producer may still be inspecting this key.
-            // Keep its entry reachable so other callers can join the flight.
-            cache
-                .iter()
-                .find_map(|(key, entry)| (Arc::strong_count(entry) == 1).then_some(*key))
-                .and_then(|old| cache.remove(&old))
-        } else {
-            None
-        };
-        let entry = Arc::new(ParsedEntry::default());
-        if cache.len() < MAX_ENTRIES {
-            cache.insert(key, Arc::clone(&entry));
-        }
-        (entry, retired)
-    });
+            let retired = if cache.len() >= MAX_ENTRIES {
+                // An active reader or producer may still be inspecting this key.
+                // Keep its entry reachable so other callers can join the flight.
+                cache
+                    .iter()
+                    .find_map(|(key, entry)| (Arc::strong_count(entry) == 1).then_some(*key))
+                    .and_then(|old| cache.remove(&old))
+            } else {
+                None
+            };
+            let entry = Arc::new(ParsedEntry::default());
+            if cache.len() < MAX_ENTRIES {
+                cache.insert(key, Arc::clone(&entry));
+            }
+            (entry, retired)
+        })
+        .map_err(|_| CACHE_TIMEOUT)?;
     drop(retired);
 
     if let Some(metadata) = entry.metadata.get() {
@@ -326,7 +334,10 @@ pub(super) fn target_directory(
 ) -> Result<NormalizedPath, &'static str> {
     let cache = DIRECTORIES.get_or_init(|| State::new(HashMap::new()));
     let key = (compiler.clone(), compiler_hash, triple.map(str::to_owned));
-    if let Some(path) = cache.with_blocking_for(STATE_WAIT, |cache| cache.get(&key).cloned()) {
+    if let Some(path) = cache
+        .try_with_blocking_for(STATE_WAIT, |cache| cache.get(&key).cloned())
+        .map_err(|_| CACHE_TIMEOUT)?
+    {
         return Ok(path);
     }
     let spec = super::super::compiler_spawn::rustc_target_library_probe_spawn(
@@ -339,14 +350,16 @@ pub(super) fn target_directory(
     if !path.is_absolute() || !path.is_dir() {
         return Err("unresolved default Rust target libraries");
     }
-    cache.with_blocking_for(STATE_WAIT, |cache| {
-        if cache.len() >= 64 {
-            if let Some(old) = cache.keys().next().cloned() {
-                cache.remove(&old);
+    cache
+        .try_with_blocking_for(STATE_WAIT, |cache| {
+            if cache.len() >= 64 {
+                if let Some(old) = cache.keys().next().cloned() {
+                    cache.remove(&old);
+                }
             }
-        }
-        cache.insert(key, path.clone());
-    });
+            cache.insert(key, path.clone());
+        })
+        .map_err(|_| CACHE_TIMEOUT)?;
     Ok(path)
 }
 
@@ -354,6 +367,45 @@ pub(super) fn target_directory(
 mod tests {
     use super::*;
     use std::sync::mpsc;
+
+    #[test]
+    fn parsed_cache_acquisition_timeout_allows_uncached_compile() {
+        let cache = State::new(HashMap::new());
+        let key = (
+            crate::hash::hash_bytes(b"compiler"),
+            crate::hash::hash_bytes(b"rlib"),
+        );
+        let deadline = Duration::from_secs(10);
+        let (started_tx, started_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        std::thread::scope(|scope| {
+            let cache = &cache;
+            let holder = scope.spawn(move || {
+                cache.with_blocking_for(STATE_WAIT, |_| {
+                    started_tx.send(()).unwrap();
+                    release_rx.recv_timeout(deadline)
+                })
+            });
+            started_rx.recv_timeout(deadline).unwrap();
+            let result = cached_probe(cache, key, PROBE_WAIT, || Err("unexpected probe"));
+            release_tx.send(()).unwrap();
+            holder.join().unwrap().unwrap();
+            assert!(matches!(
+                result,
+                Err("timed out acquiring Rust library metadata cache")
+            ));
+            let (metadata, _) = cached_probe(cache, key, PROBE_WAIT, || {
+                Ok(Metadata {
+                    stem: "test".into(),
+                    hash: 0,
+                    triple: "test".into(),
+                    dependencies: Vec::new(),
+                })
+            })
+            .unwrap();
+            assert_eq!(metadata.stem, "test");
+        });
+    }
 
     #[test]
     fn perf_concurrent_metadata_inspections_share_a_probe() {

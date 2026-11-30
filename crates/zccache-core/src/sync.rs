@@ -113,18 +113,39 @@ impl<T> State<T> {
     /// Access from a blocking worker. Never call this on an async executor.
     #[track_caller]
     pub fn with_blocking_for<R>(&self, bound: Duration, operation: impl FnOnce(&mut T) -> R) -> R {
+        let site = std::panic::Location::caller();
+        let mut ticket = Ticket::waiting(self, "State(blocking)", site);
+        self.with_blocking_ticket(bound, operation, &mut ticket)
+            .unwrap_or_else(|error| synchronization_failed(site, error))
+    }
+
+    /// Access from a blocking worker, returning an error if acquisition expires.
+    #[track_caller]
+    pub fn try_with_blocking_for<R>(
+        &self,
+        bound: Duration,
+        operation: impl FnOnce(&mut T) -> R,
+    ) -> Result<R, LockTimeout> {
         let mut ticket = Ticket::waiting(self, "State(blocking)", std::panic::Location::caller());
+        self.with_blocking_ticket(bound, operation, &mut ticket)
+    }
+
+    fn with_blocking_ticket<R>(
+        &self,
+        bound: Duration,
+        operation: impl FnOnce(&mut T) -> R,
+        ticket: &mut Ticket,
+    ) -> Result<R, LockTimeout> {
         let started = std::time::Instant::now();
         loop {
             if let Ok(mut guard) = self.inner.try_lock() {
                 ticket.holding(STATE_TIMEOUT);
                 let result = operation(&mut guard);
                 drop(guard);
-                drop(ticket);
-                return result;
+                return Ok(result);
             }
             if started.elapsed() >= bound {
-                synchronization_failed(std::panic::Location::caller(), LockTimeout(bound));
+                return Err(LockTimeout(bound));
             }
             std::thread::sleep(
                 Duration::from_millis(1).min(bound.saturating_sub(started.elapsed())),
