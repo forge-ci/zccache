@@ -191,7 +191,7 @@ pub(super) async fn run_compiler_direct_with_family(
     };
     let built_in_exclusive =
         super::compile_resource_gate::requires_exclusive_access_from_args(family_hint, args, cwd);
-    let (exclusive, host_admission) = match super::compile_resource_gate::host_admission(
+    let resource_admission = match super::compile_resource_gate::acquire_resource_admission(
         state,
         family_hint,
         args,
@@ -201,27 +201,24 @@ pub(super) async fn run_compiler_direct_with_family(
     )
     .await
     {
-        Ok(exclusive) => exclusive,
+        Ok(admission) => admission,
         Err(error) => {
             return Response::Error {
                 message: format!("host compiler admission failed: {error}"),
             };
         }
     };
-    let (compiler_admission, _) = match super::compile_resource_gate::acquire_compiler_admission(
-        state,
-        exclusive,
-        host_admission,
-    )
-    .await
-    {
-        Ok(admission) => admission,
-        Err(error) => {
-            return Response::Error {
-                message: format!("compiler admission timed out: {error}"),
+    let (compiler_admission, _) =
+        match super::compile_resource_gate::acquire_compiler_admission(state, resource_admission)
+            .await
+        {
+            Ok(admission) => admission,
+            Err(error) => {
+                return Response::Error {
+                    message: format!("compiler admission timed out: {error}"),
+                }
             }
-        }
-    };
+        };
     if compiler_admission.is_exclusive() {
         tracing::info!(
             event = "compile_exclusive",

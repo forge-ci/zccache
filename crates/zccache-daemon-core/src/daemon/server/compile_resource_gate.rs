@@ -7,8 +7,9 @@
 //! a bounded chance at exclusive admission before the compiler child is spawned.
 //! If active work does not drain by the deadline, the unit waits for shared
 //! admission instead. The resource permit remains live through cache
-//! hashing/publication after the bounded compiler slot is returned, so
-//! post-compiler work cannot overlap a unit holding exclusive admission.
+//! hashing/publication after the bounded compiler slot is returned for a
+//! single unit. A staged batch instead takes one permit before processing
+//! its collected child outputs.
 
 use std::future::Future;
 use std::path::Path;
@@ -138,8 +139,8 @@ pub trait HostAdmissionClassifier: Send + Sync + 'static {
         request: &HostCompilerRequest<'_>,
     ) -> Result<bool, HostAdmissionError>;
 
-    /// Acquire host-owned admission after cache-hit classification and before
-    /// zccache's canonical compiler gates. The returned permit is retained
+    /// Acquire host-owned admission after the resource gate and before
+    /// zccache's compiler capacity permit. The returned permit is retained
     /// through compiler exit. Existing classifiers remain no-op by default.
     fn acquire<'a>(
         &'a self,
@@ -185,30 +186,34 @@ pub(super) enum CompileResourcePermit {
     },
 }
 
-/// Owns both layers of compiler admission in their canonical lock order.
-///
-/// The bounded FIFO semaphore comes first, then the fair resource gate. This
-/// prevents ordinary readers from accumulating ahead of an exclusive unit
-/// while also ensuring nobody holds the resource gate while waiting for a
-/// scarce compile slot.
-pub(super) struct CompilerAdmission {
+/// Resource admission comes first, then the host's capacity lease. Waiters
+/// at the fair resource gate therefore consume no compiler capacity.
+pub(super) struct ResourceAdmission {
+    pub(super) exclusive_requested: bool,
+    host: HostAdmissionPermit,
     resource: CompileResourcePermit,
+}
+
+/// Owns a FIFO compiler slot and the earlier layers of admission.
+pub(super) struct CompilerAdmission {
     _compile: super::compile_progress::CompileGateGuard,
-    _host: HostAdmissionPermit,
+    admission: ResourceAdmission,
 }
 
 impl CompilerAdmission {
     pub(super) fn is_exclusive(&self) -> bool {
-        matches!(self.resource, CompileResourcePermit::Exclusive { .. })
+        matches!(
+            self.admission.resource,
+            CompileResourcePermit::Exclusive { .. }
+        )
     }
 
     /// Return scarce compiler capacity while preserving build-wide resource
     /// ownership for the request's hashing and publication phases.
     pub(super) fn release_compiler_slot(self) -> CompileResourcePermit {
         let Self {
-            resource,
             _compile: compile,
-            _host: host,
+            admission: ResourceAdmission { host, resource, .. },
         } = self;
         drop(compile);
         drop(host);
@@ -238,8 +243,7 @@ impl CompileResourceGate {
 
 pub(super) async fn acquire_compiler_admission(
     state: &SharedState,
-    exclusive: bool,
-    host: HostAdmissionPermit,
+    admission: ResourceAdmission,
 ) -> Result<(CompilerAdmission, Option<usize>), kernal_api::async_engine::SemaphoreAcquireTimedOut>
 {
     let (compile, available_before) = super::compile_progress::acquire_compile_gate(
@@ -248,12 +252,10 @@ pub(super) async fn acquire_compiler_admission(
         zccache_core::sync::OPERATION_TIMEOUT,
     )
     .await?;
-    let resource = state.compile_resource_gate.acquire(exclusive).await;
     Ok((
         CompilerAdmission {
-            resource,
             _compile: compile,
-            _host: host,
+            admission,
         },
         available_before,
     ))
@@ -378,17 +380,15 @@ pub(super) fn requires_exclusive_access_for_misses<'a>(
 
 /// Combine zccache's built-in predicate with an opt-in embedded-host policy.
 ///
-/// Every caller reaches this only after cache-hit classification. The policy
-/// has no effect when absent, and the result still feeds the single canonical
-/// semaphore-then-RwLock admission helper below.
-pub(super) async fn host_admission(
+/// Classify cache misses and take the resource gate before either capacity pool.
+pub(super) async fn acquire_resource_admission(
     state: &SharedState,
     family: CompilerFamily,
     args: &[String],
     source: Option<&Path>,
     built_in: bool,
     client_env: Option<&[(String, String)]>,
-) -> Result<(bool, HostAdmissionPermit), HostAdmissionError> {
+) -> Result<ResourceAdmission, HostAdmissionError> {
     let mut request = HostCompilerRequest::new(family, args, source).with_environment(client_env);
     let exclusive = combines_exclusive_admission(
         built_in,
@@ -396,11 +396,16 @@ pub(super) async fn host_admission(
         request,
     )?;
     request.exclusive = exclusive;
-    let permit = match state.host_admission_classifier.as_deref() {
+    let resource = state.compile_resource_gate.acquire(exclusive).await;
+    let host = match state.host_admission_classifier.as_deref() {
         Some(classifier) => classifier.acquire(request).await?,
         None => HostAdmissionPermit::default(),
     };
-    Ok((exclusive, permit))
+    Ok(ResourceAdmission {
+        exclusive_requested: exclusive,
+        host,
+        resource,
+    })
 }
 
 fn combines_exclusive_admission(
@@ -724,9 +729,12 @@ mod tests {
         }
         let host_live = Arc::new(std::sync::atomic::AtomicBool::new(true));
         let admission = CompilerAdmission {
-            resource: resource_gate.acquire(false).await,
             _compile: compile,
-            _host: HostAdmissionPermit::new(DropProbe(Arc::clone(&host_live))),
+            admission: ResourceAdmission {
+                exclusive_requested: false,
+                host: HostAdmissionPermit::new(DropProbe(Arc::clone(&host_live))),
+                resource: resource_gate.acquire(false).await,
+            },
         };
 
         assert_eq!(semaphore.available_permits(), 0);
@@ -840,7 +848,7 @@ mod tests {
             ),
         ] {
             assert!(
-                source.contains("host_admission("),
+                source.contains("acquire_resource_admission("),
                 "{name} compiler path bypasses the host policy"
             );
             assert!(
@@ -854,18 +862,102 @@ mod tests {
         }
     }
 
-    #[test]
-    fn bounded_compile_admission_precedes_the_resource_gate() {
-        let source = include_str!("compile_resource_gate.rs");
-        let compile = source
-            .find("compile_progress::acquire_compile_gate(")
-            .expect("shared admission must acquire the compile gate");
-        let resource = source
-            .find("compile_resource_gate.acquire(exclusive)")
-            .expect("shared admission must acquire the resource gate");
-        assert!(
-            compile < resource,
-            "canonical lock order must remain stable"
-        );
+    struct CapacityPolicy(Arc<kernal_api::async_engine::Semaphore>);
+
+    impl HostAdmissionClassifier for CapacityPolicy {
+        fn requires_exclusive(
+            &self,
+            _request: &HostCompilerRequest<'_>,
+        ) -> Result<bool, HostAdmissionError> {
+            Ok(false)
+        }
+
+        fn acquire<'a>(
+            &'a self,
+            _request: HostCompilerRequest<'a>,
+        ) -> Pin<
+            Box<dyn Future<Output = Result<HostAdmissionPermit, HostAdmissionError>> + Send + 'a>,
+        > {
+            Box::pin(async {
+                self.0
+                    .acquire_within(Duration::from_secs(2))
+                    .await
+                    .map(HostAdmissionPermit::new)
+                    .map_err(|error| HostAdmissionError::new(error.to_string()))
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn resource_waiters_leave_compiler_capacity_available() {
+        use std::future::poll_fn;
+        use std::task::Poll;
+
+        const CAPACITY: usize = 4;
+        let root = tempfile::tempdir().unwrap();
+        let endpoint = crate::ipc::unique_test_endpoint();
+        let identity = crate::ipc::current_backend_identity(&endpoint).unwrap();
+        let (mut state, _index_writer_rx) = super::super::lifecycle::new_shared_state(
+            &endpoint,
+            &root.path().join("cache").into(),
+            None,
+            identity,
+            None,
+            None,
+        )
+        .unwrap();
+        let slots = Arc::new(kernal_api::async_engine::Semaphore::new(CAPACITY));
+        let host_slots = Arc::new(kernal_api::async_engine::Semaphore::new(CAPACITY));
+        let config = Arc::get_mut(&mut state).unwrap();
+        config.compile_concurrency = Some(Arc::clone(&slots));
+        config.host_admission_classifier = Some(Arc::new(CapacityPolicy(Arc::clone(&host_slots))));
+
+        tokio::time::timeout(Duration::from_secs(10), async {
+            for _ in 0..16 {
+                let exclusive = state.compile_resource_gate.acquire(true).await;
+                let mut waiters: Vec<_> = (0..CAPACITY)
+                    .map(|_| {
+                        Box::pin(async {
+                            let resource = acquire_resource_admission(
+                                &state,
+                                CompilerFamily::Rustc,
+                                &[],
+                                None,
+                                false,
+                                None,
+                            )
+                            .await
+                            .unwrap();
+                            acquire_compiler_admission(&state, resource)
+                                .await
+                                .unwrap()
+                                .0
+                        })
+                    })
+                    .collect();
+                poll_fn(|cx| {
+                    for waiter in &mut waiters {
+                        assert!(waiter.as_mut().poll(cx).is_pending());
+                    }
+                    Poll::Ready(())
+                })
+                .await;
+                assert_eq!(slots.available_permits(), CAPACITY);
+                assert_eq!(host_slots.available_permits(), CAPACITY);
+                drop(exclusive);
+
+                let mut concurrent = Vec::new();
+                for waiter in waiters {
+                    concurrent.push(waiter.await);
+                }
+                assert_eq!(slots.available_permits(), 0);
+                assert_eq!(host_slots.available_permits(), 0);
+                drop(concurrent);
+                assert_eq!(slots.available_permits(), CAPACITY);
+                assert_eq!(host_slots.available_permits(), CAPACITY);
+            }
+        })
+        .await
+        .expect("mixed admission should finish within the test budget");
     }
 }
