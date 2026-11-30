@@ -5,25 +5,50 @@
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
+use dashmap::mapref::entry::Entry;
 use zccache_core::NormalizedPath;
 use zccache_hash::ContentHash;
 
-use super::super::context::{CompileContext, ContextKey};
+use super::super::context::{ArtifactKey, CompileContext, ContextKey};
 use super::super::scanner::IncludeDirective;
 use super::super::snapshot::now_unix_ms;
-use super::{ContextEntry, ContextState, DepGraph, DepGraphStats, FileEntry};
+use super::{ContextEntry, ContextState, DepGraph, DepGraphStats, FileEntry, GraphIndexes};
 
 impl DepGraph {
     /// Whether a live context currently points at `artifact_key_hex`.
     /// Used by disk maintenance to retain a newly-published staged
     /// generation across daemon startup until its first lookup.
     pub fn references_artifact_key(&self, artifact_key_hex: &str) -> bool {
-        self.contexts.iter().any(|entry| {
-            entry
-                .artifact_key
-                .as_ref()
-                .is_some_and(|key| key.hash().to_hex() == artifact_key_hex)
-        })
+        self.indexes
+            .artifact_contexts
+            .contains_key(artifact_key_hex)
+    }
+
+    // Callers hold the context shard while changing its reference. Index
+    // readers that need the context must release the index shard first.
+    pub(super) fn set_artifact_key(
+        &self,
+        key: ContextKey,
+        entry: &mut ContextEntry,
+        artifact_key: Option<ArtifactKey>,
+    ) {
+        if entry.artifact_key != artifact_key {
+            self.indexes.add_artifact_reference(key, artifact_key);
+            self.indexes
+                .remove_artifact_reference(key, entry.artifact_key);
+            entry.artifact_key = artifact_key;
+        }
+    }
+
+    pub(super) fn remove_context(&self, key: ContextKey) -> bool {
+        if let Entry::Occupied(entry) = self.contexts.entry(key) {
+            self.indexes
+                .remove_artifact_reference(key, entry.get().artifact_key);
+            entry.remove();
+            true
+        } else {
+            false
+        }
     }
 
     /// Clear `artifact_key` on every context whose currently-recorded
@@ -54,31 +79,23 @@ impl DepGraph {
         &self,
         evicted_hex: &std::collections::HashSet<String>,
     ) -> usize {
-        if evicted_hex.is_empty() {
-            return 0;
-        }
-        // Two-phase to avoid holding DashMap shard locks across the
-        // `evicted_hex.contains(...)` allocation: read-only scan collects
-        // the context keys whose artifact_key needs clearing, then a
-        // bounded set of `get_mut` writes does the clear. Each `get_mut`
-        // takes only the matching shard's lock briefly. This pattern is
-        // what `trim()` and the existing artifact retention loops use to
-        // stay deadlock-free under concurrent compile traffic.
-        let mut to_clear: Vec<ContextKey> = Vec::new();
-        for entry in self.contexts.iter() {
-            if let Some(ref ak) = entry.value().artifact_key {
-                if evicted_hex.contains(ak.hash().to_hex().as_str()) {
-                    to_clear.push(*entry.key());
-                }
-            }
-        }
         let mut cleared = 0;
-        for ctx_key in &to_clear {
-            if let Some(mut entry) = self.contexts.get_mut(ctx_key) {
-                if entry.artifact_key.is_some() {
-                    entry.artifact_key = None;
-                    self.queue_context(*ctx_key, &entry);
-                    cleared += 1;
+        for artifact in evicted_hex {
+            let Some(references) = self.indexes.artifact_contexts.get(artifact) else {
+                continue;
+            };
+            let contexts: Vec<_> = references.iter().copied().collect();
+            drop(references);
+            for key in contexts {
+                if let Some(mut entry) = self.contexts.get_mut(&key) {
+                    if entry
+                        .artifact_key
+                        .is_some_and(|key| key.hash().to_hex() == *artifact)
+                    {
+                        self.set_artifact_key(key, &mut entry, None);
+                        self.queue_context(key, &entry);
+                        cleared += 1;
+                    }
                 }
             }
         }
@@ -129,7 +146,7 @@ impl DepGraph {
     pub fn evict_contexts(&self, keys: &[ContextKey]) -> usize {
         let mut removed = 0;
         for key in keys {
-            if self.contexts.remove(key).is_some() {
+            if self.remove_context(*key) {
                 self.queue_removed_context(*key);
                 removed += 1;
             }
@@ -210,7 +227,11 @@ impl DepGraph {
     pub fn clear(&self) {
         self.pending_contexts.clear();
         self.files.clear();
-        self.contexts.clear();
+        self.contexts.retain(|key, entry| {
+            self.indexes
+                .remove_artifact_reference(*key, entry.artifact_key);
+            false
+        });
         self.indexes.equivalent_contexts.clear();
         self.rustc_externs.clear();
         self.rustc_check_metadata_compat.clear();
@@ -430,5 +451,29 @@ impl DepGraph {
                 self.register(ctx)
             })
             .collect()
+    }
+}
+
+impl GraphIndexes {
+    pub(super) fn add_artifact_reference(&self, key: ContextKey, artifact: Option<ArtifactKey>) {
+        if let Some(artifact) = artifact {
+            self.artifact_contexts
+                .entry(artifact.hash().to_hex())
+                .or_default()
+                .insert(key);
+        }
+    }
+
+    fn remove_artifact_reference(&self, key: ContextKey, artifact: Option<ArtifactKey>) {
+        if let Some(artifact) = artifact {
+            if let Entry::Occupied(mut references) =
+                self.artifact_contexts.entry(artifact.hash().to_hex())
+            {
+                references.get_mut().remove(&key);
+                if references.get().is_empty() {
+                    references.remove();
+                }
+            }
+        }
     }
 }

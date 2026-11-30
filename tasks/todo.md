@@ -1975,3 +1975,9 @@ Review: private snapshots now retire through the existing staging sweeper on eve
 - [x] Key tool content and preserve remap and input boundaries.
 - [ ] Validate the real-linker replay and Linux Docker matrix.
 - [ ] Land the PR and hand Dell acceptance back to the replay owner.
+
+## #2305 disk maintenance
+
+- [x] Reproduce reference scaling with a loaded synthetic graph.
+- [x] Index artifact references and bound writer-side eviction revalidation.
+- [ ] Validate lifecycle, publication races, and the attested push.

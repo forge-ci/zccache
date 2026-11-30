@@ -471,7 +471,7 @@ impl DepGraph {
             // build under these values may be stored). A miss compiles.
             if let Some(snapshot) = env_snapshot {
                 entry.rustc_env_deps = snapshot;
-                entry.artifact_key = Some(artifact_key);
+                self.set_artifact_key(key, &mut entry, Some(artifact_key));
                 self.hits.fetch_add(1, Ordering::Relaxed);
                 return CacheVerdict::SourceChanged { artifact_key };
             }
@@ -479,7 +479,7 @@ impl DepGraph {
             // zccache#2275: only an extern's bytes moved. See
             // `extern_only_change`.
             if extern_only_change(rustc_externs.is_some(), &entry) {
-                entry.artifact_key = Some(artifact_key);
+                self.set_artifact_key(key, &mut entry, Some(artifact_key));
                 self.hits.fetch_add(1, Ordering::Relaxed);
                 return CacheVerdict::SourceChanged { artifact_key };
             }
@@ -491,7 +491,7 @@ impl DepGraph {
             if let Some(snapshot) = env_snapshot {
                 entry.rustc_env_deps = snapshot;
             }
-            entry.artifact_key = Some(artifact_key);
+            self.set_artifact_key(key, &mut entry, Some(artifact_key));
             self.hits.fetch_add(1, Ordering::Relaxed);
             CacheVerdict::SourceChanged { artifact_key }
         }
@@ -727,7 +727,7 @@ impl DepGraph {
                 // the CURRENT values is a legitimate lookup key (an earlier
                 // build under these values may be stored). A miss compiles.
                 self.hits.fetch_add(1, Ordering::Relaxed);
-                entry.artifact_key = Some(artifact_key);
+                self.set_artifact_key(key, &mut entry, Some(artifact_key));
                 if let Some(snapshot) = env_snapshot {
                     entry.rustc_env_deps = snapshot;
                 }
@@ -740,7 +740,7 @@ impl DepGraph {
 
             if extern_only_change(rustc_externs.is_some(), &entry) {
                 self.hits.fetch_add(1, Ordering::Relaxed);
-                entry.artifact_key = Some(artifact_key);
+                self.set_artifact_key(key, &mut entry, Some(artifact_key));
                 return (
                     CacheVerdict::SourceChanged { artifact_key },
                     format!(
@@ -757,7 +757,7 @@ impl DepGraph {
                 ),
             )
         } else {
-            entry.artifact_key = Some(artifact_key);
+            self.set_artifact_key(key, &mut entry, Some(artifact_key));
             if let Some(snapshot) = env_snapshot {
                 entry.rustc_env_deps = snapshot;
             }
