@@ -144,7 +144,7 @@ impl DepGraph {
         let t_finalize = profile_enabled.then(Instant::now);
         // SUCCESS: all hashes computed — transition to Warm atomically with artifact key.
         entry.state = ContextState::Warm;
-        entry.artifact_key = Some(artifact_key);
+        self.set_artifact_key(key, &mut entry, Some(artifact_key));
         entry.last_file_hashes = file_hashes;
         entry.rustc_env_deps = env_hashes;
         self.queue_context(key, &entry);

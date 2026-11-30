@@ -12,6 +12,8 @@ mod retired_stores;
 mod trash;
 
 // Entries vanishing between listing and stat during a scan.
+#[path = "disk_maintenance_references.rs"]
+mod references;
 #[path = "disk_maintenance_scan_races.rs"]
 mod scan_races;
 
@@ -770,6 +772,13 @@ async fn artifact_lookup_lease_orders_access_insert_before_gc_remove() {
     drop(lookup);
 
     let report = maintenance.await.unwrap().unwrap();
+    assert_eq!(report.artifacts_removed, 0);
+    assert!(daemon.state.artifacts.contains_key(&key));
+
+    let report = daemon
+        .maintain_disk(MaintenanceKind::Pressure)
+        .await
+        .unwrap();
     assert_eq!(report.artifacts_removed, 1);
     assert!(!daemon.state.artifacts.contains_key(&key));
     let index_path = crate::core::config::index_path_from_cache_dir(&cache_dir);

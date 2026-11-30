@@ -220,7 +220,15 @@ impl DepGraph {
                 candidate
             },
         );
-        let state = self.contexts.entry(instance_key).or_insert(entry).state;
+        let state = match self.contexts.entry(instance_key) {
+            dashmap::mapref::entry::Entry::Occupied(existing) => existing.get().state,
+            dashmap::mapref::entry::Entry::Vacant(slot) => {
+                let inserted = slot.insert(entry);
+                self.indexes
+                    .add_artifact_reference(instance_key, inserted.artifact_key);
+                inserted.state
+            }
+        };
 
         let mut evicted = self
             .indexes
@@ -238,7 +246,7 @@ impl DepGraph {
             None
         };
         if let Some(evicted) = evicted {
-            self.contexts.remove(&evicted);
+            self.remove_context(evicted);
             self.queue_removed_context(evicted);
             self.rustc_externs.remove(&evicted);
             let stale_compat: Vec<ContextKey> = self

@@ -18,7 +18,7 @@ use journals::release_reaped_session_journals;
 mod commit;
 #[path = "disk_maintenance_runtime.rs"]
 mod runtime;
-use commit::{remove_planned_artifacts, RemovalSelection};
+use commit::commit_maintenance_plan;
 #[cfg(test)]
 use runtime::*;
 pub(super) use runtime::{
@@ -243,7 +243,7 @@ pub(crate) struct DiskMaintenanceReport {
     pub(crate) retired_bytes_reclaimed: u64,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct DiskArtifact {
     key: String,
     allocated_bytes: u64,
@@ -691,32 +691,44 @@ fn refresh_live_access(
     now: SystemTime,
 ) {
     for artifact in scanned {
-        // A staged generation carries its own durable publication mtime. Use
-        // it before index hydration has populated `artifacts`, otherwise a
-        // low-space startup pass can evict the generation during the narrow
-        // interval before its metadata is visible.
-        artifact.recently_published = artifact.staged
-            && dep_graph.references_artifact_key(&artifact.key)
-            && age(now, artifact.last_access) <= HARD_PRESSURE_MIN_AGE;
-        if let Some(cached) = artifacts.get(&artifact.key) {
-            let access = cached.access_snapshot();
-            let live_last_use = if access.used_in_process {
-                now.checked_sub(access.last_used.elapsed()).unwrap_or(now)
-            } else {
-                access.last_used_wall.min(now)
-            };
-            artifact.last_access = artifact.last_access.max(live_last_use);
-            let published_at = SystemTime::UNIX_EPOCH
-                .checked_add(Duration::from_secs(cached.meta.stored_at_secs))
-                .unwrap_or(SystemTime::UNIX_EPOCH);
-            // A staged artifact's durable generation may be restored by a
-            // new daemon before its first lookup. Retain its short
-            // publication grace window across that restart so low-space
-            // startup maintenance cannot evict it before depgraph load.
-            // Legacy artifacts keep the existing in-process-only behavior.
-            artifact.recently_published |= access.published_in_process
-                || (artifact.staged && age(now, published_at) <= HARD_PRESSURE_MIN_AGE);
-        }
+        refresh_artifact_access(artifact, artifacts, dep_graph, now);
+    }
+}
+
+fn refresh_artifact_access(
+    artifact: &mut DiskArtifact,
+    artifacts: &DashMap<String, CachedArtifact>,
+    dep_graph: &DepGraph,
+    now: SystemTime,
+) -> Option<Instant> {
+    // A staged generation carries its own durable publication mtime. Use
+    // it before index hydration has populated `artifacts`, otherwise a
+    // low-space startup pass can evict the generation during the narrow
+    // interval before its metadata is visible.
+    artifact.recently_published = artifact.staged
+        && age(now, artifact.last_access) <= HARD_PRESSURE_MIN_AGE
+        && dep_graph.references_artifact_key(&artifact.key);
+    if let Some(cached) = artifacts.get(&artifact.key) {
+        let access = cached.access_snapshot();
+        let live_last_use = if access.used_in_process {
+            now.checked_sub(access.last_used.elapsed()).unwrap_or(now)
+        } else {
+            access.last_used_wall.min(now)
+        };
+        artifact.last_access = artifact.last_access.max(live_last_use);
+        let published_at = SystemTime::UNIX_EPOCH
+            .checked_add(Duration::from_secs(cached.meta.stored_at_secs))
+            .unwrap_or(SystemTime::UNIX_EPOCH);
+        // A staged artifact's durable generation may be restored by a
+        // new daemon before its first lookup. Retain its short
+        // publication grace window across that restart so low-space
+        // startup maintenance cannot evict it before depgraph load.
+        // Legacy artifacts keep the existing in-process-only behavior.
+        artifact.recently_published |= access.published_in_process
+            || (artifact.staged && age(now, published_at) <= HARD_PRESSURE_MIN_AGE);
+        access.used_in_process.then_some(access.last_used)
+    } else {
+        None
     }
 }
 
@@ -736,21 +748,20 @@ fn maintain_disk_artifacts_with_barrier(
     let MaintenancePass {
         artifact_dir,
         artifacts,
-        artifact_store,
-        index_writer_tx,
         dep_graph,
         pending_write_bytes,
         policy,
         kind,
         environment,
-        retired_top_level,
+        ref retired_top_level,
+        ..
     } = pass;
 
     validate_owned_artifact_root(artifact_dir)?;
+    let pass_started = Instant::now();
     let now = environment.now();
     let initial_space = environment.filesystem_space(artifact_dir)?;
     let (mut scanned, mut pending_trash_bytes) = scan_artifact_usage(artifact_dir)?;
-    refresh_live_access(&mut scanned, artifacts, dep_graph, now);
     let mut retired_bytes = retired_top_level
         .as_ref()
         .map_or(0, |(top_level, current)| {
@@ -831,64 +842,16 @@ fn maintain_disk_artifacts_with_barrier(
             pressure = plan.pressure;
             break;
         }
-        // This scope outlives the writer below, including error unwinding.
-        // Returned cache records may own recursive private-plan destructors.
-        let mut retired_artifacts = Vec::with_capacity(scanned.len());
-        let (plan, commit) = if let Some(publication_barrier) = publication_barrier {
-            // Filesystem scanning and candidate planning are read-only and may
-            // take seconds on a large cache. Only exclude cache hits for the
-            // short destructive commit, then refresh live access and re-plan
-            // under the writer so a hit/publication that raced the scan is
-            // not evicted as stale.
-            // Volume-space queries may block and cannot be made atomic with
-            // foreign writers by our publication barrier. Refresh immediately
-            // before acquisition; revalidate in-memory access under exclusion.
-            let commit_space = environment.filesystem_space(artifact_dir)?;
-            let _publication_guard =
-                publication_barrier.blocking_write_for(crate::core::sync::OPERATION_TIMEOUT);
-            refresh_live_access(&mut scanned, artifacts, dep_graph, now);
-            let commit_plan = plan_maintenance_at_least(
-                policy,
-                kind,
-                now,
-                commit_space,
-                &scanned,
-                pending_write_bytes,
-                retired_bytes.saturating_add(pending_trash_bytes),
-                pressure,
-            );
-            let removed = remove_planned_artifacts(
-                artifact_dir,
-                RemovalSelection {
-                    scanned: &scanned,
-                    plan: &commit_plan,
-                },
-                artifacts,
-                artifact_store,
-                index_writer_tx,
-                dep_graph,
-                &mut retired_artifacts,
-            )?;
-            (commit_plan, removed)
-        } else {
-            let removed = remove_planned_artifacts(
-                artifact_dir,
-                RemovalSelection {
-                    scanned: &scanned,
-                    plan: &plan,
-                },
-                artifacts,
-                artifact_store,
-                index_writer_tx,
-                dep_graph,
-                &mut retired_artifacts,
-            )?;
-            (plan, removed)
-        };
-        drop(retired_artifacts);
-        let sweep = commit.trash.sweep_for(crate::core::wait::PROBE)?;
-        artifact_bytes_reclaimed = artifact_bytes_reclaimed.saturating_add(sweep.reclaimed_bytes);
-        let removed_this_round = commit.keys;
+        let (removed_this_round, reclaimed) = commit_maintenance_plan(
+            &pass,
+            &scanned,
+            &plan,
+            now,
+            pass_started,
+            publication_barrier,
+            shutdown_requested,
+        )?;
+        artifact_bytes_reclaimed = artifact_bytes_reclaimed.saturating_add(reclaimed);
         pressure = plan.pressure;
         if removed_this_round.is_empty() {
             break;

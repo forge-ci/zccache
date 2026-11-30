@@ -10,12 +10,15 @@
 //! - `update` — post-compile include-list + artifact-key recording.
 //! - `maintenance` — `trim`, `clear`, stats, accessors, `ingest_compile_commands`.
 
+#[cfg(test)]
+mod artifact_reference_tests;
 mod check;
 mod incremental;
 mod maintenance;
 mod register;
 mod update;
 
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::Arc;
@@ -230,6 +233,7 @@ pub(super) struct PathKeyCacheKey {
 /// Heap-owned auxiliary indexes so their growth does not enlarge `DepGraph`
 /// values carried by the persisted-load result enum.
 pub(super) struct GraphIndexes {
+    artifact_contexts: DashMap<String, HashSet<ContextKey>>,
     pub(super) equivalent_contexts: DashMap<ContextKey, Vec<ContextKey>>,
     pub(super) path_key_cache: DashMap<PathKeyCacheKey, Arc<str>>,
 }
@@ -237,6 +241,7 @@ pub(super) struct GraphIndexes {
 impl GraphIndexes {
     fn new() -> Self {
         Self {
+            artifact_contexts: DashMap::new(),
             equivalent_contexts: DashMap::new(),
             path_key_cache: DashMap::new(),
         }
@@ -508,12 +513,16 @@ impl DepGraph {
         contexts: DashMap<ContextKey, ContextEntry>,
         rustc_externs: DashMap<ContextKey, Vec<(String, NormalizedPath)>>,
     ) -> Self {
+        let indexes = Box::new(GraphIndexes::new());
+        for entry in &contexts {
+            indexes.add_artifact_reference(*entry.key(), entry.artifact_key);
+        }
         Self {
             files: Box::new(files),
             contexts,
             rustc_externs,
             rustc_check_metadata_compat: DashMap::new(),
-            indexes: Box::new(GraphIndexes::new()),
+            indexes,
             checks: AtomicU64::new(0),
             hits: AtomicU64::new(0),
             misses: AtomicU64::new(0),
