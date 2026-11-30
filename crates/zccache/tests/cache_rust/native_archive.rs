@@ -52,7 +52,7 @@ fn outcomes(cache: &Path, crate_name: &str) -> Vec<String> {
 fn bundled_archive_content_changes_invalidate_rlib() {
     for joined in [true, false] {
         for library in ["static=foo", "foo"] {
-            archive_fixture(library, joined);
+            archive_fixture(library, joined, false);
         }
     }
 }
@@ -101,40 +101,56 @@ fn main() {{
     wrapper
 }
 
-fn archive_fixture(library: &str, joined: bool) {
-    let fixture = tempfile::tempdir().expect("fixture");
-    let project = fixture.path().join("project");
+#[test]
+#[ignore = "integration: real Soldr/Cargo and native compiler"]
+fn build_script_native_search_hits_across_checkouts_and_tracks_archive_bytes() {
+    archive_fixture("static=foo", false, true);
+}
+
+fn write_archive_workspace(project: &Path) {
     write(
-        &project,
+        project,
         "Cargo.toml",
-        "[workspace]\nmembers=['oraclelib','consumer']\nresolver='2'\n",
+        "[workspace]\nmembers=['oracle-sys','consumer']\nresolver='2'\n",
     );
     write(
-        &project,
+        project,
         "rust-toolchain.toml",
         include_str!("../../../../rust-toolchain.toml"),
     );
-    write(&project, "oraclelib/Cargo.toml", "[package]\nname='oraclelib'\nversion='0.0.0'\nedition='2021'\n[build-dependencies]\ncc='1'\n");
+    write(project, "oracle-sys/Cargo.toml", "[package]\nname='oracle-sys'\nversion='0.0.0'\nedition='2021'\n[build-dependencies]\ncc='1'\n");
     write(
-        &project,
-        "oraclelib/c/foo.c",
+        project,
+        "oracle-sys/c/foo.c",
         "int foo_answer(void) { return ANSWER; }\n",
     );
-    write(&project, "oraclelib/src/lib.rs", "extern \"C\" { fn foo_answer() -> i32; }\npub fn answer() -> i32 { unsafe { foo_answer() } }\n");
-    write(&project, "consumer/Cargo.toml", "[package]\nname='consumer'\nversion='0.0.0'\nedition='2021'\n[dependencies]\noraclelib={path='../oraclelib'}\n");
+    write(project, "oracle-sys/src/lib.rs", "extern \"C\" { fn foo_answer() -> i32; }\npub fn answer() -> i32 { unsafe { foo_answer() } }\n");
+    write(project, "consumer/Cargo.toml", "[package]\nname='consumer'\nversion='0.0.0'\nedition='2021'\n[dependencies]\noracle-sys={path='../oracle-sys'}\n");
     write(
-        &project,
+        project,
         "consumer/src/main.rs",
-        "fn main() { println!(\"{}\", oraclelib::answer()); }\n",
+        "fn main() { println!(\"{}\", oracle_sys::answer()); }\n",
     );
+}
+
+fn archive_fixture(library: &str, joined: bool, cross_checkout: bool) {
+    let fixture = tempfile::tempdir().expect("fixture");
+    let project = fixture.path().join("project");
+    let sibling = fixture.path().join("sibling");
+    write_archive_workspace(&project);
+    if cross_checkout {
+        write_archive_workspace(&sibling);
+        for root in [&project, &sibling] {
+            std::fs::create_dir(root.join(".git")).expect("fixture root marker");
+        }
+    }
     let cache = fixture.path().join("cache");
-    let target = project.join("target");
     let wrapper = if joined {
         joined_library_wrapper(&project)
     } else {
         PathBuf::from(env!("CARGO_BIN_EXE_zccache"))
     };
-    let envs = [
+    let mut envs = vec![
         ("CARGO_NET_OFFLINE", PathBuf::from("true")),
         ("SOLDR_RUSTC_WRAPPER", wrapper),
         ("ZCCACHE_CACHE_DIR", cache.clone()),
@@ -143,11 +159,27 @@ fn archive_fixture(library: &str, joined: bool) {
             PathBuf::from(format!("i1945-{}", std::process::id())),
         ),
     ];
+    if cross_checkout {
+        envs.extend([
+            ("ZCCACHE_PATH_REMAP", PathBuf::from("auto")),
+            ("CARGO_PROFILE_DEV_DEBUG", PathBuf::from("0")),
+        ]);
+    }
     let _daemon = Daemon { envs: &envs };
     for (iteration, answer) in [7, 7, 9].into_iter().enumerate() {
+        let (project, target) = if cross_checkout && iteration > 0 {
+            (&sibling, sibling.join("target/warm"))
+        } else {
+            (&project, project.join("target"))
+        };
+        let mut build_envs = envs.clone();
+        if cross_checkout {
+            // The outer Soldr test command may export the repository's root.
+            build_envs.push(("ZCCACHE_WORKTREE_ROOT", project.to_path_buf()));
+        }
         write(
-            &project,
-            "oraclelib/build.rs",
+            project,
+            "oracle-sys/build.rs",
             &format!(
                 r#"
 fn main() {{
@@ -162,9 +194,9 @@ fn main() {{
 "#
             ),
         );
-        let clean = cargo(&project, "clean", &target, &envs);
+        let clean = cargo(project, "clean", &target, &build_envs);
         assert!(clean.status.success(), "clean: {clean:?}");
-        let build = cargo(&project, "build", &target, &envs);
+        let build = cargo(project, "build", &target, &build_envs);
         assert!(build.status.success(), "build: {build:?}");
         let output = std::process::Command::new(
             target
@@ -173,7 +205,7 @@ fn main() {{
         )
         .output()
         .expect("consumer");
-        let journal = outcomes(&cache, "oraclelib");
+        let journal = outcomes(&cache, "oracle_sys");
         assert_eq!(
             String::from_utf8_lossy(&output.stdout).trim(),
             answer.to_string(),
