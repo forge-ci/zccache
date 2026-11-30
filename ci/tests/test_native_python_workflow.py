@@ -59,7 +59,7 @@ def test_native_python_job_builds_every_extension_separately() -> None:
     build = _step(native, "Build native Python test artifacts")
 
     assert "runs-on: ubuntu-latest" in native
-    assert "zackees/setup-soldr@v0" in native
+    assert "zackees/setup-soldr@4e3a44497eb88880af87296957204db23452c2fe" in native
     assert "toolchain: 1.95.0" in native
     expected_builds = (
         "soldr cargo build --release -p zccache --features zccache-bin --bin zccache",

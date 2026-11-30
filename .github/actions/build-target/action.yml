@@ -220,7 +220,7 @@ runs:
 
     - name: Setup soldr build cache
       if: inputs.use_soldr == 'true'
-      uses: zackees/setup-soldr@v0 # v0.9.82 or later (floating major)
+      uses: zackees/setup-soldr@4e3a44497eb88880af87296957204db23452c2fe # setup-soldr#729
       with:
         job-status: ${{ job.status }} # setup-soldr#559: a failed job saves no build outputs
         cook-delta: false # per-commit delta layer off (setup-soldr#528)
