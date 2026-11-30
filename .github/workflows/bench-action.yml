@@ -37,7 +37,7 @@ jobs:
   # ── Bare cargo (no cache) ────────────────────────────────────
   bare:
     name: "Bare (no cache)"
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-24.04' }}
     outputs:
       cold: ${{ steps.cold.outputs.ms }}
       warm_clean: ${{ steps.warm_clean.outputs.ms }}
@@ -99,7 +99,7 @@ jobs:
   # ── sccache ──────────────────────────────────────────────────
   sccache:
     name: "sccache"
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-24.04' }}
     outputs:
       cold: ${{ steps.cold.outputs.ms }}
       warm_clean: ${{ steps.warm_clean.outputs.ms }}
@@ -166,7 +166,7 @@ jobs:
   # ── zccache ──────────────────────────────────────────────────
   zccache:
     name: "zccache"
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-24.04' }}
     outputs:
       cold: ${{ steps.cold.outputs.ms }}
       warm_clean: ${{ steps.warm_clean.outputs.ms }}
@@ -239,7 +239,7 @@ jobs:
   zccache-cached:
     name: "zccache (cached target)"
     needs: [zccache]
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-24.04' }}
     outputs:
       restored: ${{ steps.restored.outputs.ms }}
     steps:
@@ -342,7 +342,7 @@ jobs:
   report:
     name: "Results"
     needs: [bare, sccache, zccache, zccache-cached]
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-24.04' }}
     steps:
       - name: Print comparison table
         shell: bash
@@ -418,7 +418,7 @@ jobs:
     name: Main red notifier
     needs: [bare, sccache, zccache, zccache-cached, report]
     if: ${{ always() && github.ref == 'refs/heads/main' && github.event_name != 'workflow_dispatch' }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-24.04' }}
     timeout-minutes: 5
     permissions:
       actions: read

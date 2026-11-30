@@ -32,7 +32,10 @@ jobs:
       SOLDR_S3_CACHE_ACCESS_KEY: ${{ secrets.SOLDR_S3_CACHE_ACCESS_KEY }}
       SOLDR_S3_CACHE_SECRET_KEY: ${{ secrets.SOLDR_S3_CACHE_SECRET_KEY }}
     name: Clippy
-    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        os: [ubuntu-latest]
+    runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.FORGE_POOL_LABELS) || matrix.os }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
@@ -52,7 +55,7 @@ jobs:
           toolchain: 1.95.0
           cache: true
           linker: fast
-          prebuild-deps: soldr-cook
+          prebuild-deps: ${{ startsWith(matrix.os, 'ubuntu') && 'soldr-cook' || 'none' }}
           prebuild-deps-flags: ""
           verify-compile-cache: warn
           # #1677: standalone toolchain snapshots are disabled repo-wide.
