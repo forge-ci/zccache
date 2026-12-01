@@ -26,8 +26,9 @@ def _push_gate():
 def test_push_execs_prooft_from_one_pin() -> None:
     assert os.access(ROOT / "push", os.X_OK)
     text = (ROOT / "push").read_text(encoding="utf-8")
-    assert re.search(r"forge-ci/prooft@[0-9a-f]{40}", text)
-    assert '"prooft", "--push", *sys.argv[1:]' in text
+    pins = re.findall(r"git\+https://github\.com/forge-ci/prooft@[0-9a-f]{40}", text)
+    assert len(pins) == 1
+    assert '"prooft", "--push", *forwarded' in text
 
 
 def test_push_runs_no_tests_and_no_bypass() -> None:
@@ -59,4 +60,6 @@ def test_lint_lane_drops_only_its_own_records_for_prooft() -> None:
 def test_no_test_lane_is_attested() -> None:
     text = (ROOT / "local-gate.toml").read_text(encoding="utf-8")
     assert "py-tests" not in text
-    assert "python/all/test" not in (ROOT / "ci-attestations.yml").read_text(encoding="utf-8")
+    assert "python/all/test" not in (ROOT / "ci-attestations.yml").read_text(
+        encoding="utf-8"
+    )
