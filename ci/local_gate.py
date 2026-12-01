@@ -21,8 +21,11 @@ Lanes (GATE-007: each is cached on its own input set):
   and the Cargo.toml `[workspace.metadata.soldr.lint]` extras. It covers
   ci.yml's `dylint` and `dylint-product` jobs and clippy.yml's `clippy` job.
   Lint never runs under bosn.
-GitHub Actions runs every test (ci/tests, MSRV, Linux unit tests, Integration)
-on every PR; the lanes here are lint only (GATE-019).
+- `dylint-libraries`: build the standalone lint libraries and their tests.
+- `test-compile`: compile hosted Rust test selections without executing tests.
+- `linux-check`: check workspace compilation with default features on the
+  host and on both Linux musl targets exercised by CI.
+GitHub Actions still runs the product test suites (GATE-019).
 
 Build output: off CI, every lane builds into one per-repository target root
 shared by all zccache clones on the host (`$SOLDR_HOME/cargo-target/zccache/
@@ -38,6 +41,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -54,12 +58,87 @@ ROOT = Path(__file__).resolve().parent.parent
 CI_LINT_REF = tomllib.loads((ROOT / "ci.toml").read_text(encoding="utf-8"))[
     "linter"
 ].split("@", 1)[1]
-LANES = ("lint", "docs", "rust-lint")
+LANES = ("lint", "docs", "rust-lint", "dylint-libraries", "linux-check", "test-compile")
 PY = ("uv", "run", "--no-project", "--python", "3.13")
 # ci.yml's and integration.yml's workflow-level env: warnings are errors. It
 # also replaces .cargo/config.toml's build.rustflags, exactly as on CI.
 RUST_ENV = (("RUSTFLAGS", "-D warnings"),)
 REPO_TARGET_NAME = "zccache"
+# integration.yml's ZCCACHE_INTEGRATION_FEATURES, guarded by test_local_gate.py.
+INTEGRATION_FEATURES = (
+    "zccache/zccache-bin,zccache/daemon-bin,zccache/download-bin,"
+    "zccache/download-daemon-bin,zccache/fingerprint-bin,zccache/stamp-bin,"
+    "zccache/ci-bin,zccache/crash-tools,zccache/tokio-console,"
+    "zccache/test-support,zccache/heap-profile"
+)
+UNIT_CROSS_TARGETS = (
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-pc-windows-msvc",
+    "aarch64-pc-windows-msvc",
+    "aarch64-apple-darwin",
+)
+
+LINUX_CHECK_TARGETS = (
+    "aarch64-unknown-linux-gnu",
+    "x86_64-unknown-linux-musl",
+    "aarch64-unknown-linux-musl",
+)
+
+
+def compile_checks() -> list[Check]:
+    cargo = ("soldr", "cargo")
+    test_profile = (*cargo, "check", "--profile", "test")
+    commands = [
+        ("Integration test targets", (*test_profile, "--workspace", "--all-targets",
+                                     "--target", "x86_64-unknown-linux-gnu",
+                                     "--features", INTEGRATION_FEATURES)),
+        ("Integration CI binary", (*cargo, "check", "-p", "zccache",
+                                   "--features", "ci-bin", "--bin", "zccache-ci")),
+        *(
+            (f"Unit and coverage test targets ({target})",
+             (*test_profile, "--workspace", "--lib", "--bins", "--target", target))
+            for target in UNIT_CROSS_TARGETS
+        ),
+        *(
+            (f"Linux cache_rust tests ({features or 'default'})",
+             (*test_profile, "-p", "zccache", "--test", "cache_rust",
+              *(("--features", features) if features else ())))
+            for features in ("", "zccache-bin", "test-support")
+        ),
+        ("Linux fetch-lock tests", (*test_profile, "-p", "zccache-cli-core",
+                                    "--lib", "--features", "download-client")),
+        ("Windows named-pipe tests", (*test_profile, "-p", "zccache-cli-core",
+                                      "--lib", "--features", "cli",
+                                      "--target", "x86_64-pc-windows-msvc")),
+        ("Windows native cache tests", (*test_profile, "-p", "zccache",
+                                        "--test", "cache_native", "--features", "test-support",
+                                        "--target", "x86_64-pc-windows-msvc")),
+        ("Windows cache_rust tests", (*test_profile, "-p", "zccache",
+                                     "--test", "cache_rust", "--features", "zccache-bin",
+                                     "--target", "x86_64-pc-windows-msvc")),
+        ("Legacy path tests", (*test_profile, "-p", "zccache-daemon-core",
+                               "--test", "legacy_path_validation")),
+        ("Daemon materialization tests", (*test_profile, "-p", "zccache-daemon-core",
+                                           "--lib", "--features", "test-support")),
+        *(
+            (f"Materialization tests ({package})", (*test_profile, "-p", package, "--lib"))
+            for package in ("zccache-core", "zccache-artifact")
+        ),
+        ("Python test CLI", (*cargo, "check", "--release", "-p", "zccache",
+                             "--features", "zccache-bin", "--bin", "zccache")),
+        ("Python CLI extension", (*cargo, "check", "--release", "-p", "zccache-cli",
+                                   "--features", "python", "--lib")),
+        *(
+            (f"Python extension ({package})",
+             (*cargo, "check", "--release", "-p", package, "--lib"))
+            for package in ("zccache-watcher-py", "zccache-fingerprint-py")
+        ),
+    ]
+    return [
+        Check(name, command, "test-compile", RUST_ENV, exclusive=True)
+        for name, command in commands
+    ]
 
 
 def shared_target_dir(lane: str, environ: dict[str, str] | None = None) -> str | None:
@@ -116,22 +195,6 @@ def checks() -> list[Check]:
             "lint",
         ),
         Check(
-            "Benchmark report contract tests",
-            (
-                *PY,
-                "--with",
-                "pytest",
-                "--with",
-                "pillow",
-                "pytest",
-                "-q",
-                "ci/tests/test_benchmark_metrics.py",
-                "ci/tests/test_benchmark_stats.py",
-            ),
-            "lint",
-            (("PYTHONPATH", "."),),
-        ),
-        Check(
             "setup-soldr cache footprint",
             (
                 "uv",
@@ -177,7 +240,7 @@ def checks() -> list[Check]:
     ]
     # Lint never runs under bosn. `soldr lint` runs fmt, Clippy and the host
     # Dylint pass, then the Cargo.toml extras: clippy.yml's hosted features
-    # and spawn ownership, the dylints/* library tests, the cross-OS and
+    # and spawn ownership, the cross-OS and
     # product-feature Dylint passes and the per-OS selection proof. `--lib
     # --bins` is the Dylint scope ci.lint has always used (#1740); Clippy
     # keeps `--all-targets`.
@@ -189,7 +252,38 @@ def checks() -> list[Check]:
             exclusive=True,
         ),
     ]
-    return lint + rust + rust_lint
+    dylint_libraries = Check(
+        "Build every Dylint library and its test binaries",
+        (*PY, "python", "-m", "ci.lint", "--dylint-libraries-compile"),
+        "dylint-libraries",
+        RUST_ENV,
+    )
+    workspace_check = ("soldr", "cargo", "check", "--workspace")
+    native_check = workspace_check
+    if platform.system() != "Linux" or platform.machine() != "x86_64":
+        native_check += ("--target", "x86_64-unknown-linux-gnu")
+    linux_checks = [
+        Check("Workspace check", native_check, "linux-check", RUST_ENV, exclusive=True),
+        *(
+            Check(
+                f"Workspace check ({target})",
+                (*workspace_check, "--target", target),
+                "linux-check",
+                RUST_ENV,
+                exclusive=True,
+            )
+            for target in LINUX_CHECK_TARGETS
+        ),
+    ]
+    static = [
+        Check("Format Dylint libraries",
+              (*PY, "python", "-m", "ci.lint", "--dylint-libraries-format"), "lint"),
+        Check("Wire stability", (*PY, "python", "ci/check_wire_stability.py"), "lint"),
+        Check("Feature matrix",
+              (*PY, "--with", "pyyaml", "python", "ci/render_feature_matrix.py", "--check"),
+              "lint"),
+    ]
+    return lint + static + rust + rust_lint + [dylint_libraries] + linux_checks + compile_checks()
 
 
 @dataclass(frozen=True)

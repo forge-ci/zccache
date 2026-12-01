@@ -50,11 +50,13 @@ jobs:
   wire-stability:
     name: Wire stability
     needs: ci-mode
+    if: ${{ needs.ci-mode.outputs.skip_wire-stability != 'true' }}
     uses: ./.github/workflows/wire-stability.yml
 
   feature-matrix:
     name: Feature matrix
     needs: ci-mode
+    if: ${{ needs.ci-mode.outputs.skip_feature-matrix != 'true' }}
     uses: ./.github/workflows/feature-matrix-check.yml
 
   # GEN-022 / forge-ci/ci.yml#409: a queue ref carries the base commit
@@ -102,6 +104,8 @@ jobs:
       skip_dylint: ${{ steps.gate.outputs.skip_dylint }}
       skip_dylint-product: ${{ steps.gate.outputs['skip_dylint-product'] }}
       skip_clippy: ${{ steps.gate.outputs.skip_clippy }}
+      skip_wire-stability: ${{ steps.gate.outputs['skip_wire-stability'] }}
+      skip_feature-matrix: ${{ steps.gate.outputs['skip_feature-matrix'] }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -309,10 +313,8 @@ jobs:
           dylint-link-version: 6.2.0
       - name: Install Dylint nightly toolchain
         run: soldr rustup toolchain install nightly-2026-08-15 --component llvm-tools-preview --component rust-src --component rustc-dev --profile minimal
-      - name: Install stable Rust components
-        run: soldr rustup component add rustfmt
-      - name: Format-check and test every Dylint library
-        run: uv run --no-project python -m ci.lint --dylint-libraries
+      - name: Test every Dylint library
+        run: uv run --no-project python -m ci.lint --dylint-libraries-run
 
   dylint-product:
     name: Dylint (product features)

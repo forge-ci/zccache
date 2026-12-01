@@ -90,8 +90,55 @@ def test_dylint_library_tests_run_in_ci_never_skipped() -> None:
     metadata = tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]["metadata"]
     assert not any("--dylint-libraries" in extra for extra in metadata["soldr"]["lint"]["extra"])
     job = _job_block("ci.yml", "dylint-libraries")
-    assert "ci.lint --dylint-libraries" in job
+    assert "ci.lint --dylint-libraries-run" in job
     assert "skip_dylint-libraries" not in job and "outputs.skip_" not in job
+    assert any(
+        check.lane == "dylint-libraries"
+        and check.argv[-3:] == ("-m", "ci.lint", "--dylint-libraries-compile")
+        for check in local_gate.checks()
+    )
+    assert any(
+        check.lane == "lint" and check.argv[-1] == "--dylint-libraries-format"
+        for check in local_gate.checks()
+    )
+
+
+def test_compile_targets_match_hosted_selections() -> None:
+    unit = _job_block("ci-check.yml", "test")
+    coverage = (WORKFLOWS / "coverage.yml").read_text()
+    integration = yaml.safe_load((WORKFLOWS / "integration.yml").read_text())
+    assert "soldr cargo test --workspace --lib --bins" in unit
+    assert "soldr cargo llvm-cov --no-rustc-wrapper --workspace --lib --bins" in coverage
+    checks = local_gate.compile_checks()
+    assert all(check.argv[2] == "check" for check in checks)
+    assert checks[0].argv[-1] == integration["env"]["ZCCACHE_INTEGRATION_FEATURES"]
+    for target in local_gate.UNIT_CROSS_TARGETS:
+        assert any(check.argv == ("soldr", "cargo", "check", "--profile", "test",
+                                  "--workspace", "--lib", "--bins", "--target", target)
+                   for check in checks)
+
+
+def test_linux_check_lane_matches_hosted_commands(monkeypatch) -> None:
+    monkeypatch.setattr(local_gate.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(local_gate.platform, "machine", lambda: "x86_64")
+    native = _job_block("ci-check.yml", "check")
+    cross = (ROOT / ".github/workflows/ci-check-cross.yml").read_text()
+    linux = yaml.safe_load((ROOT / ".github/workflows/ci-linux.yml").read_text())
+    targets = [
+        job["with"]["target"]
+        for job in linux["jobs"].values()
+        if job.get("uses") == "./.github/workflows/ci-check-cross.yml"
+    ]
+    assert "soldr cargo check --workspace\n" in native
+    assert "soldr cargo check --workspace --target ${{ inputs.target }}" in cross
+    checks = [check for check in local_gate.checks() if check.lane == "linux-check"]
+    command = ("soldr", "cargo", "check", "--workspace")
+    assert {check.argv for check in checks} == {
+        command,
+        command + ("--target", "aarch64-unknown-linux-gnu"),
+        *(command + ("--target", target) for target in targets),
+    }
+    assert all(dict(check.env)["RUSTFLAGS"] == "-D warnings" for check in checks)
 
 
 def test_skippable_jobs_consume_their_ci_mode_decision() -> None:
@@ -132,7 +179,11 @@ def test_clippy_skip_requires_the_complete_attested_lane() -> None:
     key = "ci.yml:clippy"
     assert key in trust["skip"]
     assert trust["covered-by"][key] == ["rust-lint"]
-    assert [policy["gates"][gate]["lane"] for gate in policy["jobs"][key]] == ["rust-lint"]
+    assert {policy["gates"][gate]["lane"] for gate in policy["jobs"][key]} == {"rust-lint"}
+    platforms = tomllib.loads((ROOT / "ci.toml").read_text())["platforms"]
+    assert set(policy["jobs"][key]) == {
+        f"rust/{platform['target']}/clippy" for platform in platforms.values()
+    }
     assert mode["outputs"]["skip_clippy"] == "${{ steps.gate.outputs.skip_clippy }}"
     assert mode["permissions"]["pull-requests"] == "read"
     verify = next(step for step in mode["steps"] if step.get("id") == "gate")
@@ -245,6 +296,7 @@ def test_hosted_test_jobs_do_not_depend_on_local_attestations() -> None:
     gate = tomllib.loads((ROOT / "local-gate.toml").read_text())["gate"]
     attestations = yaml.safe_load((ROOT / "ci-attestations.yml").read_text())
     assert set(gate["lanes"]) == {check.lane for check in local_gate.checks()}
+    assert all("pytest" not in check.argv for check in local_gate.checks())
     assert all(check.argv[0] != "bosn" for check in local_gate.checks())
     assert all("bosn" not in lane["tools"] for lane in gate["lanes"].values())
     for workflow, job in (("ci.yml", "msrv"), ("ci.yml", "linux"),

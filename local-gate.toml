@@ -34,7 +34,7 @@ mode = "shadow"
 # `ci-lint local-gate lanes --simulate N`); Rust tests read files under ci/,
 # docs/ and .github/, so the Rust lanes exclude nothing yet.
 
-# Lint only (GATE-019): every lane here is lint/static; tests run in CI.
+# Lint only (GATE-019): product tests run in CI.
 # Everything the remote Formatting job runs (GATE-001 mirror).
 [gate.lanes.lint]
 run = ["uv", "run", "--no-project", "--python", "3.13", "python", "ci/local_gate.py", "--lane", "lint"]
@@ -63,6 +63,25 @@ run = ["uv", "run", "--no-project", "--python", "3.13", "python", "ci/local_gate
 group = "rust-lint"
 tools = ["soldr", "uv"]
 
+# The tests exercise the lint rules, which are shipped as separate workspaces.
+[gate.lanes.dylint-libraries]
+run = ["uv", "run", "--no-project", "--python", "3.13", "python", "ci/local_gate.py", "--lane", "dylint-libraries"]
+group = "dylint-libraries"
+tools = ["soldr", "uv"]
+
+# Same default-feature workspace checks as ci-check.yml and ci-check-cross.yml.
+[gate.lanes.linux-check]
+run = ["uv", "run", "--no-project", "--python", "3.13", "python", "ci/local_gate.py", "--lane", "linux-check"]
+group = "linux-check"
+tools = ["soldr"]
+
+# Test-profile type checks are compile-only. Hosted jobs build their own
+# runnable and instrumented binaries.
+[gate.lanes.test-compile]
+run = ["uv", "run", "--no-project", "--python", "3.13", "python", "ci/local_gate.py", "--lane", "test-compile"]
+group = "test-compile"
+tools = ["soldr"]
+
 # zackees/ci.yml#190 (GATE-008) and #198 (GATE-010): an attested PR head
 # skips the remote jobs whose every gate (ci-attestations.yml) it attests.
 # CI decides with `ci-lint local-gate verify --trust`, from THIS file as
@@ -75,8 +94,9 @@ tools = ["soldr", "uv"]
 # release ignores attestations.
 [gate.trust]
 mode = "enforce"
-skip = ["ci.yml:fmt", "ci.yml:docs", "ci.yml:dylint", "ci.yml:dylint-product", "ci.yml:clippy"]
-covered-by = { "ci.yml:docs" = ["docs"], "ci.yml:dylint" = ["rust-lint"], "ci.yml:dylint-product" = ["rust-lint"], "ci.yml:clippy" = ["rust-lint"] }
+skip = ["ci.yml:fmt", "ci.yml:docs", "ci.yml:dylint", "ci.yml:dylint-product", "ci.yml:clippy", "ci.yml:wire-stability", "ci.yml:feature-matrix"]
+
+covered-by = { "ci.yml:docs" = ["docs"], "ci.yml:dylint" = ["rust-lint"], "ci.yml:dylint-product" = ["rust-lint"], "ci.yml:clippy" = ["rust-lint"], "ci.yml:wire-stability" = ["lint"], "ci.yml:feature-matrix" = ["lint"] }
 surfaces = [
   "ci.toml",
   "push",

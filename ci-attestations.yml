@@ -16,25 +16,57 @@ version: 1
 # prooft runner lane (ci.yml GATE-014/017/019, owner directive 2026-11-28):
 # `./push` execs `prooft --push`, which runs this lint-stage lane on the host
 # and then pushes and opens the PR. The lane (ci/push_gate.py) runs
-# `ci-lint local-gate run` over local-gate.toml's lint-only lanes (lint, docs,
-# rust-lint), which stamps the `Local-Gate:` and `Ci-Attestation:` trailers;
+# `ci-lint local-gate run` over local-gate.toml's lint-only lanes, which
+# stamps the `Local-Gate:` and `Ci-Attestation:` trailers;
 # prooft then stamps this lane's own gates in place of ci-lint's records.
-# Tests are never attested here: ci/tests, nextest and the integration suites
-# run in CI (the x86 lanes on the self-hosted pool) on every PR (GATE-019).
+# Product test suites run in CI (GATE-019).
 lanes:
   lint:
     stage: lint
     run: [uv, run, --no-project, --python, "3.13", python, ci/push_gate.py]
 gates:
   rust/all/fmt: {lane: lint}               # rustfmt --check
-  python/all/static: {lane: lint}          # pyright, benchmark contract tests, CI guards
+  python/all/static: {lane: lint}          # pyright and CI guards
   rust/x86_64-unknown-linux-gnu/doc: {lane: docs}      # rustdoc -D warnings
   rust/x86_64-unknown-linux-gnu/clippy: {lane: rust-lint} # soldr lint: Clippy with the hosted job's features
   rust/x86_64-unknown-linux-gnu/dylint: {lane: rust-lint}  # soldr lint on the host (never bosn)
   rust/x86_64-unknown-linux-gnu/dylint-product: {lane: rust-lint}
+  rust/aarch64-unknown-linux-gnu/clippy: {lane: rust-lint}
+  rust/aarch64-unknown-linux-gnu/dylint: {lane: rust-lint}
+  rust/x86_64-unknown-linux-musl/clippy: {lane: rust-lint}
+  rust/x86_64-unknown-linux-musl/dylint: {lane: rust-lint}
+  rust/aarch64-unknown-linux-musl/clippy: {lane: rust-lint}
+  rust/aarch64-unknown-linux-musl/dylint: {lane: rust-lint}
+  rust/x86_64-pc-windows-msvc/clippy: {lane: rust-lint}
+  rust/x86_64-pc-windows-msvc/dylint: {lane: rust-lint}
+  rust/aarch64-pc-windows-msvc/clippy: {lane: rust-lint}
+  rust/aarch64-pc-windows-msvc/dylint: {lane: rust-lint}
+  rust/aarch64-apple-darwin/clippy: {lane: rust-lint}
+  rust/aarch64-apple-darwin/dylint: {lane: rust-lint}
+  rust/all/dylint-libraries: {lane: dylint-libraries}
+  rust/all/check: {lane: linux-check}
+  rust/all/compile-targets: {lane: test-compile}
+  rust/all/wire-stability: {lane: lint}
+  general/all/feature-matrix: {lane: lint}
 jobs:
   ci.yml:fmt: [rust/all/fmt, python/all/static]
   ci.yml:docs: [rust/x86_64-unknown-linux-gnu/doc]
-  ci.yml:clippy: [rust/x86_64-unknown-linux-gnu/clippy]
-  ci.yml:dylint: [rust/x86_64-unknown-linux-gnu/dylint]
+  ci.yml:clippy:
+    - rust/x86_64-unknown-linux-gnu/clippy
+    - rust/aarch64-unknown-linux-gnu/clippy
+    - rust/x86_64-unknown-linux-musl/clippy
+    - rust/aarch64-unknown-linux-musl/clippy
+    - rust/x86_64-pc-windows-msvc/clippy
+    - rust/aarch64-pc-windows-msvc/clippy
+    - rust/aarch64-apple-darwin/clippy
+  ci.yml:dylint:
+    - rust/x86_64-unknown-linux-gnu/dylint
+    - rust/aarch64-unknown-linux-gnu/dylint
+    - rust/x86_64-unknown-linux-musl/dylint
+    - rust/aarch64-unknown-linux-musl/dylint
+    - rust/x86_64-pc-windows-msvc/dylint
+    - rust/aarch64-pc-windows-msvc/dylint
+    - rust/aarch64-apple-darwin/dylint
   ci.yml:dylint-product: [rust/x86_64-unknown-linux-gnu/dylint-product]
+  ci.yml:wire-stability: [rust/all/wire-stability]
+  ci.yml:feature-matrix: [general/all/feature-matrix]

@@ -26,6 +26,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tomllib
 from collections import Counter
 from pathlib import Path
 from shutil import which
@@ -48,6 +49,11 @@ DYLINT_OS_TARGETS = {
     "windows": "x86_64-pc-windows-msvc",
     "macos": "aarch64-apple-darwin",
 }
+
+
+def release_targets() -> list[str]:
+    config = tomllib.loads((SCRIPT_DIR / "ci.toml").read_text(encoding="utf-8"))
+    return [platform["target"] for platform in config["platforms"].values()]
 
 # Late lints only see cfg-selected code too, so the default-feature pass misses
 # every feature-gated product surface (#1967). This pass selects them all;
@@ -260,7 +266,7 @@ def is_soldr_cargo_command(cmd):
     )
 
 
-def run_cmd(cmd):
+def run_cmd(cmd, *, env_overrides=None):
     """Run a command rooted at the project directory."""
     env = self_build_env() if is_soldr_cargo_command(cmd) else clean_env()
     return subprocess.run(
@@ -269,7 +275,7 @@ def run_cmd(cmd):
         encoding="utf-8",
         errors="replace",
         cwd=str(SCRIPT_DIR),
-        env=env,
+        env={**env, **env_overrides} if env_overrides else env,
     )
 
 
@@ -410,7 +416,7 @@ def dylint_cross_targets() -> list[str]:
     ]
 
 
-def lint_dylint_only(pass_name: str = "all"):
+def lint_dylint_only(pass_name: str = "all", *, all_platforms: bool = False):
     """Run the pinned, published Dylint toolchain for every supported OS.
 
     The native host pass runs first, then one cross-target check per other
@@ -435,6 +441,8 @@ def lint_dylint_only(pass_name: str = "all"):
     env["SOLDR_FORCE_MANAGED_CARGO_SUBCOMMANDS"] = "1"
     workspace = ["soldr", "dylint", "--all", "--", "--workspace", "--lib", "--bins"]
     cross_targets = dylint_cross_targets()
+    if all_platforms:
+        cross_targets = release_targets()
     commands = [["soldr", "dylint", "prepare"]]
     # `cross`: `soldr lint`'s built-in Dylint step already ran the host pass.
     if pass_name not in ("product", "cross"):
@@ -530,16 +538,25 @@ def _dylint_cargo_shim(env: dict[str, str]) -> Path:
     return shim_dir
 
 
-def lint_dylint_libraries() -> int:
-    """Format-check and test every dylints/* library (ci.yml `dylint` job)."""
-    if sys.platform == "win32":
-        print("dylint library tests need a POSIX shell for the Cargo shim", file=sys.stderr)
-        return 1
+def format_dylint_libraries() -> int:
     for manifest in dylint_manifests():
-        result = run_cmd(cargo_command("fmt", "--manifest-path", manifest, "--all", "--check"))
+        # These manifests are independent workspaces. Changed-member
+        # selection can inject the root workspace's package names.
+        result = run_cmd(
+            cargo_command("fmt", "--manifest-path", manifest, "--all", "--check"),
+            env_overrides={"SOLDR_VERDICTS": "off"},
+        )
         if result.returncode != 0:
             print(f"Dylint library formatting issues found in {manifest}.", file=sys.stderr)
             return result.returncode
+    return 0
+
+
+def lint_dylint_libraries(*, compile_only: bool = False) -> int:
+    """Build or run the test binaries for each standalone lint library."""
+    if sys.platform == "win32":
+        print("dylint library tests need a POSIX shell for the Cargo shim", file=sys.stderr)
+        return 1
     env = dylint_tool_env()
     env.pop("SOLDR_DYLINT_TOOLCHAIN", None)
     # dylint_testing looks the driver up by the bare nightly name under
@@ -578,9 +595,12 @@ def lint_dylint_libraries() -> int:
     env["RUSTC"] = rustc.stdout.strip()
     env["RUSTUP_TOOLCHAIN"] = DYLINT_TOOLCHAIN
     env["CARGO_TARGET_DIR"] = str(SCRIPT_DIR / "target" / "dylint-library-tests")
+    command = ["soldr", "rustup", "run", DYLINT_TOOLCHAIN, "cargo", "test"]
+    if compile_only:
+        command.append("--no-run")
     for manifest in dylint_manifests():
         result = subprocess.run(
-            ["soldr", "rustup", "run", DYLINT_TOOLCHAIN, "cargo", "test"],
+            command,
             cwd=str(SCRIPT_DIR / Path(manifest).parent),
             env=env,
         )
@@ -642,8 +662,9 @@ def lint_clippy_only() -> int:
     return 0
 
 
-def lint_clippy_hosted() -> int:
+def lint_clippy_hosted(*, all_platforms: bool = False) -> int:
     """clippy.yml's Clippy job: hosted features, then spawn ownership."""
+    targets = [("--target", target) for target in release_targets()] if all_platforms else [()]
     for args in (
         ["--workspace", "--all-targets", "--features", ",".join(CLIPPY_HOSTED_FEATURES),
          "--", "-D", "warnings"],
@@ -652,9 +673,10 @@ def lint_clippy_hosted() -> int:
         ["-p", "zccache-daemon-core", "--all-targets", "--features", "test-support",
          "--", "-A", "clippy::all", "-D", "clippy::disallowed_methods"],
     ):
-        result = run_cmd(cargo_command("clippy", *args))
-        if result.returncode != 0:
-            return result.returncode
+        for target_args in targets:
+            result = run_cmd(cargo_command("clippy", *target_args, *args))
+            if result.returncode != 0:
+                return result.returncode
     return 0
 
 
@@ -761,13 +783,25 @@ def main():
             "--pass", dest="pass_name",
             choices=("all", "default", "product", "cross"), default="all",
         )
-        return lint_dylint_only(parser.parse_args(args).pass_name)
+        parser.add_argument("--all-platforms", action="store_true")
+        options = parser.parse_args(args)
+        if options.all_platforms:
+            return lint_dylint_only(options.pass_name, all_platforms=True)
+        return lint_dylint_only(options.pass_name)
 
     if args == ["--clippy-only"]:
         return lint_clippy_only()
     if args == ["--clippy-hosted"]:
         return lint_clippy_hosted()
+    if args == ["--clippy-hosted", "--all-platforms"]:
+        return lint_clippy_hosted(all_platforms=True)
     if args == ["--dylint-libraries"]:
+        return format_dylint_libraries() or lint_dylint_libraries()
+    if args == ["--dylint-libraries-format"]:
+        return format_dylint_libraries()
+    if args == ["--dylint-libraries-compile"]:
+        return lint_dylint_libraries(compile_only=True)
+    if args == ["--dylint-libraries-run"]:
         return lint_dylint_libraries()
     if args == ["--dylint-fixture"]:
         return lint_dylint_fixture()
