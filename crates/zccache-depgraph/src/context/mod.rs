@@ -22,10 +22,12 @@ use super::args::ParsedArgs;
 use super::native_cpu::{host_cpu_identity_salt, is_cxx_native_cpu_flag, is_rustc_native_cpu_flag};
 use super::rustc_args::RustcParsedArgs;
 use super::search_paths::IncludeSearchPaths;
+use extern_keys::{extern_context_paths, extern_path_key, rust_extern_paths};
 
 const DYLINT_CACHE_INPUT_HASH_ENV: &str = "ZCCACHE_DYLINT_CACHE_INPUT_HASH";
 
 mod artifact_keys;
+mod extern_keys;
 mod rustc_keys;
 
 pub use artifact_keys::{
@@ -175,43 +177,6 @@ impl CompileContext {
     pub fn context_key(&self) -> ContextKey {
         compute_context_key(self, None, None)
     }
-}
-
-/// Reduce an `--extern name=path` value to its identity-bearing tail.
-///
-/// Cargo embeds a per-package `metadata=` hash in the file name (e.g.
-/// `libserde-abc123.rmeta`), so the file name alone uniquely identifies the
-/// extern. The directory prefix is incidental (changes per workspace
-/// location, target dir, profile dir layout) and must NOT enter the cache key.
-///
-/// If the path has no file-name component (defensively — shouldn't happen for
-/// real `--extern` values), fall back to the full string so we still hash
-/// _something_ stable rather than silently collapsing distinct externs.
-fn extern_path_key<'a>(
-    name: &str,
-    path: &'a str,
-    root: Option<&Path>,
-) -> std::borrow::Cow<'a, str> {
-    if name.starts_with(crate::NATIVE_INPUT_PREFIX) {
-        // Under the remapped root the relative path is location-free. Outside
-        // it (a registry crate's `<target>/build/<pkg>-<hash>/out`), the
-        // synthetic name already carries the search index and file name and
-        // the bytes are content-hashed like every extern; the absolute
-        // target directory would only re-key each checkout (zccache#2269).
-        if let Some(stripped) = root.and_then(|root| Path::new(path).strip_prefix(root).ok()) {
-            return normalize_for_key(stripped).into();
-        }
-        return Path::new(path)
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or(path)
-            .into();
-    }
-    Path::new(path)
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or(path)
-        .into()
 }
 
 pub fn normalize_key_path(path: &Path, key_root: Option<&Path>) -> String {
@@ -536,12 +501,7 @@ impl RustcCompileContext {
         crate_types.sort();
         let mut emit_types = args.emit_types.clone();
         emit_types.sort();
-        let mut extern_crates: Vec<(String, String)> = args
-            .externs
-            .iter()
-            .map(|e| (e.name.clone(), e.path.to_string_lossy().into_owned()))
-            .collect();
-        extern_crates.sort();
+        let extern_crates = extern_context_paths(args, client_env);
         let mut remap_path_prefixes = args.remap_path_prefixes.clone();
         remap_path_prefixes.sort();
 
@@ -557,9 +517,7 @@ impl RustcCompileContext {
             args.target.as_deref(),
             &args.crate_types,
             &args.emit_types,
-            args.externs
-                .iter()
-                .filter_map(|e| e.path.as_path().to_str()),
+            rust_extern_paths(args),
             plain_rustc,
         );
         let mut env_vars: Vec<(String, String)> =
