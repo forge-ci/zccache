@@ -161,6 +161,10 @@ fn directory_link(target: &Path, link: &Path) {
 }
 
 #[cfg(windows)]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "#2027: junction fixture invokes mklink, not a compiler"
+)]
 fn directory_link(target: &Path, link: &Path) {
     let result = crate::core::wait::output_for(
         kernal_api::SpawnSpec::new("cmd.exe")
