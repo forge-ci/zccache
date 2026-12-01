@@ -12,7 +12,9 @@ def test_parallel_dylint_jobs_gate_ordinary_pr_ci():
     workflow = (lint.SCRIPT_DIR / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     job = workflow.split("\n  dylint:", 1)[1].split("\n  msrv:", 1)[0]
     assert "name: Dylint" in job
-    assert "runs-on: ubuntu-latest" in job
+    assert job.count("contains(github.event.pull_request.labels.*.name, 'ci-test')") == 2
+    assert job.count("github.event.pull_request.head.repo.full_name == github.repository") >= 2
+    assert job.count("|| 'ubuntu-latest' }}") >= 2
     assert "dylint-platforms:" not in workflow
     assert "dylint-coverage:" not in workflow
     assert workflow.count("working-directory: ci/dylint-target-fixture") == 1
@@ -351,3 +353,12 @@ def test_dylint_fixture_requires_a_finding_for_every_os(monkeypatch):
         lint.subprocess, "run", lambda c, **_: SimpleNamespace(returncode=0, stdout="")
     )
     assert lint.lint_dylint_fixture() == 1
+
+
+def test_dylint_jobs_use_the_attested_checkout():
+    workflow = (lint.SCRIPT_DIR / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    for job, pass_name in (("dylint", "default"), ("dylint-product", "product")):
+        start = workflow.split(f"\n  {job}:\n", 1)[1]
+        block = re.split(r"\n  \S", start, maxsplit=1)[0]
+        assert "setup-soldr@621fa61ba7333f90f059d9a45342a2e60cc3fabb" in block
+        assert f"ci/with-attested-checkout.sh uv run python -m ci.lint --dylint-only --pass {pass_name}" in block
