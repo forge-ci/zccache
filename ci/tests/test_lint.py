@@ -12,6 +12,7 @@ def test_parallel_dylint_jobs_gate_ordinary_pr_ci():
     workflow = (lint.SCRIPT_DIR / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     job = workflow.split("\n  dylint:", 1)[1].split("\n  msrv:", 1)[0]
     assert "name: Dylint" in job
+    assert job.count("vars.FORGE_DYLINT_CANARY == '1'") == 2
     assert job.count("contains(github.event.pull_request.labels.*.name, 'ci-test')") == 2
     assert job.count("github.event.pull_request.head.repo.full_name == github.repository") >= 2
     assert job.count("|| 'ubuntu-latest' }}") >= 2

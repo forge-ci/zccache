@@ -181,9 +181,9 @@ jobs:
     # passed (see ci-mode). This is the longest job on a PR, so it is the one
     # worth skipping most.
     if: ${{ needs.ci-mode.outputs.skip_dylint != 'true' }}
-    # gh-runner#403: measure both lanes on same-repo ci-test PRs before
-    # restoring routine Dell placement. Keep the hosted fallback.
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'ci-test') && vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && needs.cache-pre-prune.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-latest' }}
+    # gh-runner#403: opt in with FORGE_DYLINT_CANARY=1 to measure same-repo
+    # ci-test PRs. Keep the hosted fallback for routine CI.
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'ci-test') && vars.FORGE_DYLINT_CANARY == '1' && vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && needs.cache-pre-prune.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-latest' }}
     timeout-minutes: 25
     env:
       SOLDR_S3_CACHE_ACCESS_KEY: ${{ secrets.SOLDR_S3_CACHE_ACCESS_KEY }}
@@ -323,9 +323,9 @@ jobs:
     # #2202: product features run concurrently with default features. The
     # same local lane proves both jobs before either can be skipped.
     if: ${{ needs.ci-mode.outputs.skip_dylint-product != 'true' }}
-    # gh-runner#403: measure both lanes on same-repo ci-test PRs before
-    # restoring routine Dell placement. Keep the hosted fallback.
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'ci-test') && vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && needs.cache-pre-prune.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-latest' }}
+    # gh-runner#403: opt in with FORGE_DYLINT_CANARY=1 to measure same-repo
+    # ci-test PRs. Keep the hosted fallback for routine CI.
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'ci-test') && vars.FORGE_DYLINT_CANARY == '1' && vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && needs.cache-pre-prune.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-latest' }}
     timeout-minutes: 25
     env:
       SOLDR_S3_CACHE_ACCESS_KEY: ${{ secrets.SOLDR_S3_CACHE_ACCESS_KEY }}
