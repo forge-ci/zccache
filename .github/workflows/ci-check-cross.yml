@@ -55,7 +55,7 @@ jobs:
       # The newer action revision regresses native ARM-musl compiler selection
       # (GNU std paired with a musl linker). Keep this unrelated cross-only
       # lane on its last known-good action while ci-test consumers use v0.
-      - uses: zackees/setup-soldr@621fa61ba7333f90f059d9a45342a2e60cc3fabb # setup-soldr#744
+      - uses: zackees/setup-soldr@08401a52243ea9d3735722754811db367264a115 # setup-soldr#746
         with:
           s3-bucket: forge-ci-cache # setup-soldr#629 S3 remote build cache
           s3-endpoint: sfo3.digitaloceanspaces.com
