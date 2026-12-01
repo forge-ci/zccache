@@ -1,21 +1,127 @@
 #!/usr/bin/env python
 """Publish this branch through the prooft runner (forge-ci/ci.yml GATE-014/019).
 
-    ./push              # lint, attest, lease push, open or reuse the PR
+    ./push              # attest on a Dell (or local fallback), lease push, open/reuse PR
     ./push --no-pr      # same, push only
+    ./push --local      # skip Dell offload and run locally
     ./push --dry-run    # print the steps and run nothing
 
-prooft runs the lint-stage `ci-lint` lane of ci-attestations.yml (ci/push_gate.py:
-`ci-lint local-gate run` over the lint-only lanes, which stamps the
-`Local-Gate:`/`Ci-Attestation:` trailers), then pushes with --force-with-lease
-and opens the PR. Tests run in CI on the self-hosted pool, never here. This
+When `remote-gate.py` is available, `./push` offloads attestation to the Dell
+fleet (`remote-gate.py auto <repo> --prooft`), which verifies the returned
+`Local-Gate:` and `Ci-Attestation:` trailers and resets HEAD to the attested
+commit before handing off to `prooft --push` (which sees HEAD is already
+attested and runs only the push and PR steps). On exit 75 (all Dells
+unreachable or draining), `./push` falls back to local `prooft --push`. Any
+other remote failure exits immediately without local fallback.
+
+Set `SOLDR_PUSH_LOCAL=1` (or pass `--local`) to force local execution, or
+`SOLDR_REMOTE_GATE_HOST=<host>` to target a specific fleet host instead of
+`auto`. `SOLDR_REMOTE_GATE=1` disables offload as a recursion guard inside
+remote gate units. Tests run in CI on the self-hosted pool, never here. This
 file is the repository's one prooft pin.
 """
 
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping, Sequence
 import os
+from pathlib import Path
+import subprocess
 import sys
 
 PROOFT = (
     "git+https://github.com/forge-ci/prooft@406c7f99b22fab11b8aee2b063eea33741e15fb5"
 )
-os.execvp("uvx", ["uvx", "--from", PROOFT, "prooft", "--push", *sys.argv[1:]])
+EX_TEMPFAIL = 75
+BYPASS_FLAGS = frozenset({"-h", "--help", "--dry-run"})
+
+
+def find_remote_gate(
+    repo_root: Path,
+    env: Mapping[str, str],
+) -> Path | None:
+    """Locate `gh-runner/scripts/remote-gate.py` via `GH_RUNNER_ROOT` or sibling checkout."""
+    candidates: list[Path] = []
+    gh_runner_root = env.get("GH_RUNNER_ROOT", "").strip()
+    if gh_runner_root:
+        candidates.append(Path(gh_runner_root) / "scripts" / "remote-gate.py")
+    candidates.append(repo_root.parent / "gh-runner" / "scripts" / "remote-gate.py")
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def prooft_argv(forwarded: Sequence[str]) -> list[str]:
+    return ["uvx", "--from", PROOFT, "prooft", "--push", *forwarded]
+
+
+def remote_gate_argv(
+    remote_gate: Path,
+    repo_root: Path,
+    env: Mapping[str, str],
+) -> list[str]:
+    host = env.get("SOLDR_REMOTE_GATE_HOST", "").strip() or "auto"
+    return [
+        "uv",
+        "run",
+        "--no-project",
+        "python",
+        str(remote_gate),
+        host,
+        str(repo_root),
+        "--prooft",
+    ]
+
+
+def should_bypass_remote(
+    argv: Sequence[str],
+    env: Mapping[str, str],
+) -> bool:
+    return (
+        "--local" in argv
+        or env.get("SOLDR_PUSH_LOCAL") == "1"
+        or env.get("SOLDR_REMOTE_GATE") == "1"
+        or any(arg in BYPASS_FLAGS for arg in argv)
+    )
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    env: Mapping[str, str] | None = None,
+    repo_root: Path | None = None,
+    run_cmd: Callable[[list[str]], int] | None = None,
+    exec_prooft: Callable[[list[str]], int] | None = None,
+) -> int:
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    environ = os.environ if env is None else env
+    root = Path(__file__).resolve().parent if repo_root is None else repo_root
+    forwarded = [arg for arg in raw_argv if arg != "--local"]
+
+    def _default_run(cmd: list[str]) -> int:
+        return subprocess.run(cmd, check=False).returncode
+
+    def _default_exec(cmd: list[str]) -> int:
+        os.execvp(cmd[0], cmd)
+
+    runner = _default_run if run_cmd is None else run_cmd
+    handoff = _default_exec if exec_prooft is None else exec_prooft
+
+    if not should_bypass_remote(raw_argv, environ):
+        remote_gate = find_remote_gate(root, environ)
+        if remote_gate is not None:
+            code = runner(remote_gate_argv(remote_gate, root, environ))
+            if code == EX_TEMPFAIL:
+                print(
+                    "Dells unavailable or draining; falling back to local ./push",
+                    file=sys.stderr,
+                )
+            elif code != 0:
+                return code
+
+    return handoff(prooft_argv(forwarded))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
