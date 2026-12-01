@@ -112,8 +112,10 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
           # Full history: GATE-008 reads the base commit's local-gate.toml
-          # and diffs the PR from its merge base.
+          # and diffs the PR from its merge base. Queue verification also
+          # needs the attested PR head and queue base.
           fetch-depth: 0
+          filter: blob:none
       - uses: actions/checkout@v6
         with:
           repository: zackees/ci.yml
@@ -124,6 +126,7 @@ jobs:
       - name: Local gate attestation
         id: gate
         env:
+          # The queue verifier reads the queued PR and commit trees via the API.
           GITHUB_TOKEN: ${{ github.token }}
         run: PYTHONPATH=.ci-lint python3 -m ci_lint local-gate verify --repo . --trust --github-output
 
@@ -143,8 +146,7 @@ jobs:
     name: Formatting
     needs: [cache-pre-prune, ci-mode]
     if: ${{ needs.ci-mode.outputs.skip_fmt != 'true' }}
-    # Its Nextest guard build needs a per-job Soldr daemon shim.
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && needs.cache-pre-prune.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
@@ -177,12 +179,9 @@ jobs:
   dylint:
     name: Dylint
     needs: [cache-pre-prune, ci-mode]
-    # GATE-008/010: skipped only for an attested PR head whose `dylint` lane
-    # passed (see ci-mode). This is the longest job on a PR, so it is the one
-    # worth skipping most.
+    # GATE-008/010: ci-mode can credit a valid proof on a PR or queue head.
     if: ${{ needs.ci-mode.outputs.skip_dylint != 'true' }}
-    # The Dylint workflow contract in ci/tests/test_lint.py pins this job to ubuntu-latest.
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && needs.cache-pre-prune.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-latest' }}
     timeout-minutes: 25
     env:
       SOLDR_S3_CACHE_ACCESS_KEY: ${{ secrets.SOLDR_S3_CACHE_ACCESS_KEY }}
@@ -322,8 +321,7 @@ jobs:
     # #2202: product features run concurrently with default features. The
     # same local lane proves both jobs before either can be skipped.
     if: ${{ needs.ci-mode.outputs.skip_dylint-product != 'true' }}
-    # Product Dylint exceeded its 25-minute limit on the Dell pool.
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && needs.cache-pre-prune.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-latest' }}
     timeout-minutes: 25
     env:
       SOLDR_S3_CACHE_ACCESS_KEY: ${{ secrets.SOLDR_S3_CACHE_ACCESS_KEY }}
@@ -399,7 +397,7 @@ jobs:
       SOLDR_S3_CACHE_SECRET_KEY: ${{ secrets.SOLDR_S3_CACHE_SECRET_KEY }}
     name: MSRV (1.95.0)
     needs: [cache-pre-prune, ci-mode]
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && needs.cache-pre-prune.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-latest' }}
     timeout-minutes: 15
     # setup-soldr#347: opt this job into post-step cache eviction.
     # actions: write is required for cache.deleteActionsCacheById.
@@ -466,7 +464,7 @@ jobs:
   docs:
     name: Documentation
     needs: [cache-pre-prune, ci-mode]
-    # GATE-008/010: skipped only for an attested PR head (see ci-mode).
+    # GATE-008/010: ci-mode can credit a valid proof on a PR or queue head.
     if: ${{ needs.ci-mode.outputs.skip_docs != 'true' }}
     strategy:
       matrix:
