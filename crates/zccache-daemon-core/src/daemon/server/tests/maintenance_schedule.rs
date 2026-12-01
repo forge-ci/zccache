@@ -611,3 +611,53 @@ fn below_batch_growth_waits_for_the_interval() {
         Some("interval")
     );
 }
+
+/// forge-ci/soldr#4519: the periodic memory-eviction loop reads the live
+/// `max_memory_bytes` budget from `SharedState` rather than hardcoding the
+/// 1 GiB default, so lowering it trims in-memory caches on the next tick.
+#[tokio::test]
+async fn memory_eviction_uses_configured_max_memory_bytes() {
+    let root = tempfile::tempdir().expect("cache root");
+    let cache_dir = crate::core::NormalizedPath::new(root.path());
+    let state = test_state(&cache_dir);
+    assert_eq!(
+        state.max_memory_bytes.load(Ordering::Relaxed),
+        crate::core::config::Config::default().max_memory_bytes
+    );
+
+    // Populate fast_hit_cache with entries that are well below the 1 GiB
+    // default budget, then lower max_memory_bytes to 1 byte so eviction must
+    // fire on the next tick.
+    for index in 0..8_u32 {
+        let key = crate::depgraph::ContextKey::from_raw(
+            *crate::hash::hash_bytes(&index.to_le_bytes()).as_bytes(),
+        );
+        state.fast_hit_cache.insert(
+            key,
+            FastHitEntry {
+                clock: state.cache_system.current_clock(),
+                artifact_key_hex: format!("artifact-{index:04}"),
+                cached_at: std::time::Instant::now(),
+            },
+        );
+    }
+    assert_eq!(state.fast_hit_cache.len(), 8);
+
+    let started = MaintenanceSchedule::new(
+        Arc::clone(&state),
+        MaintenancePolicy::default(),
+        ServiceMode::Embedded,
+    )
+    .with_intervals(fast_intervals())
+    .with_max_memory_bytes(1)
+    .start();
+    assert!(started.started.contains(&TASK_MEMORY_EVICTION));
+
+    let evicted = wait_until(|| state.fast_hit_cache.is_empty()).await;
+    stop(&state);
+    drop(started);
+    assert!(
+        evicted,
+        "periodic memory eviction must honor the configured max_memory_bytes budget"
+    );
+}

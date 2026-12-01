@@ -154,8 +154,16 @@ pub fn gcc_message_locale(env: &[(String, String)]) -> Option<String> {
 ///   it into rustc linker arguments. Soldr points it at a cache-root-local
 ///   shim, so the raw environment path is orchestration state and must not
 ///   independently re-key unrelated compile units.
+/// - `CARGO_ENCODED_RUSTFLAGS` / `CARGO_TARGET_<TRIPLE>_RUSTFLAGS` — Cargo
+///   translates these directly into rustc argv flags (and `link_key` /
+///   `native_inputs` handle `-C link-arg`). Keeping the raw env vars in the
+///   conservative `CARGO_*` set embeds absolute cache-root / `$SOLDR_HOME`
+///   paths and busts every `clippy-driver`, `dylint-driver`, and
+///   proc-macro-loading `rustc` unit across targets and roots
+///   (forge-ci/soldr#4519).
 const VOLATILE_CARGO_ENV_VARS: &[&str] = &[
     "CARGO",
+    "CARGO_ENCODED_RUSTFLAGS",
     "CARGO_HOME",
     "CARGO_MANIFEST_DIR",
     "CARGO_MANIFEST_PATH",
@@ -168,9 +176,9 @@ const VOLATILE_CARGO_ENV_VARS: &[&str] = &[
 #[must_use]
 pub fn is_volatile_cargo_env_var(key: &str) -> bool {
     VOLATILE_CARGO_ENV_VARS.contains(&key)
-        || key
-            .strip_prefix("CARGO_TARGET_")
-            .is_some_and(|target_key| target_key.ends_with("_LINKER"))
+        || key.strip_prefix("CARGO_TARGET_").is_some_and(|target_key| {
+            target_key.ends_with("_LINKER") || target_key.ends_with("_RUSTFLAGS")
+        })
 }
 
 /// Whether `name` is a `CARGO_*` variable that stays keyed when code in the
@@ -493,6 +501,24 @@ mod tests {
         assert!(is_volatile_cargo_env_var("CARGO_TARGET_TMPDIR"));
         assert!(!is_conservatively_keyed_cargo_env("CARGO_TARGET_TMPDIR"));
         assert!(!is_volatile_cargo_env_var("CARGO_PKG_VERSION"));
+    }
+
+    #[test]
+    fn cargo_rustflags_env_vars_are_volatile_not_conservatively_keyed() {
+        for var in [
+            "CARGO_ENCODED_RUSTFLAGS",
+            "CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS",
+            "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS",
+            "CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER",
+        ] {
+            assert!(is_volatile_cargo_env_var(var), "{var} must be volatile");
+            assert!(
+                !is_conservatively_keyed_cargo_env(var),
+                "{var} must not be conservatively keyed"
+            );
+        }
+        assert!(is_conservatively_keyed_cargo_env("CARGO_PKG_VERSION"));
+        assert!(is_conservatively_keyed_cargo_env("CARGO_CRATE_NAME"));
     }
 
     #[test]

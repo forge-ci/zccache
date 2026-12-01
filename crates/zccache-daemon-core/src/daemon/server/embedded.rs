@@ -400,6 +400,16 @@ impl EmbeddedDaemon {
         }
     }
 
+    pub(crate) fn set_max_memory_bytes(&self, max_memory_bytes: u64) {
+        self.state
+            .max_memory_bytes
+            .store(max_memory_bytes, Ordering::Relaxed);
+    }
+
+    pub(crate) fn max_memory_bytes(&self) -> u64 {
+        self.state.max_memory_bytes.load(Ordering::Relaxed)
+    }
+
     pub(crate) async fn stats(&self) -> EmbeddedStatsSnapshot {
         EmbeddedStatsSnapshot {
             status: status_snapshot(&self.state).await,

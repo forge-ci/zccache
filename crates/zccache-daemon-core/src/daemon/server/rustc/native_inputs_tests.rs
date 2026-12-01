@@ -352,3 +352,54 @@ fn native_search_keys_system_shared_libraries() {
         .iter()
         .any(|input| input.path == NormalizedPath::new(ssl.clone())));
 }
+
+/// forge-ci/soldr#4519: metadata-only units (`cargo check` / `clippy` /
+/// `dylint`) never invoke the linker, so `-C link-arg=` files (linker scripts,
+/// response files, or objects) must not force `non_cacheable` fallbacks.
+#[test]
+fn metadata_only_skips_link_arg_files() {
+    let temp = tempfile::tempdir().expect("fixture");
+    let object = relocatable_object(temp.path(), "foo.o");
+    std::fs::write(temp.path().join("f.ld"), b"INPUT(/other/libx.a)").expect("linker script");
+    std::fs::write(temp.path().join("args.rsp"), b"foo.o").expect("response file");
+
+    for emit in ["--emit=metadata", "--emit=dep-info,metadata"] {
+        for flag in [
+            "-Clink-arg=f.ld",
+            "-Clink-arg=@args.rsp",
+            "-Clink-arg=foo.o",
+        ] {
+            let (mut args, raw) = parsed(&["--crate-type=bin", emit, flag], temp.path());
+            let resolved = inputs(&args, &raw, temp.path()).expect("metadata-only skips link args");
+            assert!(resolved.is_empty(), "{emit} {flag}");
+            assert!(add_inputs(&mut args, &raw, temp.path()), "{emit} {flag}");
+            assert!(args.externs.is_empty(), "{emit} {flag}");
+        }
+    }
+
+    // Linking invocations still enforce link-arg validation and content keying.
+    let (args, raw) = parsed(
+        &[
+            "--crate-type=bin",
+            "--emit=dep-info,metadata,link",
+            "-Clink-arg=f.ld",
+        ],
+        temp.path(),
+    );
+    assert!(inputs(&args, &raw, temp.path()).is_err());
+
+    let (args, raw) = parsed(
+        &[
+            "--crate-type=bin",
+            "--emit=dep-info,metadata,link",
+            "-Clink-arg=foo.o",
+        ],
+        temp.path(),
+    );
+    let paths: Vec<_> = inputs(&args, &raw, temp.path())
+        .expect("linked unit keys object")
+        .into_iter()
+        .map(|input| input.path)
+        .collect();
+    assert_eq!(paths, vec![object]);
+}

@@ -408,6 +408,13 @@ pub(super) struct SharedState {
     /// environment at start or its setting; always unset for a standalone
     /// daemon. A request's forwarded `ZCCACHE_MODE` overrides it.
     pub(super) materialization_mode_default: MaterializationModeDefault,
+    /// Maximum in-memory cache budget in bytes for periodic memory eviction.
+    ///
+    /// Defaults to [`crate::core::config::Config::max_memory_bytes`] (1 GiB);
+    /// embedded hosts may lower it via
+    /// [`crate::embedded::ZccacheService::set_max_memory_bytes`]
+    /// (forge-ci/soldr#4519).
+    pub(super) max_memory_bytes: AtomicU64,
 }
 
 impl SharedState {

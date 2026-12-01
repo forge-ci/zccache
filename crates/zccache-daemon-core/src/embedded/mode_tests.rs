@@ -199,3 +199,20 @@ async fn an_invalid_request_mode_is_an_error_response() {
         .await
         .expect("shutdown");
 }
+
+#[tokio::test]
+async fn embedded_max_memory_bytes_defaults_and_is_configurable() {
+    let temp = TempDir::new().expect("tempdir");
+    let service = start_service(&temp).await;
+    assert_eq!(
+        service.max_memory_bytes(),
+        crate::core::config::Config::default().max_memory_bytes
+    );
+    let custom_budget = 384 * 1024 * 1024;
+    service.set_max_memory_bytes(custom_budget);
+    assert_eq!(service.max_memory_bytes(), custom_budget);
+    service
+        .shutdown(ShutdownMode::Graceful)
+        .await
+        .expect("shutdown");
+}
