@@ -102,6 +102,9 @@ jobs:
           SOLDR_DYLINT_CONFIGURED_RUSTC_RELEASE: 1.99.0-nightly
           SOLDR_DYLINT_CONFIGURED_RUSTC_COMMIT_HASH: d453bdd8f092d099bc336f0bda4163f809ad18e0
           SOLDR_FORCE_MANAGED_CARGO_SUBCOMMANDS: "1"
+          # Feature-gated Dylint baseline is enforced by the dedicated
+          # `Dylint (product features)` job (ci/lint.py uses the same flag).
+          DYLINT_RUSTFLAGS: "--cap-lints=warn"
         run: soldr lint rust --host-only --check --lib --bins --features "$ZCCACHE_CLIPPY_FEATURES"
       - name: Enforce compiler spawn ownership (clippy disallowed-methods)
         # #2027: crates/zccache-daemon-core/clippy.toml bans
