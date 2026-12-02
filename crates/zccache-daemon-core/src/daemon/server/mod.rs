@@ -224,6 +224,7 @@ mod link_helpers;
 mod link_process;
 mod loaders;
 mod maintenance_schedule;
+mod manifest_env;
 mod multi_publication;
 mod orphan_reconcile;
 mod out_dir;
@@ -278,6 +279,7 @@ use link_helpers::*;
 #[cfg(test)]
 use link_process::run_post_link_deploy_hook;
 use maintenance_schedule::*;
+use manifest_env::*;
 use out_dir::*;
 use pch::*;
 use persist::*;

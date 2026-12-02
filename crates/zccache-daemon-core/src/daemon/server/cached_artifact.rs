@@ -188,12 +188,13 @@ impl CachedArtifact {
     /// Test fixture constructor; production entries require a provisional owner.
     #[cfg(test)]
     pub(super) fn from_artifact_data(artifact: &ArtifactData) -> Self {
-        Self::from_artifact_data_with_modes(artifact, Vec::new())
+        Self::from_artifact_data_with_modes(artifact, Vec::new(), None)
     }
 
     pub(super) fn from_artifact_data_with_modes(
         artifact: &ArtifactData,
         output_modes: Vec<u32>,
+        exclusive_repo_root: Option<NormalizedPath>,
     ) -> Self {
         let mut meta = ArtifactIndex::new(
             artifact.outputs.iter().map(|o| o.name.clone()).collect(),
@@ -207,6 +208,7 @@ impl CachedArtifact {
             artifact.exit_code,
         );
         meta.output_modes = output_modes;
+        meta.exclusive_repo_root = exclusive_repo_root;
         Self::with_payloads_and_owner(
             meta,
             Arc::from(

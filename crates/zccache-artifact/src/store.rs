@@ -18,10 +18,15 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use bincode::Options;
 use dashmap::DashMap;
 use serde::{Deserialize, Serialize};
 use zccache_core::NormalizedPath;
+
+#[path = "store_compat.rs"]
+mod compat;
+use compat::decode_index_rows;
+#[cfg(test)]
+use compat::{LegacyArtifactIndex, LegacyModesArtifactIndex, LegacyVerdictArtifactIndex};
 
 /// Compiler result associated with one rustc/Dylint verdict identity.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -67,95 +72,14 @@ pub struct ArtifactIndex {
     /// Native output modes captured before link payloads become bytes.
     /// Empty for producers that do not capture modes or legacy index rows.
     pub output_modes: Vec<u32>,
-}
-
-/// Index shape before linker output modes were retained.
-#[derive(Debug, Serialize, Deserialize)]
-struct LegacyVerdictArtifactIndex {
-    output_names: Arc<[String]>,
-    output_sizes: Vec<u64>,
-    stdout: Arc<Vec<u8>>,
-    stderr: Arc<Vec<u8>>,
-    exit_code: i32,
-    total_size: u64,
-    stored_at_secs: u64,
-    rustc_verdicts: BTreeMap<String, ArtifactVerdict>,
-}
-
-impl From<LegacyVerdictArtifactIndex> for ArtifactIndex {
-    fn from(legacy: LegacyVerdictArtifactIndex) -> Self {
-        Self {
-            output_names: legacy.output_names,
-            output_sizes: legacy.output_sizes,
-            stdout: legacy.stdout,
-            stderr: legacy.stderr,
-            exit_code: legacy.exit_code,
-            total_size: legacy.total_size,
-            stored_at_secs: legacy.stored_at_secs,
-            rustc_verdicts: legacy.rustc_verdicts,
-            output_modes: Vec::new(),
-        }
-    }
-}
-
-/// Artifact-index row written before verdicts became a second cache layer.
-///
-/// Bincode encodes structs positionally, so `#[serde(default)]` cannot append
-/// a field compatibly. Decode the exact legacy shape and migrate it instead.
-#[derive(Debug, Serialize, Deserialize)]
-struct LegacyArtifactIndex {
-    output_names: Arc<[String]>,
-    output_sizes: Vec<u64>,
-    stdout: Arc<Vec<u8>>,
-    stderr: Arc<Vec<u8>>,
-    exit_code: i32,
-    total_size: u64,
-    stored_at_secs: u64,
-}
-
-impl From<LegacyArtifactIndex> for ArtifactIndex {
-    fn from(legacy: LegacyArtifactIndex) -> Self {
-        Self {
-            output_names: legacy.output_names,
-            output_sizes: legacy.output_sizes,
-            stdout: legacy.stdout,
-            stderr: legacy.stderr,
-            exit_code: legacy.exit_code,
-            total_size: legacy.total_size,
-            stored_at_secs: legacy.stored_at_secs,
-            rustc_verdicts: BTreeMap::new(),
-            output_modes: Vec::new(),
-        }
-    }
-}
-
-fn decode_index_rows(bytes: &[u8]) -> bincode::Result<Vec<(String, ArtifactIndex)>> {
-    match bincode::deserialize(bytes) {
-        Ok(rows) => Ok(rows),
-        Err(current_error) => {
-            let legacy_options = bincode::DefaultOptions::new()
-                .with_fixint_encoding()
-                .reject_trailing_bytes();
-            if let Ok(rows) =
-                legacy_options.deserialize::<Vec<(String, LegacyVerdictArtifactIndex)>>(bytes)
-            {
-                return Ok(rows
-                    .into_iter()
-                    .map(|(key, meta)| (key, meta.into()))
-                    .collect());
-            }
-            let legacy_options = bincode::DefaultOptions::new()
-                .with_fixint_encoding()
-                .reject_trailing_bytes();
-            match legacy_options.deserialize::<Vec<(String, LegacyArtifactIndex)>>(bytes) {
-                Ok(rows) => Ok(rows
-                    .into_iter()
-                    .map(|(key, meta)| (key, meta.into()))
-                    .collect()),
-                Err(_) => Err(current_error),
-            }
-        }
-    }
+    /// Canonical checkout root for path-bound artifacts quarantined to one
+    /// checkout's Exclusive Full-Repo-Path Namespace (forge-ci/soldr#4536).
+    /// `None` for relocatable artifacts in the shared portable tier.
+    ///
+    /// Binary (`bincode`) encoding carries a 4-byte tag so a truncated current
+    /// snapshot cannot be misread as a legacy pre-exclusive-root row.
+    #[serde(default, with = "compat::exclusive_repo_root_serde")]
+    pub exclusive_repo_root: Option<NormalizedPath>,
 }
 
 impl ArtifactIndex {
@@ -182,6 +106,7 @@ impl ArtifactIndex {
             stored_at_secs,
             rustc_verdicts: BTreeMap::new(),
             output_modes: Vec::new(),
+            exclusive_repo_root: None,
         }
     }
 }

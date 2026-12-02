@@ -171,12 +171,14 @@ pub(super) struct SharedState {
     /// Each entry carries the transitive response-file hashes required to
     /// validate freshness before reusing the cached expansion.
     pub(super) rsp_cache: DashMap<NormalizedPath, RspCacheEntry>,
-    /// Request-level fast path cache: hash(compiler, args, cwd) → pre-computed context.
+    /// Request-level fast path cache: `(repo_namespace, request_fp)` → pre-computed
+    /// context, with a lightweight shared cross-root fallback pointer for
+    /// `cross_root_shareable` entries (forge-ci/soldr#4536).
     /// When the same compile request is seen again and the fast-hit cache still
     /// holds a valid entry, this allows skipping ALL heavy work: system include
     /// discovery, watch_directories, response file expansion, arg parsing,
     /// context building, and dep_graph registration.
-    pub(super) request_cache: DashMap<ContentHash, RequestCacheEntry>,
+    pub(super) request_cache: RequestCache,
     /// Session-level worktree-root cache resolved once at SessionStart.
     pub(super) session_worktree_roots: DashMap<SessionId, SessionWorktreeRoot>,
     /// Session IDs that were explicitly ended in this daemon process, stamped

@@ -238,7 +238,7 @@ pub(super) fn context_artifact_is_fresh_with(
     if !context_files_fresh(state, context_key, source_path, since) {
         return false;
     }
-    let recorded_out_dir = recorded_root_relative_out_dir(state, context_key, client_env);
+    let recorded_env_deps = recorded_root_relative_env_deps(state, context_key, client_env);
     let graph = state.dep_graph.load();
     let includes = graph.get_includes(context_key).unwrap_or_default();
     graph
@@ -262,7 +262,7 @@ pub(super) fn context_artifact_is_fresh_with(
             },
             |name| {
                 rustc_env_dep_lookup_value(
-                    recorded_out_dir.as_deref(),
+                    &recorded_env_deps,
                     client_env,
                     name,
                     source_path,

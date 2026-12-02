@@ -16,8 +16,20 @@ pub(in crate::daemon::server) struct ProvisionalArtifact {
 
 impl ProvisionalArtifact {
     pub(in crate::daemon::server) fn new(artifact: &ArtifactData, modes: Vec<u32>) -> Self {
+        Self::new_with_exclusive_root(artifact, modes, None)
+    }
+
+    pub(in crate::daemon::server) fn new_with_exclusive_root(
+        artifact: &ArtifactData,
+        modes: Vec<u32>,
+        exclusive_repo_root: Option<NormalizedPath>,
+    ) -> Self {
         Self {
-            cached: CachedArtifact::from_artifact_data_with_modes(artifact, modes),
+            cached: CachedArtifact::from_artifact_data_with_modes(
+                artifact,
+                modes,
+                exclusive_repo_root,
+            ),
         }
     }
 

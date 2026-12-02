@@ -258,6 +258,10 @@ struct DiskArtifact {
     legacy_files: Vec<NormalizedPath>,
     staged: bool,
     staged_generation: Option<String>,
+    /// True when this artifact belongs to an exclusive checkout namespace
+    /// whose directory no longer exists on disk (deleted worktree / recycled
+    /// CI slot, forge-ci/soldr#4536).
+    stale_exclusive_checkout: bool,
 }
 
 #[derive(Debug)]
@@ -361,14 +365,16 @@ fn plan_maintenance_at_least(
     let mut expired = HashSet::new();
 
     if kind == MaintenanceKind::Full {
-        for artifact in artifacts
-            .iter()
-            .filter(|artifact| age(now, artifact.last_access) > EXPIRE_AGE)
-        {
-            selected.insert(artifact.key.clone());
-            expired.insert(artifact.key.clone());
-            reclaimed = reclaimed.saturating_add(artifact.allocated_bytes);
-            freed = freed.saturating_add(artifact.reclaimable_bytes);
+        for artifact in artifacts.iter() {
+            let is_expired = age(now, artifact.last_access) > EXPIRE_AGE;
+            if is_expired || artifact.stale_exclusive_checkout {
+                selected.insert(artifact.key.clone());
+                if is_expired {
+                    expired.insert(artifact.key.clone());
+                }
+                reclaimed = reclaimed.saturating_add(artifact.allocated_bytes);
+                freed = freed.saturating_add(artifact.reclaimable_bytes);
+            }
         }
     }
 
@@ -419,15 +425,27 @@ fn plan_maintenance_at_least(
             .filter(|artifact| !selected.contains(&artifact.key))
             .filter(|artifact| {
                 let artifact_age = age(now, artifact.last_access);
-                (pressure == MaintenancePressure::Hard
-                    && (!artifact.recently_published || artifact_age > HARD_PRESSURE_MIN_AGE))
+                artifact.stale_exclusive_checkout
+                    || (pressure == MaintenancePressure::Hard
+                        && (!artifact.recently_published || artifact_age > HARD_PRESSURE_MIN_AGE))
                     || artifact_age > SOFT_AGE
             })
             .collect();
-        // #1659: entries whose files are linked only from the cache
-        // (`reclaimable_bytes > 0`) actually return disk space, so they go
-        // first; LRU order is kept within each group.
-        candidates.sort_by_key(|artifact| (artifact.reclaimable_bytes == 0, artifact.last_access));
+        // #1659 & forge-ci/soldr#4536:
+        // 1. Entries whose files are linked only from the cache
+        //    (`reclaimable_bytes > 0`) actually return disk space, so they go
+        //    first.
+        // 2. Within each reclaimability tier, stale exclusive checkout entries
+        //    (deleted worktrees / recycled CI slots) are evicted BEFORE live
+        //    shared portable entries.
+        // 3. LRU order is kept within each group.
+        candidates.sort_by_key(|artifact| {
+            (
+                artifact.reclaimable_bytes == 0,
+                !artifact.stale_exclusive_checkout,
+                artifact.last_access,
+            )
+        });
         let mut usage_reclaimed = 0_u64;
         let mut free_reclaimed = 0_u64;
         for artifact in candidates {
@@ -595,6 +613,7 @@ fn scan_artifact_usage(artifact_dir: &Path) -> io::Result<(Vec<DiskArtifact>, u6
                 legacy_files: Vec::new(),
                 staged: false,
                 staged_generation: None,
+                stale_exclusive_checkout: false,
             });
         add_file_metadata(&path, &metadata, artifact, &mut seen);
         // Preserve payload access age while accounting for maintenance sidecars.
@@ -620,6 +639,7 @@ fn scan_artifact_usage(artifact_dir: &Path) -> io::Result<(Vec<DiskArtifact>, u6
             legacy_files: Vec::new(),
             staged: true,
             staged_generation: None,
+            stale_exclusive_checkout: false,
         });
         artifact.staged = true;
         artifact.staged_generation = staged.generation;
@@ -649,6 +669,7 @@ fn scan_artifact_usage(artifact_dir: &Path) -> io::Result<(Vec<DiskArtifact>, u6
         legacy_files: Vec::new(),
         staged: false,
         staged_generation: None,
+        stale_exclusive_checkout: false,
     };
     match std::fs::symlink_metadata(&trash) {
         Ok(metadata) => {
@@ -692,6 +713,46 @@ fn refresh_live_access(
 ) {
     for artifact in scanned {
         refresh_artifact_access(artifact, artifacts, dep_graph, now);
+    }
+}
+
+/// Tag artifacts whose `exclusive_repo_root` directory no longer exists on
+/// disk (deleted worktrees / recycled CI slots, forge-ci/soldr#4536).
+///
+/// Runs outside the publication-barrier write lock so directory `stat` calls
+/// never extend a watched critical section, and memoizes each unique repo root
+/// once per maintenance pass.
+fn mark_stale_exclusive_checkouts(
+    scanned: &mut [DiskArtifact],
+    artifacts: &DashMap<String, CachedArtifact>,
+    artifact_store: &ArtifactStore,
+) {
+    let mut existing_roots: HashMap<NormalizedPath, bool> = HashMap::new();
+    for artifact in scanned {
+        let exclusive_root = artifacts
+            .get(&artifact.key)
+            .and_then(|cached| cached.meta.exclusive_repo_root.clone())
+            .or_else(|| {
+                artifact_store
+                    .get(&artifact.key)
+                    .and_then(|meta| meta.exclusive_repo_root)
+            });
+        let Some(root) = exclusive_root else {
+            artifact.stale_exclusive_checkout = false;
+            continue;
+        };
+        if !root.as_path().is_absolute() {
+            artifact.stale_exclusive_checkout = false;
+            continue;
+        }
+        let exists = if let Some(&cached_exists) = existing_roots.get(&root) {
+            cached_exists
+        } else {
+            let exists = root.as_path().is_dir();
+            existing_roots.insert(root, exists);
+            exists
+        };
+        artifact.stale_exclusive_checkout = !exists;
     }
 }
 
@@ -748,6 +809,7 @@ fn maintain_disk_artifacts_with_barrier(
     let MaintenancePass {
         artifact_dir,
         artifacts,
+        artifact_store,
         dep_graph,
         pending_write_bytes,
         policy,
@@ -796,6 +858,7 @@ fn maintain_disk_artifacts_with_barrier(
     );
     (scanned, pending_trash_bytes) = scan_artifact_usage(artifact_dir)?;
     refresh_live_access(&mut scanned, artifacts, dep_graph, now);
+    mark_stale_exclusive_checkouts(&mut scanned, artifacts, artifact_store);
 
     loop {
         // zccache#1775: bail between rounds rather than only checking once
@@ -864,6 +927,7 @@ fn maintain_disk_artifacts_with_barrier(
         }
         (scanned, pending_trash_bytes) = scan_artifact_usage(artifact_dir)?;
         refresh_live_access(&mut scanned, artifacts, dep_graph, now);
+        mark_stale_exclusive_checkouts(&mut scanned, artifacts, artifact_store);
     }
 
     let usage_after = scanned

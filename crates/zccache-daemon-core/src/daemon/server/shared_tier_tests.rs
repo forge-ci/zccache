@@ -83,3 +83,29 @@ async fn read_only_shared_tier_serves_hits() {
     }
     assert!(hit, "a read-only shared tier must still serve hits");
 }
+
+#[test]
+fn shared_publisher_skips_exclusive_repo_root_artifacts() {
+    let directory = tempfile::tempdir().unwrap();
+    let shared_root = directory.path().join("shared");
+    let artifact_dir = directory.path().join("artifacts");
+    std::fs::create_dir_all(&artifact_dir).unwrap();
+    let key = "d4".repeat(32);
+    let payload_path = artifact_dir.join(format!("{key}_0"));
+    std::fs::write(&payload_path, b"path-bound-pch").unwrap();
+    write_authoritative_blob_digest(&payload_path).unwrap();
+
+    let mut meta = ArtifactIndex::new(vec!["bound.pch".into()], vec![14], vec![], vec![], 0);
+    meta.exclusive_repo_root = Some(NormalizedPath::new(directory.path().join("worktree-a")));
+
+    let tier = SharedTier::new(&shared_root);
+    let publisher =
+        SharedPublisher::spawn(tier.clone(), NormalizedPath::new(&artifact_dir)).unwrap();
+    publisher.offer(&key, &meta);
+    drop(publisher);
+
+    assert!(
+        !tier.entry_path(&key).unwrap().as_path().exists(),
+        "path-bound exclusive artifact must never be published to the shared tier"
+    );
+}

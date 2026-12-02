@@ -133,7 +133,9 @@ pub(super) async fn try_request_cache_hit(probe: RequestCacheHitProbe<'_>) -> Op
     // Finish all map-guard work in this scope. The async publication wait
     // and materializer receive owned paths and keys, never shard guards.
     let (mut request, context_key) = {
-        let req_entry = state.request_cache.get(&request_fp)?;
+        let req_entry = state
+            .request_cache
+            .get_for_root(request_fp, request_cache_key_root.as_ref())?;
         if req_entry.test_harness
             && !test_harness_admission::for_request(client_env).admits_test_harness()
         {
@@ -233,7 +235,7 @@ pub(super) async fn try_request_cache_hit(probe: RequestCacheHitProbe<'_>) -> Op
                 output_path: output_path.clone(),
                 secondary_output_dir: output_path.parent().unwrap_or(cwd).into(),
                 current_depfile_dest,
-                current_rustc_out_dir: None,
+                current_rustc_dep_info: None,
                 depfile_key_root: (!is_rustc)
                     .then(|| request_cache_key_root.clone().unwrap_or_else(|| cwd.into())),
                 compile_start,
@@ -264,8 +266,8 @@ pub(super) async fn try_request_cache_hit(probe: RequestCacheHitProbe<'_>) -> Op
     if crate::compiler::detect_family(&compiler_path.to_string_lossy())
         == crate::compiler::CompilerFamily::Rustc
     {
-        request.current_rustc_out_dir =
-            certified_rustc_out_dir(state, &context_key, client_env, &request.source_path);
+        request.current_rustc_dep_info =
+            certified_rustc_dep_info(state, &context_key, client_env, &request.source_path);
     }
     materialize_cached_compile_hit_offloaded(request).await.ok()
 }
@@ -399,8 +401,8 @@ pub(super) async fn try_fast_hit(probe: FastHitProbe<'_>) -> Option<Response> {
         output_path: output_path.clone(),
         secondary_output_dir,
         current_depfile_dest: current_depfile_dest.clone(),
-        current_rustc_out_dir: is_rustc
-            .then(|| certified_rustc_out_dir(state, &context_key, client_env, source_path))
+        current_rustc_dep_info: is_rustc
+            .then(|| certified_rustc_dep_info(state, &context_key, client_env, source_path))
             .flatten(),
         depfile_key_root: (!is_rustc).then(|| {
             request_cache_key_root
@@ -566,8 +568,8 @@ pub(super) async fn try_depgraph_cached_hit(
         output_path: output_path.clone(),
         secondary_output_dir,
         current_depfile_dest: current_depfile_dest.clone(),
-        current_rustc_out_dir: is_rustc
-            .then(|| certified_rustc_out_dir(state, &context_key, client_env, source_path))
+        current_rustc_dep_info: is_rustc
+            .then(|| certified_rustc_dep_info(state, &context_key, client_env, source_path))
             .flatten(),
         depfile_key_root: (!is_rustc).then(|| {
             request_cache_key_root

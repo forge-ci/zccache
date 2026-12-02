@@ -15,6 +15,9 @@ pub(super) struct MissArtifactStoreRequest<'a> {
     /// Rustc env-dep `(name, value)` pairs resolved from the request env
     /// (zccache#1021). Empty for C/C++ and env-free rustc crates.
     pub(super) rustc_env_dep_values: Vec<(String, Option<String>)>,
+    /// Canonical checkout root for path-bound artifacts quarantined to one
+    /// checkout's Exclusive Full-Repo-Path Namespace (forge-ci/soldr#4536).
+    pub(super) exclusive_repo_root: Option<NormalizedPath>,
     pub(super) hash_map: &'a HashMap<NormalizedPath, ContentHash>,
     pub(super) output_data: Vec<u8>,
     /// Issue #643: when the user's compile line emitted a depfile that
@@ -76,6 +79,7 @@ pub(super) fn store_miss_artifact(request: MissArtifactStoreRequest<'_>) -> Miss
         output_path,
         scan_result,
         rustc_env_dep_values,
+        exclusive_repo_root,
         hash_map,
         output_data,
         user_depfile,
@@ -157,6 +161,7 @@ pub(super) fn store_miss_artifact(request: MissArtifactStoreRequest<'_>) -> Miss
                 publication_guard,
                 resource_admission,
                 materialization_mode,
+                exclusive_repo_root,
             );
         } else {
             store_single_output(
@@ -178,6 +183,7 @@ pub(super) fn store_miss_artifact(request: MissArtifactStoreRequest<'_>) -> Miss
                 publication_guard,
                 resource_admission,
                 materialization_mode,
+                exclusive_repo_root,
             );
         }
     }
@@ -223,6 +229,7 @@ fn store_rustc_outputs(
     publication_guard: crate::core::sync::PublicationReadPermit,
     resource_admission: crate::daemon::server::compile_resource_gate::CompileResourcePermit,
     materialization_mode: MaterializationMode,
+    exclusive_repo_root: Option<NormalizedPath>,
 ) {
     // Retired records outlive exclusion even on an early return or unwind.
     let mut retired_artifacts = Vec::new();
@@ -261,6 +268,7 @@ fn store_rustc_outputs(
         Arc::new(Vec::new()),
         0,
     );
+    meta.exclusive_repo_root = exclusive_repo_root;
     let verdict_keys = verdict_contract.keys(artifact_key_hex);
     meta.rustc_verdicts.insert(
         verdict_keys.storage_key(stderr).to_string(),
@@ -537,6 +545,7 @@ fn store_single_output(
     publication_guard: crate::core::sync::PublicationReadPermit,
     resource_admission: crate::daemon::server::compile_resource_gate::CompileResourcePermit,
     materialization_mode: MaterializationMode,
+    exclusive_repo_root: Option<NormalizedPath>,
 ) {
     let state = state_arc.as_ref();
     let provenance = if super::pch_gate::is_pch_output(output_path) {
@@ -625,7 +634,8 @@ fn store_single_output(
         .iter()
         .map(|o| o.payload.size_bytes())
         .sum();
-    let cached = ProvisionalArtifact::new(&artifact, Vec::new());
+    let cached =
+        ProvisionalArtifact::new_with_exclusive_root(&artifact, Vec::new(), exclusive_repo_root);
     let persist_payloads: Vec<Arc<Vec<u8>>> = artifact
         .outputs
         .iter()

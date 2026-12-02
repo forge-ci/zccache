@@ -6,6 +6,122 @@
 
 use super::*;
 
+/// Exclusive full-repo-path namespace key for [`RequestCache`] (forge-ci/soldr#4536).
+///
+/// Each checkout (`repo_namespace`, derived from the request's key root) owns
+/// its own exclusive slot for a given normalized `request_fp`, preventing
+/// concurrent or rotating repos and sibling worktrees from clobbering each
+/// other's `RequestCacheEntry`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(super) struct RequestCacheKey {
+    pub(super) repo_namespace: Option<NormalizedPath>,
+    pub(super) request_fp: ContentHash,
+}
+
+/// Dual-key request-level fast-path cache (forge-ci/soldr#4536).
+///
+/// * `exclusive` stores one [`RequestCacheEntry`] per `(repo_namespace, request_fp)`
+///   so distinct repos or sibling worktrees never clobber each other's
+///   same-checkout `HIT_REQUEST` fast path.
+/// * `shared_index` maps a root-normalized `request_fp` to a known
+///   `cross_root_shareable` exclusive key, allowing a fresh checkout that has
+///   no exclusive entry yet to take the `HIT_WORKTREE_REQUEST` fallback without
+///   overwriting another checkout's exclusive slot.
+pub(super) struct RequestCache {
+    exclusive: DashMap<RequestCacheKey, RequestCacheEntry>,
+    shared_index: DashMap<ContentHash, RequestCacheKey>,
+}
+
+impl RequestCache {
+    pub(super) fn new() -> Self {
+        Self {
+            exclusive: DashMap::new(),
+            shared_index: DashMap::new(),
+        }
+    }
+
+    pub(super) fn insert(&self, request_fp: ContentHash, entry: RequestCacheEntry) {
+        let key = RequestCacheKey {
+            repo_namespace: entry.root.clone(),
+            request_fp,
+        };
+        if entry.cross_root_shareable {
+            self.shared_index.insert(request_fp, key.clone());
+        }
+        self.exclusive.insert(key, entry);
+    }
+
+    /// Probe the checkout's exclusive slot first; on miss with a known key
+    /// root, fall back to a `cross_root_shareable` entry via `shared_index`.
+    pub(super) fn get_for_root(
+        &self,
+        request_fp: ContentHash,
+        key_root: Option<&NormalizedPath>,
+    ) -> Option<dashmap::mapref::one::Ref<'_, RequestCacheKey, RequestCacheEntry>> {
+        let exclusive_key = RequestCacheKey {
+            repo_namespace: key_root.cloned(),
+            request_fp,
+        };
+        if let Some(entry) = self.exclusive.get(&exclusive_key) {
+            return Some(entry);
+        }
+        key_root?;
+        let shared_key = self
+            .shared_index
+            .get(&request_fp)
+            .map(|entry| entry.value().clone())?;
+        let entry = self.exclusive.get(&shared_key)?;
+        entry.cross_root_shareable.then_some(entry)
+    }
+
+    pub(super) fn clear(&self) {
+        self.exclusive.clear();
+        self.shared_index.clear();
+    }
+
+    #[cfg(test)]
+    pub(super) fn len(&self) -> usize {
+        self.exclusive.len()
+    }
+
+    #[cfg(test)]
+    pub(super) fn is_empty(&self) -> bool {
+        self.exclusive.is_empty()
+    }
+
+    #[cfg(test)]
+    pub(super) fn contains_key(&self, key: &RequestCacheKey) -> bool {
+        self.exclusive.contains_key(key)
+    }
+
+    #[cfg(test)]
+    pub(super) fn contains_shared_fp(&self, request_fp: &ContentHash) -> bool {
+        self.shared_index.contains_key(request_fp)
+    }
+
+    pub(super) fn trim_at(&self, max_age: Duration, now: Instant) -> usize {
+        let mut removed = 0;
+        self.exclusive.retain(|_, entry| {
+            if cache_entry_expired_at(now, entry.cached_at, max_age) {
+                removed += 1;
+                false
+            } else {
+                true
+            }
+        });
+        if self.exclusive.len() > REQUEST_CACHE_MAX_ENTRIES {
+            let remaining = self.exclusive.len();
+            self.exclusive.clear();
+            self.shared_index.clear();
+            removed += remaining;
+        } else if removed > 0 {
+            self.shared_index
+                .retain(|_, target| self.exclusive.contains_key(target));
+        }
+        removed
+    }
+}
+
 /// Pre-computed compile request data for the request-level fast path.
 pub(super) struct RequestCacheEntry {
     pub(super) context_key: ContextKey,

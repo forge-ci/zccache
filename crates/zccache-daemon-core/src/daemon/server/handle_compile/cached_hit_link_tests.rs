@@ -82,7 +82,7 @@ impl Hit {
             output_path: &output,
             secondary_output_dir: self.root().into(),
             current_depfile_dest: Some(depfile.into()),
-            current_rustc_out_dir: None,
+            current_rustc_dep_info: None,
             depfile_key_root: None,
             compile_start: Instant::now(),
             hit_label: "HIT_TEST",

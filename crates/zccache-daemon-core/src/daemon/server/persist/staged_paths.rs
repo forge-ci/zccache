@@ -355,6 +355,96 @@ pub(in crate::daemon::server) fn rehydrate_rustc_out_dir_depfile(
     atomic_replace_bytes(path, &rewritten)
 }
 
+/// Rebase `# env-dep:<ENV_VAR>=...` and matching Make prerequisite paths in a
+/// cached rustc dep-info file after a portable `CARGO_MANIFEST_DIR` or
+/// `CARGO_MANIFEST_PATH` cross-worktree hit (forge-ci/soldr#4536).
+///
+/// Only non-comment lines have Make path prefixes rewritten so other
+/// `# env-dep:` lines stay strictly owned by their own rebase pass.
+pub(in crate::daemon::server) fn rehydrate_rustc_env_dep_depfile(
+    path: &Path,
+    env_var: &str,
+    current_value: &Path,
+    is_dir: bool,
+) -> io::Result<()> {
+    let prefix = format!("# env-dep:{env_var}=");
+    let prefix_bytes = prefix.as_bytes();
+    let bytes = std::fs::read(path)?;
+    let mut old_value = None;
+    for line in bytes.split(|byte| *byte == b'\n') {
+        if let Some(value) = line.strip_prefix(prefix_bytes) {
+            if old_value.is_some() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("rustc dep-info has duplicate {env_var} env dependencies"),
+                ));
+            }
+            old_value = Some(value.strip_suffix(b"\r").unwrap_or(value));
+        }
+    }
+    let old_value = old_value.ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("rustc dep-info lacks a {env_var} env dependency"),
+        )
+    })?;
+    let old_value = std::str::from_utf8(old_value)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    if !Path::new(old_value).is_absolute() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("rustc dep-info {env_var} is not absolute"),
+        ));
+    }
+    let current = current_value.to_string_lossy();
+    if old_value == current {
+        return Ok(());
+    }
+    let mut replacements: Vec<(String, String)> = Vec::new();
+    if is_dir {
+        let sep = std::path::MAIN_SEPARATOR;
+        let old_trimmed = old_value.trim_end_matches(['/', '\\']);
+        let new_trimmed = current.trim_end_matches(['/', '\\']);
+        replacements.push((format!("{old_trimmed}{sep}"), format!("{new_trimmed}{sep}")));
+        let old_slash = old_trimmed.replace('\\', "/");
+        let new_slash = new_trimmed.replace('\\', "/");
+        if old_slash != old_trimmed || sep != '/' {
+            replacements.push((format!("{old_slash}/"), format!("{new_slash}/")));
+        }
+    } else {
+        replacements.push((old_value.to_owned(), current.to_string()));
+        let old_slash = old_value.replace('\\', "/");
+        if old_slash != old_value {
+            replacements.push((old_slash, current.replace('\\', "/")));
+        }
+    }
+    let mut rewritten = Vec::with_capacity(bytes.len() + current.len());
+    for line in bytes.split_inclusive(|byte| *byte == b'\n') {
+        if line.starts_with(prefix_bytes) {
+            rewritten.extend_from_slice(prefix_bytes);
+            rewritten.extend_from_slice(current.as_bytes());
+            if line.ends_with(b"\r\n") {
+                rewritten.extend_from_slice(b"\r\n");
+            } else if line.ends_with(b"\n") {
+                rewritten.push(b'\n');
+            }
+        } else if line.starts_with(b"#") {
+            rewritten.extend_from_slice(line);
+        } else {
+            let mut rebased_line = line.to_vec();
+            for (old_pat, new_pat) in &replacements {
+                rebased_line = replace_make_depfile_path(
+                    &rebased_line,
+                    old_pat.as_bytes(),
+                    new_pat.as_bytes(),
+                );
+            }
+            rewritten.extend_from_slice(&rebased_line);
+        }
+    }
+    atomic_replace_bytes(path, &rewritten)
+}
+
 /// Atomically replace a delivered depfile without touching a shared blob.
 pub(in crate::daemon::server) fn replace_depfile_bytes(
     path: &Path,

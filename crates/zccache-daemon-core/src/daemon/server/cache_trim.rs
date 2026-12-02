@@ -36,10 +36,7 @@ pub(super) fn trim_fast_hit_cache_at(
     removed
 }
 
-pub(super) fn trim_request_cache(
-    cache: &DashMap<ContentHash, RequestCacheEntry>,
-    max_age: Duration,
-) -> usize {
+pub(super) fn trim_request_cache(cache: &RequestCache, max_age: Duration) -> usize {
     trim_request_cache_at(cache, max_age, Instant::now())
 }
 
@@ -51,25 +48,11 @@ pub(super) fn trim_request_validation_cache(
 }
 
 pub(super) fn trim_request_cache_at(
-    cache: &DashMap<ContentHash, RequestCacheEntry>,
+    cache: &RequestCache,
     max_age: Duration,
     now: Instant,
 ) -> usize {
-    let mut removed = 0;
-    cache.retain(|_, entry| {
-        if cache_entry_expired_at(now, entry.cached_at, max_age) {
-            removed += 1;
-            false
-        } else {
-            true
-        }
-    });
-    if cache.len() > REQUEST_CACHE_MAX_ENTRIES {
-        let remaining = cache.len();
-        cache.clear();
-        removed += remaining;
-    }
-    removed
+    cache.trim_at(max_age, now)
 }
 
 pub(super) fn trim_request_validation_cache_at(

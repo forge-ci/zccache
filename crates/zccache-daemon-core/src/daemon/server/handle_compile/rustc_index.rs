@@ -31,6 +31,9 @@ pub(super) fn merge_rustc_index(
         let preferred_verdicts = std::mem::take(&mut preferred.rustc_verdicts);
         fallback.rustc_verdicts.extend(preferred_verdicts);
         fallback.stored_at_secs = fallback.stored_at_secs.max(preferred.stored_at_secs);
+        if fallback.exclusive_repo_root.is_none() {
+            fallback.exclusive_repo_root = preferred.exclusive_repo_root;
+        }
         return fallback;
     }
 
@@ -41,5 +44,8 @@ pub(super) fn merge_rustc_index(
             .or_insert(verdict);
     }
     preferred.stored_at_secs = preferred.stored_at_secs.max(fallback.stored_at_secs);
+    if preferred.exclusive_repo_root.is_none() {
+        preferred.exclusive_repo_root = fallback.exclusive_repo_root;
+    }
     preferred
 }

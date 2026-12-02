@@ -197,6 +197,7 @@ fn rebuilt_entry(sizes: Vec<u64>, stored_at: SystemTime) -> ArtifactIndex {
             .as_secs(),
         rustc_verdicts: Default::default(),
         output_modes: Vec::new(),
+        exclusive_repo_root: None,
     }
 }
 
