@@ -188,18 +188,10 @@ impl CachedArtifact {
     /// Test fixture constructor; production entries require a provisional owner.
     #[cfg(test)]
     pub(super) fn from_artifact_data(artifact: &ArtifactData) -> Self {
-        Self::from_artifact_data_with_modes(artifact, Vec::new())
+        Self::from_artifact_data_with_modes(artifact, Vec::new(), None)
     }
 
-    #[cfg(test)]
     pub(super) fn from_artifact_data_with_modes(
-        artifact: &ArtifactData,
-        output_modes: Vec<u32>,
-    ) -> Self {
-        Self::from_artifact_data_with_modes_and_exclusive_root(artifact, output_modes, None)
-    }
-
-    pub(super) fn from_artifact_data_with_modes_and_exclusive_root(
         artifact: &ArtifactData,
         output_modes: Vec<u32>,
         exclusive_repo_root: Option<NormalizedPath>,

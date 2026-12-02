@@ -25,7 +25,7 @@ impl ProvisionalArtifact {
         exclusive_repo_root: Option<NormalizedPath>,
     ) -> Self {
         Self {
-            cached: CachedArtifact::from_artifact_data_with_modes_and_exclusive_root(
+            cached: CachedArtifact::from_artifact_data_with_modes(
                 artifact,
                 modes,
                 exclusive_repo_root,
