@@ -361,5 +361,5 @@ def test_dylint_jobs_use_the_attested_checkout():
     for job, pass_name in (("dylint", "default"), ("dylint-product", "product")):
         start = workflow.split(f"\n  {job}:\n", 1)[1]
         block = re.split(r"\n  \S", start, maxsplit=1)[0]
-        assert "setup-soldr@08401a52243ea9d3735722754811db367264a115" in block
+        assert "setup-soldr@df6d448b989fcf2af574eb936e902c085b47c093" in block
         assert f"ci/with-attested-checkout.sh uv run python -m ci.lint --dylint-only --pass {pass_name}" in block

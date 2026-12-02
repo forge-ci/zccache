@@ -53,11 +53,14 @@ jobs:
           install -m 0755 \
             target/x86_64-unknown-linux-gnu/release/zccache \
             bootstrap-zccache/zccache
+          zstd -T0 -3 -f --rm bootstrap-zccache/zccache -o bootstrap-zccache/zccache.zst
 
       - uses: actions/upload-artifact@v7
         with:
           name: bootstrap-zccache
-          path: bootstrap-zccache/zccache
+          path: bootstrap-zccache/zccache.zst
+          # Already zstd-compressed above; skip redundant zip deflate.
+          compression-level: 0
           if-no-files-found: error
 
   build:
@@ -131,6 +134,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          zstd -d -f --rm "$RUNNER_TEMP/bootstrap-zccache/zccache.zst" -o "$RUNNER_TEMP/bootstrap-zccache/zccache"
           chmod +x "$RUNNER_TEMP/bootstrap-zccache/zccache"
           echo "$RUNNER_TEMP/bootstrap-zccache" >> "$GITHUB_PATH"
           echo "SOLDR_RUSTC_WRAPPER=$RUNNER_TEMP/bootstrap-zccache/zccache" >> "$GITHUB_ENV"
@@ -156,6 +160,7 @@ jobs:
         with:
           name: binaries-${{ matrix.target }}
           path: ${{ steps.build_target.outputs.staging_dir }}/
+          compression-level: 6
           if-no-files-found: error
 
       - name: Upload standalone archive
