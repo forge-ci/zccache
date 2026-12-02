@@ -87,12 +87,17 @@ jobs:
           verify-compile-cache: warn
           # #1677: standalone toolchain snapshots are disabled repo-wide.
           solo-toolchain-cache: false # #1677 retires the standalone toolchain archive.
+      - name: Server-side attestation notice
+        if: github.event_name == 'pull_request'
+        run: |
+          echo "::warning::UNATTESTED: running server-side soldr lint"
+          echo "### UNATTESTED: running server-side soldr lint" >> "$GITHUB_STEP_SUMMARY"
       - name: Install Clippy
         env:
           RUSTUP_PERMIT_COPY_RENAME: "1"
         run: soldr rustup component add clippy
       - name: Run Clippy
-        run: soldr cargo clippy --workspace --all-targets --features "$ZCCACHE_CLIPPY_FEATURES" -- -D warnings
+        run: soldr lint rust --host-only --check --features "$ZCCACHE_CLIPPY_FEATURES"
       - name: Enforce compiler spawn ownership (clippy disallowed-methods)
         # #2027: crates/zccache-daemon-core/clippy.toml bans
         # kernal_api::SpawnSpec::new outside daemon::server::compiler_spawn.
