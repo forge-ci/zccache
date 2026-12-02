@@ -105,6 +105,9 @@ jobs:
           # Feature-gated Dylint baseline is enforced by the dedicated
           # `Dylint (product features)` job (ci/lint.py uses the same flag).
           DYLINT_RUSTFLAGS: "--cap-lints=warn"
+          # Skip Cargo.toml [workspace.metadata.soldr.lint].extra cross-target
+          # passes already covered in parallel by Dylint / Dylint (product features).
+          ZCCACHE_LINT_SKIP_EXTRA: "1"
         run: soldr lint rust --host-only --check --lib --bins --features "$ZCCACHE_CLIPPY_FEATURES"
       - name: Enforce compiler spawn ownership (clippy disallowed-methods)
         # #2027: crates/zccache-daemon-core/clippy.toml bans

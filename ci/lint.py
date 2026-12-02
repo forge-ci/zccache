@@ -761,6 +761,13 @@ def main():
 
     args = sys.argv[1:]
 
+    if (
+        os.environ.get("ZCCACHE_LINT_SKIP_EXTRA") == "1"
+        and args
+        and args[0] in {"--clippy-hosted", "--dylint-only", "--dylint-fixture"}
+    ):
+        return 0
+
     if "--fix" in args:
         args.remove("--fix")
         result = run_cmd(cargo_command("fmt", "--all"))
