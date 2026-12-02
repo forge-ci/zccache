@@ -395,3 +395,20 @@ def test_subprocess_push_exec_contract(tmp_path: Path) -> None:
     proc, events = run_push([], {"SOLDR_REMOTE_GATE": "1", "FAKE_UV_RC": "1"})
     assert proc.returncode == 0
     assert [e["tool"] for e in events] == ["uvx"]
+
+
+def test_soldr_is_paired_detects_registration_or_credential(tmp_path: Path) -> None:
+    push = _load_push()
+    soldr_home = tmp_path / "soldr-home"
+    soldr_home.mkdir()
+    assert not push.soldr_is_paired({"SOLDR_HOME": str(soldr_home)})
+
+    reg = soldr_home / "forge-ci-registration"
+    reg.write_text("{}", encoding="utf-8")
+    assert push.soldr_is_paired({"SOLDR_HOME": str(soldr_home)})
+    reg.unlink()
+
+    cred = soldr_home / "forge-ci" / "credential.json"
+    cred.parent.mkdir(parents=True)
+    cred.write_text("{}", encoding="utf-8")
+    assert push.soldr_is_paired({"SOLDR_HOME": str(soldr_home)})

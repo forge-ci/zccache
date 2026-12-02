@@ -1,16 +1,14 @@
 # zccache's local gate (zackees/ci.yml#166, #168, #177, #190, #196, #198;
-# GATE-001..010).
+# GATE-001..010; forge-ci/soldr#4531, forge-ci/ci.yml#594).
 #
 # Before every push, from a clean, committed tree:
 #
-#   ./push   (prooft --push: ci/push_gate.py runs `ci-lint local-gate run`)
+#   ./push   (prooft --push: runs ONLY `soldr lint` via ci/push_gate.py)
 #
-# runs `run` below and, on success, stamps HEAD with a tree-bound
-# `Local-Gate:` trailer and one `Ci-Attestation:` trailer per gate of each
-# passed lane (ci-attestations.yml). CI's `ci-mode` jobs read them: an
-# attested, in-policy PR head skips the remote jobs the gate already ran.
-# Install the matching pre-push hook once per clone with
-# `... ci-lint local-gate install-hook`.
+# runs the single `soldr lint` attestation lane below and, on success, stamps
+# HEAD with a tree-bound `Local-Gate:` trailer and one `Ci-Attestation:` trailer
+# per gate in ci-attestations.yml. CI's `ci-mode` job reads them: an attested,
+# in-policy PR head skips the remote jobs the gate already ran.
 [gate]
 run = ["uv", "run", "--no-project", "--python", "3.13", "python", "ci/local_gate.py"]
 # The remote Formatting job runs `ci/local_gate.py --lane lint` and nothing else.
@@ -28,59 +26,16 @@ verify-exempt = ["cache-pre-prune", "cancel-superseded"]
 # heads are the norm (GATE-004).
 mode = "shadow"
 
-# zackees/ci.yml#177 (GATE-007): lanes are cached on their own inputs (the
-# commit tree minus `exclude`, plus this file, ci/local_gate.py, Cargo.lock
-# and rust-toolchain.toml). Exclusions must be evidence-based (replay with
-# `ci-lint local-gate lanes --simulate N`); Rust tests read files under ci/,
-# docs/ and .github/, so the Rust lanes exclude nothing yet.
-
-# Lint only (GATE-019): product tests run in CI.
-# Everything the remote Formatting job runs (GATE-001 mirror).
+# Single host `soldr lint` attestation lane (GATE-016/019, forge-ci/soldr#4531,
+# forge-ci/ci.yml#594): `soldr lint rust --check --lib --bins --cross-dylint`
+# owns fmt, host + cross Clippy and Dylint across all 7 declared platforms in
+# `[workspace.metadata.soldr].targets`, and Cargo.toml's
+# `[workspace.metadata.soldr.lint].extra` (static/Python/policy checks, docs,
+# hosted Clippy, product Dylint, and Dylint fixture proof). Product tests run
+# in CI. Lint never runs under bosn.
 [gate.lanes.lint]
-run = ["uv", "run", "--no-project", "--python", "3.13", "python", "ci/local_gate.py", "--lane", "lint"]
-# Own heavy-lane group: each lane builds into its own target subdir
-# (ci/local_gate.py shared_target_dir), so the three run concurrently.
-group = "lint"
+run = ["soldr", "lint", "rust", "--check", "--lib", "--bins", "--cross-dylint"]
 tools = ["soldr", "uv"]
-
-# rustdoc, warnings denied.
-[gate.lanes.docs]
-run = ["uv", "run", "--no-project", "--python", "3.13", "python", "ci/local_gate.py", "--lane", "docs"]
-group = "docs"
-tools = ["soldr"]
-# `soldr cargo doc` reads crate sources, not CI plumbing or prose. Measured
-# with `ci-lint local-gate lanes --audit docs`: 854 tracked files opened, 0
-# excluded-but-read. Without these the lane re-runs on every CI edit, which is
-# what kept it at 0% reuse.
-exclude = ["docs/**", ".github/**"]
-
-# Lint never runs under bosn. `soldr lint rust --check` on the host runs
-# fmt, Clippy, the host Dylint pass and Cargo.toml's
-# [workspace.metadata.soldr.lint] extras, which together cover ci.yml's
-# `dylint` and `dylint-product` jobs and clippy.yml's `clippy` job.
-[gate.lanes.rust-lint]
-run = ["uv", "run", "--no-project", "--python", "3.13", "python", "ci/local_gate.py", "--lane", "rust-lint"]
-group = "rust-lint"
-tools = ["soldr", "uv"]
-
-# The tests exercise the lint rules, which are shipped as separate workspaces.
-[gate.lanes.dylint-libraries]
-run = ["uv", "run", "--no-project", "--python", "3.13", "python", "ci/local_gate.py", "--lane", "dylint-libraries"]
-group = "dylint-libraries"
-tools = ["soldr", "uv"]
-
-# Same default-feature workspace checks as ci-check.yml and ci-check-cross.yml.
-[gate.lanes.linux-check]
-run = ["uv", "run", "--no-project", "--python", "3.13", "python", "ci/local_gate.py", "--lane", "linux-check"]
-group = "linux-check"
-tools = ["soldr"]
-
-# Test-profile type checks are compile-only. Hosted jobs build their own
-# runnable and instrumented binaries.
-[gate.lanes.test-compile]
-run = ["uv", "run", "--no-project", "--python", "3.13", "python", "ci/local_gate.py", "--lane", "test-compile"]
-group = "test-compile"
-tools = ["soldr"]
 
 # zackees/ci.yml#190 (GATE-008) and #198 (GATE-010): an attested PR head
 # skips the remote jobs whose every gate (ci-attestations.yml) it attests.
@@ -96,10 +51,12 @@ tools = ["soldr"]
 mode = "enforce"
 skip = ["ci.yml:fmt", "ci.yml:docs", "ci.yml:dylint", "ci.yml:dylint-product", "ci.yml:clippy", "ci.yml:wire-stability", "ci.yml:feature-matrix"]
 
-covered-by = { "ci.yml:docs" = ["docs"], "ci.yml:dylint" = ["rust-lint"], "ci.yml:dylint-product" = ["rust-lint"], "ci.yml:clippy" = ["rust-lint"], "ci.yml:wire-stability" = ["lint"], "ci.yml:feature-matrix" = ["lint"] }
+covered-by = { "ci.yml:docs" = ["lint"], "ci.yml:dylint" = ["lint"], "ci.yml:dylint-product" = ["lint"], "ci.yml:clippy" = ["lint"], "ci.yml:wire-stability" = ["lint"], "ci.yml:feature-matrix" = ["lint"] }
 surfaces = [
   "ci.toml",
   "push",
+  "ci/push_gate.py",
+  "ci/lint.py",
   "ci/nextest_isolation_guard.sh",
   ".config/nextest.toml",
   "ci/clear_runtime_telemetry.py",

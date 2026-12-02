@@ -161,9 +161,9 @@ def test_both_dylint_jobs_require_the_complete_attested_lane() -> None:
     for name in ("dylint", "dylint-product"):
         key = f"ci.yml:{name}"
         assert key in trust["skip"]
-        assert trust["covered-by"][key] == ["rust-lint"]
+        assert trust["covered-by"][key] == ["lint"]
         gates = attestations["jobs"][key]
-        assert gates and all(attestations["gates"][g]["lane"] == "rust-lint" for g in gates)
+        assert gates and all(attestations["gates"][g]["lane"] == "lint" for g in gates)
         output = f"skip_{name}"
         mode = _job_block("ci.yml", "ci-mode")
         assert output in mode
@@ -178,8 +178,8 @@ def test_clippy_skip_requires_the_complete_attested_lane() -> None:
     mode = yaml.safe_load(_job_block("ci.yml", "ci-mode"))["ci-mode"]
     key = "ci.yml:clippy"
     assert key in trust["skip"]
-    assert trust["covered-by"][key] == ["rust-lint"]
-    assert {policy["gates"][gate]["lane"] for gate in policy["jobs"][key]} == {"rust-lint"}
+    assert trust["covered-by"][key] == ["lint"]
+    assert {policy["gates"][gate]["lane"] for gate in policy["jobs"][key]} == {"lint"}
     platforms = tomllib.loads((ROOT / "ci.toml").read_text())["platforms"]
     assert set(policy["jobs"][key]) == {
         f"rust/{platform['target']}/clippy" for platform in platforms.values()
@@ -269,16 +269,21 @@ def test_integration_workflow_unknown_failure_is_explicit(tmp_path) -> None:
 
 
 def test_soldr_lint_covers_the_skipped_lint_jobs() -> None:
-    """ci.yml dylint/dylint-product and clippy.yml clippy skip on the
-    `rust-lint` proof, so `soldr lint` must run what they run."""
+    """All skippable hosted lint/docs/static jobs skip on the single `soldr lint`
+    `lint` lane, so `soldr lint` must run what they run."""
     metadata = tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]["metadata"]
     assert metadata["dylint"]["libraries"] == [{"path": "dylints/*"}]
+    platforms = tomllib.loads((ROOT / "ci.toml").read_text())["platforms"]
+    assert metadata["soldr"]["targets"] == [
+        platform["target"] for platform in platforms.values()
+    ]
     config = metadata["soldr"]["lint"]
     assert config["steps"] == ["fmt", "clippy", "dylint"]
     extras = [" ".join(extra) for extra in config["extra"]]
     for job, workflow, command in (
+        ("fmt", "ci.yml", "ci.lint --static-checks"),
+        ("docs", "ci.yml", "ci.lint --docs"),
         ("dylint", "ci.yml", "ci/check_dylint_wiring.py"),
-        ("dylint", "ci.yml", "ci.lint --dylint-only --pass cross"),
         ("dylint", "ci.yml", "ci.lint --dylint-fixture"),
         ("dylint-product", "ci.yml", "ci.lint --dylint-only --pass product"),
         ("clippy", "clippy.yml", "ci.lint --clippy-hosted"),
@@ -295,7 +300,10 @@ def test_soldr_lint_covers_the_skipped_lint_jobs() -> None:
 def test_hosted_test_jobs_do_not_depend_on_local_attestations() -> None:
     gate = tomllib.loads((ROOT / "local-gate.toml").read_text())["gate"]
     attestations = yaml.safe_load((ROOT / "ci-attestations.yml").read_text())
-    assert set(gate["lanes"]) == {check.lane for check in local_gate.checks()}
+    assert set(gate["lanes"]) == {"lint"}
+    assert gate["lanes"]["lint"]["run"][:2] == ["soldr", "lint"]
+    assert "--cross-dylint" in gate["lanes"]["lint"]["run"]
+    assert {g["lane"] for g in attestations["gates"].values()} == {"lint"}
     assert all("pytest" not in check.argv for check in local_gate.checks())
     assert all(check.argv[0] != "bosn" for check in local_gate.checks())
     assert all("bosn" not in lane["tools"] for lane in gate["lanes"].values())

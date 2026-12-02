@@ -1,11 +1,11 @@
-# ci-attestations (zackees/ci.yml#198, GATE-010).
+# ci-attestations (zackees/ci.yml#198, GATE-010; forge-ci/soldr#4531, forge-ci/ci.yml#594).
 #
 # Each gate is one thing CI would otherwise verify remotely, named by the
 # platform schema path <ecosystem>/<platform>/<check>. `lane` is the
-# local-gate.toml lane whose pass proves it: `ci-lint local-gate run` writes
-# one compact-JSON `Ci-Attestation:` trailer per gate of each passed lane
-# into the commit message (never into the tree). A gate with no trailer was
-# not run locally, so CI runs it.
+# local-gate.toml lane whose pass proves it. Every gate below is proven by the
+# single `lint` lane, which runs ONLY `soldr lint` (with repo-specific extras
+# declared in Cargo.toml `[workspace.metadata.soldr.lint]`). A gate with no
+# trailer was not run locally, so CI runs it.
 #
 # `jobs` maps each remote job to the gates it runs. On a PR, the `ci-mode`
 # job skips a job only when every one of its gates is attested and
@@ -13,41 +13,38 @@
 # is read from the PR's base and is itself a trust surface. Pushes to main
 # always run every job, and a release always ignores attestations.
 version: 1
-# prooft runner lane (ci.yml GATE-014/017/019, owner directive 2026-11-28):
-# `./push` execs `prooft --push`, which runs this lint-stage lane on the host
-# and then pushes and opens the PR. The lane (ci/push_gate.py) runs
-# `ci-lint local-gate run` over local-gate.toml's lint-only lanes, which
-# stamps the `Local-Gate:` and `Ci-Attestation:` trailers;
-# prooft then stamps this lane's own gates in place of ci-lint's records.
-# Product test suites run in CI (GATE-019).
+# prooft runner lane (ci.yml GATE-014/017/019, forge-ci/soldr#4531):
+# `./push` execs `prooft --push`, which runs this single `soldr lint` lane on
+# the host (or via Dell remote-gate offload) and then pushes and opens the PR.
+# `ci/push_gate.py` invokes ONLY `soldr lint rust --check --lib --bins --cross-dylint`
+# (stripping SOLDR_PORCELAIN so paired-worker routing stays active) and writes
+# the `Local-Gate: v1` compatibility trailer; prooft then stamps every
+# `Ci-Attestation:` trailer below. Product test suites run in CI (GATE-019).
 lanes:
   lint:
     stage: lint
     run: [uv, run, --no-project, --python, "3.13", python, ci/push_gate.py]
 gates:
-  rust/all/fmt: {lane: lint}               # rustfmt --check
-  python/all/static: {lane: lint}          # pyright and CI guards
-  rust/x86_64-unknown-linux-gnu/doc: {lane: docs}      # rustdoc -D warnings
-  rust/x86_64-unknown-linux-gnu/clippy: {lane: rust-lint} # soldr lint: Clippy with the hosted job's features
-  rust/x86_64-unknown-linux-gnu/dylint: {lane: rust-lint}  # soldr lint on the host (never bosn)
-  rust/x86_64-unknown-linux-gnu/dylint-product: {lane: rust-lint}
-  rust/aarch64-unknown-linux-gnu/clippy: {lane: rust-lint}
-  rust/aarch64-unknown-linux-gnu/dylint: {lane: rust-lint}
-  rust/x86_64-unknown-linux-musl/clippy: {lane: rust-lint}
-  rust/x86_64-unknown-linux-musl/dylint: {lane: rust-lint}
-  rust/aarch64-unknown-linux-musl/clippy: {lane: rust-lint}
-  rust/aarch64-unknown-linux-musl/dylint: {lane: rust-lint}
-  rust/x86_64-pc-windows-msvc/clippy: {lane: rust-lint}
-  rust/x86_64-pc-windows-msvc/dylint: {lane: rust-lint}
-  rust/aarch64-pc-windows-msvc/clippy: {lane: rust-lint}
-  rust/aarch64-pc-windows-msvc/dylint: {lane: rust-lint}
-  rust/aarch64-apple-darwin/clippy: {lane: rust-lint}
-  rust/aarch64-apple-darwin/dylint: {lane: rust-lint}
-  rust/all/dylint-libraries: {lane: dylint-libraries}
-  rust/all/check: {lane: linux-check}
-  rust/all/compile-targets: {lane: test-compile}
-  rust/all/wire-stability: {lane: lint}
-  general/all/feature-matrix: {lane: lint}
+  rust/all/fmt: {lane: lint}                               # soldr lint: rustfmt --check
+  python/all/static: {lane: lint}                          # soldr lint extra: pyright and CI guards
+  rust/x86_64-unknown-linux-gnu/doc: {lane: lint}          # soldr lint extra: rustdoc -D warnings
+  rust/x86_64-unknown-linux-gnu/clippy: {lane: lint}       # soldr lint: Clippy (default + hosted features)
+  rust/x86_64-unknown-linux-gnu/dylint: {lane: lint}       # soldr lint: Dylint host + wiring + fixture
+  rust/x86_64-unknown-linux-gnu/dylint-product: {lane: lint} # soldr lint extra: Dylint product features
+  rust/aarch64-unknown-linux-gnu/clippy: {lane: lint}
+  rust/aarch64-unknown-linux-gnu/dylint: {lane: lint}
+  rust/x86_64-unknown-linux-musl/clippy: {lane: lint}
+  rust/x86_64-unknown-linux-musl/dylint: {lane: lint}
+  rust/aarch64-unknown-linux-musl/clippy: {lane: lint}
+  rust/aarch64-unknown-linux-musl/dylint: {lane: lint}
+  rust/x86_64-pc-windows-msvc/clippy: {lane: lint}
+  rust/x86_64-pc-windows-msvc/dylint: {lane: lint}
+  rust/aarch64-pc-windows-msvc/clippy: {lane: lint}
+  rust/aarch64-pc-windows-msvc/dylint: {lane: lint}
+  rust/aarch64-apple-darwin/clippy: {lane: lint}
+  rust/aarch64-apple-darwin/dylint: {lane: lint}
+  rust/all/wire-stability: {lane: lint}                    # soldr lint extra: wire stability snapshot
+  general/all/feature-matrix: {lane: lint}                 # soldr lint extra: feature matrix check
 jobs:
   ci.yml:fmt: [rust/all/fmt, python/all/static]
   ci.yml:docs: [rust/x86_64-unknown-linux-gnu/doc]

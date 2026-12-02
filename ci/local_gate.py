@@ -247,7 +247,7 @@ def checks() -> list[Check]:
     rust_lint = [
         Check(
             "soldr lint (fmt, Clippy, Dylint and repo extras)",
-            ("soldr", "lint", "rust", "--check", "--lib", "--bins"),
+            ("soldr", "lint", "rust", "--check", "--lib", "--bins", "--cross-dylint"),
             "rust-lint",
             exclusive=True,
         ),

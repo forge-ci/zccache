@@ -761,6 +761,20 @@ def main():
 
     args = sys.argv[1:]
 
+    if (
+        os.environ.get("ZCCACHE_LINT_SKIP_EXTRA") == "1"
+        and args
+        and args[0]
+        in {
+            "--clippy-hosted",
+            "--dylint-only",
+            "--dylint-fixture",
+            "--static-checks",
+            "--docs",
+        }
+    ):
+        return 0
+
     if "--fix" in args:
         args.remove("--fix")
         result = run_cmd(cargo_command("fmt", "--all"))
@@ -805,6 +819,14 @@ def main():
         return lint_dylint_libraries()
     if args == ["--dylint-fixture"]:
         return lint_dylint_fixture()
+    if args == ["--static-checks"]:
+        from ci import local_gate
+
+        return local_gate.main(["--lane", "lint"])
+    if args == ["--docs"]:
+        from ci import local_gate
+
+        return local_gate.main(["--lane", "docs"])
 
     return lint_workspace()
 
