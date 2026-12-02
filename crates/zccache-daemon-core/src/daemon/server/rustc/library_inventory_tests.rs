@@ -46,12 +46,13 @@ fn inventory_memo_rechecks_content_and_directory_membership() {
     let compiler = crate::test_support::find_rustc().expect("real rustc required");
     let compiler_hash = crate::hash::hash_bytes(b"2174 inventory mutation");
     let files = MetadataCache::new();
+    let probe = super::super::library_metadata::ProbeContext::for_dir(fixture.path());
     let before = inputs(
         std::slice::from_ref(&dir),
         &compiler,
         compiler_hash,
         &files,
-        fixture.path(),
+        probe,
     )
     .unwrap()
     .unwrap();
@@ -71,7 +72,7 @@ fn inventory_memo_rechecks_content_and_directory_membership() {
         &compiler,
         compiler_hash,
         &files,
-        fixture.path(),
+        probe,
     )
     .unwrap()
     .unwrap();
@@ -125,12 +126,13 @@ fn inventory_rechecks_symlink_candidate_kind_without_parent_directory_change() {
     let compiler = crate::test_support::find_rustc().expect("real rustc required");
     let compiler_hash = crate::hash::hash_bytes(b"2174 inventory symlink kind");
     let files = MetadataCache::new();
+    let probe = super::super::library_metadata::ProbeContext::for_dir(fixture.path());
     let before = inputs(
         std::slice::from_ref(&dir),
         &compiler,
         compiler_hash,
         &files,
-        fixture.path(),
+        probe,
     )
     .unwrap()
     .unwrap();
@@ -143,7 +145,7 @@ fn inventory_rechecks_symlink_candidate_kind_without_parent_directory_change() {
         &compiler,
         compiler_hash,
         &files,
-        fixture.path(),
+        probe,
     )
     .unwrap()
     .unwrap();

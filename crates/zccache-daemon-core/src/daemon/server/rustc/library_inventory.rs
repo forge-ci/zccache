@@ -118,10 +118,9 @@ pub(super) fn inputs(
     compiler: &NormalizedPath,
     compiler_hash: ContentHash,
     files: &MetadataCache,
-    probe_dir: &std::path::Path,
+    probe: super::library_metadata::ProbeContext<'_>,
 ) -> Result<Option<Vec<ExternCrate>>, &'static str> {
-    let sysroot =
-        super::library_metadata::target_directory(compiler, compiler_hash, None, probe_dir)?;
+    let sysroot = super::library_metadata::target_directory(compiler, compiler_hash, None, probe)?;
     let mut search = dirs.to_vec();
     if !search.contains(&sysroot) {
         search.push(sysroot);
@@ -155,7 +154,7 @@ pub(super) fn inputs(
                     .to_str()
                     .is_some_and(|extension| extension.eq_ignore_ascii_case("rlib"))
             }) {
-                super::library_metadata::regular_archive(&path, hash, probe_dir)?;
+                super::library_metadata::regular_archive(&path, hash, probe.probe_dir)?;
             }
             let name = path
                 .file_name()

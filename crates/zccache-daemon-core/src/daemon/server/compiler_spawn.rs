@@ -57,26 +57,63 @@ pub(in crate::daemon) fn compiler_identity_probe_spawn(
     kernal_api::SpawnSpec::new(compiler).arg(flag)
 }
 
+/// Extract rustup-selection variables from a client compile environment so
+/// internal rustc probes (`-vV`, `-Zls=root`, `--print=target-libdir`) select
+/// the same toolchain as the user compile when invoked via a rustup proxy.
+pub(in crate::daemon) fn rustup_probe_env(
+    client_env: &[(String, String)],
+) -> Vec<(String, String)> {
+    let mut env: Vec<(String, String)> = client_env
+        .iter()
+        .filter(|(key, _)| {
+            key.eq_ignore_ascii_case("RUSTUP_TOOLCHAIN")
+                || key.eq_ignore_ascii_case("RUSTUP_HOME")
+                || key.eq_ignore_ascii_case("CARGO_HOME")
+        })
+        .cloned()
+        .collect();
+    env.sort();
+    env
+}
+
+/// Apply rustup-selection environment variables to an internal rustc probe.
+pub(in crate::daemon) fn apply_rustup_probe_env(
+    mut spec: kernal_api::SpawnSpec,
+    client_env: &[(String, String)],
+) -> kernal_api::SpawnSpec {
+    for (key, value) in rustup_probe_env(client_env) {
+        spec = spec.env(key, value);
+    }
+    spec
+}
+
 /// Inspect compiled metadata only. Bootstrap never reaches user compilations.
 pub(in crate::daemon) fn rustc_library_metadata_probe_spawn(
     compiler: &Path,
     library: &Path,
-    probe_dir: &Path,
+    probe_cwd: &Path,
+    client_env: &[(String, String)],
 ) -> kernal_api::SpawnSpec {
-    compiler_identity_probe_spawn(compiler, "-Zls=root")
-        .arg(library)
-        .env("RUSTC_BOOTSTRAP", "1")
-        .current_dir(probe_dir)
+    apply_rustup_probe_env(
+        compiler_identity_probe_spawn(compiler, "-Zls=root")
+            .arg(library)
+            .env("RUSTC_BOOTSTRAP", "1")
+            .current_dir(probe_cwd),
+        client_env,
+    )
 }
 
 /// Resolve the compiler-owned library directory for a metadata target triple.
 pub(in crate::daemon) fn rustc_target_library_probe_spawn(
     compiler: &Path,
     triple: Option<&str>,
-    probe_dir: &Path,
+    probe_cwd: &Path,
+    client_env: &[(String, String)],
 ) -> kernal_api::SpawnSpec {
-    let spec =
-        compiler_identity_probe_spawn(compiler, "--print=target-libdir").current_dir(probe_dir);
+    let spec = apply_rustup_probe_env(
+        compiler_identity_probe_spawn(compiler, "--print=target-libdir").current_dir(probe_cwd),
+        client_env,
+    );
     match triple {
         Some(triple) => spec.arg("--target").arg(triple),
         None => spec,

@@ -30,7 +30,7 @@ fn perf_large_extern_inventory_avoids_per_library_rustc_probes() {
         &compiler,
         compiler_hash,
         &files,
-        fixture.path(),
+        ProbeContext::for_dir(fixture.path()),
     )
     .unwrap();
     for external in &externs {
@@ -49,7 +49,7 @@ fn perf_large_extern_inventory_avoids_per_library_rustc_probes() {
             &compiler,
             compiler_hash,
             &files,
-            fixture.path(),
+            ProbeContext::for_dir(fixture.path()),
         )
         .is_err(),
         "a changed digest must not reuse the regular-archive verdict"
@@ -143,6 +143,7 @@ fn perf_indexed_candidates_stat_only_present_library_names() {
         .unwrap();
     }
 
+    let start = std::time::Instant::now();
     let search = directories
         .into_iter()
         .map(|path| {
@@ -159,9 +160,12 @@ fn perf_indexed_candidates_stat_only_present_library_names() {
             1
         );
     }
-    // Count filesystem probes directly. Coverage instrumentation and runner
-    // scheduling affect wall time independently of how many names are probed.
     assert_eq!(CANDIDATE_PROBES.with(std::cell::Cell::get), LIBRARIES);
+    assert!(
+        start.elapsed() < std::time::Duration::from_millis(100),
+        "indexing and candidate lookup took {:?}",
+        start.elapsed()
+    );
 }
 
 #[test]
@@ -195,27 +199,22 @@ fn perf_library_metadata_warm_lookup_reuses_probes_and_shared_closure() {
     let files = MetadataCache::new();
     let compiler_hash = crate::hash::hash_bytes(b"1930 real metadata warm lookup");
     let before = library_metadata::probe_count();
+    let probe = ProbeContext::for_dir(fixture.path());
     let first =
-        library_metadata::inspect(&compiler, compiler_hash, &library, &files, fixture.path())
+        library_metadata::inspect(&compiler, compiler_hash, &library, &files, probe).unwrap();
+    let directory =
+        library_metadata::target_directory(&compiler, compiler_hash, Some(&first.triple), probe)
             .unwrap();
-    let directory = library_metadata::target_directory(
-        &compiler,
-        compiler_hash,
-        Some(&first.triple),
-        fixture.path(),
-    )
-    .unwrap();
     for _ in 0..20 {
         let again =
-            library_metadata::inspect(&compiler, compiler_hash, &library, &files, fixture.path())
-                .unwrap();
+            library_metadata::inspect(&compiler, compiler_hash, &library, &files, probe).unwrap();
         assert!(Arc::ptr_eq(&first, &again));
         assert_eq!(
             library_metadata::target_directory(
                 &compiler,
                 compiler_hash,
                 Some(&first.triple),
-                fixture.path()
+                probe
             )
             .unwrap(),
             directory
@@ -244,7 +243,7 @@ fn perf_library_metadata_warm_lookup_reuses_probes_and_shared_closure() {
             &compiler,
             compiler_hash,
             &files,
-            fixture.path(),
+            ProbeContext::for_dir(fixture.path()),
         )
         .unwrap();
         best_ns = best_ns.min(start.elapsed().as_nanos());
@@ -327,21 +326,14 @@ fn resolves_renamed_metadata_used_by_a_transitive_compiler_request() {
     );
     let files = MetadataCache::new();
     let compiler_hash = crate::hash::hash_bytes(b"relocated crate metadata fixture");
+    let probe = ProbeContext::for_dir(fixture.path());
     let first =
-        library_metadata::inspect(&compiler, compiler_hash, &renamed, &files, fixture.path())
-            .unwrap();
+        library_metadata::inspect(&compiler, compiler_hash, &renamed, &files, probe).unwrap();
     assert_eq!(first.stem, "probe-before");
     let root: NormalizedPath = fixture.path().into();
     let lookup = |dependency: &Dependency| {
         let dirs = [(root.clone(), indexed_names(&root))];
-        resolve(
-            dependency,
-            &dirs,
-            &compiler,
-            compiler_hash,
-            &files,
-            fixture.path(),
-        )
+        resolve(dependency, &dirs, &compiler, compiler_hash, &files, probe)
     };
     let mut identity = Dependency {
         stem: first.stem.clone(),
@@ -406,4 +398,82 @@ fn sysroot_extern_names_and_library_selection() {
         root.join("libproc_macro-abc.rlib")
     );
     assert!(sysroot_library("std", &root).is_err());
+}
+
+#[test]
+#[cfg(unix)]
+fn rustup_proxy_metadata_and_identity_probes_forward_client_toolchain_env() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixture = tempfile::tempdir().unwrap();
+    let sysroot_dir = fixture.path().join("sysroot-lib");
+    std::fs::create_dir_all(&sysroot_dir).unwrap();
+    let lib_file = fixture.path().join("libdemo-0123456789abcdef.rmeta");
+    std::fs::write(&lib_file, b"demo-rmeta").unwrap();
+
+    // Fake rustup proxy: rejects probes unless RUSTUP_TOOLCHAIN=1.98.1-test is forwarded.
+    let proxy = fixture.path().join("rustc");
+    let script = format!(
+        "#!/bin/sh\n\
+         if [ \"$RUSTUP_TOOLCHAIN\" != \"1.98.1-test\" ]; then\n\
+           echo 'rustc version mismatch. expected rustc 1.95.0, found rustc 1.98.1'\n\
+           exit 0\n\
+         fi\n\
+         case \"$1\" in\n\
+           -vV) echo 'rustc 1.98.1 (test)' ;;\n\
+           -Zls=root)\n\
+             echo 'Crate info:'\n\
+             echo 'name demo-0123456789abcdef'\n\
+             echo 'hash 0123456789abcdef0123456789abcdef'\n\
+             echo 'triple x86_64-unknown-linux-gnu'\n\
+             echo '=External Dependencies='\n\
+             echo ''\n\
+             ;;\n\
+           --print=target-libdir) echo '{}' ;;\n\
+           *) exit 1 ;;\n\
+         esac\n",
+        sysroot_dir.display()
+    );
+    std::fs::write(&proxy, script).unwrap();
+    let mut perms = std::fs::metadata(&proxy).unwrap().permissions();
+    perms.set_mode(0o755);
+    std::fs::set_permissions(&proxy, perms).unwrap();
+
+    let compiler: NormalizedPath = proxy.as_path().into();
+    let library: NormalizedPath = lib_file.as_path().into();
+    let files = MetadataCache::new();
+    let hash_cache = crate::daemon::server::compiler_hash::CompilerHashCache::new();
+
+    let env_198 = vec![("RUSTUP_TOOLCHAIN".to_string(), "1.98.1-test".to_string())];
+    let env_other = vec![("RUSTUP_TOOLCHAIN".to_string(), "1.95.0-other".to_string())];
+    let hash_198 = hash_cache
+        .get_or_hash_rustc_identity_with_env(&proxy, &env_198)
+        .expect("1.98 hash");
+    let hash_other = hash_cache
+        .get_or_hash_rustc_identity_with_env(&proxy, &env_other)
+        .expect("other hash");
+    assert_ne!(hash_198, hash_other);
+
+    let probe_ok = ProbeContext {
+        probe_dir: fixture.path(),
+        cwd: fixture.path(),
+        env: &env_198,
+    };
+    let meta = library_metadata::inspect(&compiler, hash_198, &library, &files, probe_ok).unwrap();
+    assert_eq!(meta.stem, "demo-0123456789abcdef");
+    let resolved_dir = library_metadata::target_directory(
+        &compiler,
+        hash_198,
+        Some("x86_64-unknown-linux-gnu"),
+        probe_ok,
+    )
+    .unwrap();
+    assert_eq!(resolved_dir, NormalizedPath::new(&sysroot_dir));
+
+    let probe_missing = ProbeContext::for_dir(fixture.path());
+    assert_eq!(
+        library_metadata::inspect(&compiler, hash_other, &library, &files, probe_missing)
+            .unwrap_err(),
+        "unrecognized rustc library metadata"
+    );
 }
