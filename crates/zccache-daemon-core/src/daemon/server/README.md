@@ -18,7 +18,8 @@ Topic-focused submodules:
 - `compiler_spawn.rs` — the only owner of compiler `SpawnSpec` construction (#2027): `user_compile_spawn` (argv unchanged), `internal_scan_spawn` (appends `-Wno-unused-command-line-argument`; callers fail open) and `compiler_identity_probe_spawn`. `crates/zccache-daemon-core/clippy.toml` bans `SpawnSpec::new` elsewhere in the crate.
 - `rustc/tool_keys.rs` — managed-root remap keying and tool stamps for the Rust request shortcut.
 - `test_harness_admission.rs` — request-scoped rustc `--test` harness admission (#1550): resolves the policy per request, size-bounds admitted harnesses, and records the admission observation for the embedded API
-- `request_cache.rs` — request-level fast-path records (`RequestCacheEntry`, `CachedRequestPath`, etc.)
+- `manifest_env.rs` — output-byte portability proof and dep-info rebase metadata for `CARGO_MANIFEST_DIR` and `CARGO_MANIFEST_PATH` (forge-ci/soldr#4536)
+- `request_cache.rs` — request-level fast-path records (`RequestCache`, `RequestCacheKey`, `RequestCacheEntry`, `CachedRequestPath`, etc.)
 - `rsp_cache.rs` — response-file (`@file`) expansion + caching
 - `cache_trim.rs` — time-based + size-capped trimmers for the ephemeral caches
 - `in_flight.rs` — RAII guard for `state.in_flight_bytes`

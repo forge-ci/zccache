@@ -31,6 +31,7 @@ pub(super) struct StoreOutcomeRequest<'a> {
     /// Root the context registered under; the stored user depfile names it
     /// logically so sibling worktrees can share the entry.
     pub(super) depfile_key_root: &'a NormalizedPath,
+    pub(super) worktree_bound: bool,
     pub(super) ctx: &'a CompileContext,
     pub(super) compilation: &'a crate::compiler::CacheableCompilation,
     pub(super) dependency_mode: DependencyDiscoveryMode,
@@ -154,6 +155,7 @@ pub(super) async fn store_successful_compile(req: StoreOutcomeRequest<'_>) -> Op
         synchronous_persist,
         cwd_path,
         depfile_key_root,
+        worktree_bound,
         ctx,
         compilation,
         dependency_mode,
@@ -423,6 +425,13 @@ pub(super) async fn store_successful_compile(req: StoreOutcomeRequest<'_>) -> Op
             (name.clone(), value)
         })
         .collect();
+    let exclusive_repo_root = artifact_exclusive_repo_root(
+        worktree_bound,
+        is_rustc,
+        depfile_key_root,
+        env_dep_key_root.as_ref(),
+        &rustc_env_dep_values,
+    );
     let include_scan_ns = t_scan.elapsed().as_nanos() as u64;
 
     // Register scanned paths for zero-syscall fast path on future hits.
@@ -692,6 +701,7 @@ pub(super) async fn store_successful_compile(req: StoreOutcomeRequest<'_>) -> Op
                 output_path: &compiler_output_path,
                 scan_result,
                 rustc_env_dep_values,
+                exclusive_repo_root,
                 hash_map: &hash_map,
                 output_data,
                 user_depfile: user_depfile_capture,

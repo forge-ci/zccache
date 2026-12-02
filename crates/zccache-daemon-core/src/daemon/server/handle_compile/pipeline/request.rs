@@ -1,7 +1,7 @@
 //! Compile request orchestration and terminal response handling.
 use super::{
     await_artifact_publication_if_needed, begin_prepared_request, cc_requires_worktree_salt,
-    certified_rustc_out_dir, diag_path_remap_state, discover_request_system_includes,
+    certified_rustc_dep_info, diag_path_remap_state, discover_request_system_includes,
     hash_and_verify, hash_file, invalidate_depgraph_artifact, invalidate_missing_depgraph_artifact,
     journal_proves_fresh, materialize_cached_compile_hit_offloaded,
     maybe_store_rustc_error_artifact, miss_reason_for_verdict, parse_single_compile_request,
@@ -673,7 +673,7 @@ pub(in crate::daemon::server::handle_compile) async fn handle_compile_request(
                             current_depfile_dest: crate::daemon::server::rustc_depfile_output_path(
                                 rustc_args, cwd,
                             ),
-                            current_rustc_out_dir: certified_rustc_out_dir(
+                            current_rustc_dep_info: certified_rustc_dep_info(
                                 state,
                                 actual_context_key.as_ref().unwrap_or(&context_key),
                                 client_env.as_deref(),
@@ -905,7 +905,6 @@ pub(in crate::daemon::server::handle_compile) async fn handle_compile_request(
             }
         }
     }
-
     // Bind imported PCH byte identities to the PCH actually produced, before
     // its companion is collected alongside the ordinary artifact payloads.
     if exit_code == 0 && super::super::pch_gate::is_pch_output(&output_path) {
@@ -944,6 +943,7 @@ pub(in crate::daemon::server::handle_compile) async fn handle_compile_request(
             synchronous_persist,
             cwd_path: &cwd_path,
             depfile_key_root: &default_key_root,
+            worktree_bound,
             ctx: &ctx,
             compilation: &compilation,
             dependency_mode,

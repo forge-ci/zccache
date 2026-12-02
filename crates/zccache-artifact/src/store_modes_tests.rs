@@ -58,7 +58,71 @@ fn pre_mode_index_preserves_verdicts_and_multiple_rows() {
     for key in ["first", "second"] {
         let meta = store.get(key).unwrap();
         assert!(meta.output_modes.is_empty());
+        assert!(meta.exclusive_repo_root.is_none());
         assert_eq!(meta.rustc_verdicts["lint"].exit_code, 1);
         assert_eq!(meta.total_size, 4);
     }
+}
+
+#[test]
+fn exclusive_repo_root_survives_index_and_incremental_roundtrip() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("index.bin");
+    let checkout = NormalizedPath::new(temp.path().join("worktree-a"));
+    let store = ArtifactStore::open_empty(&path);
+    let mut path_bound = ArtifactIndex::new(vec!["pch.pch".into()], vec![64], vec![], vec![], 0);
+    path_bound.exclusive_repo_root = Some(checkout.clone());
+    let portable = ArtifactIndex::new(vec!["lib.rlib".into()], vec![128], vec![], vec![], 0);
+    store.insert("bound", &path_bound);
+    store.insert("portable", &portable);
+    store.flush_incremental().unwrap();
+
+    let reopened = ArtifactStore::open(&path).unwrap();
+    assert_eq!(
+        reopened.get("bound").unwrap().exclusive_repo_root,
+        Some(checkout.clone())
+    );
+    assert_eq!(reopened.get("portable").unwrap().exclusive_repo_root, None);
+
+    reopened.flush().unwrap();
+    let reopened_checkpoint = ArtifactStore::open(&path).unwrap();
+    assert_eq!(
+        reopened_checkpoint
+            .get("bound")
+            .unwrap()
+            .exclusive_repo_root,
+        Some(checkout)
+    );
+    assert_eq!(
+        reopened_checkpoint
+            .get("portable")
+            .unwrap()
+            .exclusive_repo_root,
+        None
+    );
+}
+
+#[test]
+fn pre_exclusive_root_index_migrates_with_none() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("index.bin");
+    let rows = vec![(
+        "legacy-modes".to_string(),
+        LegacyModesArtifactIndex {
+            output_names: Arc::from(vec!["app".to_string()]),
+            output_sizes: vec![16],
+            stdout: Arc::new(Vec::new()),
+            stderr: Arc::new(Vec::new()),
+            exit_code: 0,
+            total_size: 16,
+            stored_at_secs: 99,
+            rustc_verdicts: BTreeMap::new(),
+            output_modes: vec![0o755],
+        },
+    )];
+    std::fs::write(&path, bincode::serialize(&rows).unwrap()).unwrap();
+    let store = ArtifactStore::open(&path).unwrap();
+    let meta = store.get("legacy-modes").unwrap();
+    assert_eq!(meta.output_modes, vec![0o755]);
+    assert_eq!(meta.exclusive_repo_root, None);
 }

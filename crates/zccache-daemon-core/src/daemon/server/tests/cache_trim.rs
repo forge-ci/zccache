@@ -77,7 +77,7 @@ fn test_request_validation_entry(cached_at: std::time::Instant) -> RequestValida
 
 #[test]
 fn trim_request_cache_removes_old_entries() {
-    let cache = DashMap::new();
+    let cache = RequestCache::new();
     let max_age = std::time::Duration::from_millis(10);
     let old_at = std::time::Instant::now();
     let now = old_at.checked_add(max_age * 2).unwrap();
@@ -88,7 +88,10 @@ fn trim_request_cache_removes_old_entries() {
 
     assert_eq!(removed, 1);
     assert_eq!(cache.len(), 1);
-    assert!(cache.contains_key(&ContentHash::from_bytes([1; 32])));
+    assert!(cache.contains_key(&RequestCacheKey {
+        repo_namespace: None,
+        request_fp: ContentHash::from_bytes([1; 32]),
+    }));
 }
 
 #[test]
@@ -104,7 +107,7 @@ fn cache_entry_freshness_uses_supplied_timestamp() {
 
 #[test]
 fn trim_request_cache_keeps_future_entries() {
-    let cache = DashMap::new();
+    let cache = RequestCache::new();
     let max_age = std::time::Duration::from_millis(10);
     let now = std::time::Instant::now();
     let future = now.checked_add(max_age * 2).unwrap();
@@ -118,7 +121,7 @@ fn trim_request_cache_keeps_future_entries() {
 
 #[test]
 fn trim_request_cache_clears_when_over_hard_cap() {
-    let cache = DashMap::new();
+    let cache = RequestCache::new();
     let now = std::time::Instant::now();
     for i in 0..=REQUEST_CACHE_MAX_ENTRIES {
         cache.insert(test_content_hash(i), test_request_entry(now));
@@ -128,6 +131,149 @@ fn trim_request_cache_clears_when_over_hard_cap() {
 
     assert_eq!(removed, REQUEST_CACHE_MAX_ENTRIES + 1);
     assert!(cache.is_empty());
+}
+
+#[test]
+fn request_cache_exclusive_namespaces_prevent_cross_repo_and_worktree_clobbering() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root_a = NormalizedPath::new(tmp.path().join("repo-a"));
+    let root_b = NormalizedPath::new(tmp.path().join("repo-b"));
+    let root_c = NormalizedPath::new(tmp.path().join("worktree-c"));
+    let fp = test_content_hash(42);
+
+    let ctx_a = test_context_key(&root_a.as_path().join("src/lib.rs").to_string_lossy());
+    let ctx_b = test_context_key(&root_b.as_path().join("src/lib.rs").to_string_lossy());
+    assert_ne!(ctx_a, ctx_b);
+
+    let entry_a = request_cache_entry(
+        ctx_a,
+        &NormalizedPath::new(root_a.as_path().join("src/lib.rs")),
+        &NormalizedPath::new(root_a.as_path().join("target/lib.rlib")),
+        None,
+        vec![NormalizedPath::new(root_a.as_path().join("src/lib.rs"))],
+        Some(&root_a),
+        false,
+    );
+    let entry_b = request_cache_entry(
+        ctx_b,
+        &NormalizedPath::new(root_b.as_path().join("src/lib.rs")),
+        &NormalizedPath::new(root_b.as_path().join("target/lib.rlib")),
+        None,
+        vec![NormalizedPath::new(root_b.as_path().join("src/lib.rs"))],
+        Some(&root_b),
+        false,
+    );
+
+    let cache = RequestCache::new();
+    cache.insert(fp, entry_a);
+    cache.insert(fp, entry_b);
+
+    // Both checkouts retain their own exclusive entries without clobbering.
+    assert_eq!(cache.len(), 2);
+    let hit_a = cache
+        .get_for_root(fp, Some(&root_a))
+        .expect("repo A retains exclusive entry");
+    assert_eq!(hit_a.root.as_ref(), Some(&root_a));
+    assert_eq!(hit_a.context_key, ctx_a);
+    drop(hit_a);
+
+    let hit_b = cache
+        .get_for_root(fp, Some(&root_b))
+        .expect("repo B retains exclusive entry");
+    assert_eq!(hit_b.root.as_ref(), Some(&root_b));
+    assert_eq!(hit_b.context_key, ctx_b);
+    drop(hit_b);
+
+    // A fresh third worktree falls back to the shared cross-root pointer
+    // without overwriting either A's or B's exclusive entry.
+    let fallback_c = cache
+        .get_for_root(fp, Some(&root_c))
+        .expect("fresh worktree C falls back to shared cross-root entry");
+    assert!(fallback_c.cross_root_shareable);
+    assert_ne!(fallback_c.root.as_ref(), Some(&root_c));
+    drop(fallback_c);
+    assert_eq!(cache.len(), 2);
+}
+
+#[test]
+fn request_cache_worktree_bound_entries_stay_strictly_exclusive() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root_a = NormalizedPath::new(tmp.path().join("worktree-a"));
+    let root_b = NormalizedPath::new(tmp.path().join("worktree-b"));
+    let root_c = NormalizedPath::new(tmp.path().join("worktree-c"));
+    let fp = test_content_hash(99);
+
+    let ctx_a = test_context_key(&root_a.as_path().join("src/pch.h").to_string_lossy());
+    let ctx_b = test_context_key(&root_b.as_path().join("src/pch.h").to_string_lossy());
+
+    let pch_a = request_cache_entry(
+        ctx_a,
+        &NormalizedPath::new(root_a.as_path().join("src/pch.h")),
+        &NormalizedPath::new(root_a.as_path().join("build/pch.h.pch")),
+        None,
+        vec![NormalizedPath::new(root_a.as_path().join("src/pch.h"))],
+        Some(&root_a),
+        true,
+    );
+    let pch_b = request_cache_entry(
+        ctx_b,
+        &NormalizedPath::new(root_b.as_path().join("src/pch.h")),
+        &NormalizedPath::new(root_b.as_path().join("build/pch.h.pch")),
+        None,
+        vec![NormalizedPath::new(root_b.as_path().join("src/pch.h"))],
+        Some(&root_b),
+        true,
+    );
+
+    let cache = RequestCache::new();
+    cache.insert(fp, pch_a);
+    cache.insert(fp, pch_b);
+
+    assert!(!cache.contains_shared_fp(&fp));
+    assert_eq!(
+        cache.get_for_root(fp, Some(&root_a)).unwrap().context_key,
+        ctx_a
+    );
+    assert_eq!(
+        cache.get_for_root(fp, Some(&root_b)).unwrap().context_key,
+        ctx_b
+    );
+    assert!(
+        cache.get_for_root(fp, Some(&root_c)).is_none(),
+        "worktree-bound entry must never be served to an unrelated worktree"
+    );
+}
+
+#[test]
+fn trim_request_cache_prunes_dangling_shared_index_pointers() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root_a = NormalizedPath::new(tmp.path().join("worktree-a"));
+    let root_b = NormalizedPath::new(tmp.path().join("worktree-b"));
+    let fp = test_content_hash(77);
+    let max_age = std::time::Duration::from_millis(10);
+    let old_at = std::time::Instant::now();
+    let now = old_at.checked_add(max_age * 2).unwrap();
+
+    let mut entry = request_cache_entry(
+        test_context_key("src/lib.rs"),
+        &NormalizedPath::new(root_a.as_path().join("src/lib.rs")),
+        &NormalizedPath::new(root_a.as_path().join("target/lib.rlib")),
+        None,
+        vec![NormalizedPath::new(root_a.as_path().join("src/lib.rs"))],
+        Some(&root_a),
+        false,
+    );
+    entry.cached_at = old_at;
+
+    let cache = RequestCache::new();
+    cache.insert(fp, entry);
+    assert!(cache.contains_shared_fp(&fp));
+
+    let removed = trim_request_cache_at(&cache, max_age, now);
+    assert_eq!(removed, 1);
+    assert!(cache.is_empty());
+    assert!(!cache.contains_shared_fp(&fp));
+    assert!(cache.get_for_root(fp, Some(&root_b)).is_none());
 }
 
 #[test]

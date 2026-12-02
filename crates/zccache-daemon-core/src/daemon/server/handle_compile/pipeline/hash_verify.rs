@@ -120,11 +120,12 @@ pub(super) fn hash_and_verify(input: HashVerifyInput<'_>) -> HashSourceOutcome {
     } else {
         // Resolved before the depgraph check: its callbacks run under a held
         // context guard, and a graph read from there deadlocks (zccache#1955).
-        let recorded_out_dir = recorded_root_relative_out_dir(state, &context_key, client_env);
+        let recorded_env_deps = recorded_root_relative_env_deps(state, &context_key, client_env);
         // A target-relative `OUT_DIR` entry may have been recorded by another
         // checkout: verify this checkout's generated files (zccache#2269).
         let rebase = |path: &Path| -> NormalizedPath {
-            recorded_out_dir
+            recorded_env_deps
+                .out_dir
                 .as_deref()
                 .filter(|value| value.starts_with("zccache:target-relative-out-dir:"))
                 .and_then(|_| rebase_into_current_out_dir(path, client_env))
@@ -208,13 +209,7 @@ pub(super) fn hash_and_verify(input: HashVerifyInput<'_>) -> HashSourceOutcome {
         // with the stored key.  Skips redundant journal freshness checks
         // and path clones that check_diagnostic performs.
         let env_value = |name: &str| -> Option<String> {
-            rustc_env_dep_lookup_value(
-                recorded_out_dir.as_deref(),
-                client_env,
-                name,
-                source_path,
-                &includes,
-            )
+            rustc_env_dep_lookup_value(&recorded_env_deps, client_env, name, source_path, &includes)
         };
         if let Some(artifact_key) = state.dep_graph.load().try_fast_hit_with_env(
             &context_key,

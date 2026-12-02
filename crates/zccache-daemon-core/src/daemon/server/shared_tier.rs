@@ -39,6 +39,12 @@ impl SharedPublisher {
 
     /// Queue one committed artifact for publication; never blocks.
     pub(super) fn offer(&self, key: &str, meta: &ArtifactIndex) {
+        if meta.exclusive_repo_root.is_some() {
+            // Path-bound artifacts stay quarantined to their checkout's
+            // exclusive namespace and never pollute the shared portable tier
+            // (forge-ci/soldr#4536).
+            return;
+        }
         match self.tx.try_send((key.to_string(), meta.clone())) {
             Ok(()) | Err(TrySendError::Disconnected(_)) => {}
             Err(TrySendError::Full(_)) => {

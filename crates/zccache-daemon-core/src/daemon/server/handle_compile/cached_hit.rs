@@ -45,9 +45,10 @@ pub(super) struct CachedHitMaterializeRequest<'a> {
     /// from compiles without depfile flags. For C/C++, `Some` makes a usable
     /// depfile mandatory: an artifact that cannot supply one is a miss (#1992).
     pub(super) current_depfile_dest: Option<NormalizedPath>,
-    /// Physical OUT_DIR of the current rustc request; used only to rebase
-    /// dep-info after a cross-worktree hit, never to choose artifact bytes.
-    pub(super) current_rustc_out_dir: Option<CertifiedOutDir>,
+    /// Physical env-dep paths (`OUT_DIR`, `CARGO_MANIFEST_DIR`,
+    /// `CARGO_MANIFEST_PATH`) of the current rustc request; used only to
+    /// rebase dep-info after a cross-worktree hit, never to choose artifact bytes.
+    pub(super) current_rustc_dep_info: Option<CertifiedRustcDepInfo>,
     /// The requesting compile's key root, which replaces the logical root
     /// in a delivered C/C++ user depfile. `None` for rustc.
     pub(super) depfile_key_root: Option<NormalizedPath>,
@@ -80,7 +81,7 @@ pub(super) struct OwnedCachedHitMaterializeRequest {
     pub(super) output_path: NormalizedPath,
     pub(super) secondary_output_dir: NormalizedPath,
     pub(super) current_depfile_dest: Option<NormalizedPath>,
-    pub(super) current_rustc_out_dir: Option<CertifiedOutDir>,
+    pub(super) current_rustc_dep_info: Option<CertifiedRustcDepInfo>,
     pub(super) depfile_key_root: Option<NormalizedPath>,
     pub(super) compile_start: Instant,
     pub(super) hit_label: &'static str,
@@ -124,7 +125,7 @@ pub(super) async fn materialize_cached_compile_hit_offloaded(
                 output_path: &request.output_path,
                 secondary_output_dir: request.secondary_output_dir,
                 current_depfile_dest: request.current_depfile_dest,
-                current_rustc_out_dir: request.current_rustc_out_dir,
+                current_rustc_dep_info: request.current_rustc_dep_info,
                 depfile_key_root: request.depfile_key_root,
                 compile_start: request.compile_start,
                 hit_label: request.hit_label,
@@ -212,7 +213,7 @@ pub(super) fn materialize_cached_compile_hit(
         output_path,
         secondary_output_dir,
         current_depfile_dest,
-        current_rustc_out_dir,
+        current_rustc_dep_info,
         depfile_key_root,
         compile_start,
         hit_label,
@@ -595,21 +596,62 @@ pub(super) fn materialize_cached_compile_hit(
                 );
                 return Err(CachedHitFailure::DepfileInvalid);
             }
-            if let Some(current_out_dir) = current_rustc_out_dir.as_ref() {
-                if let Err(error) = rehydrate_rustc_out_dir_depfile(
-                    target.as_path(),
-                    Path::new(&current_out_dir.path),
-                    current_out_dir.generated_name,
-                ) {
-                    write_session_log(
-                        &state.sessions,
-                        sid,
-                        &format!(
-                            "[DIAG] rustc_out_dir_depinfo_rehydrate_failed: {}: {error}",
-                            target.display()
-                        ),
-                    );
-                    return Err(CachedHitFailure::DestinationWrite);
+            if let Some(dep_info) = current_rustc_dep_info.as_ref() {
+                // Rebase OUT_DIR before CARGO_MANIFEST_DIR so a target/build/out
+                // directory nested inside the manifest dir is rewritten by its
+                // own stricter rule first.
+                if let Some(current_out_dir) = dep_info.out_dir.as_ref() {
+                    if let Err(error) = rehydrate_rustc_out_dir_depfile(
+                        target.as_path(),
+                        Path::new(&current_out_dir.path),
+                        current_out_dir.generated_name,
+                    ) {
+                        write_session_log(
+                            &state.sessions,
+                            sid,
+                            &format!(
+                                "[DIAG] rustc_out_dir_depinfo_rehydrate_failed: {}: {error}",
+                                target.display()
+                            ),
+                        );
+                        return Err(CachedHitFailure::DestinationWrite);
+                    }
+                }
+                if let Some(current_manifest_dir) = dep_info.manifest_dir.as_deref() {
+                    if let Err(error) = rehydrate_rustc_env_dep_depfile(
+                        target.as_path(),
+                        "CARGO_MANIFEST_DIR",
+                        Path::new(current_manifest_dir),
+                        true,
+                    ) {
+                        write_session_log(
+                            &state.sessions,
+                            sid,
+                            &format!(
+                                "[DIAG] rustc_manifest_dir_depinfo_rehydrate_failed: {}: {error}",
+                                target.display()
+                            ),
+                        );
+                        return Err(CachedHitFailure::DestinationWrite);
+                    }
+                }
+                if let Some(current_manifest_path) = dep_info.manifest_path.as_deref() {
+                    if let Err(error) = rehydrate_rustc_env_dep_depfile(
+                        target.as_path(),
+                        "CARGO_MANIFEST_PATH",
+                        Path::new(current_manifest_path),
+                        false,
+                    ) {
+                        write_session_log(
+                            &state.sessions,
+                            sid,
+                            &format!(
+                                "[DIAG] rustc_manifest_path_depinfo_rehydrate_failed: {}: {error}",
+                                target.display()
+                            ),
+                        );
+                        return Err(CachedHitFailure::DestinationWrite);
+                    }
                 }
             }
         }

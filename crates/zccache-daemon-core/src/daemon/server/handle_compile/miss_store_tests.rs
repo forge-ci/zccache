@@ -105,6 +105,7 @@ async fn perf_staged_rust_hit_uses_provisional_payload_before_durable_publicatio
         publication_guard,
         resource_admission,
         MaterializationMode::Auto,
+        None,
     );
     let exclusive_gate = resource_gate.clone();
     let mut exclusive = tokio::spawn(async move { exclusive_gate.acquire(true).await });
@@ -148,7 +149,7 @@ async fn perf_staged_rust_hit_uses_provisional_payload_before_durable_publicatio
             output_path: &requested,
             secondary_output_dir: work.path().into(),
             current_depfile_dest: None,
-            current_rustc_out_dir: None,
+            current_rustc_dep_info: None,
             depfile_key_root: None,
             compile_start: Instant::now(),
             hit_label: "HIT_TEST",
@@ -579,6 +580,7 @@ async fn stop_persistence_failed_staged_rust_is_reported_after_provisional_remov
         publication_guard,
         resource_admission,
         MaterializationMode::Auto,
+        None,
     );
 
     assert!(pending_writes::await_all(&state.pending_cache_writes, crate::core::wait::PROBE).await);

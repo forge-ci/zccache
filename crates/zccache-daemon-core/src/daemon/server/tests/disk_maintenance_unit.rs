@@ -6,6 +6,8 @@ use super::*;
 // #1687) live in `disk_maintenance_retired_stores.rs`, split out to keep this
 // file under the repo's LOC ceiling. `#[path]` because this file is wired in
 // as a `#[path]`-loaded `mod tests`, not as a `tests/mod.rs`.
+#[path = "disk_maintenance_exclusive_gc.rs"]
+mod exclusive_gc;
 #[path = "disk_maintenance_retired_stores.rs"]
 mod retired_stores;
 #[path = "disk_maintenance_trash.rs"]
@@ -29,6 +31,7 @@ fn artifact(key: &str, bytes: u64, now: SystemTime, age: Duration) -> DiskArtifa
         legacy_files: Vec::new(),
         staged: false,
         staged_generation: None,
+        stale_exclusive_checkout: false,
     }
 }
 

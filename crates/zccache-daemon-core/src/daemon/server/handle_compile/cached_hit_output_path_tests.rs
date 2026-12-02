@@ -78,7 +78,7 @@ fn materialize(
         output_path,
         secondary_output_dir,
         current_depfile_dest: None,
-        current_rustc_out_dir: None,
+        current_rustc_dep_info: None,
         depfile_key_root: None,
         compile_start: Instant::now(),
         hit_label: "HIT_TEST",
@@ -180,9 +180,12 @@ async fn perf_rustc_out_dir_hit_materializes_b_depinfo_without_a_paths() {
         output_path: &output_path,
         secondary_output_dir: output_path.parent().expect("output parent").into(),
         current_depfile_dest: Some(depfile_dest.clone()),
-        current_rustc_out_dir: Some(CertifiedOutDir {
-            path: b_out.to_string_lossy().into_owned(),
-            generated_name: Some("bindgen.rs"),
+        current_rustc_dep_info: Some(CertifiedRustcDepInfo {
+            out_dir: Some(CertifiedOutDir {
+                path: b_out.to_string_lossy().into_owned(),
+                generated_name: Some("bindgen.rs"),
+            }),
+            ..CertifiedRustcDepInfo::default()
         }),
         depfile_key_root: None,
         compile_start: Instant::now(),

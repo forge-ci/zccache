@@ -290,7 +290,7 @@ pub(super) fn new_shared_state(
         watcher_active: AtomicBool::new(false),
         watcher_degradations: AtomicU64::new(0),
         rsp_cache: DashMap::new(),
-        request_cache: DashMap::new(),
+        request_cache: RequestCache::new(),
         session_worktree_roots: DashMap::new(),
         ended_sessions: DashMap::new(),
         request_validation_cache: DashMap::new(),

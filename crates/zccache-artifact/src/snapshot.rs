@@ -607,6 +607,7 @@ mod tests {
                 },
             )]),
             output_modes: vec![0o644, 0o600],
+            exclusive_repo_root: None,
         };
         store.insert(&key, &meta);
         let destination = temp.path().join("snapshot");

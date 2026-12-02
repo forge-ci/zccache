@@ -140,55 +140,54 @@ pub(super) fn rustc_env_dep_store_value(
                 return Some(candidate);
             }
         }
+    } else if let Some(candidate) =
+        portable_manifest_env_store_value(client_env, name, key_root, outputs)
+    {
+        return Some(candidate);
     }
     rustc_env_dep_cache_value(client_env, name, source_path, resolved_includes)
 }
 
 /// Value used for artifact identity when an existing entry is checked.
 ///
-/// `recorded_out_dir` is [`recorded_root_relative_out_dir`], resolved by the
-/// caller *before* it enters the depgraph: the check paths invoke this from
-/// inside a held context guard, and reading the graph again from there
-/// deadlocks the compile. The root-relative `OUT_DIR` is used only when the
-/// entry recorded exactly it, i.e. a prior compile proved the path absent from
-/// its outputs; every other entry keeps its certificate or physical value.
+/// `recorded` is [`recorded_root_relative_env_deps`], resolved by the caller
+/// *before* it enters the depgraph: the check paths invoke this from inside a
+/// held context guard, and reading the graph again from there deadlocks the
+/// compile. Root-relative values are used only when the entry recorded
+/// exactly them, i.e. a prior compile proved the path absent from its outputs;
+/// every other entry keeps its certificate or physical value.
 pub(super) fn rustc_env_dep_lookup_value(
-    recorded_out_dir: Option<&str>,
+    recorded: &RecordedRootRelativeEnvDeps,
     client_env: Option<&[(String, String)]>,
     name: &str,
     source_path: &Path,
     resolved_includes: &[NormalizedPath],
 ) -> Option<String> {
-    if name == "OUT_DIR" {
-        if let Some(candidate) = recorded_out_dir {
-            return Some(candidate.to_owned());
+    match name {
+        "OUT_DIR" => {
+            if let Some(candidate) = recorded.out_dir.as_deref() {
+                return Some(candidate.to_owned());
+            }
         }
+        "CARGO_MANIFEST_DIR" => {
+            if let Some(candidate) = recorded.manifest_dir.as_deref() {
+                return Some(candidate.to_owned());
+            }
+        }
+        "CARGO_MANIFEST_PATH" => {
+            if let Some(candidate) = recorded.manifest_path.as_deref() {
+                return Some(candidate.to_owned());
+            }
+        }
+        _ => {}
     }
     rustc_env_dep_cache_value(client_env, name, source_path, resolved_includes)
-}
-
-/// The root-relative `OUT_DIR` this context's entry recorded, if any. Reads
-/// the depgraph, so never call it while holding a graph guard.
-pub(super) fn recorded_root_relative_out_dir(
-    state: &SharedState,
-    context_key: &ContextKey,
-    client_env: Option<&[(String, String)]>,
-) -> Option<String> {
-    let graph = state.dep_graph.load();
-    let key_root = graph.get_key_root(context_key);
-    let candidate =
-        root_relative_out_dir_value(client_env, key_root.as_ref().map(|r| r.as_path()))?;
-    let recorded = graph
-        .get_rustc_env_deps(context_key)?
-        .into_iter()
-        .find_map(|(dep, hash)| (dep == "OUT_DIR").then_some(hash))??;
-    (crate::depgraph::hash_env_dep_value(Some(&candidate)) == Some(recorded)).then_some(candidate)
 }
 
 /// `OUT_DIR` relative to the remapped worktree root, or `None` when path
 /// remapping is off or `OUT_DIR` lies outside the root (a target dir outside
 /// the checkout cannot be rebased, so it keeps its physical identity).
-fn root_relative_out_dir_value(
+pub(super) fn root_relative_out_dir_value(
     client_env: Option<&[(String, String)]>,
     key_root: Option<&Path>,
 ) -> Option<String> {
@@ -249,7 +248,7 @@ pub(super) fn rebase_into_current_out_dir(
 /// True when no compiler output other than dep-info contains `text`, in
 /// either slash spelling. Dep-info always names `OUT_DIR` and is rebased on
 /// replay; an unreadable output fails closed.
-fn outputs_omit_text(outputs: &[RustcOutputFile], text: &str) -> bool {
+pub(super) fn outputs_omit_text(outputs: &[RustcOutputFile], text: &str) -> bool {
     if text.is_empty() || outputs.is_empty() {
         return false;
     }
@@ -280,22 +279,15 @@ fn outputs_omit_text(outputs: &[RustcOutputFile], text: &str) -> bool {
         })
 }
 
-/// Physical path to replay in dep-info after a hit whose `OUT_DIR` identity
-/// was location-independent. Absent proof must not authorize any dep-info
-/// transformation.
-pub(super) fn certified_rustc_out_dir(
+/// Physical `OUT_DIR` to replay in dep-info when a per-release certificate
+/// matched. Absent proof must not authorize any dep-info transformation.
+pub(super) fn certified_rustc_out_dir_from_certificate(
     state: &SharedState,
     context_key: &ContextKey,
     client_env: Option<&[(String, String)]>,
     source_path: &Path,
 ) -> Option<CertifiedOutDir> {
     let path = rustc_env_dep_value(client_env, "OUT_DIR")?.to_owned();
-    if recorded_root_relative_out_dir(state, context_key, client_env).is_some() {
-        return Some(CertifiedOutDir {
-            path,
-            generated_name: None,
-        });
-    }
     let includes = state.dep_graph.load().get_includes(context_key)?;
     let certificate = matching_certificate(client_env, source_path, &includes)?;
     Some(CertifiedOutDir {

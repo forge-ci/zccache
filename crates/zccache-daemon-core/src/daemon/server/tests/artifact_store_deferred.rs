@@ -178,6 +178,7 @@ fn synthetic_index_entry(total_size: u64) -> crate::artifact::ArtifactIndex {
         stored_at_secs: 0,
         rustc_verdicts: Default::default(),
         output_modes: Vec::new(),
+        exclusive_repo_root: None,
     }
 }
 

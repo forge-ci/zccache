@@ -1,6 +1,7 @@
 //! Batched durable metadata over the existing checksummed KV owner.
+use super::compat::{decode_checkpoint_rows, decode_delta_rows};
 use super::{ArtifactIndex, ArtifactStore};
-use crate::journal::{decode_record, encode_record, Journal};
+use crate::journal::{encode_record, Journal};
 use std::collections::BTreeMap;
 use std::sync::{atomic::Ordering, Arc};
 const NAMESPACE: &str = "artifact-index-v1";
@@ -166,13 +167,13 @@ impl ArtifactStore {
     ) -> std::io::Result<Vec<(String, ArtifactIndex)>> {
         let view = self.journal().read()?;
         let mut rows: BTreeMap<String, ArtifactIndex> = match view.checkpoint {
-            Some(bytes) => decode_record::<Vec<(String, ArtifactIndex)>>(&bytes)?,
+            Some(bytes) => decode_checkpoint_rows(&bytes)?,
             None => rows,
         }
         .into_iter()
         .collect();
         for bytes in view.records {
-            for (key, value) in decode_record::<Vec<Row>>(&bytes)? {
+            for (key, value) in decode_delta_rows(&bytes)? {
                 match value {
                     Some(value) => {
                         rows.insert(key, value);
