@@ -285,6 +285,35 @@ pub(super) fn requires_exclusive_access(
 fn is_known_rust_amalgamation(args: &[String]) -> bool {
     rust_crate_name(args).is_some_and(|name| KNOWN_RUST_AMALGAMATIONS.contains(&name))
         && rust_crate_types_are_non_linking(args)
+        && !rust_emit_is_metadata_only(args)
+}
+
+/// Whether `--emit` requests only metadata (and optionally dep-info), i.e.
+/// `cargo check`, `cargo clippy`, or `cargo dylint`. Such units perform no
+/// LLVM codegen and do not need the 30s exclusive barrier drain (soldr#4519).
+fn rust_emit_is_metadata_only(args: &[String]) -> bool {
+    let mut saw_metadata = false;
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        let value = if arg == "--emit" {
+            let Some(value) = args.next() else {
+                return false;
+            };
+            value.as_str()
+        } else if let Some(value) = arg.strip_prefix("--emit=") {
+            value
+        } else {
+            continue;
+        };
+        for part in value.split(',') {
+            match part.split('=').next().unwrap_or(part).trim() {
+                "metadata" => saw_metadata = true,
+                "dep-info" => {}
+                _ => return false,
+            }
+        }
+    }
+    saw_metadata
 }
 
 pub(super) fn rust_crate_types_are_non_linking(args: &[String]) -> bool {
@@ -524,6 +553,38 @@ mod tests {
             &["--crate-name=serde".into()],
             Path::new("/registry/serde/src/lib.rs"),
         ));
+    }
+
+    #[test]
+    fn metadata_only_rust_amalgamations_remain_shared() {
+        let src = Path::new("/vendor/zccache/src/lib.rs");
+        for emit in [
+            vec!["--emit=metadata"],
+            vec!["--emit=dep-info,metadata"],
+            vec!["--emit", "dep-info=/t/x.d,metadata=/t/x.rmeta"],
+            vec!["--emit=dep-info", "--emit=metadata"],
+        ] {
+            let mut args = vec![
+                "--crate-name=zccache_daemon_core".into(),
+                "--crate-type=lib".into(),
+            ];
+            args.extend(emit.iter().map(|s| (*s).into()));
+            assert!(
+                !requires_exclusive_access(CompilerFamily::Rustc, &args, src),
+                "{emit:?}"
+            );
+        }
+        for emit in ["--emit=dep-info,metadata,link", "--emit=metadata,obj"] {
+            let args = [
+                "--crate-name=zccache_daemon_core".into(),
+                "--crate-type=lib".into(),
+                emit.into(),
+            ];
+            assert!(
+                requires_exclusive_access(CompilerFamily::Rustc, &args, src),
+                "{emit}"
+            );
+        }
     }
 
     struct KernalApiPolicy;

@@ -222,16 +222,6 @@ fn library_content_and_output_environment_invalidate_the_input_hash() {
             ),
         ),
         (
-            "RUSTUP_HOME",
-            make_env(
-                r#"{"mode":"one"}"#,
-                "0",
-                "/rustup/other",
-                "nightly-fixture",
-                "0",
-            ),
-        ),
-        (
             "RUSTUP_TOOLCHAIN",
             make_env(
                 r#"{"mode":"one"}"#,
@@ -341,13 +331,72 @@ fn cargo_environment_is_part_of_the_dylint_input_hash() {
         );
     }
     for name in [
+        "CARGO_ENCODED_RUSTFLAGS",
+        "CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS",
         "CARGO_MANIFEST_DIR",
         "CARGO_TARGET_DIR",
         "CARGO_TERM_COLOR",
         "CARGO_MAKEFLAGS",
+        "DYLINT_DRIVER_PATH",
+        "RUSTUP_HOME",
         "SOLDR_CACHE",
         "CI",
     ] {
         assert_eq!(base, hash_with(&[(name, "x")]), "{name} must not be hashed");
     }
+}
+
+/// forge-ci/soldr#4519: inner rustc identity and driver identity are already
+/// hashed separately, so relocated `RUSTUP_HOME` and `DYLINT_DRIVER_PATH`
+/// roots must produce identical Dylint cache input hashes.
+#[test]
+fn relocated_rustup_home_and_dylint_driver_path_preserve_input_hash() {
+    let temp = tempfile::tempdir().unwrap();
+    let driver = temp.path().join("dylint-driver");
+    let rustc = temp.path().join("rustc");
+    let library = temp.path().join("libfixture.so");
+    std::fs::write(&driver, b"driver").unwrap();
+    std::fs::write(&rustc, b"rustc").unwrap();
+    std::fs::write(&library, b"lint").unwrap();
+    let args = vec![
+        rustc.to_string_lossy().into_owned(),
+        "--crate-name".into(),
+        "fixture".into(),
+        "src/lib.rs".into(),
+    ];
+    let libs = serde_json::to_string(std::slice::from_ref(&library)).unwrap();
+
+    let mut root_a = vec![
+        (DYLINT_LIBS_ENV.into(), libs.clone()),
+        ("RUSTUP_HOME".into(), "/cache-a/rustup".into()),
+        (
+            "DYLINT_DRIVER_PATH".into(),
+            "/cache-a/dylint/drivers".into(),
+        ),
+        ("RUSTUP_TOOLCHAIN".into(), "nightly-2026-01-01".into()),
+    ];
+    let mut root_b = vec![
+        (DYLINT_LIBS_ENV.into(), libs),
+        ("RUSTUP_HOME".into(), "/cache-b/rustup".into()),
+        (
+            "DYLINT_DRIVER_PATH".into(),
+            "/cache-b/dylint/drivers".into(),
+        ),
+        ("RUSTUP_TOOLCHAIN".into(), "nightly-2026-01-01".into()),
+    ];
+    prepare_dylint_cache_env(
+        &NormalizedPath::new(&driver),
+        &args,
+        temp.path(),
+        &mut root_a,
+    )
+    .unwrap();
+    prepare_dylint_cache_env(
+        &NormalizedPath::new(&driver),
+        &args,
+        temp.path(),
+        &mut root_b,
+    )
+    .unwrap();
+    assert_eq!(cache_input_hash(&root_a), cache_input_hash(&root_b));
 }

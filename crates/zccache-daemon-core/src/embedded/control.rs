@@ -150,6 +150,23 @@ impl ZccacheService {
         self.daemon.materialization_mode_default()
     }
 
+    /// Set the in-memory cache eviction budget in bytes for periodic memory
+    /// maintenance (forge-ci/soldr#4519).
+    ///
+    /// Defaults to [`crate::core::config::Config::max_memory_bytes`] (1 GiB).
+    /// Embedded hosts with tighter resident-memory budgets (such as
+    /// `soldr-daemon`) can lower this without breaking struct-literal
+    /// compatibility on [`ZccacheConfig`] or [`ZccacheStartOptions`].
+    pub fn set_max_memory_bytes(&self, max_memory_bytes: u64) {
+        self.daemon.set_max_memory_bytes(max_memory_bytes);
+    }
+
+    /// The active in-memory cache eviction budget in bytes.
+    #[must_use]
+    pub fn max_memory_bytes(&self) -> u64 {
+        self.daemon.max_memory_bytes()
+    }
+
     /// Reserve one unit from the shared embedded compiler-work budget for
     /// host-owned work. The returned opaque guard releases its reservation on
     /// drop, including when a host task is cancelled.

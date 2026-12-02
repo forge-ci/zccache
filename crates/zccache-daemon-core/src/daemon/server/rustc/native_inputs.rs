@@ -118,6 +118,14 @@ fn resolve_target_archive(
     Ok(path)
 }
 
+fn is_metadata_only(parsed: &RustcParsedArgs) -> bool {
+    parsed.emit_types.iter().any(|kind| kind == "metadata")
+        && parsed
+            .emit_types
+            .iter()
+            .all(|kind| matches!(kind.as_str(), "metadata" | "dep-info"))
+}
+
 /// Synthetic extern names are internal key material, never compiler argv.
 /// Reusing externs covers fast hits, request hits, depgraph hits and stores.
 fn inputs(
@@ -156,18 +164,16 @@ fn inputs(
             )?,
         });
     }
-    // Codegen can bundle a source-declared static library without an argv -l.
-    // A metadata-only invocation records that declaration without opening the
-    // archive. Keep explicit -l and linker operands on their usual path.
-    let metadata_only = parsed.emit_types.iter().any(|kind| kind == "metadata")
-        && parsed
-            .emit_types
-            .iter()
-            .all(|kind| matches!(kind.as_str(), "metadata" | "dep-info"));
-    if !metadata_only {
+    // Codegen can bundle a source-declared static library without an argv -l,
+    // and linking reads `-C link-arg=` / `-C link-args=` file operands.
+    // A metadata-only invocation (`cargo check` / `clippy` / `dylint`) neither
+    // opens transitive archives nor invokes the linker, so skip both to avoid
+    // turning cross-target metadata checks into `non_cacheable` fallbacks
+    // (forge-ci/soldr#4519).
+    if !is_metadata_only(parsed) {
         add_transitive_archives(&dirs, cwd, &mut inputs)?;
+        add_link_arg_files(&parsed.linker_args, cwd, &mut inputs)?;
     }
-    add_link_arg_files(&parsed.linker_args, cwd, &mut inputs)?;
     Ok(inputs)
 }
 
@@ -428,7 +434,7 @@ pub(super) async fn add_inputs_async(
         .iter()
         .any(|flag| flag.starts_with("-l "))
         && native_search_dirs(parsed).is_empty()
-        && parsed.linker_args.is_empty()
+        && (is_metadata_only(parsed) || parsed.linker_args.is_empty())
     {
         return true;
     }

@@ -235,6 +235,16 @@ impl MaintenanceSchedule {
         self
     }
 
+    /// Override the in-memory eviction budget on the shared state
+    /// (forge-ci/soldr#4519).
+    #[cfg(test)]
+    pub(super) fn with_max_memory_bytes(self, max_memory_bytes: u64) -> Self {
+        self.state
+            .max_memory_bytes
+            .store(max_memory_bytes, Ordering::Relaxed);
+        self
+    }
+
     #[cfg(test)]
     pub(super) fn with_intervals(mut self, intervals: MaintenanceIntervals) -> Self {
         self.intervals = intervals;
@@ -343,7 +353,6 @@ impl MaintenanceSchedule {
     /// "the daemon got fat" with nothing in the log.
     fn start_memory_eviction(&self) -> &'static str {
         let state = Arc::clone(&self.state);
-        let budget = crate::core::config::Config::default().max_memory_bytes;
         let interval = self.intervals.memory_eviction;
         supervise::spawn_supervised(
             TASK_MEMORY_EVICTION,
@@ -370,12 +379,14 @@ impl MaintenanceSchedule {
                                 "trimmed ephemeral daemon caches"
                             );
                         }
+                        let budget = state.max_memory_bytes.load(Ordering::Relaxed);
                         let (freed, items) =
                             super::run::run_memory_eviction_pass(&state, budget).await;
                         if items > 0 {
                             tracing::info!(
                                 freed_bytes = freed,
                                 items_removed = items,
+                                budget_bytes = budget,
                                 "memory eviction"
                             );
                         }

@@ -342,6 +342,7 @@ pub(super) fn new_shared_state(
         // forwards its own ZCCACHE_MODE per request (#1683). Embedded hosts
         // seed it from their own environment at start.
         materialization_mode_default: MaterializationModeDefault::new(None),
+        max_memory_bytes: AtomicU64::new(crate::core::config::Config::default().max_memory_bytes),
     });
     shared_tier::install(&state, crate::artifact::SharedTier::from_env());
     Ok((state, index_writer_rx))
