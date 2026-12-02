@@ -97,7 +97,12 @@ jobs:
           RUSTUP_PERMIT_COPY_RENAME: "1"
         run: soldr rustup component add clippy
       - name: Run Clippy
-        run: soldr lint rust --host-only --check --features "$ZCCACHE_CLIPPY_FEATURES"
+        env:
+          SOLDR_DYLINT_CONFIGURED_TOOLCHAIN: nightly-2026-08-15
+          SOLDR_DYLINT_CONFIGURED_RUSTC_RELEASE: 1.99.0-nightly
+          SOLDR_DYLINT_CONFIGURED_RUSTC_COMMIT_HASH: d453bdd8f092d099bc336f0bda4163f809ad18e0
+          SOLDR_FORCE_MANAGED_CARGO_SUBCOMMANDS: "1"
+        run: soldr lint rust --host-only --check --lib --bins --features "$ZCCACHE_CLIPPY_FEATURES"
       - name: Enforce compiler spawn ownership (clippy disallowed-methods)
         # #2027: crates/zccache-daemon-core/clippy.toml bans
         # kernal_api::SpawnSpec::new outside daemon::server::compiler_spawn.
