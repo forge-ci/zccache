@@ -632,12 +632,84 @@ fn path_with_ninja(ninja_bin: &Path) -> String {
     )
 }
 
-/// Apply extra environment variables + PATH to a command.
-fn apply_env(cmd: &mut std::process::Command, path: &str, extra_env: &[(&str, &str)]) {
-    cmd.env("PATH", path);
-    for (k, v) in extra_env {
-        cmd.env(k, v);
+/// Kind of bounded build-tool invocation in `MesonProject`, pairing each
+/// operation with its diagnostic label and mandatory wait budget.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MesonCommandKind {
+    Setup,
+    NinjaClean,
+    NinjaBuild,
+}
+
+impl MesonCommandKind {
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Setup => "meson setup",
+            Self::NinjaClean => "ninja -t clean",
+            Self::NinjaBuild => "ninja",
+        }
     }
+
+    const fn timeout(self) -> Duration {
+        match self {
+            Self::Setup => Duration::from_secs(120),
+            Self::NinjaClean => Duration::from_secs(60),
+            Self::NinjaBuild => Duration::from_secs(300),
+        }
+    }
+}
+
+/// Environment overlay for a bounded Meson/Ninja command.
+struct MesonCommandEnv<'a> {
+    path: &'a str,
+    extra: &'a [(&'a str, &'a str)],
+}
+
+/// Apply extra environment variables + PATH to a bounded spawn specification.
+fn apply_env(
+    mut spec: crate::core::wait::CommandSpec,
+    env: &MesonCommandEnv<'_>,
+) -> crate::core::wait::CommandSpec {
+    spec = spec.env("PATH", env.path);
+    for (k, v) in env.extra {
+        spec = spec.env(*k, *v);
+    }
+    spec
+}
+
+#[allow(
+    clippy::disallowed_methods,
+    reason = "#2027: Meson/Ninja test fixture invokes build tools, not compilers"
+)]
+fn run_meson_command(
+    kind: MesonCommandKind,
+    program: &Path,
+    args: &[&str],
+    cwd: Option<&Path>,
+    env: Option<&MesonCommandEnv<'_>>,
+) -> (crate::core::wait::ProcessOutput, u128) {
+    let t = std::time::Instant::now();
+    let mut spec = crate::core::wait::CommandSpec::new(program).args(args.iter().copied());
+    if let Some(dir) = cwd {
+        spec = spec.current_dir(dir);
+    }
+    if let Some(env) = env {
+        spec = apply_env(spec, env);
+    }
+    let output = crate::core::wait::output_for(spec, kind.timeout())
+        .unwrap_or_else(|err| panic!("failed to run {}: {err}", kind.label()));
+    let ms = t.elapsed().as_millis();
+
+    assert_eq!(
+        output.exit.raw_code(),
+        0,
+        "{} failed (exit {}):\nstdout: {}\nstderr: {}",
+        kind.label(),
+        output.exit.raw_code(),
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    (output, ms)
 }
 
 impl MesonProject {
@@ -729,26 +801,21 @@ endian = 'little'
         }
 
         let path = path_with_ninja(ninja_bin);
+        let cmd_env = MesonCommandEnv {
+            path: &path,
+            extra: extra_env,
+        };
 
         // meson setup
         let t0 = std::time::Instant::now();
-        let mut cmd = std::process::Command::new(meson_bin);
-        cmd.args([
-            "setup",
-            "--native-file",
-            &native_file.to_string_lossy(),
-            &build_dir.to_string_lossy(),
-        ]);
-        cmd.current_dir(&self.source_dir);
-        apply_env(&mut cmd, &path, extra_env);
-        let output = cmd.output().expect("failed to run meson setup");
-        let setup_ms = t0.elapsed().as_millis();
-
-        assert!(
-            output.status.success(),
-            "meson setup failed:\nstdout: {}\nstderr: {}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr),
+        let native_arg = native_file.to_string_lossy();
+        let build_arg = build_dir.to_string_lossy();
+        let (_, setup_ms) = run_meson_command(
+            MesonCommandKind::Setup,
+            meson_bin,
+            &["setup", "--native-file", &native_arg, &build_arg],
+            Some(self.source_dir.as_path()),
+            Some(&cmd_env),
         );
 
         // ninja build
@@ -763,14 +830,13 @@ endian = 'little'
 
     /// Run `ninja -t clean` in the build directory (removes all build outputs).
     pub fn ninja_clean(ninja_bin: &Path, build_dir: &Path) {
-        let output = std::process::Command::new(ninja_bin)
-            .args(["-C", &build_dir.to_string_lossy(), "-t", "clean"])
-            .output()
-            .expect("failed to run ninja -t clean");
-        assert!(
-            output.status.success(),
-            "ninja clean failed: {}",
-            String::from_utf8_lossy(&output.stderr),
+        let build_arg = build_dir.to_string_lossy();
+        let _ = run_meson_command(
+            MesonCommandKind::NinjaClean,
+            ninja_bin,
+            &["-C", &build_arg, "-t", "clean"],
+            None,
+            None,
         );
     }
 
@@ -787,19 +853,104 @@ endian = 'little'
         path: &str,
         extra_env: &[(&str, &str)],
     ) -> u128 {
-        let t = std::time::Instant::now();
-        let mut cmd = std::process::Command::new(ninja_bin);
-        cmd.args(["-C", &build_dir.to_string_lossy()]);
-        apply_env(&mut cmd, path, extra_env);
-        let output = cmd.output().expect("failed to run ninja");
-        let ms = t.elapsed().as_millis();
-
-        assert!(
-            output.status.success(),
-            "ninja failed:\nstdout: {}\nstderr: {}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr),
+        let build_arg = build_dir.to_string_lossy();
+        let cmd_env = MesonCommandEnv {
+            path,
+            extra: extra_env,
+        };
+        let (_, ms) = run_meson_command(
+            MesonCommandKind::NinjaBuild,
+            ninja_bin,
+            &["-C", &build_arg],
+            None,
+            Some(&cmd_env),
         );
         ms
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PROBE_ENV_KEY: &str = "ZCCACHE_MESON_CMD_PROBE";
+
+    #[test]
+    fn meson_command_kind_budgets_and_labels_are_bounded() {
+        for kind in [
+            MesonCommandKind::Setup,
+            MesonCommandKind::NinjaClean,
+            MesonCommandKind::NinjaBuild,
+        ] {
+            assert!(!kind.label().is_empty());
+            assert!(kind.timeout() > Duration::ZERO);
+            assert!(kind.timeout() <= Duration::from_secs(600));
+        }
+        assert!(MesonCommandKind::NinjaClean.timeout() <= MesonCommandKind::Setup.timeout());
+        assert!(MesonCommandKind::Setup.timeout() <= MesonCommandKind::NinjaBuild.timeout());
+    }
+
+    #[test]
+    fn meson_command_env_probe() {
+        let Ok(mode) = std::env::var(PROBE_ENV_KEY) else {
+            return;
+        };
+        match mode.as_str() {
+            "ok" => {
+                let cwd = std::env::current_dir().unwrap();
+                assert_eq!(
+                    cwd.file_name().and_then(|n| n.to_str()),
+                    Some("meson-cwd-probe"),
+                    "expected probe cwd to end with meson-cwd-probe, got {}",
+                    cwd.display()
+                );
+            }
+            "fail" => {
+                eprintln!("intentional probe failure");
+                std::process::exit(7);
+            }
+            other => panic!("unexpected probe mode: {other}"),
+        }
+    }
+
+    #[test]
+    fn run_meson_command_applies_env_and_cwd() {
+        let temp = temp_cache_dir().unwrap();
+        let cwd = temp.path().join("meson-cwd-probe");
+        std::fs::create_dir_all(&cwd).unwrap();
+        let exe = std::env::current_exe().unwrap();
+        let path = std::env::var("PATH").unwrap_or_default();
+        let env = MesonCommandEnv {
+            path: &path,
+            extra: &[(PROBE_ENV_KEY, "ok")],
+        };
+
+        let (output, _elapsed_ms) = run_meson_command(
+            MesonCommandKind::Setup,
+            &exe,
+            &["--exact", "test_support::tests::meson_command_env_probe"],
+            Some(&cwd),
+            Some(&env),
+        );
+        assert_eq!(output.exit.raw_code(), 0);
+    }
+
+    #[test]
+    #[should_panic(expected = "meson setup failed (exit 7)")]
+    fn run_meson_command_reports_nonzero_exit() {
+        let exe = std::env::current_exe().unwrap();
+        let path = std::env::var("PATH").unwrap_or_default();
+        let env = MesonCommandEnv {
+            path: &path,
+            extra: &[(PROBE_ENV_KEY, "fail")],
+        };
+
+        let _ = run_meson_command(
+            MesonCommandKind::Setup,
+            &exe,
+            &["--exact", "test_support::tests::meson_command_env_probe"],
+            None,
+            Some(&env),
+        );
     }
 }
