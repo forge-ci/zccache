@@ -307,21 +307,30 @@ def dylint_product_pass(env: dict[str, str], targets: list[str | None]) -> int:
                 for target in targets
             ]
             results = [future.result() for future in futures]
+        for returncode, stdout, _found, _strict in results:
+            if returncode != 0:
+                print(stdout)
+                return returncode
+            found, strict, _seen = parse_json_findings(stdout)
+            if strict:
+                for line in strict:
+                    print(f"dylint product features: deny-level finding: {line}", file=sys.stderr)
+                return 1
+            findings |= found
     else:
-        results = [
-            _run_dylint_product_target(env, target, None, base_target)
-            for target in targets
-        ]
-    for returncode, stdout, _found, _strict in results:
-        if returncode != 0:
-            print(stdout)
-            return returncode
-        found, strict, _seen = parse_json_findings(stdout)
-        if strict:
-            for line in strict:
-                print(f"dylint product features: deny-level finding: {line}", file=sys.stderr)
-            return 1
-        findings |= found
+        for target in targets:
+            returncode, stdout, _found, _strict = _run_dylint_product_target(
+                env, target, None, base_target
+            )
+            if returncode != 0:
+                print(stdout)
+                return returncode
+            found, strict, _seen = parse_json_findings(stdout)
+            if strict:
+                for line in strict:
+                    print(f"dylint product features: deny-level finding: {line}", file=sys.stderr)
+                return 1
+            findings |= found
     errors = compare_feature_findings(
         findings, load_feature_baseline(DYLINT_FEATURE_BASELINE)
     )
