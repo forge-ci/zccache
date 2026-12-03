@@ -66,13 +66,13 @@ jobs:
   cancel-superseded:
     name: Cancel superseded queue runs
     if: ${{ !cancelled() && github.event_name == 'merge_group' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-24.04' }}
+    timeout-minutes: 2
     permissions:
       contents: read
       actions: write
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: ci
           persist-credentials: false
@@ -89,11 +89,12 @@ jobs:
   # post-merge catch). [gate] mode = "shadow": an unattested head is
   # reported here, not failed. The ref is ci.toml's linter pin
   # (ci/tests/test_local_gate.py keeps the two in step). This control job
-  # runs on hosted Ubuntu so it never queues behind Dell build slots.
+  # runs on forge-quick (falling back to hosted Ubuntu) so it never queues
+  # behind Dell build slots or the hosted runner queue.
   ci-mode:
     name: CI mode
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-24.04' }}
+    timeout-minutes: 2
     permissions:
       contents: read
       pull-requests: read
@@ -107,7 +108,7 @@ jobs:
       skip_wire-stability: ${{ steps.gate.outputs['skip_wire-stability'] }}
       skip_feature-matrix: ${{ steps.gate.outputs['skip_feature-matrix'] }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
@@ -116,7 +117,7 @@ jobs:
           # the fetch fast while lazily fetching only needed blobs.
           fetch-depth: 0
           filter: blob:none
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: zackees/ci.yml
           ref: eebef02a4828467adde0ab97df15c7672683c45c
