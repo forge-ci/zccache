@@ -25,7 +25,7 @@ pub(super) fn persist_staged_generation(
     let key_root = root.join(key_hex);
     fs::create_dir_all(&key_root)
         .map_err(|error| publish_error(StagedPublishFailure::StoreSetup, error))?;
-    let publish_lock = OpenOptions::new()
+    let publish_lock = fs::OpenOptions::new()
         .read(true)
         .write(true)
         .create(true)
