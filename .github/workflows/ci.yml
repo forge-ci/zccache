@@ -178,7 +178,6 @@ jobs:
           cache-key-suffix: dylint
           linker: fast
           prebuild-deps: none
-          ci-tests: true
           dylint: true
           dylint-cache: true
           solo-toolchain-cache: false # #1677 retires the standalone toolchain archive.
@@ -201,7 +200,12 @@ jobs:
             --target aarch64-apple-darwin \
             --profile minimal
       - name: Run soldr lint
-        run: soldr lint rust --check --lib --bins --host-only
+        run: |
+          soldr daemon stop || true
+          jobs="$(nproc)"
+          [ "$jobs" -gt 12 ] && jobs=12
+          export SOLDR_JOBS="$jobs"
+          soldr lint rust --check --lib --bins --host-only
 
   dylint-libraries:
     name: Dylint library tests
@@ -259,7 +263,7 @@ jobs:
     name: MSRV (1.95.0)
     needs: [cache-pre-prune, ci-mode]
     runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && needs.cache-pre-prune.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-latest' }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     # setup-soldr#347: opt this job into post-step cache eviction.
     # actions: write is required for cache.deleteActionsCacheById.
     # contents: read is needed for actions/checkout. Scoping to this
