@@ -137,6 +137,13 @@ fn missing_filename(reason: StagedPlanReason) -> StagedPlanError {
 pub(in crate::daemon::server) enum StagedOutputRole {
     Regular,
     Depfile,
+    /// Conditional sidecar declared so it stages and replays when emitted
+    /// (for example MSVC `.pdb` beside a linked `.exe`/`.dll`), but skipped
+    /// cleanly when the compiler did not produce it (#2239).
+    OptionalSidecar,
+    /// Directory bundle sidecar (for example Apple `<image>.dSYM/` from
+    /// `-C split-debuginfo=packed`, #2280).
+    Directory,
 }
 
 impl StagedOutputRole {
@@ -145,6 +152,15 @@ impl StagedOutputRole {
             Self::Depfile
         } else {
             Self::Regular
+        }
+    }
+
+    pub(in crate::daemon::server) const fn label(self) -> &'static str {
+        match self {
+            Self::Regular => "regular",
+            Self::Depfile => "depfile",
+            Self::OptionalSidecar => "optional-sidecar",
+            Self::Directory => "directory",
         }
     }
 }
@@ -228,10 +244,23 @@ impl StagedCompilePlan {
                         StagedPlanReason::OutputNameCollision,
                     ));
                 }
+                let role = if requested != primary
+                    && requested
+                        .extension()
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("pdb"))
+                {
+                    StagedOutputRole::OptionalSidecar
+                } else if requested != primary
+                    && requested.extension().is_some_and(|ext| ext == "dSYM")
+                {
+                    StagedOutputRole::Directory
+                } else {
+                    StagedOutputRole::from_kind(&output_kind(&requested))
+                };
                 outputs.push(StagedOutputPlan {
                     requested: requested.clone(),
                     staged,
-                    role: StagedOutputRole::from_kind(&output_kind(&requested)),
+                    role,
                 });
             }
             for (kind, path) in emit_specs(args) {

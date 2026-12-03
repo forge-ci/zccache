@@ -3,12 +3,13 @@ use super::super::{materialize_independent_with_mode_scoped, OutputScope, Shared
 use super::*;
 
 impl StagedCompilePlan {
-    pub(in crate::daemon::server) fn materialize_scoped(
+    fn materialize_scoped_with_retirer(
         &self,
         scope: &OutputScope,
         mode: MaterializationMode,
+        retirer: Option<&crate::daemon::server::PrivateRootRetirer>,
     ) -> io::Result<StagedMaterializationStats> {
-        let stats = self.materialize_without_cleanup_scoped(scope, mode)?;
+        let stats = self.materialize_without_cleanup_scoped_with_retirer(scope, mode, retirer)?;
         self.cleanup()
             .map_err(|error| materialization_error(error, stats))?;
         Ok(stats)
@@ -17,10 +18,11 @@ impl StagedCompilePlan {
     /// Materialize the requested outputs while retaining the private staging
     /// root for a detached durable publisher. The caller must keep this plan
     /// alive until publication has consumed every staged source.
-    pub(in crate::daemon::server) fn materialize_without_cleanup_scoped(
+    fn materialize_without_cleanup_scoped_with_retirer(
         &self,
         scope: &OutputScope,
         mode: MaterializationMode,
+        retirer: Option<&crate::daemon::server::PrivateRootRetirer>,
     ) -> io::Result<StagedMaterializationStats> {
         let mut stats = StagedMaterializationStats::default();
         let requested_outputs = self
@@ -45,6 +47,47 @@ impl StagedCompilePlan {
                 )
                 .map_err(|error| materialization_error(error, stats))?;
             }
+            if output.role == StagedOutputRole::OptionalSidecar {
+                match std::fs::symlink_metadata(output.staged.as_path()) {
+                    Ok(_) => {}
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                    Err(error) => {
+                        return Err(materialization_error(
+                            io::Error::new(
+                                error.kind(),
+                                format_materialization_failure(&self.root, output, &error),
+                            ),
+                            stats,
+                        ));
+                    }
+                }
+            }
+            if output.role == StagedOutputRole::Directory {
+                let destination = scope
+                    .output(output.requested.as_path())
+                    .map_err(|error| materialization_error(error, stats))?;
+                if let Some(parent) = output.requested.parent() {
+                    std::fs::create_dir_all(parent)
+                        .map_err(|error| materialization_error(error, stats))?;
+                }
+                let copied_bytes = super::super::copy_directory_tree_transactional(
+                    output.staged.as_path(),
+                    destination.as_ref(),
+                    retirer,
+                )
+                .map_err(|error| {
+                    materialization_error(
+                        io::Error::new(
+                            error.kind(),
+                            format_materialization_failure(&self.root, output, &error),
+                        ),
+                        stats,
+                    )
+                })?;
+                stats.copy_count = stats.copy_count.saturating_add(1);
+                stats.copy_bytes = stats.copy_bytes.saturating_add(copied_bytes);
+                continue;
+            }
             let destination = scope
                 .output(output.requested.as_path())
                 .map_err(|error| materialization_error(error, stats))?;
@@ -61,11 +104,7 @@ impl StagedCompilePlan {
                 materialization_error(
                     io::Error::new(
                         error.kind(),
-                        format!(
-                            "{} -> {}: {error}",
-                            output.staged.display(),
-                            output.requested.display()
-                        ),
+                        format_materialization_failure(&self.root, output, &error),
                     ),
                     stats,
                 )
@@ -87,14 +126,19 @@ impl StagedCompilePlan {
         state: &SharedState,
         mode: MaterializationMode,
     ) -> std::io::Result<StagedMaterializationStats> {
-        self.materialize_scoped(&OutputScope::for_state(state)?, mode)
+        let retirer = state.staging.retirer();
+        self.materialize_scoped_with_retirer(
+            &OutputScope::for_state(state)?,
+            mode,
+            retirer.as_ref(),
+        )
     }
     #[cfg(test)]
     pub(in crate::daemon::server) fn materialize(
         &self,
         mode: MaterializationMode,
     ) -> std::io::Result<StagedMaterializationStats> {
-        self.materialize_scoped(&OutputScope::unrestricted_for_test(), mode)
+        self.materialize_scoped_with_retirer(&OutputScope::unrestricted_for_test(), mode, None)
     }
 
     pub(in crate::daemon::server) fn materialize_without_cleanup_for_state(
@@ -102,13 +146,66 @@ impl StagedCompilePlan {
         state: &SharedState,
         mode: MaterializationMode,
     ) -> std::io::Result<StagedMaterializationStats> {
-        self.materialize_without_cleanup_scoped(&OutputScope::for_state(state)?, mode)
+        let retirer = state.staging.retirer();
+        self.materialize_without_cleanup_scoped_with_retirer(
+            &OutputScope::for_state(state)?,
+            mode,
+            retirer.as_ref(),
+        )
     }
     #[cfg(test)]
     pub(in crate::daemon::server) fn materialize_without_cleanup(
         &self,
         mode: MaterializationMode,
     ) -> std::io::Result<StagedMaterializationStats> {
-        self.materialize_without_cleanup_scoped(&OutputScope::unrestricted_for_test(), mode)
+        self.materialize_without_cleanup_scoped_with_retirer(
+            &OutputScope::unrestricted_for_test(),
+            mode,
+            None,
+        )
     }
+}
+
+fn format_materialization_failure(
+    root: &NormalizedPath,
+    output: &StagedOutputPlan,
+    error: &io::Error,
+) -> String {
+    const MAX_REPORTED_ENTRIES: usize = 32;
+    let staging_state = match std::fs::read_dir(root.as_path()) {
+        Ok(entries) => {
+            let mut names = entries
+                .filter_map(Result::ok)
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .collect::<Vec<_>>();
+            names.sort();
+            let total = names.len();
+            if total > MAX_REPORTED_ENTRIES {
+                names.truncate(MAX_REPORTED_ENTRIES);
+                format!(
+                    "produced outputs were: [{}, ... ({} total)]",
+                    names.join(", "),
+                    total
+                )
+            } else {
+                format!("produced outputs were: [{}]", names.join(", "))
+            }
+        }
+        Err(read_error) if read_error.kind() == io::ErrorKind::NotFound => {
+            format!("staging directory missing: {}", root.display())
+        }
+        Err(read_error) => {
+            format!(
+                "staging directory unreadable ({}): {read_error}",
+                root.display()
+            )
+        }
+    };
+    format!(
+        "{} -> {} (payload declared as {}; {}): {error}",
+        output.staged.display(),
+        output.requested.display(),
+        output.role.label(),
+        staging_state,
+    )
 }

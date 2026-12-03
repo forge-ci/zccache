@@ -911,3 +911,192 @@ fn cc_plan_rewrites_joined_mf_flag_without_hanging() {
     assert_eq!(plan.outputs.len(), 2);
     plan.cleanup().unwrap();
 }
+
+/// Regression test for #2239: MSVC `.pdb` sidecars are declared so they stage
+/// and replay when emitted, but compiles that emit no `.pdb` (e.g. debuginfo
+/// disabled or windows-gnu host) must not fail materialization with NotFound.
+#[test]
+fn rustc_optional_pdb_sidecar_skips_missing_and_materializes_present() {
+    let temp = tempdir().unwrap();
+    let staging = temp.path().join("staging");
+    let out_dir = temp.path().join("rustc-output");
+    let primary: NormalizedPath = out_dir.join("doc_demo.exe").into();
+    let depfile: NormalizedPath = out_dir.join("doc_demo.d").into();
+    let pdb: NormalizedPath = out_dir.join("doc_demo.pdb").into();
+    let args: Vec<String> = vec![
+        "--crate-name".into(),
+        "doc_demo".into(),
+        "--emit=dep-info,link".into(),
+        "--out-dir".into(),
+        out_dir.to_string_lossy().into_owned(),
+        "lib.rs".into(),
+    ];
+    let expected = vec![primary.clone(), depfile.clone(), pdb.clone()];
+
+    // Case 1: compiler produced exe + depfile, but no pdb.
+    let plan = StagedCompilePlan::rustc(&staging, &args, &primary, &expected, temp.path())
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        plan.outputs
+            .iter()
+            .find(|output| output.requested == pdb)
+            .map(|output| output.role),
+        Some(StagedOutputRole::OptionalSidecar)
+    );
+    std::fs::write(
+        plan.staged_for_requested(primary.as_path()).unwrap(),
+        b"exe",
+    )
+    .unwrap();
+    std::fs::write(
+        plan.staged_for_requested(depfile.as_path()).unwrap(),
+        b"doc_demo.exe: lib.rs\n",
+    )
+    .unwrap();
+    plan.materialize_without_cleanup(MaterializationMode::Auto)
+        .expect("missing optional pdb must not fail materialization");
+    assert_eq!(std::fs::read(primary.as_path()).unwrap(), b"exe");
+    assert!(depfile.exists());
+    assert!(!pdb.exists());
+    plan.cleanup().unwrap();
+
+    // Case 2: compiler DID emit the pdb; it must be materialized too.
+    let plan = StagedCompilePlan::rustc(&staging, &args, &primary, &expected, temp.path())
+        .unwrap()
+        .unwrap();
+    std::fs::write(
+        plan.staged_for_requested(primary.as_path()).unwrap(),
+        b"exe2",
+    )
+    .unwrap();
+    std::fs::write(
+        plan.staged_for_requested(depfile.as_path()).unwrap(),
+        b"doc_demo.exe: lib.rs\n",
+    )
+    .unwrap();
+    std::fs::write(
+        plan.staged_for_requested(pdb.as_path()).unwrap(),
+        b"pdb-bytes",
+    )
+    .unwrap();
+    plan.materialize_without_cleanup(MaterializationMode::Auto)
+        .expect("present optional pdb must materialize");
+    assert_eq!(std::fs::read(primary.as_path()).unwrap(), b"exe2");
+    assert_eq!(std::fs::read(pdb.as_path()).unwrap(), b"pdb-bytes");
+    plan.cleanup().unwrap();
+}
+
+/// Regression test for #2239: when a required output is missing from staging,
+/// distinguish "declared output was never produced" from "staging directory
+/// vanished".
+#[test]
+fn missing_required_staged_output_reports_produced_outputs_and_missing_root() {
+    let temp = tempdir().unwrap();
+    let root: NormalizedPath = temp.path().join("private").into();
+    std::fs::create_dir_all(root.as_path()).unwrap();
+    std::fs::write(root.join("doc_demo.d"), b"dep").unwrap();
+    let plan = StagedCompilePlan::for_test(
+        root.clone(),
+        vec![StagedOutputPlan {
+            requested: temp.path().join("out/doc_demo.exe").into(),
+            staged: root.join("doc_demo.exe"),
+            role: StagedOutputRole::Regular,
+        }],
+    );
+
+    let err = plan
+        .materialize_without_cleanup(MaterializationMode::Auto)
+        .expect_err("missing required output must fail");
+    let msg = err.to_string();
+    assert!(msg.contains("doc_demo.exe"), "missing source named: {msg}");
+    assert!(
+        msg.contains("payload declared as regular"),
+        "role named: {msg}"
+    );
+    assert!(
+        msg.contains("produced outputs were: [doc_demo.d]"),
+        "observed staging entries listed: {msg}"
+    );
+
+    std::fs::remove_dir_all(root.as_path()).unwrap();
+    let err = plan
+        .materialize_without_cleanup(MaterializationMode::Auto)
+        .expect_err("missing staging dir must fail");
+    let msg = err.to_string();
+    assert!(
+        msg.contains("staging directory missing"),
+        "vanished staging root distinguished: {msg}"
+    );
+}
+
+/// Regression test for #2280: Apple `.dSYM` directory bundles from
+/// `-C split-debuginfo=packed` are staged with `StagedOutputRole::Directory`
+/// and uplifted transactionally from staging without deleting the staged tree.
+#[test]
+fn rustc_apple_dsym_directory_is_staged_and_uplifted_preserving_tree() {
+    let temp = tempdir().unwrap();
+    let staging = temp.path().join("staging");
+    let out_dir = temp.path().join("target/aarch64-apple-darwin/release/deps");
+    let primary: NormalizedPath = out_dir.join("kernal_symbolize-abc").into();
+    let depfile: NormalizedPath = out_dir.join("kernal_symbolize-abc.d").into();
+    let dsym: NormalizedPath = out_dir.join("kernal_symbolize-abc.dSYM").into();
+    let args: Vec<String> = vec![
+        "--crate-name".into(),
+        "kernal_symbolize".into(),
+        "--crate-type=bin".into(),
+        "--target=aarch64-apple-darwin".into(),
+        "--emit=dep-info,link".into(),
+        "-Csplit-debuginfo=packed".into(),
+        "-Cdebuginfo=2".into(),
+        "--out-dir".into(),
+        out_dir.to_string_lossy().into_owned(),
+        "src/main.rs".into(),
+    ];
+    let expected = vec![primary.clone(), depfile.clone(), dsym.clone()];
+    let plan = StagedCompilePlan::rustc(&staging, &args, &primary, &expected, temp.path())
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        plan.outputs
+            .iter()
+            .find(|output| output.requested == dsym)
+            .map(|output| output.role),
+        Some(StagedOutputRole::Directory)
+    );
+
+    let staged_primary = plan.staged_for_requested(primary.as_path()).unwrap();
+    let staged_depfile = plan.staged_for_requested(depfile.as_path()).unwrap();
+    let staged_dsym = plan.staged_for_requested(dsym.as_path()).unwrap();
+    std::fs::write(staged_primary.as_path(), b"macho-bin").unwrap();
+    std::fs::write(
+        staged_depfile.as_path(),
+        b"kernal_symbolize-abc: src/main.rs\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(staged_dsym.join("Contents/Resources/DWARF")).unwrap();
+    std::fs::write(staged_dsym.join("Contents/Info.plist"), b"<plist/>").unwrap();
+    std::fs::write(
+        staged_dsym.join("Contents/Resources/DWARF/kernal_symbolize-abc"),
+        b"dwarf-payload",
+    )
+    .unwrap();
+
+    plan.materialize_without_cleanup(MaterializationMode::Auto)
+        .expect("apple dSYM bundle must materialize from staging");
+
+    assert_eq!(std::fs::read(primary.as_path()).unwrap(), b"macho-bin");
+    assert_eq!(
+        std::fs::read(dsym.join("Contents/Info.plist")).unwrap(),
+        b"<plist/>"
+    );
+    assert_eq!(
+        std::fs::read(dsym.join("Contents/Resources/DWARF/kernal_symbolize-abc")).unwrap(),
+        b"dwarf-payload"
+    );
+    assert!(
+        staged_dsym.join("Contents/Info.plist").is_file(),
+        "staged dSYM must remain intact for detached durable publication"
+    );
+    plan.cleanup().unwrap();
+}

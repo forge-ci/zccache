@@ -99,6 +99,40 @@ fn copy_tree(from: &Path, to: &Path) {
     }
 }
 
+fn replace_root_variants(mut text: String, from: &str, to: &str) -> String {
+    if from.contains('\\') {
+        let from_escaped = from.replace('\\', "\\\\");
+        let to_escaped = to.replace('\\', "\\\\");
+        text = text.replace(&from_escaped, &to_escaped);
+    }
+    text = text.replace(from, to);
+    let from_dot = from.replace('\\', "/");
+    let to_dot = to.replace('\\', "/");
+    text = text.replace(&from_dot, &to_dot);
+    // Clang DOT labels normalize separators and omit the leading slash.
+    text.replace(
+        from_dot.trim_start_matches('/'),
+        to_dot.trim_start_matches('/'),
+    )
+}
+
+fn restore_mirrored_text(text: String, old: &Path, new: &Path) -> String {
+    let mut restored = replace_root_variants(text, &new.to_string_lossy(), &old.to_string_lossy());
+    if let (Ok(canon_old), Ok(canon_new)) = (std::fs::canonicalize(old), std::fs::canonicalize(new))
+    {
+        let canon_old = crate::core::path::NormalizedPath::new(canon_old);
+        let canon_new = crate::core::path::NormalizedPath::new(canon_new);
+        if canon_new.as_path() != new || canon_old.as_path() != old {
+            restored = replace_root_variants(
+                restored,
+                &canon_new.to_string_lossy(),
+                &canon_old.to_string_lossy(),
+            );
+        }
+    }
+    restored
+}
+
 #[allow(
     clippy::disallowed_methods,
     reason = "test executor runs a real compiler in an isolated mirror"
@@ -107,18 +141,9 @@ async fn mirror_compile(compiler: &Path, root: &Path, job: &CompileJob) -> Execu
     let sandbox = TempDir::new().unwrap();
     let old = root.to_string_lossy();
     let new = sandbox.path().to_string_lossy();
-    let old_dot = old.replace('\\', "/");
-    let new_dot = new.replace('\\', "/");
     let remap = |s: &str| s.replace(old.as_ref(), new.as_ref());
     let restore = |bytes: Vec<u8>| match String::from_utf8(bytes) {
-        // Clang DOT labels normalize separators and omit the leading slash.
-        Ok(text) => text
-            .replace(new.as_ref(), old.as_ref())
-            .replace(
-                new_dot.trim_start_matches('/'),
-                old_dot.trim_start_matches('/'),
-            )
-            .into_bytes(),
+        Ok(text) => restore_mirrored_text(text, root, sandbox.path()).into_bytes(),
         Err(error) => error.into_bytes(),
     };
     copy_tree(&root.join("work"), &sandbox.path().join("work"));
@@ -220,7 +245,10 @@ fn request(temp: &TempDir, rust: bool) -> CompileRequest {
             },
             vec![
                 "-c".into(),
-                work.join("unit.c").to_string_lossy().into_owned(),
+                // Use a cwd-relative source path so Windows COFF `.file`
+                // symbols stay identical between the mirrored sandbox and local
+                // verification builds (#2224).
+                "unit.c".into(),
                 "-o".into(),
                 work.join("unit.o").to_string_lossy().into_owned(),
             ],
@@ -253,14 +281,47 @@ fn fake(temp: &TempDir, req: &CompileRequest, mode: u8) -> Arc<Fake> {
 }
 
 fn check_input(job: &CompileJob, path: &Path) {
+    let canonical = path
+        .parent()
+        .map(|parent| crate::depgraph::depfile::canonicalize_path(path, parent));
     let input = job
         .inputs
         .iter()
-        .find(|i| i.path == path)
-        .expect("manifest contains input");
+        .find(|i| {
+            i.path == path
+                || canonical
+                    .as_ref()
+                    .is_some_and(|resolved| i.path == *resolved)
+        })
+        .unwrap_or_else(|| {
+            panic!(
+                "manifest contains input {} (canonical={canonical:?}); actual={:?}",
+                path.display(),
+                job.inputs.iter().map(|i| &i.path).collect::<Vec<_>>()
+            )
+        });
     let bytes = std::fs::read(path).unwrap();
     assert_eq!(input.digest, *crate::hash::hash_bytes(&bytes).as_bytes());
     assert_eq!(input.size, bytes.len() as u64);
+}
+
+#[test]
+fn replace_root_variants_restores_windows_dot_escaped_paths() {
+    let from = r"C:\Users\RUNNER~1\AppData\Local\Temp\.tmpNEW";
+    let to = r"C:\Users\RUNNER~1\AppData\Local\Temp\.tmpOLD";
+    let dot = concat!(
+        "digraph \"dependencies\" {\n",
+        "  header_0 [ shape=\"box\", label=\"C:\\\\Users\\\\RUNNER~1\\\\AppData\\\\Local\\\\Temp\\\\.tmpNEW\\\\work\\\\unit.c\"];\n",
+        "  header_1 [ shape=\"box\", label=\"C:/Users/RUNNER~1/AppData/Local/Temp/.tmpNEW/work/unit.h\"];\n",
+        "}\n",
+    );
+    let restored = replace_root_variants(dot.to_string(), from, to);
+    assert!(
+        !restored.contains(".tmpNEW"),
+        "all sandbox paths must be rewritten: {restored}"
+    );
+    assert!(restored.contains(r"C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\.tmpOLD\\work\\unit.c"));
+    assert!(restored.contains("C:/Users/RUNNER~1/AppData/Local/Temp/.tmpOLD/work/unit.h"));
 }
 
 #[test]

@@ -778,6 +778,119 @@ fn packed_dwarf_declaration_honors_debug_shorthand_precedence() {
 }
 
 #[test]
+fn apple_packed_dsym_sidecar_follows_target_crate_type_and_debuginfo() {
+    let cwd = Path::new("/repo");
+    let primary = Path::new("/repo/target/aarch64-apple-darwin/release/deps/kernal_symbolize-abc");
+    let parse = |target: &str, crate_type: &str, extra: &[&str]| {
+        let mut args = vec![
+            "--crate-name=kernal_symbolize".to_string(),
+            format!("--crate-type={crate_type}"),
+            format!("--target={target}"),
+            "--out-dir=/repo/target/aarch64-apple-darwin/release/deps".to_string(),
+            "src/main.rs".to_string(),
+        ];
+        args.extend(extra.iter().map(|arg| (*arg).to_string()));
+        crate::depgraph::parse_rustc_args(&args, cwd)
+    };
+
+    for crate_type in ["bin", "dylib", "cdylib", "proc-macro"] {
+        let parsed = parse(
+            "aarch64-apple-darwin",
+            crate_type,
+            &[
+                "--emit=dep-info,link",
+                "-Csplit-debuginfo=packed",
+                "-Cdebuginfo=2",
+            ],
+        );
+        let dsym = apple_packed_dsym_sidecar_output_path(&parsed, primary)
+            .unwrap_or_else(|| panic!("{crate_type} on apple must declare .dSYM"));
+        assert_eq!(
+            dsym,
+            NormalizedPath::new(
+                "/repo/target/aarch64-apple-darwin/release/deps/kernal_symbolize-abc.dSYM"
+            )
+        );
+        let expected = rustc_expected_output_paths(&parsed, primary, cwd, None);
+        assert!(
+            expected.contains(&dsym),
+            "expected outputs must include .dSYM: {expected:?}"
+        );
+    }
+
+    // `-C strip=symbols` still runs dsymutil before stripping.
+    let stripped_symbols = parse(
+        "aarch64-apple-darwin",
+        "bin",
+        &[
+            "--emit=link",
+            "-Csplit-debuginfo=packed",
+            "-Cdebuginfo=2",
+            "-Cstrip=symbols",
+        ],
+    );
+    assert!(apple_packed_dsym_sidecar_output_path(&stripped_symbols, primary).is_some());
+
+    // Negative cases: non-linking crate types, metadata-only, non-packed, debuginfo off, strip=debuginfo, non-Apple.
+    for parsed in [
+        parse(
+            "aarch64-apple-darwin",
+            "rlib",
+            &["--emit=link", "-Csplit-debuginfo=packed", "-Cdebuginfo=2"],
+        ),
+        parse(
+            "aarch64-apple-darwin",
+            "staticlib",
+            &["--emit=link", "-Csplit-debuginfo=packed", "-Cdebuginfo=2"],
+        ),
+        parse(
+            "aarch64-apple-darwin",
+            "bin",
+            &[
+                "--emit=metadata",
+                "-Csplit-debuginfo=packed",
+                "-Cdebuginfo=2",
+            ],
+        ),
+        parse(
+            "aarch64-apple-darwin",
+            "bin",
+            &["--emit=link", "-Csplit-debuginfo=unpacked", "-Cdebuginfo=2"],
+        ),
+        parse(
+            "aarch64-apple-darwin",
+            "bin",
+            &["--emit=link", "-Csplit-debuginfo=packed", "-Cdebuginfo=0"],
+        ),
+        parse(
+            "aarch64-apple-darwin",
+            "bin",
+            &["--emit=link", "-Csplit-debuginfo=packed"],
+        ),
+        parse(
+            "aarch64-apple-darwin",
+            "bin",
+            &[
+                "--emit=link",
+                "-Csplit-debuginfo=packed",
+                "-Cdebuginfo=2",
+                "-Cstrip=debuginfo",
+            ],
+        ),
+        parse(
+            "x86_64-unknown-linux-gnu",
+            "bin",
+            &["--emit=link", "-Csplit-debuginfo=packed", "-Cdebuginfo=2"],
+        ),
+    ] {
+        assert!(
+            apple_packed_dsym_sidecar_output_path(&parsed, primary).is_none(),
+            "unexpected .dSYM declaration for {parsed:?}"
+        );
+    }
+}
+
+#[test]
 fn dylint_key_material_preserves_repeated_codegen_precedence() {
     let cwd = Path::new("/repo");
     let parse = |values: [&str; 2]| {
