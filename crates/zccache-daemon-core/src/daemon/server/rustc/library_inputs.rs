@@ -12,7 +12,7 @@ use crate::fscache::{FileMetadata, MetadataCache};
 use crate::hash::ContentHash;
 
 use super::super::SharedState;
-use super::library_metadata::{self, Dependency};
+use super::library_metadata::{self, Dependency, ProbeContext};
 use super::BuildContextResult;
 
 const INPUT_PREFIX: &str = "__zccache_rust_library__:";
@@ -170,30 +170,16 @@ fn resolve(
     compiler: &NormalizedPath,
     compiler_hash: ContentHash,
     files: &MetadataCache,
-    probe_dir: &Path,
+    probe: ProbeContext<'_>,
 ) -> Result<Vec<NormalizedPath>, &'static str> {
     let paths = match candidates(&dependency.stem, dirs) {
         Ok(paths) => paths,
         Err(UNRESOLVED_LIBRARY) => {
-            return relocated_candidates(
-                dependency,
-                dirs,
-                compiler,
-                compiler_hash,
-                files,
-                probe_dir,
-            );
+            return relocated_candidates(dependency, dirs, compiler, compiler_hash, files, probe);
         }
         Err(reason) => return Err(reason),
     };
-    if !matches_identity(
-        dependency,
-        &paths,
-        compiler,
-        compiler_hash,
-        files,
-        probe_dir,
-    )? {
+    if !matches_identity(dependency, &paths, compiler, compiler_hash, files, probe)? {
         return Err("transitive Rust crate identity does not match");
     }
     Ok(paths)
@@ -205,7 +191,7 @@ fn matches_identity(
     compiler: &NormalizedPath,
     compiler_hash: ContentHash,
     files: &MetadataCache,
-    probe_dir: &Path,
+    probe: ProbeContext<'_>,
 ) -> Result<bool, &'static str> {
     // Prefer metadata for inspection: shipped sysroot rlibs may deliberately
     // omit their embedded metadata. Hash all co-located flavors below because
@@ -225,7 +211,7 @@ fn matches_identity(
             })
         })
         .ok_or("missing dependency metadata")?;
-    let metadata = library_metadata::inspect(compiler, compiler_hash, selected, files, probe_dir)?;
+    let metadata = library_metadata::inspect(compiler, compiler_hash, selected, files, probe)?;
     Ok(metadata.stem == dependency.stem && metadata.hash == dependency.hash)
 }
 
@@ -237,7 +223,7 @@ fn relocated_candidates(
     compiler: &NormalizedPath,
     compiler_hash: ContentHash,
     files: &MetadataCache,
-    probe_dir: &Path,
+    probe: ProbeContext<'_>,
 ) -> Result<Vec<NormalizedPath>, &'static str> {
     let (crate_name, _) = dependency.stem.rsplit_once('-').ok_or(UNRESOLVED_LIBRARY)?;
     let mut stems = std::collections::BTreeSet::new();
@@ -271,14 +257,8 @@ fn relocated_candidates(
     let mut selected = None;
     for stem in stems {
         let paths = candidates(stem, dirs)?;
-        if matches_identity(
-            dependency,
-            &paths,
-            compiler,
-            compiler_hash,
-            files,
-            probe_dir,
-        )? && selected.replace(paths).is_some()
+        if matches_identity(dependency, &paths, compiler, compiler_hash, files, probe)?
+            && selected.replace(paths).is_some()
         {
             return Err("ambiguous relocated Rust dependency search");
         }
@@ -292,7 +272,7 @@ fn inputs(
     compiler: &NormalizedPath,
     compiler_hash: ContentHash,
     files: &MetadataCache,
-    probe_dir: &Path,
+    probe: ProbeContext<'_>,
 ) -> Result<Vec<ExternCrate>, &'static str> {
     // Amortize the default sysroot inventory only across a large fanout. Small
     // graphs and explicit targets retain exact discovery and relocation reuse.
@@ -306,16 +286,16 @@ fn inputs(
                 let hash = files
                     .lookup_normalized(&external.path)
                     .map_err(|_| "unreadable Rust library")?;
-                library_metadata::regular_archive(&external.path, hash, probe_dir)?;
+                library_metadata::regular_archive(&external.path, hash, probe.probe_dir)?;
             }
         }
         if let Some(inputs) =
-            super::library_inventory::inputs(dirs, compiler, compiler_hash, files, probe_dir)?
+            super::library_inventory::inputs(dirs, compiler, compiler_hash, files, probe)?
         {
             return Ok(inputs);
         }
     }
-    named_inputs(externs, dirs, compiler, compiler_hash, files, probe_dir)
+    named_inputs(externs, dirs, compiler, compiler_hash, files, probe)
 }
 
 fn search_directories(
@@ -345,13 +325,13 @@ fn named_inputs(
     compiler: &NormalizedPath,
     compiler_hash: ContentHash,
     files: &MetadataCache,
-    probe_dir: &Path,
+    probe: ProbeContext<'_>,
 ) -> Result<Vec<ExternCrate>, &'static str> {
     let mut resolved = Vec::new();
     let roots = externs
         .par_iter()
         .map(|external| {
-            library_metadata::inspect(compiler, compiler_hash, &external.path, files, probe_dir)
+            library_metadata::inspect(compiler, compiler_hash, &external.path, files, probe)
         })
         .collect::<Result<Vec<_>, _>>()?;
     let mut inspected = HashSet::new();
@@ -382,7 +362,7 @@ fn named_inputs(
                     compiler,
                     compiler_hash,
                     Some(&metadata.triple),
-                    probe_dir,
+                    probe,
                 )?;
                 entry.insert(search_directories(
                     dirs,
@@ -398,14 +378,7 @@ fn named_inputs(
             .map(|dependency| {
                 // An unused explicit alias need not participate in rustc's crate
                 // lookup. Resolve each named dependency through its search paths.
-                resolve(
-                    dependency,
-                    search,
-                    compiler,
-                    compiler_hash,
-                    files,
-                    probe_dir,
-                )
+                resolve(dependency, search, compiler, compiler_hash, files, probe)
             })
             .collect::<Result<Vec<_>, _>>()?;
         for (dependency, paths) in dependencies.iter().zip(&groups) {
@@ -519,6 +492,7 @@ pub(in crate::daemon::server) async fn complete_context(
     compilation: &crate::compiler::CacheableCompilation,
     result: &mut BuildContextResult,
     cwd: &Path,
+    client_env: &[(String, String)],
 ) -> Result<(), &'static str> {
     let BuildContextResult::Rustc {
         rustc_args,
@@ -556,16 +530,22 @@ pub(in crate::daemon::server) async fn complete_context(
     library_metadata::set_durable_dir(state.cache_dir.as_path());
     let state = Arc::clone(state);
     let target = rustc_args.target.clone();
+    let probe_cwd = cwd.to_path_buf();
+    let probe_env = super::super::compiler_spawn::rustup_probe_env(client_env);
     let resolved = kernal_api::async_engine::launch_blocking(move || {
         let files = state.cache_system.metadata();
-        let probe_dir = state.depfile_tmpdir.as_path();
+        let probe = ProbeContext {
+            probe_dir: state.depfile_tmpdir.as_path(),
+            cwd: probe_cwd.as_path(),
+            env: &probe_env,
+        };
         let mut sysroot_inputs = Vec::new();
         if !sysroot_names.is_empty() {
             let sysroot = library_metadata::target_directory(
                 &compiler,
                 compiler_hash,
                 target.as_deref(),
-                probe_dir,
+                probe,
             )?;
             for name in &sysroot_names {
                 let path = sysroot_library(name, &sysroot)?;
@@ -590,9 +570,9 @@ pub(in crate::daemon::server) async fn complete_context(
         let mut resolved = if externs.is_empty() {
             Ok(Vec::new())
         } else if inventory_link {
-            inputs(&externs, &dirs, &compiler, compiler_hash, files, probe_dir)
+            inputs(&externs, &dirs, &compiler, compiler_hash, files, probe)
         } else {
-            named_inputs(&externs, &dirs, &compiler, compiler_hash, files, probe_dir)
+            named_inputs(&externs, &dirs, &compiler, compiler_hash, files, probe)
         }?;
         for input in sysroot_inputs {
             if !resolved.iter().any(|known| known.path == input.path) {

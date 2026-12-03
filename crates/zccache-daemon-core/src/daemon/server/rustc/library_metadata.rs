@@ -234,12 +234,40 @@ pub(super) fn regular_archive(
     Ok(())
 }
 
+/// Execution context for rustc metadata/sysroot probes so rustup proxies
+/// resolve the same toolchain as the user compile.
+#[derive(Clone, Copy)]
+pub(super) struct ProbeContext<'a> {
+    pub(super) probe_dir: &'a Path,
+    pub(super) cwd: &'a Path,
+    pub(super) env: &'a [(String, String)],
+}
+
+impl<'a> ProbeContext<'a> {
+    pub(super) fn effective_cwd(self) -> &'a Path {
+        if self.cwd.is_dir() {
+            self.cwd
+        } else {
+            self.probe_dir
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn for_dir(dir: &'a Path) -> Self {
+        Self {
+            probe_dir: dir,
+            cwd: dir,
+            env: &[],
+        }
+    }
+}
+
 pub(super) fn inspect(
     compiler: &NormalizedPath,
     compiler_hash: ContentHash,
     library: &NormalizedPath,
     files: &MetadataCache,
-    probe_dir: &Path,
+    ctx: ProbeContext<'_>,
 ) -> Result<Arc<Metadata>, &'static str> {
     // The daemon's normal metadata cache owns stat/identity/racy-write checks.
     let digest = files
@@ -253,7 +281,7 @@ pub(super) fn inspect(
             // Inspect an immutable private copy whose digest is the memo key. Merely
             // hashing the original before/after a child would allow an ABA replacement
             // to memoize another file's metadata under the original digest.
-            let (_snapshot_dir, snapshot) = snapshot(library, digest, probe_dir)?;
+            let (_snapshot_dir, snapshot) = snapshot(library, digest, ctx.probe_dir)?;
             if library
                 .extension()
                 .is_some_and(|extension| extension == "rlib")
@@ -263,7 +291,8 @@ pub(super) fn inspect(
             let spec = super::super::compiler_spawn::rustc_library_metadata_probe_spawn(
                 compiler.as_path(),
                 &snapshot,
-                probe_dir,
+                ctx.effective_cwd(),
+                ctx.env,
             );
             let text = probe(spec, compiler.as_path())?;
             let metadata = parse(&text)?;
@@ -330,7 +359,7 @@ pub(super) fn target_directory(
     compiler: &NormalizedPath,
     compiler_hash: ContentHash,
     triple: Option<&str>,
-    probe_dir: &Path,
+    ctx: ProbeContext<'_>,
 ) -> Result<NormalizedPath, &'static str> {
     let cache = DIRECTORIES.get_or_init(|| State::new(HashMap::new()));
     let key = (compiler.clone(), compiler_hash, triple.map(str::to_owned));
@@ -343,7 +372,8 @@ pub(super) fn target_directory(
     let spec = super::super::compiler_spawn::rustc_target_library_probe_spawn(
         compiler.as_path(),
         triple,
-        probe_dir,
+        ctx.effective_cwd(),
+        ctx.env,
     );
     let output = probe(spec, compiler.as_path())?;
     let path = NormalizedPath::new(output.trim());
