@@ -407,6 +407,9 @@ pub(super) fn materialize_cached_compile_hit(
             let mut selected_payloads = Vec::with_capacity(requested_outputs.len());
             for requested in requested_outputs {
                 let Some(i) = rustc_compat_payload_index_for(&names, &requested) else {
+                    if is_optional_rustc_sidecar_path(&requested) {
+                        continue;
+                    }
                     write_session_log(
                         &state.sessions,
                         sid,
@@ -787,6 +790,11 @@ fn rustc_compat_materialization_target(
         || requested.clone(),
         |parent| parent.join(observed_name).into(),
     )
+}
+
+fn is_optional_rustc_sidecar_path(path: &std::path::Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("pdb"))
 }
 
 fn rustc_output_kind(path: &std::path::Path) -> Option<&'static str> {

@@ -45,6 +45,21 @@ impl StagedCompilePlan {
                 )
                 .map_err(|error| materialization_error(error, stats))?;
             }
+            if output.role == StagedOutputRole::OptionalSidecar {
+                match std::fs::symlink_metadata(output.staged.as_path()) {
+                    Ok(_) => {}
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                    Err(error) => {
+                        return Err(materialization_error(
+                            io::Error::new(
+                                error.kind(),
+                                format_materialization_failure(&self.root, output, &error),
+                            ),
+                            stats,
+                        ));
+                    }
+                }
+            }
             let destination = scope
                 .output(output.requested.as_path())
                 .map_err(|error| materialization_error(error, stats))?;
@@ -61,11 +76,7 @@ impl StagedCompilePlan {
                 materialization_error(
                     io::Error::new(
                         error.kind(),
-                        format!(
-                            "{} -> {}: {error}",
-                            output.staged.display(),
-                            output.requested.display()
-                        ),
+                        format_materialization_failure(&self.root, output, &error),
                     ),
                     stats,
                 )
@@ -111,4 +122,48 @@ impl StagedCompilePlan {
     ) -> std::io::Result<StagedMaterializationStats> {
         self.materialize_without_cleanup_scoped(&OutputScope::unrestricted_for_test(), mode)
     }
+}
+
+fn format_materialization_failure(
+    root: &NormalizedPath,
+    output: &StagedOutputPlan,
+    error: &io::Error,
+) -> String {
+    const MAX_REPORTED_ENTRIES: usize = 32;
+    let staging_state = match std::fs::read_dir(root.as_path()) {
+        Ok(entries) => {
+            let mut names = entries
+                .filter_map(Result::ok)
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .collect::<Vec<_>>();
+            names.sort();
+            let total = names.len();
+            if total > MAX_REPORTED_ENTRIES {
+                names.truncate(MAX_REPORTED_ENTRIES);
+                format!(
+                    "produced outputs were: [{}, ... ({} total)]",
+                    names.join(", "),
+                    total
+                )
+            } else {
+                format!("produced outputs were: [{}]", names.join(", "))
+            }
+        }
+        Err(read_error) if read_error.kind() == io::ErrorKind::NotFound => {
+            format!("staging directory missing: {}", root.display())
+        }
+        Err(read_error) => {
+            format!(
+                "staging directory unreadable ({}): {read_error}",
+                root.display()
+            )
+        }
+    };
+    format!(
+        "{} -> {} (payload declared as {}; {}): {error}",
+        output.staged.display(),
+        output.requested.display(),
+        output.role.label(),
+        staging_state,
+    )
 }

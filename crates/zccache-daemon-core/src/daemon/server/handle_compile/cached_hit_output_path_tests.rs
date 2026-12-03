@@ -242,3 +242,120 @@ async fn rustc_hit_restores_the_compiler_observed_primary_suffix() {
         "#1522: rustc's observed Wasm suffix must survive a hit"
     );
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn rustc_hit_skips_absent_optional_pdb_and_replays_present_pdb() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let server = crate::daemon::server::tests::bind_isolated_server(dir.path());
+    let state = server.state.as_ref();
+    let source_path: NormalizedPath = dir.path().join("lib.rs").into();
+    let out_dir = dir.path().join("out");
+    std::fs::create_dir_all(&out_dir).expect("out dir");
+    let exe_path: NormalizedPath = out_dir.join("doc_demo.exe").into();
+    let dep_path: NormalizedPath = out_dir.join("doc_demo.d").into();
+    let pdb_path: NormalizedPath = out_dir.join("doc_demo.pdb").into();
+    let cached_exe: NormalizedPath = state.artifact_dir.join("key-pdb-test_0");
+    let cached_dep: NormalizedPath = state.artifact_dir.join("key-pdb-test_1");
+    let cached_pdb: NormalizedPath = state.artifact_dir.join("key-pdb-test_2");
+    std::fs::write(&cached_exe, b"exe-bytes").expect("cached exe");
+    std::fs::write(&cached_dep, b"doc_demo.exe: lib.rs\n").expect("cached dep");
+    std::fs::write(&cached_pdb, b"pdb-bytes").expect("cached pdb");
+    write_authoritative_blob_digest(&cached_exe).expect("exe digest");
+    write_authoritative_blob_digest(&cached_dep).expect("dep digest");
+    write_authoritative_blob_digest(&cached_pdb).expect("pdb digest");
+
+    let sid = state.sessions.create(crate::depgraph::SessionConfig {
+        client_pid: std::process::id(),
+        working_dir: dir.path().into(),
+        log_file: None,
+        track_stats: true,
+        journal_path: None,
+        profile: false,
+        private_env: Vec::new(),
+        owner_pids: Vec::new(),
+    });
+
+    // Artifact without pdb: hit must succeed and skip optional doc_demo.pdb.
+    let meta_no_pdb = ArtifactIndex::new(
+        vec!["doc_demo.exe".into(), "doc_demo.d".into()],
+        vec![9, 21],
+        Arc::new(Vec::new()),
+        Arc::new(Vec::new()),
+        0,
+    );
+    state.artifacts.insert(
+        "key-no-pdb".to_string(),
+        CachedArtifact::from_file_payloads(meta_no_pdb, vec![cached_exe.clone(), cached_dep.clone()]),
+    );
+    let requested = vec![exe_path.clone(), dep_path.clone(), pdb_path.clone()];
+    let hit = materialize_cached_compile_hit(CachedHitMaterializeRequest {
+        state,
+        sid: &sid,
+        artifact_key_hex: "key-no-pdb",
+        verdict_keys: None,
+        source_path: &source_path,
+        output_path: &exe_path,
+        secondary_output_dir: out_dir.clone().into(),
+        current_depfile_dest: Some(dep_path.clone()),
+        current_rustc_dep_info: None,
+        depfile_key_root: None,
+        compile_start: Instant::now(),
+        hit_label: "HIT_TEST",
+        cached_error_label: "CACHED_ERROR_TEST",
+        record_compilation: true,
+        downgrade_output_metadata: false,
+        mtime_floor_paths: Vec::new(),
+        rustc_metadata_compat_outputs: Some(requested.clone()),
+        rustc_archive_hardlink_eligible: Some(false),
+        materialization_mode: MaterializationMode::Auto,
+        pch_mtime_replay: true,
+        phases: CachedHitPhases::request_cache(0, 0),
+    });
+    assert!(
+        matches!(hit, Ok(Response::CompileResult { cached: true, .. })),
+        "hit without pdb failed: {hit:?}"
+    );
+    assert_eq!(std::fs::read(&exe_path).unwrap(), b"exe-bytes");
+    assert!(!pdb_path.exists());
+
+    // Artifact with pdb: hit must replay doc_demo.pdb too.
+    let meta_with_pdb = ArtifactIndex::new(
+        vec!["doc_demo.exe".into(), "doc_demo.d".into(), "doc_demo.pdb".into()],
+        vec![9, 21, 9],
+        Arc::new(Vec::new()),
+        Arc::new(Vec::new()),
+        0,
+    );
+    state.artifacts.insert(
+        "key-with-pdb".to_string(),
+        CachedArtifact::from_file_payloads(meta_with_pdb, vec![cached_exe, cached_dep, cached_pdb]),
+    );
+    let hit = materialize_cached_compile_hit(CachedHitMaterializeRequest {
+        state,
+        sid: &sid,
+        artifact_key_hex: "key-with-pdb",
+        verdict_keys: None,
+        source_path: &source_path,
+        output_path: &exe_path,
+        secondary_output_dir: out_dir.into(),
+        current_depfile_dest: Some(dep_path),
+        current_rustc_dep_info: None,
+        depfile_key_root: None,
+        compile_start: Instant::now(),
+        hit_label: "HIT_TEST",
+        cached_error_label: "CACHED_ERROR_TEST",
+        record_compilation: true,
+        downgrade_output_metadata: false,
+        mtime_floor_paths: Vec::new(),
+        rustc_metadata_compat_outputs: Some(requested),
+        rustc_archive_hardlink_eligible: Some(false),
+        materialization_mode: MaterializationMode::Auto,
+        pch_mtime_replay: true,
+        phases: CachedHitPhases::request_cache(0, 0),
+    });
+    assert!(
+        matches!(hit, Ok(Response::CompileResult { cached: true, .. })),
+        "hit with pdb failed: {hit:?}"
+    );
+    assert_eq!(std::fs::read(&pdb_path).unwrap(), b"pdb-bytes");
+}

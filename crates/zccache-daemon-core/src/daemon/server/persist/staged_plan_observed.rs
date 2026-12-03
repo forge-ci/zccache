@@ -1,6 +1,6 @@
 //! Reconcile compiler-declared staged outputs with physical filenames.
 
-use super::staged_plan::StagedCompilePlan;
+use super::staged_plan::{StagedCompilePlan, StagedOutputRole};
 use crate::core::path::NormalizedPath;
 use std::io;
 
@@ -23,7 +23,10 @@ impl StagedCompilePlan {
             .map(|output| output.staged.clone())
             .collect();
         for output in &mut self.outputs {
-            if output.staged.is_file() {
+            if output.role == StagedOutputRole::OptionalSidecar
+                || output.staged.is_file()
+                || output.staged.is_dir()
+            {
                 continue;
             }
             let Some(declared_name) = output.staged.file_name() else {
