@@ -304,6 +304,7 @@ const RUSTC_FLAGS_WITH_VALUE: &[&str] = &[
     "-L",
     "-l",
     "-C",
+    "-Z",
     "-A",
     "-W",
     "-D",

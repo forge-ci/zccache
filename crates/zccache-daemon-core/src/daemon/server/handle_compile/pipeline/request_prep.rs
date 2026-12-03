@@ -524,6 +524,7 @@ pub(super) async fn parse_single_compile_request(
                 &compilation,
                 &mut build_result,
                 cwd,
+                client_env.as_deref().unwrap_or(&[]),
             )
             .await
             .err()

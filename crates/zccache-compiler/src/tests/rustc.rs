@@ -978,3 +978,32 @@ fn explicit_o_primary_obeys_emit_path_and_multi_output_precedence() {
         );
     }
 }
+
+#[test]
+fn rustc_nightly_dash_z_flag_with_separate_value_is_cacheable() {
+    // Cargo on nightly (including dylint-driver) passes `-Z checksum-hash-algorithm=blake3`
+    // as two separate argv entries. Without `-Z` in RUSTC_FLAGS_WITH_VALUE, the value was
+    // mistaken for a second positional source input and bypassed caching.
+    let parsed = parse_invocation(
+        "rustc",
+        &args(&[
+            "--crate-name",
+            "probe",
+            "--edition=2021",
+            "src/lib.rs",
+            "--crate-type",
+            "lib",
+            "--emit=dep-info,metadata",
+            "--out-dir",
+            "/target/debug/deps",
+            "-Z",
+            "checksum-hash-algorithm=blake3",
+        ]),
+    );
+    match parsed {
+        ParsedInvocation::Cacheable(compilation) => {
+            assert_eq!(compilation.source_file, NormalizedPath::new("src/lib.rs"));
+        }
+        other => panic!("expected -Z <opt> compile to be cacheable, got: {other:?}"),
+    }
+}

@@ -154,7 +154,7 @@ pub(super) fn build_rustc_compile_context(
     let compiler_identity_path = rustc_identity_path(compilation, cwd);
 
     let compiler_hash = compiler_hash_cache
-        .get_or_hash_rustc_identity(compiler_identity_path.as_path())
+        .get_or_hash_rustc_identity_with_env(compiler_identity_path.as_path(), client_env)
         .unwrap_or(COMPILER_HASH_UNAVAILABLE);
     if let Some(product) = link_key::linked_product(&rustc_args) {
         let linker_hash = rustc_args.linker.as_ref().map(|linker| {
@@ -205,7 +205,7 @@ pub(super) async fn build_rustc_compile_context_async(
     let compiler_identity_path = rustc_identity_path(compilation, cwd);
 
     let compiler_hash = compiler_hash_cache
-        .get_or_hash_rustc_identity_async(compiler_identity_path.as_path())
+        .get_or_hash_rustc_identity_with_env_async(compiler_identity_path.as_path(), client_env)
         .await
         .unwrap_or(COMPILER_HASH_UNAVAILABLE);
     if let Some(product) = link_key::linked_product(&rustc_args) {
