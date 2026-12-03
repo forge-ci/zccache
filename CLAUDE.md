@@ -72,7 +72,7 @@ heavy local lanes in that mode or claim a failed local gate passed. Apply the
 ./push
 ```
 
-Runs `soldr lint` (`soldr lint rust --check --lib --bins --cross-dylint` via
+Runs `soldr lint` (`soldr lint rust --check --lib --bins` via
 `prooft --push` and `ci/push_gate.py`, with repo-specific extras declared in
 `Cargo.toml` `[workspace.metadata.soldr.lint]`) plus `py-static` (`basedpyright`,
 `ruff check -I`, `ruff format --check`) on a clean committed feature branch,

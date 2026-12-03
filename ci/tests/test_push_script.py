@@ -51,7 +51,6 @@ def test_lint_lane_runs_only_soldr_lint_not_ci_lint_local_gate() -> None:
         "--check",
         "--lib",
         "--bins",
-        "--cross-dylint",
     ]
     source = (ROOT / "ci" / "push_gate.py").read_text(encoding="utf-8")
     assert "local-gate" not in source or "Local-Gate:" in source

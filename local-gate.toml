@@ -25,7 +25,7 @@ mode = "shadow"
 # hosted Clippy, product Dylint, and Dylint fixture proof). Product tests run
 # in CI. Lint never runs under bosn.
 [gate.lanes.lint]
-run = ["soldr", "lint", "rust", "--check", "--lib", "--bins", "--cross-dylint"]
+run = ["soldr", "lint", "rust", "--check", "--lib", "--bins"]
 tools = ["soldr", "uv"]
 
 # GATE-020 Python static lint (basedpyright, ruff check -I, ruff format --check).

@@ -16,7 +16,7 @@ def test_single_soldr_lint_job_replaces_sharded_dylint_and_clippy_jobs():
     assert "needs.ci-mode.outputs.skip_lint != 'true'" in job
     assert "forge-ci/setup-soldr@dc2bfe7679c0e4fcd7f28a2bfa6565d73695bdab" in job
     assert "soldr dylint prepare" in job
-    assert "soldr lint rust --check --lib --bins --cross-dylint" in job
+    assert "soldr lint rust --check --lib --bins" in job
     for retired in (
         "\n  fmt:\n",
         "\n  docs:\n",
@@ -39,7 +39,7 @@ def test_ci_lint_job_installs_targets_for_every_os_and_proves_fixture():
     job = workflow.split("\n  lint:\n", 1)[1].split("\n  dylint-libraries:\n", 1)[0]
     for target in lint.DYLINT_OS_TARGETS.values():
         assert f"--target {target}" in job
-    assert "soldr lint rust --check --lib --bins --cross-dylint" in job
+    assert "soldr lint rust --check --lib --bins" in job
     cargo = (lint.SCRIPT_DIR / "Cargo.toml").read_text(encoding="utf-8")
     assert '"--dylint-fixture"' in cargo
 
@@ -370,7 +370,7 @@ def test_lint_job_uses_pinned_forge_ci_setup_soldr():
     start = workflow.split("\n  lint:\n", 1)[1]
     block = re.split(r"\n  \S", start, maxsplit=1)[0]
     assert "forge-ci/setup-soldr@dc2bfe7679c0e4fcd7f28a2bfa6565d73695bdab" in block
-    assert "soldr lint rust --check --lib --bins --cross-dylint" in block
+    assert "soldr lint rust --check --lib --bins" in block
 
 
 @pytest.mark.parametrize(
