@@ -178,7 +178,7 @@ def _release_workflow_job(job: str) -> str:
 
 def test_release_bootstrap_uses_soldr_without_a_compiler_wrapper() -> None:
     job = _release_workflow_job("bootstrap-zccache")
-    assert "uses: zackees/setup-soldr@" in job
+    assert "uses: forge-ci/setup-soldr@" in job
     assert "dtolnay/rust-toolchain" not in job
     assert 'cache: "false"' in job
     assert 'ZCCACHE_DISABLE: "1"' in job
@@ -200,7 +200,7 @@ def test_release_metadata_uses_soldr(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(release_checks.subprocess, "run", run)
     assert release_checks.read_workspace_metadata() == {"packages": []}
     assert commands == [["/managed/soldr", "cargo", "metadata", "--no-deps", "--format-version", "1"]]
-    assert "uses: zackees/setup-soldr@" in _release_workflow_job("preflight")
+    assert "uses: forge-ci/setup-soldr@" in _release_workflow_job("preflight")
 
 
 def test_release_crate_commands_use_soldr(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -220,7 +220,7 @@ def test_release_crate_commands_use_soldr(monkeypatch: pytest.MonkeyPatch) -> No
         ["/managed/soldr", "cargo", "package", "--allow-dirty", "-p", "crate-b"],
         ["/managed/soldr", "cargo", "publish", "--allow-dirty", "-p", "crate-b"],
     ]
-    assert "uses: zackees/setup-soldr@" in _release_workflow_job("publish-crates")
+    assert "uses: forge-ci/setup-soldr@" in _release_workflow_job("publish-crates")
 
 
 def _smoke_legs() -> list[str]:

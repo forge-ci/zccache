@@ -27,7 +27,7 @@ def test_ci_lint_pin_is_the_same_everywhere() -> None:
     ref = local_gate.CI_LINT_REF
     assert re.fullmatch(r"[0-9a-f]{40}", ref)
     config = tomllib.loads((ROOT / "ci.toml").read_text(encoding="utf-8"))
-    assert config["linter"] == f"zackees/ci.yml@{ref}"
+    assert config["linter"] == f"forge-ci/ci.yml@{ref}"
     trust = tomllib.loads((ROOT / "local-gate.toml").read_text())["gate"]["trust"]
     assert {"ci.toml", "push"} <= set(trust["surfaces"])
     for workflow, job in (
@@ -39,17 +39,14 @@ def test_ci_lint_pin_is_the_same_everywhere() -> None:
         assert [
             step["with"]["ref"]
             for step in steps
-            if step.get("with", {}).get("repository") == "zackees/ci.yml"
+            if step.get("with", {}).get("repository") == "forge-ci/ci.yml"
         ] == [ref], (workflow, job)
 
 
-def test_formatting_job_runs_only_the_lint_lane() -> None:
-    """GATE-001: every check of the mirrored job lives in the gate."""
-    block = _job_block("ci.yml", "fmt")
-    runs = re.findall(r"^\s+run: (.+)$", block, re.MULTILINE)
-    assert runs == [
-        "uv run --no-project --python 3.13 python ci/local_gate.py --lane lint"
-    ]
+def test_unified_lint_job_runs_soldr_lint_and_local_gate_lanes_are_wired() -> None:
+    """#622: single `lint` job runs `soldr lint`; local_gate lanes stay consistent."""
+    block = _job_block("ci.yml", "lint")
+    assert "soldr lint rust --check --lib --bins --cross-dylint" in block
     assert {c.lane for c in local_gate.checks()} == set(local_gate.LANES)
 
 
@@ -142,49 +139,26 @@ def test_linux_check_lane_matches_hosted_commands(monkeypatch) -> None:
 
 
 def test_skippable_jobs_consume_their_ci_mode_decision() -> None:
-    for workflow, job in (
-        ("ci.yml", "fmt"),
-        ("ci.yml", "docs"),
-        ("ci.yml", "dylint"),
-        ("ci.yml", "dylint-product"),
-        ("ci.yml", "clippy"),
-    ):
-        block = _job_block(workflow, job)
-        output = f"skip_{job}"
-        assert f"needs.ci-mode.outputs.{output} != 'true'" in block, (workflow, job)
-        assert "ci-mode" in block.split("if:", 1)[0], (workflow, job)
+    block = _job_block("ci.yml", "lint")
+    assert "needs.ci-mode.outputs.skip_lint != 'true'" in block
+    assert "ci-mode" in block.split("if:", 1)[0]
 
 
-def test_both_dylint_jobs_require_the_complete_attested_lane() -> None:
-    attestations = yaml.safe_load((ROOT / "ci-attestations.yml").read_text())
-    trust = tomllib.loads((ROOT / "local-gate.toml").read_text())["gate"]["trust"]
-    for name in ("dylint", "dylint-product"):
-        key = f"ci.yml:{name}"
-        assert key in trust["skip"]
-        assert trust["covered-by"][key] == ["rust-lint"]
-        gates = attestations["jobs"][key]
-        assert gates and all(attestations["gates"][g]["lane"] == "rust-lint" for g in gates)
-        output = f"skip_{name}"
-        mode = _job_block("ci.yml", "ci-mode")
-        assert output in mode
-        # Pinned ci-lint output_name preserves the job id, including hyphens.
-        if "-" in name:
-            assert f"{output}: ${{{{ steps.gate.outputs['skip_{name}'] }}}}" in mode
-
-
-def test_clippy_skip_requires_the_complete_attested_lane() -> None:
+def test_single_lint_job_requires_complete_soldr_and_py_static_attestations() -> None:
     policy = yaml.safe_load((ROOT / "ci-attestations.yml").read_text())
     trust = tomllib.loads((ROOT / "local-gate.toml").read_text())["gate"]["trust"]
     mode = yaml.safe_load(_job_block("ci.yml", "ci-mode"))["ci-mode"]
-    key = "ci.yml:clippy"
-    assert key in trust["skip"]
-    assert trust["covered-by"][key] == ["rust-lint"]
-    assert {policy["gates"][gate]["lane"] for gate in policy["jobs"][key]} == {"rust-lint"}
+    key = "ci.yml:lint"
+    assert trust["skip"] == [key]
+    assert trust["covered-by"][key] == ["lint", "py-static"]
+    gates = policy["jobs"][key]
+    assert "rust/all/lint" in gates
+    assert {"python/all/basedpyright", "python/all/ruff-check", "python/all/ruff-format"} <= set(gates)
     platforms = tomllib.loads((ROOT / "ci.toml").read_text())["platforms"]
-    assert set(policy["jobs"][key]) == {
-        f"rust/{platform['target']}/clippy" for platform in platforms.values()
-    }
-    assert mode["outputs"]["skip_clippy"] == "${{ steps.gate.outputs.skip_clippy }}"
+    for platform in platforms.values():
+        assert f"rust/{platform['target']}/clippy" in gates
+        assert f"rust/{platform['target']}/dylint" in gates
+    assert mode["outputs"]["skip_lint"] == "${{ steps.gate.outputs.skip_lint }}"
     assert mode["permissions"]["pull-requests"] == "read"
     verify = next(step for step in mode["steps"] if step.get("id") == "gate")
     assert verify["env"]["GITHUB_TOKEN"] == "${{ github.token }}"
@@ -269,24 +243,27 @@ def test_integration_workflow_unknown_failure_is_explicit(tmp_path) -> None:
 
 
 def test_soldr_lint_covers_the_skipped_lint_jobs() -> None:
-    """ci.yml dylint/dylint-product and clippy.yml clippy skip on the
-    `rust-lint` proof, so `soldr lint` must run what they run."""
+    """The single `ci.yml:lint` job runs `soldr lint`, so Cargo.toml metadata
+    must declare all 7 shipped targets and every repo lint/docs/static extra."""
     metadata = tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]["metadata"]
     assert metadata["dylint"]["libraries"] == [{"path": "dylints/*"}]
+    platforms = tomllib.loads((ROOT / "ci.toml").read_text())["platforms"]
+    assert metadata["soldr"]["targets"] == [
+        platform["target"] for platform in platforms.values()
+    ]
     config = metadata["soldr"]["lint"]
     assert config["steps"] == ["fmt", "clippy", "dylint"]
     extras = [" ".join(extra) for extra in config["extra"]]
-    for job, workflow, command in (
-        ("dylint", "ci.yml", "ci/check_dylint_wiring.py"),
-        ("dylint", "ci.yml", "ci.lint --dylint-only --pass cross"),
-        ("dylint", "ci.yml", "ci.lint --dylint-fixture"),
-        ("dylint-product", "ci.yml", "ci.lint --dylint-only --pass product"),
-        ("clippy", "clippy.yml", "ci.lint --clippy-hosted"),
+    for command in (
+        "ci/check_dylint_wiring.py",
+        "ci.lint --static-checks",
+        "ci.lint --docs",
+        "ci.lint --clippy-hosted",
+        "ci.lint --dylint-only --pass product",
+        "ci.lint --dylint-fixture",
     ):
         assert any(command in extra for extra in extras), command
-        assert _job_block(workflow, job)
-    clippy = _job_block("clippy.yml", "clippy")
-    assert "name: Enforce compiler spawn ownership (clippy disallowed-methods)" in clippy
+    assert _job_block("ci.yml", "lint")
     assert "clippy" not in _job_block("ci.yml", "msrv").lower().replace(
         "clippy.toml", ""
     )
@@ -295,7 +272,10 @@ def test_soldr_lint_covers_the_skipped_lint_jobs() -> None:
 def test_hosted_test_jobs_do_not_depend_on_local_attestations() -> None:
     gate = tomllib.loads((ROOT / "local-gate.toml").read_text())["gate"]
     attestations = yaml.safe_load((ROOT / "ci-attestations.yml").read_text())
-    assert set(gate["lanes"]) == {check.lane for check in local_gate.checks()}
+    assert set(gate["lanes"]) == {"lint", "py-static"}
+    assert gate["lanes"]["lint"]["run"][:2] == ["soldr", "lint"]
+    assert "--cross-dylint" in gate["lanes"]["lint"]["run"]
+    assert {g["lane"] for g in attestations["gates"].values()} == {"lint", "py-static"}
     assert all("pytest" not in check.argv for check in local_gate.checks())
     assert all(check.argv[0] != "bosn" for check in local_gate.checks())
     assert all("bosn" not in lane["tools"] for lane in gate["lanes"].values())

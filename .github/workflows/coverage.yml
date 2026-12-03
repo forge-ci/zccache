@@ -75,7 +75,7 @@ jobs:
       - uses: actions/checkout@v6
       - name: Wait for current-main cache pre-prune
         uses: ./.github/actions/wait-cache-pre-prune
-      - uses: zackees/setup-soldr@08401a52243ea9d3735722754811db367264a115 # setup-soldr#746
+      - uses: forge-ci/setup-soldr@dc2bfe7679c0e4fcd7f28a2bfa6565d73695bdab # setup-soldr#746
         env:
           # This job installs Rust components after setup. Use writable Rustup.
           RUSTUP_TOOLCHAIN: "1.95.0"
@@ -108,7 +108,7 @@ jobs:
       - name: Install cargo-llvm-cov
         uses: taiki-e/install-action@cargo-llvm-cov
       - name: Stop setup-soldr builder cache before coverage tests
-        uses: zackees/setup-soldr/cleanup@08401a52243ea9d3735722754811db367264a115 # setup-soldr#746
+        uses: forge-ci/setup-soldr/cleanup@dc2bfe7679c0e4fcd7f28a2bfa6565d73695bdab # setup-soldr#746
       - name: Generate coverage
         env:
           SOLDR_CACHE_DIR: ${{ runner.temp }}/zccache-self-tests/coverage

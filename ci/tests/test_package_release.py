@@ -276,7 +276,7 @@ def test_cross_builds_go_through_the_blessed_soldr_surface() -> None:
     assert "cargo xwin" not in action
 
     # setup-soldr owns the whole target lifecycle for cross lanes.
-    assert "zackees/setup-soldr@" in action
+    assert "forge-ci/setup-soldr@" in action
     assert "cross-targets: ${{ inputs.cross_compile == 'true'" in action
 
     # Builds go through the blessed surface, still one rustc child at a time.

@@ -11,7 +11,7 @@
 # count -- over-stating the budget for every small shape.
 schema  = 3
 profile = "rust-cli"
-linter  = "zackees/ci.yml@eebef02a4828467adde0ab97df15c7672683c45c"
+linter  = "forge-ci/ci.yml@f8fc3b6771d6fb9ca5444d86e7a88ef04a3057b7"
 
 # ── Platforms ─────────────────────────────────────────────────────────────────
 # The set is exactly the (runs-on, target) pairs the workflows actually build.
@@ -215,8 +215,8 @@ mode = "ancestor"
 # local-gate.toml. Absent here, local-gate.toml stays authoritative.
 # ── Allowlists ────────────────────────────────────────────────────────────────
 [allow]
-workflows = { "ci.yml" = ["push:main", "pull_request", "merge_group"], "ci-linux.yml" = ["push:main", "workflow_dispatch"], "ci-macos.yml" = ["push:main"], "ci-windows.yml" = ["push:main"], "ci-check.yml" = ["workflow_call"], "ci-check-cross.yml" = ["workflow_call"], "integration.yml" = ["push:main", "schedule", "workflow_dispatch"], "python-tests.yml" = ["push:main", "pull_request"], "clippy.yml" = ["push:main"], "coverage.yml" = ["push:main"], "wrapper-e2e.yml" = ["push:main"], "auto-release.yml" = ["push:main", "push:tags", "workflow_dispatch"], "cache-pre-prune.yml" = ["push:main"], "wait-cache-pre-prune.yml" = ["workflow_call"], "reflink-e2e.yml" = ["workflow_call"], "cache-budget.yml" = ["schedule", "workflow_dispatch"], "cache-cleanup.yml" = ["schedule", "workflow_dispatch"] }
-actions = ["actions/checkout", "actions/upload-artifact", "actions/download-artifact", "actions/github-script", "zackees/setup-soldr", "astral-sh/setup-uv", "mozilla-actions/sccache-action"]
+workflows = { "ci.yml" = ["push:main", "pull_request", "merge_group"], "ci-linux.yml" = ["push:main", "workflow_dispatch"], "ci-macos.yml" = ["push:main"], "ci-windows.yml" = ["push:main"], "ci-check.yml" = ["workflow_call"], "ci-check-cross.yml" = ["workflow_call"], "integration.yml" = ["push:main", "schedule", "workflow_dispatch"], "python-tests.yml" = ["push:main", "pull_request"], "coverage.yml" = ["push:main"], "wrapper-e2e.yml" = ["push:main"], "auto-release.yml" = ["push:main", "push:tags", "workflow_dispatch"], "cache-pre-prune.yml" = ["push:main"], "wait-cache-pre-prune.yml" = ["workflow_call"], "reflink-e2e.yml" = ["workflow_call"], "cache-budget.yml" = ["schedule", "workflow_dispatch"], "cache-cleanup.yml" = ["schedule", "workflow_dispatch"] }
+actions = ["actions/checkout", "actions/upload-artifact", "actions/download-artifact", "actions/github-script", "forge-ci/ci.yml", "forge-ci/setup-soldr", "astral-sh/setup-uv", "mozilla-actions/sccache-action"]
 tools = ["soldr", "uv", "python3", "git"]
 secrets = []
 # Jobs granted `actions: write` (SEC-002): msrv evicts its cache; the merge

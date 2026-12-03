@@ -14,7 +14,7 @@ def test_integration_publishes_its_own_store_after_all_consumers() -> None:
         (ROOT / ".github/workflows/integration.yml").read_text(encoding="utf-8")
     )
     steps = workflow["jobs"]["integration"]["steps"]
-    setup_ref = "zackees/setup-soldr@08401a52243ea9d3735722754811db367264a115"
+    setup_ref = "forge-ci/setup-soldr@dc2bfe7679c0e4fcd7f28a2bfa6565d73695bdab"
     setup = next(step for step in steps if step.get("uses") == setup_ref)
     assert setup["with"]["job-status"] == "${{ job.status }}"
     assert setup.get("id") == "soldr"
@@ -23,7 +23,7 @@ def test_integration_publishes_its_own_store_after_all_consumers() -> None:
     assert setup["with"]["ci-tests"] is True
     assert setup["with"]["cargo-registry-cache"] is True
     assert not any(
-        step.get("uses", "").startswith("zackees/setup-soldr/cook@") for step in steps
+        step.get("uses", "").startswith("forge-ci/setup-soldr/cook@") for step in steps
     )
     assert setup["with"]["job-status"] == "${{ job.status }}"
     assert setup["with"]["save-cache"] == "auto"

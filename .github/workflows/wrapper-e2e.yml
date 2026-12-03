@@ -84,7 +84,7 @@ jobs:
 
       - name: setup soldr with cook prebuild (Unix)
         if: runner.os != 'Windows'
-        uses: zackees/setup-soldr@08401a52243ea9d3735722754811db367264a115 # setup-soldr#746
+        uses: forge-ci/setup-soldr@dc2bfe7679c0e4fcd7f28a2bfa6565d73695bdab # setup-soldr#746
         with:
           job-status: ${{ job.status }} # setup-soldr#559: a failed job saves no build outputs
           cook-delta: false # per-commit delta layer off (setup-soldr#528)
@@ -112,7 +112,7 @@ jobs:
 
       - name: setup soldr without cook prebuild (Windows)
         if: runner.os == 'Windows'
-        uses: zackees/setup-soldr@08401a52243ea9d3735722754811db367264a115 # setup-soldr#746
+        uses: forge-ci/setup-soldr@dc2bfe7679c0e4fcd7f28a2bfa6565d73695bdab # setup-soldr#746
         with:
           s3-bucket: forge-ci-cache # setup-soldr#629 S3 remote build cache
           s3-endpoint: sfo3.digitaloceanspaces.com
@@ -257,7 +257,7 @@ jobs:
           Add-Content $env:GITHUB_PATH $installDir
 
       - name: Stop setup-soldr builder cache before wrapper smoke test
-        uses: zackees/setup-soldr/cleanup@08401a52243ea9d3735722754811db367264a115 # setup-soldr#746
+        uses: forge-ci/setup-soldr/cleanup@dc2bfe7679c0e4fcd7f28a2bfa6565d73695bdab # setup-soldr#746
 
       - name: smoke compile through wrapper (Unix)
         if: runner.os != 'Windows'

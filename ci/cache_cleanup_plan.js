@@ -75,13 +75,11 @@ const TRANSITION_BUILD_CACHE_PROFILES = [
 const MAIN_CACHE_WRITER_WORKFLOW_NAMES = [
   "CI",
   "Linux",
-  "Clippy",
   "Integration",
   "Coverage",
   "Python Tests",
   "Perf Guard",
   "Soldr Broker Stress",
-  "Feature Matrix Check",
   "Auto-Release",
 ];
 

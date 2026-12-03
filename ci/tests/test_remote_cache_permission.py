@@ -117,7 +117,7 @@ def test_build_target_preserves_explicit_global_disable() -> None:
     setup = next(
         step
         for step in document["runs"]["steps"]
-        if str(step.get("uses", "")).startswith("zackees/setup-soldr@")
+        if str(step.get("uses", "")).startswith("forge-ci/setup-soldr@")
     )
     assert setup["with"]["save-cache"] == "${{ inputs.save_cache }}"
 

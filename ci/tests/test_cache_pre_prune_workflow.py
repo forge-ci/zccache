@@ -140,7 +140,7 @@ def test_debug_cook_producers_use_fnone_and_native_python_keeps_release_profile(
     ci = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
     miss_steps = ci["jobs"]["miss-overhead"]["steps"]
     miss_setup = next(
-        step for step in miss_steps if str(step.get("uses", "")).startswith("zackees/setup-soldr@")
+        step for step in miss_steps if str(step.get("uses", "")).startswith("forge-ci/setup-soldr@")
     )
     assert miss_setup["with"]["prebuild-deps"] == "soldr-cook"
     assert miss_setup["with"]["prebuild-deps-flags"] == ""
@@ -150,7 +150,7 @@ def test_debug_cook_producers_use_fnone_and_native_python_keeps_release_profile(
     )
     reflink_setup = next(
         step for step in reflink["jobs"]["btrfs"]["steps"]
-        if str(step.get("uses", "")).startswith("zackees/setup-soldr@")
+        if str(step.get("uses", "")).startswith("forge-ci/setup-soldr@")
     )
     assert reflink_setup["with"]["prebuild-deps"] == "soldr-cook"
     assert reflink_setup["with"]["prebuild-deps-flags"] == ""
@@ -160,7 +160,7 @@ def test_debug_cook_producers_use_fnone_and_native_python_keeps_release_profile(
     )
     native_setup = next(
         step for step in python["jobs"]["native-pytest"]["steps"]
-        if str(step.get("uses", "")).startswith("zackees/setup-soldr@")
+        if str(step.get("uses", "")).startswith("forge-ci/setup-soldr@")
     )
     assert native_setup["with"]["prebuild-deps"] == "soldr-cook"
     assert native_setup["with"]["prebuild-deps-flags"] == "--release"

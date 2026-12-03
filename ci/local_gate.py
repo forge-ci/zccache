@@ -58,7 +58,7 @@ ROOT = Path(__file__).resolve().parent.parent
 CI_LINT_REF = tomllib.loads((ROOT / "ci.toml").read_text(encoding="utf-8"))[
     "linter"
 ].split("@", 1)[1]
-LANES = ("lint", "docs", "rust-lint", "dylint-libraries", "linux-check", "test-compile")
+LANES = ("py-static", "lint", "docs", "rust-lint", "dylint-libraries", "linux-check", "test-compile")
 PY = ("uv", "run", "--no-project", "--python", "3.13")
 # ci.yml's and integration.yml's workflow-level env: warnings are errors. It
 # also replaces .cargo/config.toml's build.rustflags, exactly as on CI.
@@ -165,6 +165,23 @@ class Check:
 
 
 def checks() -> list[Check]:
+    py_static = [
+        Check(
+            "Strict benchmark metric type check (basedpyright)",
+            ("uvx", "--from", "basedpyright", "basedpyright"),
+            "py-static",
+        ),
+        Check(
+            "Python import sorting (ruff check -I)",
+            ("uvx", "ruff", "check", "--select", "I", "ci/benchmark_metrics.py"),
+            "py-static",
+        ),
+        Check(
+            "Python formatting (ruff format --check)",
+            ("uvx", "ruff", "format", "--check", "ci/benchmark_metrics.py"),
+            "py-static",
+        ),
+    ]
     lint = [
         Check(
             "rustfmt",
@@ -190,11 +207,6 @@ def checks() -> list[Check]:
             RUST_ENV,
         ),
         Check(
-            "Strict benchmark metric type check (pyright)",
-            ("uvx", "--from", "pyright==1.1.411", "pyright"),
-            "lint",
-        ),
-        Check(
             "setup-soldr cache footprint",
             (
                 "uv",
@@ -213,11 +225,11 @@ def checks() -> list[Check]:
             "lint",
         ),
         Check(
-            "Local gate wiring (GATE-001..010)",
+            "Local gate wiring (GATE-001..020)",
             (
                 "uvx",
                 "--from",
-                f"git+https://github.com/zackees/ci.yml@{CI_LINT_REF}",
+                f"git+https://github.com/forge-ci/ci.yml@{CI_LINT_REF}",
                 "--with",
                 "pyyaml",
                 "ci-lint",
@@ -247,7 +259,7 @@ def checks() -> list[Check]:
     rust_lint = [
         Check(
             "soldr lint (fmt, Clippy, Dylint and repo extras)",
-            ("soldr", "lint", "rust", "--check", "--lib", "--bins"),
+            ("soldr", "lint", "rust", "--check", "--lib", "--bins", "--cross-dylint"),
             "rust-lint",
             exclusive=True,
         ),
@@ -283,7 +295,7 @@ def checks() -> list[Check]:
               (*PY, "--with", "pyyaml", "python", "ci/render_feature_matrix.py", "--check"),
               "lint"),
     ]
-    return lint + static + rust + rust_lint + [dylint_libraries] + linux_checks + compile_checks()
+    return py_static + lint + static + rust + rust_lint + [dylint_libraries] + linux_checks + compile_checks()
 
 
 @dataclass(frozen=True)

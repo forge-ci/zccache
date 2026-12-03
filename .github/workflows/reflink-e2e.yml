@@ -33,7 +33,7 @@ jobs:
       # below lives on the same disk. Free unused SDKs before restoring caches.
       - name: Reclaim hosted runner disk
         run: python3 ci/reclaim_runner_disk.py
-      - uses: zackees/setup-soldr@08401a52243ea9d3735722754811db367264a115 # setup-soldr#746
+      - uses: forge-ci/setup-soldr@dc2bfe7679c0e4fcd7f28a2bfa6565d73695bdab # setup-soldr#746
         with:
           s3-bucket: forge-ci-cache # setup-soldr#629 S3 remote build cache
           s3-endpoint: sfo3.digitaloceanspaces.com

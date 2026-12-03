@@ -511,8 +511,8 @@ def _dylint_workflow(
     _workflow(
         root,
         name,
-        f"  dylint:\n    runs-on: {runs_on}\n    steps:\n"
-        f"      - uses: zackees/setup-soldr@{CURRENT}\n        with:\n{lines}",
+        f"  lint:\n    runs-on: {runs_on}\n    steps:\n"
+        f"      - uses: forge-ci/setup-soldr@{CURRENT}\n        with:\n{lines}",
     )
 
 

@@ -49,7 +49,7 @@ jobs:
         if: runner.environment == 'github-hosted' && startsWith(inputs.os, 'ubuntu')
         shell: bash
         run: python3 ci/reclaim_runner_disk.py
-      - uses: zackees/setup-soldr@08401a52243ea9d3735722754811db367264a115 # setup-soldr#746
+      - uses: forge-ci/setup-soldr@dc2bfe7679c0e4fcd7f28a2bfa6565d73695bdab # setup-soldr#746
         with:
           s3-bucket: forge-ci-cache # setup-soldr#629 S3 remote build cache
           s3-endpoint: sfo3.digitaloceanspaces.com
@@ -119,7 +119,7 @@ jobs:
         shell: bash
         run: echo "PYO3_PYTHON=python3" >> "$GITHUB_ENV"
       - id: soldr
-        uses: zackees/setup-soldr@08401a52243ea9d3735722754811db367264a115 # setup-soldr#746
+        uses: forge-ci/setup-soldr@dc2bfe7679c0e4fcd7f28a2bfa6565d73695bdab # setup-soldr#746
         with:
           s3-bucket: forge-ci-cache # setup-soldr#629 S3 remote build cache
           s3-endpoint: sfo3.digitaloceanspaces.com
@@ -175,7 +175,7 @@ jobs:
       # pushed the lock-transition forecast over the 9.2 GB pre-prune target.
       - name: Cook test dependencies
         if: inputs.os == 'ubuntu-latest'
-        uses: zackees/setup-soldr/cook@08401a52243ea9d3735722754811db367264a115 # setup-soldr#746
+        uses: forge-ci/setup-soldr/cook@dc2bfe7679c0e4fcd7f28a2bfa6565d73695bdab # setup-soldr#746
         env:
           SOLDR_CACHE_DIR: ${{ runner.temp }}/zccache-self-tests/test-${{ inputs.os }}
           SOLDR_BROKER_FIRST_RESPONSE_MS: "30000"

@@ -32,7 +32,6 @@ MUST_PIN: tuple[str, ...] = (
     ".github/workflows/ci-check-cross.yml",
     ".github/workflows/ci-check.yml",
     ".github/workflows/ci.yml",
-    ".github/workflows/clippy.yml",
     ".github/workflows/coverage.yml",
     ".github/workflows/fs-matrix.yml",
     ".github/workflows/integration.yml",

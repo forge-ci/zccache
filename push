@@ -31,7 +31,7 @@ import subprocess
 import sys
 
 PROOFT = (
-    "git+https://github.com/forge-ci/prooft@406c7f99b22fab11b8aee2b063eea33741e15fb5"
+    "git+https://github.com/forge-ci/prooft@a129070b29dfc05fddd4efe39fb151e584c03451"
 )
 EX_TEMPFAIL = 75
 BYPASS_FLAGS = frozenset({"-h", "--help", "--dry-run"})
@@ -87,6 +87,20 @@ def should_bypass_remote(
     )
 
 
+def soldr_is_paired(env: Mapping[str, str]) -> bool:
+    soldr_home = env.get("SOLDR_HOME", "").strip()
+    if soldr_home:
+        root = Path(soldr_home)
+    else:
+        home = env.get("HOME", "").strip()
+        if not home:
+            return False
+        root = Path(home) / ".soldr"
+    return (root / "forge-ci-registration").is_file() or (
+        root / "forge-ci" / "credential.json"
+    ).is_file()
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
@@ -104,7 +118,11 @@ def main(
         return subprocess.run(cmd, check=False).returncode
 
     def _default_exec(cmd: list[str]) -> int:
-        os.execvp(cmd[0], cmd)
+        child_env = dict(environ)
+        if not should_bypass_remote(raw_argv, environ) and soldr_is_paired(environ):
+            child_env.setdefault("SOLDR_REMOTE_BUILD", "1")
+            child_env.pop("SOLDR_PORCELAIN", None)
+        os.execvpe(cmd[0], cmd, child_env)
 
     runner = _default_run if run_cmd is None else run_cmd
     handoff = _default_exec if exec_prooft is None else exec_prooft

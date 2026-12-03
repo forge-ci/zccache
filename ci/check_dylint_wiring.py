@@ -205,7 +205,21 @@ def check(root: Path = ROOT) -> list[str]:
     errors: list[str] = []
     if 'glob("*/Cargo.toml")' not in lint:
         errors.append("ci/lint.py must discover every dylints/*/Cargo.toml")
-    if "ci/check_dylint_wiring.py" not in workflow:
+    workspace_file = root / ("Cargo" + ".toml")
+    workspace = tomllib.loads(workspace_file.read_text(encoding="utf-8"))
+    soldr_extras = [
+        " ".join(str(part) for part in entry)
+        for entry in workspace.get("workspace", {})
+        .get("metadata", {})
+        .get("soldr", {})
+        .get("lint", {})
+        .get("extra", [])
+        if isinstance(entry, list)
+    ]
+    wired_via_soldr_lint = "soldr lint" in workflow and any(
+        "ci/check_dylint_wiring.py" in extra for extra in soldr_extras
+    )
+    if "ci/check_dylint_wiring.py" not in workflow and not wired_via_soldr_lint:
         errors.append("CI dylint job must run ci/check_dylint_wiring.py")
     # The CI dylint job wires each library via an explicit named step (rather
     # than a `dylints/*/Cargo.toml` glob loop) so failures point at the
@@ -221,8 +235,6 @@ def check(root: Path = ROOT) -> list[str]:
     for manifest in sorted(expected):
         if f"working-directory: {Path(manifest).parent.as_posix()}\n" not in workflow:
             errors.append(f"CI dylint job must format and test {manifest}")
-    workspace_file = root / ("Cargo" + ".toml")
-    workspace = tomllib.loads(workspace_file.read_text(encoding="utf-8"))
     excluded = set(workspace.get("workspace", {}).get("exclude", []))
     errors.extend(check_soldr_lint_wiring(workspace, expected))
     for manifest in expected:
