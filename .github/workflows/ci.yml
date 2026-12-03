@@ -146,7 +146,7 @@ jobs:
     needs: [cache-pre-prune, ci-mode, select-pool]
     if: ${{ !cancelled() && needs.ci-mode.outputs.skip_lint != 'true' }}
     runs-on: ${{ fromJSON(needs.select-pool.outputs.runs-on) }}
-    timeout-minutes: 90
+    timeout-minutes: 105
     env:
       SOLDR_S3_CACHE_ACCESS_KEY: ${{ secrets.SOLDR_S3_CACHE_ACCESS_KEY }}
       SOLDR_S3_CACHE_SECRET_KEY: ${{ secrets.SOLDR_S3_CACHE_SECRET_KEY }}
