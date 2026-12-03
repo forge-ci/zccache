@@ -60,6 +60,31 @@ impl StagedCompilePlan {
                     }
                 }
             }
+            if output.role == StagedOutputRole::Directory {
+                let destination = scope
+                    .output(output.requested.as_path())
+                    .map_err(|error| materialization_error(error, stats))?;
+                if let Some(parent) = output.requested.parent() {
+                    std::fs::create_dir_all(parent)
+                        .map_err(|error| materialization_error(error, stats))?;
+                }
+                let copied_bytes = super::super::copy_directory_tree_transactional(
+                    output.staged.as_path(),
+                    destination.as_ref(),
+                )
+                .map_err(|error| {
+                    materialization_error(
+                        io::Error::new(
+                            error.kind(),
+                            format_materialization_failure(&self.root, output, &error),
+                        ),
+                        stats,
+                    )
+                })?;
+                stats.copy_count = stats.copy_count.saturating_add(1);
+                stats.copy_bytes = stats.copy_bytes.saturating_add(copied_bytes);
+                continue;
+            }
             let destination = scope
                 .output(output.requested.as_path())
                 .map_err(|error| materialization_error(error, stats))?;

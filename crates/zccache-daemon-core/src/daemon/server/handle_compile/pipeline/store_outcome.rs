@@ -99,21 +99,41 @@ async fn collect_compile_outputs_blocking(
                 ));
             };
             let outputs = if let Some(paths) = staged_output_paths {
-                paths
-                    .into_iter()
-                    .filter_map(|path| {
-                        let metadata = std::fs::metadata(&path).ok()?;
-                        if !metadata.is_file() {
-                            return None;
-                        }
-                        let name = path.file_name()?.to_string_lossy().into_owned();
-                        Some(RustcOutputFile {
+                let mut collected = Vec::with_capacity(paths.len());
+                for path in paths {
+                    let Ok(metadata) = std::fs::metadata(&path) else {
+                        continue;
+                    };
+                    let Some(name) = path
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                    else {
+                        continue;
+                    };
+                    if metadata.is_file() {
+                        collected.push(RustcOutputFile {
                             name,
                             path,
                             size: metadata.len(),
-                        })
-                    })
-                    .collect()
+                        });
+                    } else if metadata.is_dir() {
+                        let Some(parent) = path.parent() else {
+                            continue;
+                        };
+                        let archive_path: NormalizedPath =
+                            parent.join(format!(".zccache-dir-{name}.bundle")).into();
+                        let archive_size = crate::daemon::server::persist::pack_directory_output(
+                            path.as_path(),
+                            archive_path.as_path(),
+                        )?;
+                        collected.push(RustcOutputFile {
+                            name: crate::daemon::server::persist::directory_output_name(&name),
+                            path: archive_path,
+                            size: archive_size,
+                        });
+                    }
+                }
+                collected
             } else {
                 collect_rustc_output_files(&rustc_args, &output_path, &cwd_path)
             };

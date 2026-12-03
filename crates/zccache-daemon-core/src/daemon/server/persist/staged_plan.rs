@@ -141,6 +141,9 @@ pub(in crate::daemon::server) enum StagedOutputRole {
     /// (for example MSVC `.pdb` beside a linked `.exe`/`.dll`), but skipped
     /// cleanly when the compiler did not produce it (#2239).
     OptionalSidecar,
+    /// Directory bundle sidecar (for example Apple `<image>.dSYM/` from
+    /// `-C split-debuginfo=packed`, #2280).
+    Directory,
 }
 
 impl StagedOutputRole {
@@ -157,6 +160,7 @@ impl StagedOutputRole {
             Self::Regular => "regular",
             Self::Depfile => "depfile",
             Self::OptionalSidecar => "optional-sidecar",
+            Self::Directory => "directory",
         }
     }
 }
@@ -246,6 +250,10 @@ impl StagedCompilePlan {
                         .is_some_and(|ext| ext.eq_ignore_ascii_case("pdb"))
                 {
                     StagedOutputRole::OptionalSidecar
+                } else if requested != primary
+                    && requested.extension().is_some_and(|ext| ext == "dSYM")
+                {
+                    StagedOutputRole::Directory
                 } else {
                     StagedOutputRole::from_kind(&output_kind(&requested))
                 };

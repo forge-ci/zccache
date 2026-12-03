@@ -957,7 +957,7 @@ pub(in crate::daemon::server) fn cache_read_failure(
     })
 }
 
-pub(super) fn destination_write_failure(
+pub(in crate::daemon::server) fn destination_write_failure(
     path: &Path,
     error: std::io::Error,
 ) -> MaterializationFailure {
