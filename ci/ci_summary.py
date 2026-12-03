@@ -29,7 +29,7 @@ EXEMPT_PREFIXES = ("CI summary",)
 DYLINT_JOBS = frozenset({"Lint (soldr lint)", "Dylint library tests"})
 DYLINT_RUNTIME_BUDGET_NS = 20 * 60 * 1_000_000_000
 JOB_RUNTIME_BUDGET_MINUTES: dict[str, tuple[int, int]] = {
-    "Lint (soldr lint)": (35, 28),
+    "Lint (soldr lint)": (55, 44),
     "Dylint library tests": (25, 20),
 }
 

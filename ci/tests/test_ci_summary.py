@@ -15,7 +15,7 @@ def job(name, conclusion):
 @pytest.mark.parametrize(
     ("name", "completed", "label"),
     [
-        ("Lint (soldr lint)", "2026-11-13T03:28:01Z", "28m"),
+        ("Lint (soldr lint)", "2026-11-13T03:44:01Z", "44m"),
         ("Dylint library tests", "2026-11-13T03:20:01Z", "20m"),
     ],
 )
@@ -33,7 +33,7 @@ def test_dylint_runtime_guard_blocks_a_green_job_before_timeout(
     assert name in output and "runtime" in output and label in output
 
 
-@pytest.mark.parametrize("completed", ["2026-11-13T03:00:01Z", "2026-11-13T03:28:00Z"])
+@pytest.mark.parametrize("completed", ["2026-11-13T03:00:01Z", "2026-11-13T03:44:00Z"])
 def test_dylint_runtime_guard_accepts_up_to_eighty_percent(completed):
     row = {
         **job("Lint (soldr lint)", "success"),
