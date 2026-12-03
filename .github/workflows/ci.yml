@@ -88,11 +88,11 @@ jobs:
   # never on push/dispatch/schedule, so main always runs every job (the
   # post-merge catch). [gate] mode = "shadow": an unattested head is
   # reported here, not failed. The ref is ci.toml's linter pin
-  # (ci/tests/test_local_gate.py keeps the two in step).
+  # (ci/tests/test_local_gate.py keeps the two in step). This control job
+  # runs on hosted Ubuntu so it never queues behind Dell build slots.
   ci-mode:
-    needs: cache-pre-prune
     name: CI mode
-    runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && needs.cache-pre-prune.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
@@ -112,8 +112,10 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
           # Full history: GATE-008 reads the base commit's local-gate.toml
-          # and diffs the PR from its merge base.
+          # and diffs the PR from its merge base. Blobless partial clone keeps
+          # the fetch fast while lazily fetching only needed blobs.
           fetch-depth: 0
+          filter: blob:none
       - uses: actions/checkout@v6
         with:
           repository: zackees/ci.yml
@@ -154,7 +156,7 @@ jobs:
           version: "0.12.13"
       - name: Wait for current-main cache pre-prune
         uses: ./.github/actions/wait-cache-pre-prune
-      - uses: zackees/setup-soldr@08401a52243ea9d3735722754811db367264a115 # setup-soldr#746
+      - uses: zackees/setup-soldr@df6d448b989fcf2af574eb936e902c085b47c093 # setup-soldr#748
         with:
           job-status: ${{ job.status }} # setup-soldr#559: a failed job saves no build outputs
           cook-delta: false # per-commit delta layer off (setup-soldr#528)
@@ -201,7 +203,7 @@ jobs:
       - name: Wait for current-main cache pre-prune
         uses: ./.github/actions/wait-cache-pre-prune
       - id: setup-soldr
-        uses: zackees/setup-soldr@08401a52243ea9d3735722754811db367264a115 # setup-soldr#746
+        uses: zackees/setup-soldr@df6d448b989fcf2af574eb936e902c085b47c093 # setup-soldr#748
         with:
           s3-bucket: forge-ci-cache # setup-soldr#629 S3 remote build cache
           s3-endpoint: sfo3.digitaloceanspaces.com
@@ -286,7 +288,7 @@ jobs:
       - name: Wait for current-main cache pre-prune
         uses: ./.github/actions/wait-cache-pre-prune
       - id: setup-soldr
-        uses: zackees/setup-soldr@08401a52243ea9d3735722754811db367264a115 # setup-soldr#746
+        uses: zackees/setup-soldr@df6d448b989fcf2af574eb936e902c085b47c093 # setup-soldr#748
         env:
           # This job installs Rust components after setup. Use writable Rustup.
           RUSTUP_TOOLCHAIN: "1.95.0"
@@ -343,7 +345,7 @@ jobs:
       - name: Wait for current-main cache pre-prune
         uses: ./.github/actions/wait-cache-pre-prune
       - id: setup-soldr
-        uses: zackees/setup-soldr@08401a52243ea9d3735722754811db367264a115 # setup-soldr#746
+        uses: zackees/setup-soldr@df6d448b989fcf2af574eb936e902c085b47c093 # setup-soldr#748
         with:
           s3-bucket: forge-ci-cache # setup-soldr#629 S3 remote build cache
           s3-endpoint: sfo3.digitaloceanspaces.com
@@ -416,7 +418,7 @@ jobs:
       - uses: actions/checkout@v6
       - name: Wait for current-main cache pre-prune
         uses: ./.github/actions/wait-cache-pre-prune
-      - uses: zackees/setup-soldr@08401a52243ea9d3735722754811db367264a115 # setup-soldr#746
+      - uses: zackees/setup-soldr@df6d448b989fcf2af574eb936e902c085b47c093 # setup-soldr#748
         with:
           s3-bucket: forge-ci-cache # setup-soldr#629 S3 remote build cache
           s3-endpoint: sfo3.digitaloceanspaces.com
@@ -483,7 +485,7 @@ jobs:
       - uses: actions/checkout@v6
       - name: Wait for current-main cache pre-prune
         uses: ./.github/actions/wait-cache-pre-prune
-      - uses: zackees/setup-soldr@08401a52243ea9d3735722754811db367264a115 # setup-soldr#746
+      - uses: zackees/setup-soldr@df6d448b989fcf2af574eb936e902c085b47c093 # setup-soldr#748
         with:
           s3-bucket: forge-ci-cache # setup-soldr#629 S3 remote build cache
           s3-endpoint: sfo3.digitaloceanspaces.com
@@ -520,7 +522,7 @@ jobs:
       - uses: actions/checkout@v6
       - name: Wait for current-main cache pre-prune
         uses: ./.github/actions/wait-cache-pre-prune
-      - uses: zackees/setup-soldr@08401a52243ea9d3735722754811db367264a115 # setup-soldr#746
+      - uses: zackees/setup-soldr@df6d448b989fcf2af574eb936e902c085b47c093 # setup-soldr#748
         with:
           s3-bucket: forge-ci-cache # setup-soldr#629 S3 remote build cache
           s3-endpoint: sfo3.digitaloceanspaces.com
@@ -560,7 +562,7 @@ jobs:
       - uses: actions/checkout@v6
       - name: Wait for current-main cache pre-prune
         uses: ./.github/actions/wait-cache-pre-prune
-      - uses: zackees/setup-soldr@08401a52243ea9d3735722754811db367264a115 # setup-soldr#746
+      - uses: zackees/setup-soldr@df6d448b989fcf2af574eb936e902c085b47c093 # setup-soldr#748
         with:
           job-status: ${{ job.status }} # setup-soldr#559: a failed job saves no build outputs
           cook-delta: false # per-commit delta layer off (setup-soldr#528)
@@ -617,7 +619,7 @@ jobs:
     name: Cache janitor
     needs: [cancel-superseded, clippy, linux, python-tests, wire-stability, feature-matrix, ci-mode, cache-pre-prune, fmt, dylint, dylint-libraries, dylint-product, msrv, reflink-e2e, docs, miss-overhead, msvc-cl-cache]
     if: always() && github.event_name != 'pull_request'
-    runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && needs.cache-pre-prune.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     concurrency:
       group: cache-janitor
@@ -662,7 +664,7 @@ jobs:
     name: CI summary
     needs: [cancel-superseded, cache-janitor, clippy, linux, python-tests, wire-stability, feature-matrix, ci-mode, cache-pre-prune, fmt, dylint, dylint-libraries, dylint-product, msrv, reflink-e2e, docs, miss-overhead, msvc-cl-cache]
     if: ${{ always() }}
-    runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && needs.cache-pre-prune.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
