@@ -395,3 +395,57 @@ def test_lint_extra_flags_delegate_to_local_gate_and_honor_skip_env(
     monkeypatch.setenv("ZCCACHE_LINT_SKIP_EXTRA", "1")
     assert lint.main() == 0
     assert called == []
+
+
+def test_parallel_dylint_cross_and_product_use_prebuilt_libraries_and_distinct_target_dirs(
+    monkeypatch, tmp_path
+):
+    toolchain_dir = (
+        tmp_path
+        / "dylint"
+        / "libraries"
+        / f"{lint.DYLINT_TOOLCHAIN}-x86_64-unknown-linux-gnu"
+        / "release"
+    )
+    toolchain_dir.mkdir(parents=True)
+    for manifest in lint.dylint_manifests():
+        name = Path(manifest).parent.name
+        (toolchain_dir / f"lib{name}.so").write_bytes(b"so")
+
+    monkeypatch.setattr(lint, "which", lambda _: "/tools/soldr")
+    monkeypatch.setattr(lint, "self_build_env", lambda: {"CARGO_TARGET_DIR": str(tmp_path)})
+    monkeypatch.setattr(lint.sys, "platform", "linux")
+    monkeypatch.setattr(lint, "load_feature_baseline", lambda _: {})
+
+    calls: list[tuple[list[str], dict[str, str]]] = []
+
+    def fake_run(command, **kwargs):
+        calls.append((command, kwargs.get("env", {})))
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(lint.subprocess, "run", fake_run)
+
+    assert lint.lint_dylint_only("cross") == 0
+    cross_calls = [(c, e) for c, e in calls if "--no-metadata" in c]
+    assert len(cross_calls) == 2
+    assert {c[c.index("--target") + 1] for c, _ in cross_calls} == {
+        "x86_64-pc-windows-msvc",
+        "aarch64-apple-darwin",
+    }
+    assert all("--fail-on-no-libraries" in c for c, _ in cross_calls)
+    assert all(e["DYLINT_LIBRARY_PATH"] == str(toolchain_dir) for _, e in cross_calls)
+    assert len({e["CARGO_TARGET_DIR"] for _, e in cross_calls}) == 2
+
+    calls.clear()
+    assert (
+        lint.dylint_product_pass(
+            {"CARGO_TARGET_DIR": str(tmp_path), "SOLDR_VERDICTS": "off"},
+            [None, "x86_64-pc-windows-msvc", "aarch64-apple-darwin"],
+        )
+        == 0
+    )
+    product_calls = [(c, e) for c, e in calls if "--no-metadata" in c]
+    assert len(product_calls) == 3
+    assert all("--fail-on-no-libraries" in c for c, _ in product_calls)
+    assert all(e["DYLINT_LIBRARY_PATH"] == str(toolchain_dir) for _, e in product_calls)
+    assert len({e["CARGO_TARGET_DIR"] for _, e in product_calls}) == 3

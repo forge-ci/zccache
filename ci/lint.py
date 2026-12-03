@@ -28,6 +28,7 @@ import subprocess
 import sys
 import tomllib
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from shutil import which
 
@@ -149,7 +150,9 @@ def compare_feature_findings(
 STRICT_PRODUCT_LINTS = frozenset({"ban_unbounded_sync", "ban_guard_across_await"})
 
 
-def parse_json_findings(output: str) -> tuple[Counter[tuple[str, str]], list[str], bool]:
+def parse_json_findings(
+    output: str, *, emit: bool = True
+) -> tuple[Counter[tuple[str, str]], list[str], bool]:
     """Read `--message-format=json` lines: (baseline findings, strict
     findings, whether any compiler message was seen). Prints each rendered
     diagnostic so the log reads like a human-format run."""
@@ -161,20 +164,21 @@ def parse_json_findings(output: str) -> tuple[Counter[tuple[str, str]], list[str
     emitted: set[tuple[object, ...]] = set()
     for line in output.splitlines():
         if not line.startswith("{"):
-            if line.strip():
+            if emit and line.strip():
                 print(line)
             continue
         try:
             record = json.loads(line)
         except ValueError:
-            print(line)
+            if emit:
+                print(line)
             continue
         if record.get("reason") != "compiler-message":
             continue
         seen = True
         message = record.get("message") or {}
         if message.get("level") != "warning":
-            if message.get("rendered"):
+            if emit and message.get("rendered"):
                 print(message["rendered"], end="")
             continue
         spans = [s for s in message.get("spans") or () if s.get("is_primary")]
@@ -187,13 +191,101 @@ def parse_json_findings(output: str) -> tuple[Counter[tuple[str, str]], list[str
         if identity in emitted:
             continue
         emitted.add(identity)
-        if message.get("rendered"):
+        if emit and message.get("rendered"):
             print(message["rendered"], end="")
         if code in STRICT_PRODUCT_LINTS:
             strict.append(f"{path}: {message.get('message')} ({code})")
         else:
             findings[(path, str(message.get("message", "")).strip())] += 1
     return findings, strict, seen
+
+
+def _base_target_dir(env: dict[str, str]) -> Path:
+    configured = Path(env.get("CARGO_TARGET_DIR") or os.environ.get("CARGO_TARGET_DIR") or "target")
+    return configured if configured.is_absolute() else SCRIPT_DIR / configured
+
+
+def _prebuilt_dylint_library_dir(env: dict[str, str]) -> Path | None:
+    """Return the prebuilt Dylint library dir when every workspace library is ready.
+
+    `soldr lint`'s built-in host Dylint step builds all libraries into
+    `target/dylint/libraries/<toolchain>/release/`. Reusing that directory via
+    `DYLINT_LIBRARY_PATH` + `--no-metadata --fail-on-no-libraries` lets cross
+    and product OS passes run concurrently in separate target dirs without
+    Cargo build-dir lock contention or redundant library builds.
+    """
+    base_target = _base_target_dir(env)
+    libraries_root = base_target / "dylint" / "libraries"
+    if not libraries_root.is_dir():
+        return None
+    ensure_dylint_aliases(base_target)
+    expected = len(dylint_manifests())
+    for toolchain_dir in sorted(libraries_root.iterdir()):
+        if not toolchain_dir.is_dir() or not toolchain_dir.name.startswith(f"{DYLINT_TOOLCHAIN}-"):
+            continue
+        release_dir = toolchain_dir / "release"
+        if not release_dir.is_dir():
+            continue
+        libs = [
+            p
+            for p in release_dir.iterdir()
+            if p.is_file()
+            and p.suffix in {".dll", ".dylib", ".so"}
+            and f"@{toolchain_dir.name}" in p.stem
+        ]
+        if len(libs) >= expected:
+            return release_dir
+    return None
+
+
+def _run_dylint_product_target(
+    base_env: dict[str, str],
+    target: str | None,
+    prebuilt_dir: Path | None,
+    base_target: Path,
+) -> tuple[int, str, Counter[tuple[str, str]], list[str]]:
+    if prebuilt_dir is not None:
+        label = target or "host"
+        capped = {
+            **base_env,
+            "DYLINT_RUSTFLAGS": "--cap-lints=warn",
+            "DYLINT_LIBRARY_PATH": str(prebuilt_dir),
+            "CARGO_TARGET_DIR": str(base_target / "dylint-par" / "product" / label),
+        }
+        prefix = ["soldr", "dylint", "--all", "--no-metadata", "--fail-on-no-libraries", "--"]
+    else:
+        capped = {**base_env, "DYLINT_RUSTFLAGS": "--cap-lints=warn"}
+        prefix = ["soldr", "dylint", "--all", "--"]
+    command = [
+        *prefix,
+        "--workspace", "--lib", "--bins",
+        "--features", ",".join(DYLINT_PRODUCT_FEATURES),
+        *(["--target", target] if target else []),
+        "--message-format=json",
+    ]
+    run_env = capped
+    for _attempt in range(2):
+        result = subprocess.run(
+            command,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            cwd=str(SCRIPT_DIR),
+            env=run_env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+        )
+        if result.returncode != 0:
+            return result.returncode, result.stdout, Counter(), []
+        # Defer stdout printing to the caller so parallel targets never interleave.
+        found, strict, seen = parse_json_findings(result.stdout, emit=False)
+        if seen or run_env.get("SOLDR_VERDICTS") == "off":
+            return 0, result.stdout, found, strict
+        # A soldr verdict hit prints no diagnostics, which would read as
+        # every finding fixed. Cargo replays its cached diagnostics, so a
+        # verdict-off rerun on the same target dir is cheap.
+        run_env = {**capped, "SOLDR_VERDICTS": "off"}
+    return 0, "", Counter(), []
 
 
 def dylint_product_pass(env: dict[str, str], targets: list[str | None]) -> int:
@@ -205,38 +297,26 @@ def dylint_product_pass(env: dict[str, str], targets: list[str | None]) -> int:
     the ratcheted ones, so no second strict build is needed. A key's count is
     its maximum across OSes.
     """
-    capped = {**env, "DYLINT_RUSTFLAGS": "--cap-lints=warn"}
+    prebuilt_dir = _prebuilt_dylint_library_dir(env) if len(targets) > 1 else None
+    base_target = _base_target_dir(env)
     findings: Counter[tuple[str, str]] = Counter()
-    for target in targets:
-        command = [
-            "soldr", "dylint", "--all", "--",
-            "--workspace", "--lib", "--bins",
-            "--features", ",".join(DYLINT_PRODUCT_FEATURES),
-            *(["--target", target] if target else []),
-            "--message-format=json",
+    if prebuilt_dir is not None and len(targets) > 1:
+        with ThreadPoolExecutor(max_workers=len(targets)) as pool:
+            futures = [
+                pool.submit(_run_dylint_product_target, env, target, prebuilt_dir, base_target)
+                for target in targets
+            ]
+            results = [future.result() for future in futures]
+    else:
+        results = [
+            _run_dylint_product_target(env, target, None, base_target)
+            for target in targets
         ]
-        run_env = capped
-        for _attempt in range(2):
-            result = subprocess.run(
-                command,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                cwd=str(SCRIPT_DIR),
-                env=run_env,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-            )
-            if result.returncode != 0:
-                print(result.stdout)
-                return result.returncode
-            found, strict, seen = parse_json_findings(result.stdout)
-            if seen or run_env.get("SOLDR_VERDICTS") == "off":
-                break
-            # A soldr verdict hit prints no diagnostics, which would read as
-            # every finding fixed. Cargo replays its cached diagnostics, so a
-            # verdict-off rerun on the same target dir is cheap.
-            run_env = {**capped, "SOLDR_VERDICTS": "off"}
+    for returncode, stdout, _found, _strict in results:
+        if returncode != 0:
+            print(stdout)
+            return returncode
+        found, strict, _seen = parse_json_findings(stdout)
         if strict:
             for line in strict:
                 print(f"dylint product features: deny-level finding: {line}", file=sys.stderr)
@@ -322,14 +402,15 @@ def dylint_command() -> list[str]:
     return [executable, "dylint", "--all", "--workspace"]
 
 
-def ensure_dylint_aliases():
+def ensure_dylint_aliases(target_dir: Path | None = None):
     """Create cargo-dylint's expected `name@toolchain` aliases when missing."""
-    configured_target = Path(os.environ.get("CARGO_TARGET_DIR", "target"))
-    target_dir = (
-        configured_target
-        if configured_target.is_absolute()
-        else SCRIPT_DIR / configured_target
-    )
+    if target_dir is None:
+        configured_target = Path(os.environ.get("CARGO_TARGET_DIR", "target"))
+        target_dir = (
+            configured_target
+            if configured_target.is_absolute()
+            else SCRIPT_DIR / configured_target
+        )
     libraries_root = target_dir / "dylint" / "libraries"
     if not libraries_root.is_dir():
         return False
@@ -452,7 +533,54 @@ def lint_dylint_only(pass_name: str = "all", *, all_platforms: bool = False):
         "--toolchain", DYLINT_TOOLCHAIN, *cross_targets,
     ])
     if pass_name != "product":
-        commands.extend([*workspace, "--target", target] for target in cross_targets)
+        prebuilt_dir = _prebuilt_dylint_library_dir(env) if len(cross_targets) > 1 else None
+        if prebuilt_dir is not None and len(cross_targets) > 1:
+            base_target = _base_target_dir(env)
+
+            def _run_cross_target(target: str) -> tuple[int, str]:
+                worker_env = {
+                    **env,
+                    "DYLINT_LIBRARY_PATH": str(prebuilt_dir),
+                    "CARGO_TARGET_DIR": str(base_target / "dylint-par" / "cross" / target),
+                }
+                cmd = [
+                    "soldr", "dylint", "--all", "--no-metadata", "--fail-on-no-libraries",
+                    "--", "--workspace", "--lib", "--bins", "--target", target,
+                ]
+                proc = subprocess.run(
+                    cmd,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    cwd=str(SCRIPT_DIR),
+                    env=worker_env,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                )
+                return proc.returncode, proc.stdout
+
+            for command in commands:
+                result = subprocess.run(
+                    command,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    cwd=str(SCRIPT_DIR),
+                    env=env,
+                )
+                if result.returncode != 0:
+                    return result.returncode
+            with ThreadPoolExecutor(max_workers=len(cross_targets)) as pool:
+                futures = [pool.submit(_run_cross_target, target) for target in cross_targets]
+                cross_results = [future.result() for future in futures]
+            for returncode, stdout in cross_results:
+                if stdout:
+                    print(stdout, end="" if stdout.endswith("\n") else "\n")
+                if returncode != 0:
+                    return returncode
+            commands = []
+        else:
+            commands.extend([*workspace, "--target", target] for target in cross_targets)
     for command in commands:
         result = subprocess.run(
             command,
