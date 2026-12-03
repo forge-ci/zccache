@@ -117,8 +117,13 @@ fn successful_probe_keeps_stdout_identity_and_retains_stderr() {
         .unwrap();
     let binary = crate::hash::hash_file(&noisy).unwrap();
     let noisy_hash = runtime.block_on(hash_rustc_identity_async(noisy)).unwrap();
+    let expected_stdout: &[u8] = if crate::platform::host::is_windows() {
+        b"rustc 1.95.0\r\n"
+    } else {
+        b"rustc 1.95.0\n"
+    };
 
-    assert_eq!(noisy_hash, version_and_binary(b"rustc 1.95.0\n", binary));
+    assert_eq!(noisy_hash, version_and_binary(expected_stdout, binary));
     assert_ne!(quiet_hash, noisy_hash, "the script bytes differ");
     let events = diagnostics(dir.path());
     assert_eq!(events.len(), 1, "{events:?}");

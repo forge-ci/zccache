@@ -656,6 +656,10 @@ pub(super) fn rustc_expected_output_paths(
         push_unique_output_path(&mut paths, dwp);
     }
 
+    if let Some(dsym) = apple_packed_dsym_sidecar_output_path(rustc_args, primary_output_path) {
+        push_unique_output_path(&mut paths, dsym);
+    }
+
     paths
 }
 
@@ -924,6 +928,38 @@ pub(super) fn linux_packed_dwarf_sidecar_output_path(
 
     let mut sidecar_name = primary_output_path.as_os_str().to_owned();
     sidecar_name.push(".dwp");
+    Some(NormalizedPath::new(Path::new(&sidecar_name)))
+}
+
+/// Packed Apple dSYM bundle (`<complete-image-name>.dSYM`) beside a linked
+/// Mach-O image when `-C split-debuginfo=packed` and debuginfo are enabled
+/// (#2280). Static archives and metadata-only compiles skip `dsymutil`.
+pub(super) fn apple_packed_dsym_sidecar_output_path(
+    rustc_args: &crate::depgraph::RustcParsedArgs,
+    primary_output_path: &Path,
+) -> Option<NormalizedPath> {
+    let is_apple = match rustc_args.target.as_deref() {
+        Some(triple) => triple.split('-').any(|part| part == "apple"),
+        None => crate::platform::host::is_macos(),
+    };
+    let links_image = rustc_args
+        .crate_types
+        .iter()
+        .any(|kind| matches!(kind.as_str(), "bin" | "dylib" | "cdylib" | "proc-macro"));
+    let emits_link =
+        rustc_args.emit_types.is_empty() || rustc_args.emit_types.iter().any(|kind| kind == "link");
+    let packed = rustc_args.effective_codegen_value("split-debuginfo") == Some("packed");
+    let debuginfo_enabled = rustc_args
+        .effective_codegen_value("debuginfo")
+        .is_some_and(|value| !matches!(value, "0" | "none"));
+    let strips_debuginfo = rustc_args.effective_codegen_value("strip") == Some("debuginfo");
+    if !is_apple || !links_image || !emits_link || !packed || !debuginfo_enabled || strips_debuginfo
+    {
+        return None;
+    }
+
+    let mut sidecar_name = primary_output_path.as_os_str().to_owned();
+    sidecar_name.push(".dSYM");
     Some(NormalizedPath::new(Path::new(&sidecar_name)))
 }
 

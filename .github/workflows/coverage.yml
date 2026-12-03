@@ -108,7 +108,11 @@ jobs:
       - name: Install cargo-llvm-cov
         uses: taiki-e/install-action@cargo-llvm-cov
       - name: Stop setup-soldr builder cache before coverage tests
-        uses: forge-ci/setup-soldr/cleanup@dc2bfe7679c0e4fcd7f28a2bfa6565d73695bdab # setup-soldr#746
+        uses: forge-ci/setup-soldr/cleanup@dc2bfe7679c0e4fcd7f28a2bfa6565d73695bdab # setup-soldr#753
+        with:
+          # Cold cook (e.g. after a Cargo.lock bump) can flush hundreds of
+          # misses and exceed the 30s default before exiting cleanly (#2335).
+          shutdown-timeout-seconds: "120"
       - name: Generate coverage
         env:
           SOLDR_CACHE_DIR: ${{ runner.temp }}/zccache-self-tests/coverage

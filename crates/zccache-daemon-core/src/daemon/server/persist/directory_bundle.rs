@@ -191,6 +191,117 @@ pub(in crate::daemon::server) fn is_directory_output_name(name: &str) -> bool {
     name.starts_with(DIRECTORY_OUTPUT_PREFIX)
 }
 
+pub(in crate::daemon::server) fn directory_output_name(name: &str) -> String {
+    format!("{DIRECTORY_OUTPUT_PREFIX}{name}")
+}
+
+pub(in crate::daemon::server) fn strip_directory_output_prefix(name: &str) -> Option<&str> {
+    name.strip_prefix(DIRECTORY_OUTPUT_PREFIX)
+}
+
+pub(in crate::daemon::server) fn pack_directory_output(
+    source: &Path,
+    archive: &Path,
+) -> std::io::Result<u64> {
+    pack_directory(source, archive)
+}
+
+/// Copy a staged directory tree into `requested` atomically without moving or
+/// modifying `source`, so detached publication can continue reading `source`
+/// (#2280). On failure, retire the private temp tree through the staging
+/// sweeper instead of running `remove_dir_all` inline (#1964).
+pub(in crate::daemon::server) fn copy_directory_tree_transactional(
+    source: &Path,
+    requested: &Path,
+    retirer: Option<&crate::daemon::server::PrivateRootRetirer>,
+) -> std::io::Result<u64> {
+    if !source.is_dir() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            format!("directory output is missing: {}", source.display()),
+        ));
+    }
+    let parent = requested.parent().unwrap_or_else(|| Path::new("."));
+    std::fs::create_dir_all(parent)?;
+    let temp = create_private_directory(parent)?;
+    let result = (|| -> std::io::Result<u64> {
+        let mut entry_count = 0usize;
+        let bytes = copy_dir_recursive(source, temp.as_path(), &mut entry_count)?;
+        let root_meta = std::fs::metadata(source)?;
+        let root_modified = modified_since_epoch(&root_meta);
+        crate::platform::fs::permissions::apply_mode(
+            temp.as_path(),
+            crate::platform::fs::permissions::mode(&root_meta),
+        )?;
+        set_timestamp(
+            temp.as_path(),
+            root_modified.as_secs(),
+            root_modified.subsec_nanos(),
+        )?;
+        crate::platform::fs::replace::install_directory(temp.as_path(), requested)?;
+        Ok(bytes)
+    })();
+    if result.is_err() {
+        match retirer {
+            Some(retirer) => retirer.retire(temp.as_path()),
+            None => crate::daemon::server::detach_private_root(temp.as_path()),
+        }
+    }
+    result
+}
+
+fn copy_dir_recursive(
+    source: &Path,
+    destination: &Path,
+    entry_count: &mut usize,
+) -> std::io::Result<u64> {
+    let mut copied_bytes = 0u64;
+    let mut subdirs = Vec::new();
+    for child in std::fs::read_dir(source)? {
+        let child = child?;
+        *entry_count = entry_count.saturating_add(1);
+        if *entry_count > MAX_BUNDLE_ENTRIES {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "directory output exceeds bundle entry limit",
+            ));
+        }
+        let src_path = child.path();
+        let metadata = std::fs::symlink_metadata(&src_path)?;
+        if crate::platform::fs::links::classify(&src_path)?
+            != crate::platform::fs::links::LinkKind::Regular
+        {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("directory output contains symlink: {}", src_path.display()),
+            ));
+        }
+        let dst_path = destination.join(child.file_name());
+        let modified = modified_since_epoch(&metadata);
+        let mode = crate::platform::fs::permissions::mode(&metadata);
+        if metadata.is_dir() {
+            std::fs::create_dir(&dst_path)?;
+            copied_bytes =
+                copied_bytes.saturating_add(copy_dir_recursive(&src_path, &dst_path, entry_count)?);
+            subdirs.push((dst_path, mode, modified));
+        } else if metadata.is_file() {
+            copied_bytes = copied_bytes.saturating_add(std::fs::copy(&src_path, &dst_path)?);
+            crate::platform::fs::permissions::apply_mode(&dst_path, mode)?;
+            set_timestamp(&dst_path, modified.as_secs(), modified.subsec_nanos())?;
+        } else {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("unsupported directory entry: {}", src_path.display()),
+            ));
+        }
+    }
+    for (dir_path, mode, modified) in subdirs {
+        crate::platform::fs::permissions::apply_mode(&dir_path, mode)?;
+        set_timestamp(&dir_path, modified.as_secs(), modified.subsec_nanos())?;
+    }
+    Ok(copied_bytes)
+}
+
 /// A failed directory unpack whose private temp tree may remain on disk.
 /// The caller may still hold the payload's reader lease, so the recursive
 /// removal waits for [`Self::cleanup`] after that lease is released (#1964).
