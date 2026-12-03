@@ -953,12 +953,7 @@ pub(super) fn apple_packed_dsym_sidecar_output_path(
         .effective_codegen_value("debuginfo")
         .is_some_and(|value| !matches!(value, "0" | "none"));
     let strips_debuginfo = rustc_args.effective_codegen_value("strip") == Some("debuginfo");
-    if !is_apple
-        || !links_image
-        || !emits_link
-        || !packed
-        || !debuginfo_enabled
-        || strips_debuginfo
+    if !is_apple || !links_image || !emits_link || !packed || !debuginfo_enabled || strips_debuginfo
     {
         return None;
     }

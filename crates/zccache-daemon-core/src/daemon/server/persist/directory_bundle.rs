@@ -208,10 +208,12 @@ pub(in crate::daemon::server) fn pack_directory_output(
 
 /// Copy a staged directory tree into `requested` atomically without moving or
 /// modifying `source`, so detached publication can continue reading `source`
-/// (#2280).
+/// (#2280). On failure, retire the private temp tree through the staging
+/// sweeper instead of running `remove_dir_all` inline (#1964).
 pub(in crate::daemon::server) fn copy_directory_tree_transactional(
     source: &Path,
     requested: &Path,
+    retirer: Option<&crate::daemon::server::PrivateRootRetirer>,
 ) -> std::io::Result<u64> {
     if !source.is_dir() {
         return Err(std::io::Error::new(
@@ -240,7 +242,10 @@ pub(in crate::daemon::server) fn copy_directory_tree_transactional(
         Ok(bytes)
     })();
     if result.is_err() {
-        let _ = remove_directory_if_present(temp.as_path());
+        match retirer {
+            Some(retirer) => retirer.retire(temp.as_path()),
+            None => crate::daemon::server::detach_private_root(temp.as_path()),
+        }
     }
     result
 }

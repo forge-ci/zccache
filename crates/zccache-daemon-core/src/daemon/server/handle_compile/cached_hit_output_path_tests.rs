@@ -285,7 +285,10 @@ async fn rustc_hit_skips_absent_optional_pdb_and_replays_present_pdb() {
     );
     state.artifacts.insert(
         "key-no-pdb".to_string(),
-        CachedArtifact::from_file_payloads(meta_no_pdb, vec![cached_exe.clone(), cached_dep.clone()]),
+        CachedArtifact::from_file_payloads(
+            meta_no_pdb,
+            vec![cached_exe.clone(), cached_dep.clone()],
+        ),
     );
     let requested = vec![exe_path.clone(), dep_path.clone(), pdb_path.clone()];
     let hit = materialize_cached_compile_hit(CachedHitMaterializeRequest {
@@ -320,7 +323,11 @@ async fn rustc_hit_skips_absent_optional_pdb_and_replays_present_pdb() {
 
     // Artifact with pdb: hit must replay doc_demo.pdb too.
     let meta_with_pdb = ArtifactIndex::new(
-        vec!["doc_demo.exe".into(), "doc_demo.d".into(), "doc_demo.pdb".into()],
+        vec![
+            "doc_demo.exe".into(),
+            "doc_demo.d".into(),
+            "doc_demo.pdb".into(),
+        ],
         vec![9, 21, 9],
         Arc::new(Vec::new()),
         Arc::new(Vec::new()),
@@ -437,7 +444,13 @@ async fn rustc_hit_restores_packed_apple_dsym_directory_bundle() {
         record_compilation: true,
         downgrade_output_metadata: false,
         mtime_floor_paths: Vec::new(),
-        rustc_metadata_compat_outputs: Some(vec![bin_path.clone(), dir.path().join("target/aarch64-apple-darwin/release/deps/kernal_symbolize-abc.d").into(), dsym_path.clone()]),
+        rustc_metadata_compat_outputs: Some(vec![
+            bin_path.clone(),
+            dir.path()
+                .join("target/aarch64-apple-darwin/release/deps/kernal_symbolize-abc.d")
+                .into(),
+            dsym_path.clone(),
+        ]),
         rustc_archive_hardlink_eligible: Some(false),
         materialization_mode: MaterializationMode::Auto,
         pch_mtime_replay: true,

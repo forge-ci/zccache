@@ -797,7 +797,11 @@ fn apple_packed_dsym_sidecar_follows_target_crate_type_and_debuginfo() {
         let parsed = parse(
             "aarch64-apple-darwin",
             crate_type,
-            &["--emit=dep-info,link", "-Csplit-debuginfo=packed", "-Cdebuginfo=2"],
+            &[
+                "--emit=dep-info,link",
+                "-Csplit-debuginfo=packed",
+                "-Cdebuginfo=2",
+            ],
         );
         let dsym = apple_packed_dsym_sidecar_output_path(&parsed, primary)
             .unwrap_or_else(|| panic!("{crate_type} on apple must declare .dSYM"));
@@ -808,7 +812,10 @@ fn apple_packed_dsym_sidecar_follows_target_crate_type_and_debuginfo() {
             )
         );
         let expected = rustc_expected_output_paths(&parsed, primary, cwd, None);
-        assert!(expected.contains(&dsym), "expected outputs must include .dSYM: {expected:?}");
+        assert!(
+            expected.contains(&dsym),
+            "expected outputs must include .dSYM: {expected:?}"
+        );
     }
 
     // `-C strip=symbols` still runs dsymutil before stripping.
@@ -839,7 +846,11 @@ fn apple_packed_dsym_sidecar_follows_target_crate_type_and_debuginfo() {
         parse(
             "aarch64-apple-darwin",
             "bin",
-            &["--emit=metadata", "-Csplit-debuginfo=packed", "-Cdebuginfo=2"],
+            &[
+                "--emit=metadata",
+                "-Csplit-debuginfo=packed",
+                "-Cdebuginfo=2",
+            ],
         ),
         parse(
             "aarch64-apple-darwin",

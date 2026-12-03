@@ -944,7 +944,11 @@ fn rustc_optional_pdb_sidecar_skips_missing_and_materializes_present() {
             .map(|output| output.role),
         Some(StagedOutputRole::OptionalSidecar)
     );
-    std::fs::write(plan.staged_for_requested(primary.as_path()).unwrap(), b"exe").unwrap();
+    std::fs::write(
+        plan.staged_for_requested(primary.as_path()).unwrap(),
+        b"exe",
+    )
+    .unwrap();
     std::fs::write(
         plan.staged_for_requested(depfile.as_path()).unwrap(),
         b"doc_demo.exe: lib.rs\n",
@@ -961,13 +965,21 @@ fn rustc_optional_pdb_sidecar_skips_missing_and_materializes_present() {
     let plan = StagedCompilePlan::rustc(&staging, &args, &primary, &expected, temp.path())
         .unwrap()
         .unwrap();
-    std::fs::write(plan.staged_for_requested(primary.as_path()).unwrap(), b"exe2").unwrap();
+    std::fs::write(
+        plan.staged_for_requested(primary.as_path()).unwrap(),
+        b"exe2",
+    )
+    .unwrap();
     std::fs::write(
         plan.staged_for_requested(depfile.as_path()).unwrap(),
         b"doc_demo.exe: lib.rs\n",
     )
     .unwrap();
-    std::fs::write(plan.staged_for_requested(pdb.as_path()).unwrap(), b"pdb-bytes").unwrap();
+    std::fs::write(
+        plan.staged_for_requested(pdb.as_path()).unwrap(),
+        b"pdb-bytes",
+    )
+    .unwrap();
     plan.materialize_without_cleanup(MaterializationMode::Auto)
         .expect("present optional pdb must materialize");
     assert_eq!(std::fs::read(primary.as_path()).unwrap(), b"exe2");
@@ -1057,7 +1069,11 @@ fn rustc_apple_dsym_directory_is_staged_and_uplifted_preserving_tree() {
     let staged_depfile = plan.staged_for_requested(depfile.as_path()).unwrap();
     let staged_dsym = plan.staged_for_requested(dsym.as_path()).unwrap();
     std::fs::write(staged_primary.as_path(), b"macho-bin").unwrap();
-    std::fs::write(staged_depfile.as_path(), b"kernal_symbolize-abc: src/main.rs\n").unwrap();
+    std::fs::write(
+        staged_depfile.as_path(),
+        b"kernal_symbolize-abc: src/main.rs\n",
+    )
+    .unwrap();
     std::fs::create_dir_all(staged_dsym.join("Contents/Resources/DWARF")).unwrap();
     std::fs::write(staged_dsym.join("Contents/Info.plist"), b"<plist/>").unwrap();
     std::fs::write(

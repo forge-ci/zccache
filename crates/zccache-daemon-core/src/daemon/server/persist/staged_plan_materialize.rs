@@ -3,12 +3,13 @@ use super::super::{materialize_independent_with_mode_scoped, OutputScope, Shared
 use super::*;
 
 impl StagedCompilePlan {
-    pub(in crate::daemon::server) fn materialize_scoped(
+    fn materialize_scoped_with_retirer(
         &self,
         scope: &OutputScope,
         mode: MaterializationMode,
+        retirer: Option<&crate::daemon::server::PrivateRootRetirer>,
     ) -> io::Result<StagedMaterializationStats> {
-        let stats = self.materialize_without_cleanup_scoped(scope, mode)?;
+        let stats = self.materialize_without_cleanup_scoped_with_retirer(scope, mode, retirer)?;
         self.cleanup()
             .map_err(|error| materialization_error(error, stats))?;
         Ok(stats)
@@ -17,10 +18,11 @@ impl StagedCompilePlan {
     /// Materialize the requested outputs while retaining the private staging
     /// root for a detached durable publisher. The caller must keep this plan
     /// alive until publication has consumed every staged source.
-    pub(in crate::daemon::server) fn materialize_without_cleanup_scoped(
+    fn materialize_without_cleanup_scoped_with_retirer(
         &self,
         scope: &OutputScope,
         mode: MaterializationMode,
+        retirer: Option<&crate::daemon::server::PrivateRootRetirer>,
     ) -> io::Result<StagedMaterializationStats> {
         let mut stats = StagedMaterializationStats::default();
         let requested_outputs = self
@@ -71,6 +73,7 @@ impl StagedCompilePlan {
                 let copied_bytes = super::super::copy_directory_tree_transactional(
                     output.staged.as_path(),
                     destination.as_ref(),
+                    retirer,
                 )
                 .map_err(|error| {
                     materialization_error(
@@ -123,14 +126,19 @@ impl StagedCompilePlan {
         state: &SharedState,
         mode: MaterializationMode,
     ) -> std::io::Result<StagedMaterializationStats> {
-        self.materialize_scoped(&OutputScope::for_state(state)?, mode)
+        let retirer = state.staging.retirer();
+        self.materialize_scoped_with_retirer(
+            &OutputScope::for_state(state)?,
+            mode,
+            retirer.as_ref(),
+        )
     }
     #[cfg(test)]
     pub(in crate::daemon::server) fn materialize(
         &self,
         mode: MaterializationMode,
     ) -> std::io::Result<StagedMaterializationStats> {
-        self.materialize_scoped(&OutputScope::unrestricted_for_test(), mode)
+        self.materialize_scoped_with_retirer(&OutputScope::unrestricted_for_test(), mode, None)
     }
 
     pub(in crate::daemon::server) fn materialize_without_cleanup_for_state(
@@ -138,14 +146,23 @@ impl StagedCompilePlan {
         state: &SharedState,
         mode: MaterializationMode,
     ) -> std::io::Result<StagedMaterializationStats> {
-        self.materialize_without_cleanup_scoped(&OutputScope::for_state(state)?, mode)
+        let retirer = state.staging.retirer();
+        self.materialize_without_cleanup_scoped_with_retirer(
+            &OutputScope::for_state(state)?,
+            mode,
+            retirer.as_ref(),
+        )
     }
     #[cfg(test)]
     pub(in crate::daemon::server) fn materialize_without_cleanup(
         &self,
         mode: MaterializationMode,
     ) -> std::io::Result<StagedMaterializationStats> {
-        self.materialize_without_cleanup_scoped(&OutputScope::unrestricted_for_test(), mode)
+        self.materialize_without_cleanup_scoped_with_retirer(
+            &OutputScope::unrestricted_for_test(),
+            mode,
+            None,
+        )
     }
 }
 

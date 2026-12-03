@@ -488,7 +488,7 @@ pub(super) fn materialize_cached_compile_hit(
     for ((target, payload), name) in targets
         .iter()
         .cloned()
-        .zip(payloads_to_write.into_iter())
+        .zip(payloads_to_write)
         .zip(selected_names.iter())
     {
         if is_directory_output_name(name) {
