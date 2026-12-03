@@ -137,9 +137,10 @@ libraries = [{ path = "dylints/*" }]
 # under bosn). Built-in steps run fmt, workspace Clippy across all 7 declared
 # targets above, and host Dylint over `dylints/*`. Extras cover static/Python/
 # policy checks (wire-stability, feature-matrix, basedpyright/ruff, guards),
-# rustdoc, hosted Clippy + spawn ownership, cross-OS Dylint (Windows/macOS —
-# ci/check_dylint_wiring.py proves no arch/env cfg predicates exist),
-# product-feature Dylint, and the per-OS Dylint fixture proof.
+# rustdoc, hosted Clippy + spawn ownership, all-3-OS product-feature Dylint
+# (Linux/Windows/macOS; additive superset of default features since no product
+# feature is negated by `#[cfg(not(feature = ...))]`), and the per-OS Dylint
+# fixture proof.
 [workspace.metadata.soldr.lint]
 steps = ["fmt", "clippy", "dylint"]
 extra = [
@@ -147,7 +148,6 @@ extra = [
     ["uv", "run", "--no-project", "--python", "3.13", "python", "-m", "ci.lint", "--static-checks"],
     ["uv", "run", "--no-project", "--python", "3.13", "python", "-m", "ci.lint", "--docs"],
     ["uv", "run", "--no-project", "python", "-m", "ci.lint", "--clippy-hosted"],
-    ["uv", "run", "--no-project", "python", "-m", "ci.lint", "--dylint-only", "--pass", "cross"],
     ["uv", "run", "--no-project", "python", "-m", "ci.lint", "--dylint-only", "--pass", "product"],
     ["uv", "run", "--no-project", "python", "-m", "ci.lint", "--dylint-fixture"],
 ]

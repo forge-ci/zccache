@@ -259,7 +259,6 @@ def test_soldr_lint_covers_the_skipped_lint_jobs() -> None:
         "ci.lint --static-checks",
         "ci.lint --docs",
         "ci.lint --clippy-hosted",
-        "ci.lint --dylint-only --pass cross",
         "ci.lint --dylint-only --pass product",
         "ci.lint --dylint-fixture",
     ):
