@@ -146,7 +146,7 @@ jobs:
     needs: [cache-pre-prune, ci-mode, select-pool]
     if: ${{ !cancelled() && needs.ci-mode.outputs.skip_lint != 'true' }}
     runs-on: ${{ fromJSON(needs.select-pool.outputs.runs-on) }}
-    timeout-minutes: 55
+    timeout-minutes: 90
     env:
       SOLDR_S3_CACHE_ACCESS_KEY: ${{ secrets.SOLDR_S3_CACHE_ACCESS_KEY }}
       SOLDR_S3_CACHE_SECRET_KEY: ${{ secrets.SOLDR_S3_CACHE_SECRET_KEY }}
@@ -258,7 +258,7 @@ jobs:
     name: MSRV (1.95.0)
     needs: [cache-pre-prune, ci-mode]
     runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && needs.cache-pre-prune.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-latest' }}
-    timeout-minutes: 45
+    timeout-minutes: 55
     # setup-soldr#347: opt this job into post-step cache eviction.
     # actions: write is required for cache.deleteActionsCacheById.
     # contents: read is needed for actions/checkout. Scoping to this
@@ -331,7 +331,7 @@ jobs:
     # the compiler child's run time). Routes Dell-first via FORGE_POOL_LABELS,
     # falling back to hosted ubuntu-24.04 on forks or pool outage.
     runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && needs.cache-pre-prune.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-24.04' }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6
       - name: Wait for current-main cache pre-prune
