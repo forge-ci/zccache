@@ -363,3 +363,27 @@ def test_dylint_jobs_use_the_attested_checkout():
         block = re.split(r"\n  \S", start, maxsplit=1)[0]
         assert "setup-soldr@df6d448b989fcf2af574eb936e902c085b47c093" in block
         assert f"ci/with-attested-checkout.sh uv run python -m ci.lint --dylint-only --pass {pass_name}" in block
+
+
+@pytest.mark.parametrize(
+    ("flag", "lane"),
+    [("--static-checks", "lint"), ("--docs", "docs")],
+)
+def test_lint_extra_flags_delegate_to_local_gate_and_honor_skip_env(
+    monkeypatch, flag, lane
+):
+    from ci import local_gate
+
+    called = []
+    monkeypatch.setattr(lint, "validate_release_metadata", lambda: None)
+    monkeypatch.setattr(lint.check_kernal_api_baseline, "check", lambda: [])
+    monkeypatch.setattr(local_gate, "main", lambda argv: called.append(argv) or 0)
+    monkeypatch.delenv("ZCCACHE_LINT_SKIP_EXTRA", raising=False)
+    monkeypatch.setattr(lint.sys, "argv", ["lint", flag])
+    assert lint.main() == 0
+    assert called == [["--lane", lane]]
+
+    called.clear()
+    monkeypatch.setenv("ZCCACHE_LINT_SKIP_EXTRA", "1")
+    assert lint.main() == 0
+    assert called == []

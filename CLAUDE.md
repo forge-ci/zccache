@@ -72,17 +72,21 @@ heavy local lanes in that mode or claim a failed local gate passed. Apply the
 ./push
 ```
 
-Runs `ci/local_gate.py` (lanes in `local-gate.toml`) on a clean committed
-feature branch, stamps and verifies HEAD, pushes with a lease, and opens a PR.
-Use `./push --prove-only` to stop after verification or `./push --no-pr` to
-push without opening a PR. The local gate runs formatting, Python tests,
-rustdoc, and Rust lint. GitHub Actions runs MSRV, Linux unit tests, and
+Runs ONLY `soldr lint` (`soldr lint rust --check --lib --bins --cross-dylint`
+via `prooft --push` and `ci/push_gate.py`, with repo-specific extras declared
+in `Cargo.toml` `[workspace.metadata.soldr.lint]`) on a clean committed feature
+branch, stamps and verifies HEAD, pushes with a lease, and opens a PR.
+Use `./push --no-pr` to push without opening a PR, `./push --local` to skip
+Dell offload, or `./push --dry-run` to print the steps. The single `soldr lint`
+attestation lane covers formatting, static/Python/policy checks, wire stability,
+feature matrix, rustdoc, host + cross Clippy, and host + cross + product Dylint.
+GitHub Actions runs MSRV, Dylint library tests, Linux unit tests, and
 Integration (Linux). Use Bosn for Docker tasks such as `bosn run --task
 gate-test` (see [the Docker runner](ci/docker/gate/README.md)).
 The `ci-mode` job can credit local proofs for Formatting, Documentation,
-Clippy, and both Dylint jobs. Main pushes run those jobs in full. Keep the
-recorded workflow and required step evidence in sync with the hosted jobs
-(`ci/tests/test_local_gate.py`).
+Wire stability, Feature matrix, Clippy, and both Dylint jobs. Main pushes run
+those jobs in full. Keep the recorded workflow and required step evidence in
+sync with the hosted jobs (`ci/tests/test_local_gate.py`).
 
 ## Temporary dependent subgit integration
 

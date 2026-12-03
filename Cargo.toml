@@ -118,21 +118,36 @@ zccache-watcher = { path = "crates/zccache-watcher" }
 zccache-cli = { path = "crates/zccache-cli" }
 zccache-fingerprint = { path = "crates/zccache-fingerprint" }
 
+[workspace.metadata.soldr]
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-unknown-linux-musl",
+    "aarch64-unknown-linux-musl",
+    "x86_64-pc-windows-msvc",
+    "aarch64-pc-windows-msvc",
+    "aarch64-apple-darwin",
+]
+
 [workspace.metadata.dylint]
 libraries = [{ path = "dylints/*" }]
 
-# `soldr lint` is the one local linter, and it runs on the host: lint never
-# runs under bosn (local-gate.toml lane `rust-lint`). The built-in steps run
-# fmt, workspace Clippy and the host Dylint pass over `dylints/*` (above);
-# the extras cover the rest of ci.yml's `dylint`/`dylint-product` jobs and
-# clippy.yml's `clippy` job. ci/check_dylint_wiring.py keeps this in step.
+# `soldr lint` is the one local and push-time attestation linter (forge-ci/soldr#4531,
+# forge-ci/ci.yml#594), and it runs on the host (never under bosn). The built-in steps
+# run fmt, workspace Clippy across all declared targets above, and (with `--cross-dylint`)
+# Dylint across all declared targets over `dylints/*`. The extras cover the remaining
+# skippable hosted jobs: ci.yml's `fmt` static checks (`wire-stability`, `feature-matrix`,
+# pyright, guards), `docs`, `dylint` wiring + fixture proof, `dylint-product`, and
+# clippy.yml's hosted feature + spawn-ownership checks. ci/check_dylint_wiring.py and
+# ci/tests/test_local_gate.py keep this in step.
 [workspace.metadata.soldr.lint]
 steps = ["fmt", "clippy", "dylint"]
 extra = [
     ["uv", "run", "--no-project", "python", "ci/check_dylint_wiring.py"],
-    ["uv", "run", "--no-project", "python", "-m", "ci.lint", "--clippy-hosted", "--all-platforms"],
-    ["uv", "run", "--no-project", "python", "-m", "ci.lint", "--dylint-only", "--pass", "cross", "--all-platforms"],
-    ["uv", "run", "--no-project", "python", "-m", "ci.lint", "--dylint-only", "--pass", "product", "--all-platforms"],
+    ["uv", "run", "--no-project", "--python", "3.13", "python", "-m", "ci.lint", "--static-checks"],
+    ["uv", "run", "--no-project", "--python", "3.13", "python", "-m", "ci.lint", "--docs"],
+    ["uv", "run", "--no-project", "python", "-m", "ci.lint", "--clippy-hosted"],
+    ["uv", "run", "--no-project", "python", "-m", "ci.lint", "--dylint-only", "--pass", "product"],
     ["uv", "run", "--no-project", "python", "-m", "ci.lint", "--dylint-fixture"],
 ]
 

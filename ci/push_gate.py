@@ -1,77 +1,167 @@
-"""prooft's `lint` lane for `./push` (forge-ci/ci.yml GATE-014/017/019).
+"""prooft's `lint` lane for `./push` (forge-ci/soldr#4531, forge-ci/ci.yml#594).
 
-Runs `ci-lint local-gate run` -- the lint-only lanes in local-gate.toml
--- with ci.toml's `linter` pin, the one CI
-checks out. The gate amends HEAD's message with the tree-bound `Local-Gate:`
-and per-gate `Ci-Attestation:` trailers CI's ci-mode job verifies; prooft
-accepts a message-only amend. CI runs the product test suites on the
-self-hosted pool (owner directive 2026-11-28).
+Runs ONLY `soldr lint` (`soldr lint rust --check --lib --bins --cross-dylint`)
+so one planner owns host + cross-target rustfmt, Clippy, Dylint, zccache warm
+reuse, paired-worker routing, and Cargo.toml's `[workspace.metadata.soldr.lint]`
+extras (static/Python/policy checks, docs, hosted Clippy, product Dylint, and
+Dylint fixture proof). No `ci-lint local-gate run` wrapper or multi-lane
+fan-out.
 
-prooft then stamps this lane's own gates (`lane: lint` in
-ci-attestations.yml). A gate attested twice is invalid (ci-lint `duplicate`),
-so the gate's records for that lane are dropped from the message first;
-prooft's record replaces them.
+On a clean tree, writes the tree-bound `Local-Gate: v1` compatibility trailer
+required by `gh-runner/scripts/remote-gate.py` (`verifier: local_gate`) and
+`ci.yml:ci-mode` (`ci-lint local-gate verify --trust`) and drops stale
+`Ci-Attestation:` trailers so `prooft` stamps a fresh, duplicate-free set of
+`Ci-Attestation:` trailers for every gate of the `lint` lane.
 """
 
 from __future__ import annotations
 
-import json
+import os
 import subprocess
 import sys
-import tempfile
+import time
+from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "ci"))
-from local_gate import (  # noqa: E402  # pylint: disable=wrong-import-position
-    CI_LINT_REF,
+PROOFT_LANE = "lint"
+CI_ATTESTATION_PREFIX = "Ci-Attestation:"
+SOLDR_LINT_ARGV: tuple[str, ...] = (
+    "soldr",
+    "lint",
+    "rust",
+    "--check",
+    "--lib",
+    "--bins",
+    "--cross-dylint",
 )
 
-PROOFT_LANE = "lint"
-TRAILER = "Ci-Attestation: "
+
+@dataclass(frozen=True, slots=True)
+class EnvEntry:
+    """Single environment key/value pair."""
+
+    key: str
+    value: str
 
 
-def gate_argv() -> list[str]:
-    return [
-        *("uvx", "--with", "pyyaml", "--from"),
-        f"git+https://github.com/zackees/ci.yml@{CI_LINT_REF}",
-        *("ci-lint", "local-gate", "run"),
+@dataclass(frozen=True, slots=True)
+class LintEnv:
+    """Subprocess environment for `soldr lint` with porcelain mode stripped."""
+
+    entries: tuple[EnvEntry, ...]
+
+    @classmethod
+    def from_environ(cls, base: Mapping[str, str] | None = None) -> LintEnv:
+        source = os.environ if base is None else base
+        return cls(
+            entries=tuple(
+                EnvEntry(key=key, value=value)
+                for key, value in source.items()
+                if key != "SOLDR_PORCELAIN"
+            )
+        )
+
+    def as_dict(self) -> dict[str, str]:
+        return {entry.key: entry.value for entry in self.entries}
+
+
+def lint_argv() -> list[str]:
+    """Return the single `soldr lint` attestation command."""
+    return list(SOLDR_LINT_ARGV)
+
+
+def local_gate_trailer(tree: str, secs: int, lane: str = PROOFT_LANE) -> str:
+    """Format the tree-bound `Local-Gate:` trailer for `ci-mode` and `remote-gate`."""
+    return f"Local-Gate: v1 tree={tree} secs={max(0, secs)} lanes={lane}:run"
+
+
+def strip_ci_attestations(message: str) -> str:
+    """Remove existing `Ci-Attestation:` trailers so `prooft` stamps fresh ones."""
+    kept = [
+        line
+        for line in message.splitlines()
+        if not line.startswith(CI_ATTESTATION_PREFIX)
     ]
-
-
-def _lane_of(line: str) -> str | None:
-    if not line.startswith(TRAILER):
-        return None
-    try:
-        record = json.loads(line[len(TRAILER) :])
-    except json.JSONDecodeError:
-        return None
-    lane = record.get("lane") if isinstance(record, dict) else None
-    return lane if isinstance(lane, str) else None
-
-
-def without_lane(message: str, lane: str = PROOFT_LANE) -> str:
-    """`message` minus the `Ci-Attestation:` records of `lane`."""
-    kept = [line for line in message.splitlines() if _lane_of(line) != lane]
     return "\n".join(kept) + "\n"
 
 
-def _git(*args: str) -> None:
-    subprocess.run(["git", *args], cwd=ROOT, check=True)
+def _git(
+    *args: str,
+    cwd: Path = ROOT,
+    input_text: str | None = None,
+) -> str:
+    proc = subprocess.run(
+        ["git", *args],
+        cwd=cwd,
+        input=input_text,
+        text=True,
+        capture_output=True,
+        check=True,
+    )
+    return proc.stdout
 
 
-def main() -> int:
-    code = subprocess.run(gate_argv(), cwd=ROOT, check=False).returncode
+def _is_clean(cwd: Path = ROOT) -> bool:
+    return not _git("status", "--porcelain", "--untracked-files=no", cwd=cwd).strip()
+
+
+def stamp_local_gate(cwd: Path, tree: str, secs: int) -> None:
+    """Amend HEAD's message with `Local-Gate: v1` and strip stale `Ci-Attestation:` lines."""
+    message = strip_ci_attestations(_git("log", "-1", "--format=%B", "HEAD", cwd=cwd))
+    updated = _git(
+        "interpret-trailers",
+        "--if-exists",
+        "replace",
+        "--trailer",
+        local_gate_trailer(tree, secs),
+        cwd=cwd,
+        input_text=message,
+    )
+    _git(
+        "commit",
+        "--amend",
+        "--allow-empty",
+        "--no-verify",
+        "--quiet",
+        "-F",
+        "-",
+        cwd=cwd,
+        input_text=updated,
+    )
+
+
+def main(cwd: Path = ROOT) -> int:
+    clean_before = _is_clean(cwd)
+    head_before = _git("rev-parse", "HEAD", cwd=cwd).strip() if clean_before else ""
+    tree_before = (
+        _git("rev-parse", "HEAD^{tree}", cwd=cwd).strip() if clean_before else ""
+    )
+
+    argv = lint_argv()
+    env = LintEnv.from_environ().as_dict()
+    print(f"soldr lint: starting ({' '.join(argv)})", flush=True)
+    started = time.monotonic()
+    code = subprocess.run(argv, cwd=cwd, env=env, check=False).returncode
+    secs = int(round(time.monotonic() - started))
+    print(f"soldr lint: exit {code} in {secs}s", flush=True)
     if code != 0:
         return code
-    with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "message"
-        _git("log", "-1", "--format=%B", f"--output={path}")
-        message = path.read_text(encoding="utf-8")
-        trimmed = without_lane(message)
-        if trimmed != message:
-            path.write_text(trimmed, encoding="utf-8")
-            _git("commit", "--amend", "--no-verify", "--allow-empty", "-F", str(path))
+
+    if not clean_before:
+        return 0
+
+    head_after = _git("rev-parse", "HEAD", cwd=cwd).strip()
+    tree_after = _git("rev-parse", "HEAD^{tree}", cwd=cwd).strip()
+    if not _is_clean(cwd) or head_after != head_before or tree_after != tree_before:
+        print(
+            "push_gate: soldr lint modified tracked files or moved HEAD; nothing was attested",
+            file=sys.stderr,
+        )
+        return 1
+
+    stamp_local_gate(cwd, tree_before, secs)
     return 0
 
 
