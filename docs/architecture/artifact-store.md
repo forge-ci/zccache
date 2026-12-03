@@ -382,11 +382,17 @@ All mutation methods (`insert`, `insert_many`, `remove`, `remove_batch`, `clear`
 
 ### Incremental durability (#1954)
 
-Queued metadata commits every 100 ms by default, or earlier at the existing
-pending-entry limit. One checksummed atomic KV publication commits each batch,
-amortizing fsync across changed entries. Independent publishers use unique
-segment names. The daemon's existing cache-root ownership policy still applies.
-Warm lookups remain entirely in memory.
+Queued metadata commits every 5 seconds by default, or earlier at the existing
+pending-entry limit. One checksummed atomic KV publication commits each batch.
+Artifact and WAL publication leave writeback to the OS page cache. Independent
+publishers use unique segment names under the existing cache-root ownership
+policy. Warm lookups remain entirely in memory.
+
+Explicit saves and graceful shutdown drain publishers and the index writer
+before returning. The checkpoint worker coalesces syncs for checkpoint files
+and their parent directories. Snapshot export and import drain their checkpoint
+syncs before publishing the completed snapshot directory. Power loss can still
+discard artifact payloads or journal batches that the OS has yet to write back.
 
 Startup schedules legacy imports even without a new compile. The blocking
 writer reads the old index/context snapshot before publishing a base checkpoint,
