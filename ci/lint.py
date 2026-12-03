@@ -196,6 +196,33 @@ def parse_json_findings(output: str) -> tuple[Counter[tuple[str, str]], list[str
     return findings, strict, seen
 
 
+def _prebuilt_workspace_dylint_dir(env: dict[str, str]) -> Path | None:
+    """Return the prebuilt Dylint library dir when every workspace library is ready."""
+    configured = Path(env.get("CARGO_TARGET_DIR") or os.environ.get("CARGO_TARGET_DIR") or "target")
+    base_target = configured if configured.is_absolute() else SCRIPT_DIR / configured
+    libraries_root = base_target / "dylint" / "libraries"
+    if not libraries_root.is_dir():
+        return None
+    ensure_dylint_aliases()
+    expected = len(dylint_manifests())
+    for toolchain_dir in sorted(libraries_root.iterdir()):
+        if not toolchain_dir.is_dir() or not toolchain_dir.name.startswith(f"{DYLINT_TOOLCHAIN}-"):
+            continue
+        release_dir = toolchain_dir / "release"
+        if not release_dir.is_dir():
+            continue
+        libs = [
+            p
+            for p in release_dir.iterdir()
+            if p.is_file()
+            and p.suffix in {".dll", ".dylib", ".so"}
+            and f"@{toolchain_dir.name}" in p.stem
+        ]
+        if len(libs) >= expected:
+            return release_dir
+    return None
+
+
 def dylint_product_pass(env: dict[str, str], targets: list[str | None]) -> int:
     """Lint product features per OS against the shrinking baseline.
 
@@ -205,11 +232,21 @@ def dylint_product_pass(env: dict[str, str], targets: list[str | None]) -> int:
     the ratcheted ones, so no second strict build is needed. A key's count is
     its maximum across OSes.
     """
-    capped = {**env, "DYLINT_RUSTFLAGS": "--cap-lints=warn"}
+    prebuilt_dir = _prebuilt_workspace_dylint_dir(env)
+    if prebuilt_dir is not None:
+        capped = {
+            **env,
+            "DYLINT_RUSTFLAGS": "--cap-lints=warn",
+            "DYLINT_LIBRARY_PATH": str(prebuilt_dir),
+        }
+        prefix = ["soldr", "dylint", "--all", "--no-metadata", "--fail-on-no-libraries", "--"]
+    else:
+        capped = {**env, "DYLINT_RUSTFLAGS": "--cap-lints=warn"}
+        prefix = ["soldr", "dylint", "--all", "--"]
     findings: Counter[tuple[str, str]] = Counter()
     for target in targets:
         command = [
-            "soldr", "dylint", "--all", "--",
+            *prefix,
             "--workspace", "--lib", "--bins",
             "--features", ",".join(DYLINT_PRODUCT_FEATURES),
             *(["--target", target] if target else []),
