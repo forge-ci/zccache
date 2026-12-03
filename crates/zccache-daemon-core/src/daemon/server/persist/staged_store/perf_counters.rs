@@ -1,13 +1,11 @@
 //! Test-only counters for the perf-fix acceptance criteria (#1774): one hash
-//! per published output, and a bounded fsync budget per publication.
+//! per published output.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::thread::ThreadId;
 
 static HASH_CALLS: AtomicU64 = AtomicU64::new(0);
-static FILE_SYNCS: AtomicU64 = AtomicU64::new(0);
-static DIR_SYNCS: AtomicU64 = AtomicU64::new(0);
 static COUNTER_LOCK: Mutex<()> = Mutex::new(());
 static ACTIVE_THREAD: Mutex<Option<ThreadId>> = Mutex::new(None);
 
@@ -53,30 +51,11 @@ pub(in crate::daemon::server) fn record_hash() {
     }
 }
 
-pub(in crate::daemon::server) fn record_file_sync() {
-    if on_active_thread() {
-        FILE_SYNCS.fetch_add(1, Ordering::Relaxed);
-    }
-}
-
-pub(in crate::daemon::server) fn record_dir_sync() {
-    if on_active_thread() {
-        DIR_SYNCS.fetch_add(1, Ordering::Relaxed);
-    }
-}
-
 /// Must be called only while holding the [`guard`].
 pub(in crate::daemon::server) fn reset() {
     HASH_CALLS.store(0, Ordering::Relaxed);
-    FILE_SYNCS.store(0, Ordering::Relaxed);
-    DIR_SYNCS.store(0, Ordering::Relaxed);
 }
 
-/// `(hash_calls, file_content_syncs, directory_syncs)`.
-pub(in crate::daemon::server) fn snapshot() -> (u64, u64, u64) {
-    (
-        HASH_CALLS.load(Ordering::Relaxed),
-        FILE_SYNCS.load(Ordering::Relaxed),
-        DIR_SYNCS.load(Ordering::Relaxed),
-    )
+pub(in crate::daemon::server) fn snapshot() -> u64 {
+    HASH_CALLS.load(Ordering::Relaxed)
 }

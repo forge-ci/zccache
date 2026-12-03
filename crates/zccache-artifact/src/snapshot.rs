@@ -112,10 +112,6 @@ fn publish_snapshot(
     }
     copied.flush()?;
     let index = pending.path().join("index.bin");
-    fs::OpenOptions::new()
-        .write(true)
-        .open(&index)?
-        .sync_all()?;
     let manifest = SnapshotManifest {
         schema: 1,
         compatibility: compatibility.into(),
@@ -127,13 +123,20 @@ fn publish_snapshot(
         &mut manifest_file,
         &serde_json::to_vec(&manifest).map_err(invalid)?,
     )?;
-    manifest_file.sync_all()?;
     // Windows refuses a directory rename while a child file is still open.
     drop(manifest_file);
-    kernal_api::platform::fs::sync_directory_if_supported(&target)?;
-    kernal_api::platform::fs::sync_directory_if_supported(pending.path())?;
+    let flush = zccache_core::durability::FlushGuard::new()?;
+    flush.handle().record_file(&index)?;
+    flush.handle().record_file(&manifest_path)?;
+    flush.handle().record_directory(&target)?;
+    flush
+        .handle()
+        .flush_blocking(zccache_core::wait::HELPER_JOIN)?;
     kernal_api::platform::fs::replacement::rename_generation(pending.path(), destination)?;
-    kernal_api::platform::fs::sync_directory_if_supported(parent)?;
+    flush.handle().record_directory(parent)?;
+    flush
+        .handle()
+        .flush_blocking(zccache_core::wait::HELPER_JOIN)?;
     Ok(SnapshotReceipt {
         entries: rows.len(),
         outputs,

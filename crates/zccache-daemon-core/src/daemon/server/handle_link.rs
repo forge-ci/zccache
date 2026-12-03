@@ -613,11 +613,13 @@ pub(super) async fn handle_link_ephemeral(
     {
         if let Some(plan) = directory_plan.as_ref() {
             let publication_guard = begin_artifact_publication(state).await;
-            let materialized = if publication_guard.is_some() {
-                cache_staged_directory_link(state, plan, &key_hex, stdout, stderr)
-            } else {
-                materialize_uncached_staged_directory_link(state, plan)
-            };
+            let materialized = crate::daemon::process::run_cpu_blocking(|| {
+                if publication_guard.is_some() {
+                    cache_staged_directory_link(state, plan, &key_hex, stdout, stderr)
+                } else {
+                    materialize_uncached_staged_directory_link(state, plan)
+                }
+            });
             if let Err(error) = materialized {
                 return Response::Error {
                     message: format!("failed to materialize staged directory output: {error}"),
@@ -845,14 +847,16 @@ pub(super) async fn handle_link_ephemeral(
                 };
                 if let Some(plan) = staged_plan.as_ref() {
                     let _guard = guard;
-                    match publish_and_materialize_staged_link(
-                        state,
-                        plan,
-                        &kh,
-                        persist_meta,
-                        &source_paths,
-                        link_mode,
-                    ) {
+                    match crate::daemon::process::run_cpu_blocking(|| {
+                        publish_and_materialize_staged_link(
+                            state,
+                            plan,
+                            &kh,
+                            persist_meta,
+                            &source_paths,
+                            link_mode,
+                        )
+                    }) {
                         Ok(cacheable) => cacheable,
                         Err(error) => {
                             return Response::Error {

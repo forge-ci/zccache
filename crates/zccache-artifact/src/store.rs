@@ -1,8 +1,8 @@
-//! In-memory artifact metadata with incremental durable KV publications.
+//! In-memory artifact metadata with incremental atomic KV publications.
 //!
 //! Mutations update the sharded map and queue per-key deltas. The daemon's
 //! blocking index writer commits them through the existing checksummed,
-//! fsynced, atomically replaced KV files; hits never consult those files.
+//! atomically replaced KV files; hits never consult those files.
 //! `store_incremental.rs` owns replay, migration and failed-write retry.
 //!
 //! Legacy `index.bin` blobs are imported at the first incremental commit.
@@ -134,7 +134,7 @@ pub struct ArtifactStore {
     /// `remove_batch`, `clear`); cleared by [`Self::take_dirty`]. Lets a
     /// shutdown drain skip a redundant final `flush()` when the WAL flush
     /// already covered every mutation (zccache#1775) — previously the index
-    /// was unconditionally rewritten and fsynced a second time even when
+    /// was unconditionally rewritten a second time even when
     /// nothing changed between the WAL's flush and the final store flush.
     /// `load_from_disk` deliberately does not set this — its inserts mirror
     /// content already on disk.
@@ -342,7 +342,7 @@ impl ArtifactStore {
 
     /// Clear the dirty flag, returning whether it was set. Callers check
     /// this immediately before a final/redundant flush to decide whether
-    /// the serialize + fsync + rename is necessary at all.
+    /// the serialize and rename is necessary at all.
     pub fn take_dirty(&self) -> bool {
         self.dirty.swap(false, std::sync::atomic::Ordering::Relaxed)
     }
@@ -478,7 +478,7 @@ impl ArtifactStore {
             .as_path()
             .with_file_name(format!(".{name}.tmp-{}", std::process::id()));
         let target = self.path.as_path();
-        let result = write_atomic_durable(&tmp, target, &bytes);
+        let result = write_atomic(&tmp, target, &bytes);
         if result.is_err() {
             let _ = std::fs::remove_file(&tmp);
         }
@@ -493,7 +493,7 @@ impl ArtifactStore {
         result
     }
 
-    /// Async wrapper for [`Self::flush`] that keeps the durable atomic write
+    /// Async wrapper for [`Self::flush`] that keeps the atomic write
     /// path off Tokio runtime threads.
     pub async fn flush_async(self: Arc<Self>) -> std::io::Result<()> {
         kernal_api::async_engine::launch_blocking(move || self.flush())
@@ -510,36 +510,14 @@ impl ArtifactStore {
 #[path = "store_incremental.rs"]
 mod incremental;
 
-/// Atomic, durable write: write to `tmp`, fsync the file, rename to
-/// `target`, then best-effort fsync the parent directory so the rename
-/// is durable.
-///
-/// Required by both `ArtifactStore::flush` (index.bin) and
-/// `MetadataCache::save_to_disk` (metadata.bin) — without the file fsync,
-/// the daemon can exit before the rename's data block is committed to
-/// disk, leaving `soldr save` tarring a 0-byte (or stale) file. Without
-/// the parent-dir fsync, the rename itself can be lost on a power-cut
-/// before the directory entry is durable.
-///
-/// Parent-dir fsync is best-effort: opening a directory for fsync is
-/// unsupported on Windows and on some test filesystems, but the rename's
-/// metadata commit is the dominant durability concern there too. The
-/// data fsync is the one that matters for the soldr save/load case
-/// surfaced by perf-cluster runs 26255457227 + 26258412256.
-fn write_atomic_durable(tmp: &Path, target: &Path, bytes: &[u8]) -> std::io::Result<()> {
+/// Atomically publish a complete checkpoint via the OS page cache.
+fn write_atomic(tmp: &Path, target: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     {
         let mut f = std::fs::File::create(tmp)?;
         f.write_all(bytes)?;
-        f.sync_all()?;
     }
-    std::fs::rename(tmp, target)?;
-    if let Some(parent) = target.parent() {
-        if let Ok(dir) = std::fs::File::open(parent) {
-            let _ = dir.sync_all();
-        }
-    }
-    Ok(())
+    std::fs::rename(tmp, target)
 }
 
 #[cfg(test)]

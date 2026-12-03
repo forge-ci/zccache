@@ -79,18 +79,6 @@ pub(super) fn persist_staged_generation(
             #[cfg(test)]
             fault::inject(artifact_dir, StagedFaultPoint::OutputSync(index))
                 .map_err(|error| publish_error(StagedPublishFailure::OutputDurability, error))?;
-            sync_file(&destination).map_err(|error| {
-                publish_error(
-                    StagedPublishFailure::OutputDurability,
-                    io::Error::new(
-                        error.kind(),
-                        format!(
-                            "staged output durability sync failed: {}: {error}",
-                            destination.display()
-                        ),
-                    ),
-                )
-            })?;
             crate::platform::fs::permissions::seal_cache_blob(&destination).map_err(|error| {
                 publish_error(
                     StagedPublishFailure::OutputCopy,
@@ -258,27 +246,9 @@ pub(super) fn persist_staged_generation(
         #[cfg(test)]
         fault::inject(artifact_dir, StagedFaultPoint::ManifestSync)
             .map_err(|error| publish_error(StagedPublishFailure::Manifest, error))?;
-        sync_file(&temporary_manifest).map_err(|error| {
-            publish_error(
-                StagedPublishFailure::Manifest,
-                io::Error::new(
-                    error.kind(),
-                    format!("staged manifest sync failed: {error}"),
-                ),
-            )
-        })?;
         #[cfg(test)]
         fault::inject(artifact_dir, StagedFaultPoint::GenerationSync)
             .map_err(|error| publish_error(StagedPublishFailure::GenerationPublish, error))?;
-        sync_directory(&temporary_generation).map_err(|error| {
-            publish_error(
-                StagedPublishFailure::GenerationPublish,
-                io::Error::new(
-                    error.kind(),
-                    format!("staged generation sync failed: {error}"),
-                ),
-            )
-        })?;
 
         #[cfg(test)]
         fault::inject(artifact_dir, StagedFaultPoint::GenerationPublish)
@@ -297,15 +267,6 @@ pub(super) fn persist_staged_generation(
                 ));
             }
         }
-        sync_directory(&key_root).map_err(|error| {
-            publish_error(
-                StagedPublishFailure::GenerationPublish,
-                io::Error::new(
-                    error.kind(),
-                    format!("staged generation parent sync failed: {error}"),
-                ),
-            )
-        })?;
 
         #[cfg(test)]
         if let Err(error) = fault::inject(artifact_dir, StagedFaultPoint::PointerCommit) {
@@ -336,8 +297,8 @@ pub(super) fn persist_staged_generation(
                 ),
             )
         })?;
-        if let Some(parent) = pointer.parent() {
-            #[cfg(test)]
+        #[cfg(test)]
+        {
             if let Err(error) = fault::inject(artifact_dir, StagedFaultPoint::PointerSync) {
                 if generation_renamed {
                     remove_uncommitted_generation(
@@ -349,23 +310,6 @@ pub(super) fn persist_staged_generation(
                 }
                 return Err(publish_error(StagedPublishFailure::PointerCommit, error));
             }
-            sync_directory(parent).map_err(|error| {
-                if generation_renamed {
-                    remove_uncommitted_generation(
-                        artifact_dir,
-                        &pointer,
-                        &generation_hex,
-                        &final_generation,
-                    );
-                }
-                publish_error(
-                    StagedPublishFailure::PointerCommit,
-                    io::Error::new(
-                        error.kind(),
-                        format!("staged pointer parent sync failed: {error}"),
-                    ),
-                )
-            })?;
         }
         // Replaced generations are unreferenced, but retained reader leases
         // may still name them. The exclusive orphan collector retires them.

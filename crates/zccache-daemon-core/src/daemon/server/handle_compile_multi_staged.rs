@@ -582,11 +582,7 @@ pub(super) async fn try_handle_staged_misses(
         dependency_directories.extend(miss.dep_dirs.iter().cloned());
     }
 
-    // Issue #1772: attribute the staged multi-source publish cost to the
-    // profiler. `publish_artifact_paths_observed` below pays the full
-    // staged fsync chain (output(s), `.cowhash` sidecar, manifest,
-    // generation dir, key root, pointer, staged root) synchronously per
-    // unit, and this path had no `ZCCACHE_PROFILE_CC_MISS` coverage at all.
+    // Attribute staged publication costs to each unit (#1772).
     let t_publish_batch = std::time::Instant::now();
     let mut published_unit_count: usize = 0;
     let mut publish_ns_sum: u64 = 0;
@@ -610,8 +606,9 @@ pub(super) async fn try_handle_staged_misses(
                 .collect();
             published_unit_count += 1;
             let t_publish_unit = std::time::Instant::now();
-            let publish_result =
-                publish_artifact_paths_observed(state, &key, metadata, &staged_paths);
+            let publish_result = crate::daemon::process::run_cpu_blocking(|| {
+                publish_artifact_paths_observed(state, &key, metadata, &staged_paths)
+            });
             publish_ns_sum =
                 publish_ns_sum.saturating_add(t_publish_unit.elapsed().as_nanos() as u64);
             if let Err(reason) = publish_result {

@@ -44,9 +44,7 @@ pub(crate) mod fs {
     pub(crate) use identity::FileIdentity;
 
     pub(crate) mod durability {
-        pub(crate) use kernal_api::platform::fs::{
-            open_shared_append, sync_directory_if_supported as sync_directory,
-        };
+        pub(crate) use kernal_api::platform::fs::open_shared_append;
     }
 
     pub(crate) mod identity {

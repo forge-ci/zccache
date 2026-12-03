@@ -313,7 +313,6 @@ pub(crate) fn copy_artifact_generation(
                 if let Some(mtime) = pack_mtime {
                     zccache_core::mtime::stamp_mtime(&target, mtime)?;
                 }
-                file.sync_all()?;
             }
         }
         let (size, digest_hex) = digest_file(&target)?;
@@ -339,10 +338,8 @@ pub(crate) fn copy_artifact_generation(
         &mut file,
         &bincode::serialize(&manifest).map_err(|e| invalid_data(e.to_string()))?,
     )?;
-    file.sync_all()?;
     // Close the manifest before publishing its containing generation.
     drop(file);
-    kernal_api::platform::fs::sync_directory_if_supported(pending.path())?;
     let target = root.join(key).join(&generation_hex);
     fs::create_dir_all(root.join(key))?;
     kernal_api::platform::fs::replacement::rename_generation(pending.path(), &target)?;
@@ -402,7 +399,7 @@ fn write_blob_digest_sidecar(blob: &Path, digest_hex: &str) -> io::Result<()> {
     let sidecar = crate::blob_digest::sidecar_path(blob);
     let mut file = fs::File::create(sidecar.as_path())?;
     std::io::Write::write_all(&mut file, digest.as_bytes())?;
-    file.sync_all()
+    Ok(())
 }
 
 fn copy_snapshot_file(source: &Path, destination: &Path) -> io::Result<()> {
@@ -415,7 +412,7 @@ fn copy_snapshot_file(source: &Path, destination: &Path) -> io::Result<()> {
         zccache_core::mtime::FileTime::from_last_modification_time(&metadata),
     )?;
     fs::set_permissions(destination, metadata.permissions())?;
-    output.sync_all()
+    Ok(())
 }
 
 fn publish_snapshot_pointer(
@@ -425,18 +422,13 @@ fn publish_snapshot_pointer(
     sizes: &[u64],
 ) -> io::Result<()> {
     let root = destination.join(STAGED_ROOT);
-    let key_dir = root.join(key);
-    let target = key_dir.join(generation);
     // Revalidate copied bytes; an unsupported concurrent payload mutation must
     // fail publication, never produce a ready snapshot with an invalid digest.
     let pointer = root.join(format!("{key}.current"));
     let mut pointer_file = fs::File::create(&pointer)?;
     std::io::Write::write_all(&mut pointer_file, generation.as_bytes())?;
-    pointer_file.sync_all()?;
+    drop(pointer_file);
     resolve_staged_artifact_files(destination, key, sizes)?;
-    for directory in [&target, &key_dir, &root] {
-        kernal_api::platform::fs::sync_directory_if_supported(directory)?;
-    }
     Ok(())
 }
 

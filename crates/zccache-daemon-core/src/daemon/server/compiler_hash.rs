@@ -616,7 +616,7 @@ impl CompilerHashCache {
         }
         // A NamedTempFile owns only its newly created private file. Failed
         // persistence cannot unlink a caller-supplied or live cache pathname.
-        let result = write_atomic_durable(path, &bytes);
+        let result = write_atomic(path, &bytes);
         if result.is_ok() {
             tracing::info!(
                 path = %path.display(),
@@ -682,19 +682,17 @@ impl CompilerHashCache {
     }
 }
 
-fn write_atomic_durable(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
+fn write_atomic(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let parent = target
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
     let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
     temporary.write_all(bytes)?;
-    temporary.as_file().sync_all()?;
-    temporary.persist(target).map_err(|error| error.error)?;
-    if let Ok(dir) = std::fs::File::open(parent) {
-        let _ = dir.sync_all();
-    }
-    Ok(())
+    temporary
+        .into_temp_path()
+        .persist(target)
+        .map_err(|error| error.error)
 }
 
 /// A tool identity together with whether its version probe succeeded.

@@ -526,7 +526,7 @@ impl SystemIncludeCache {
             .unwrap_or_else(|| "system_includes.bin".into());
         let tmp = path.with_file_name(format!(".{name}.tmp-{}", std::process::id()));
 
-        let result = write_atomic_durable(&tmp, path, &bytes);
+        let result = write_atomic(&tmp, path, &bytes);
         if result.is_err() {
             let _ = std::fs::remove_file(&tmp);
         }
@@ -595,20 +595,13 @@ impl SystemIncludeCache {
     }
 }
 
-fn write_atomic_durable(tmp: &Path, target: &Path, bytes: &[u8]) -> std::io::Result<()> {
+fn write_atomic(tmp: &Path, target: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write as _;
     {
         let mut f = std::fs::File::create(tmp)?;
         f.write_all(bytes)?;
-        f.sync_all()?;
     }
-    std::fs::rename(tmp, target)?;
-    if let Some(parent) = target.parent() {
-        if let Ok(dir) = std::fs::File::open(parent) {
-            let _ = dir.sync_all();
-        }
-    }
-    Ok(())
+    std::fs::rename(tmp, target)
 }
 
 #[cfg(test)]

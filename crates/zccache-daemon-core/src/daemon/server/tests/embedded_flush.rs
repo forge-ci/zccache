@@ -68,6 +68,10 @@ async fn embedded_flush_persists_queued_index_rows_before_returning() {
         .steps
         .iter()
         .all(|step| matches!(step.outcome, FlushStepOutcome::Completed)));
+    assert_eq!(
+        report.steps.last().map(|step| step.step.as_str()),
+        Some("durability_flush")
+    );
     assert_eq!(report.artifact_entries, expected as u64);
     assert_eq!(state.artifact_store.len(), expected);
 

@@ -469,7 +469,11 @@ impl EmbeddedDaemon {
         // #1162: the final flush is done, so this service has stopped writing
         // and the root is free for the next writer. Only on `shutdown` — a
         // plain `flush` keeps serving and must keep its claim.
-        self.state.cache_root_lock.release();
+        if report.steps.iter().any(|step| {
+            step.step == "durability_flush" && matches!(step.outcome, FlushStepOutcome::Completed)
+        }) {
+            self.state.cache_root_lock.release();
+        }
         report
     }
 
@@ -685,6 +689,14 @@ fn drop_time_checkpoint(state: &SharedState) {
     {
         persisted.push("metadata");
     }
+    if let Err(error) = state.record_checkpoint_files().and_then(|()| {
+        state
+            .checkpoint_flush
+            .handle()
+            .flush_blocking(crate::core::wait::HELPER_JOIN)
+    }) {
+        tracing::warn!(%error, "embedded drop checkpoint flush failed");
+    }
 
     // Loud, per the "no silent degradation" rule: reaching here at all means a
     // host dropped the service without shutting it down, which is a bug in the
@@ -877,6 +889,22 @@ async fn flush_embedded_state(
             })
             .await
             .map_err(|error| format!("depgraph save task failed: {error}"))?
+        })
+        .await,
+    );
+
+    steps.push(
+        flush_step("durability_flush", async {
+            state
+                .record_checkpoint_files()
+                .map_err(|error| error.to_string())?;
+            state
+                .checkpoint_flush
+                .handle()
+                .flush(crate::core::wait::HELPER_JOIN)
+                .await
+                .map(|_| ())
+                .map_err(|error| error.to_string())
         })
         .await,
     );

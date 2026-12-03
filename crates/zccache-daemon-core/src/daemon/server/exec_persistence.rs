@@ -20,7 +20,9 @@ pub(super) async fn store_exec_artifact_inner(
         None
     };
     if let Some(sources) = staged_sources {
-        publish_artifact_paths_observed(state, &key_hex, cached.meta().clone(), &sources)?;
+        crate::daemon::process::run_cpu_blocking(|| {
+            publish_artifact_paths_observed(state, &key_hex, cached.meta().clone(), &sources)
+        })?;
         return Ok(Some(cached.durable()));
     }
     {

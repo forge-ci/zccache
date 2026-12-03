@@ -1993,3 +1993,9 @@ Review: private snapshots now retire through the existing staging sweeper on eve
 - [x] Reproduce the missing setup-soldr pin and attested checkout wiring.
 - [x] Validate the pin and workflow wiring locally.
 - [ ] Measure both Dylint lanes on a Dell before restoring routine Dell routing.
+
+## #2340 cache publication writeback
+
+- [ ] Remove disk barriers from artifact and WAL publication; preserve atomic visibility.
+- [ ] Drain coalesced checkpoint barriers before save, snapshot publication, and shutdown.
+- [ ] Validate hot-path behavior, checkpoint recovery, and the local performance gate.

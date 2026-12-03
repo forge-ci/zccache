@@ -61,6 +61,17 @@ async fn drain(
     save_metadata(state).await;
     save_compiler_hashes(state).await;
     save_system_includes(state).await;
+    state
+        .record_checkpoint_files()
+        .map_err(|_| ShutdownError::Persistence)?;
+    state
+        .checkpoint_flush
+        .shutdown(state.shutdown_completion.budget)
+        .await
+        .map_err(|error| {
+            tracing::warn!(%error, "shutdown checkpoint flush failed");
+            ShutdownError::Persistence
+        })?;
     drop(publication);
     if let Some(retirer) = state.staging.retirer() {
         retirer.retire(state.depfile_tmpdir.as_path());

@@ -166,7 +166,7 @@ impl MetadataCache {
         let seq = WRITE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let tmp = path.with_file_name(format!(".{name}.tmp-{}-{seq}", std::process::id()));
 
-        let result = write_atomic_durable(&tmp, path, &bytes);
+        let result = write_atomic(&tmp, path, &bytes);
         if result.is_err() {
             let _ = std::fs::remove_file(&tmp);
         }
@@ -253,29 +253,13 @@ impl MetadataCache {
     }
 }
 
-/// Atomic, durable write — same contract as
-/// `zccache_artifact::store::write_atomic_durable`. Duplicated here to
-/// avoid a cross-crate dep from `zccache-fscache` on `zccache-artifact`;
-/// the two crates are intentionally siblings in the dep graph.
-///
-/// Without the file's `sync_all`, the daemon can exit before the page
-/// cache commits the rename's data block, leaving `soldr save` tarring
-/// a 0-byte (or stale) snapshot. Parent-dir fsync is best-effort —
-/// unsupported on Windows but the dominant durability concern there is
-/// the metadata rename itself, which is already atomic.
-fn write_atomic_durable(tmp: &Path, target: &Path, bytes: &[u8]) -> std::io::Result<()> {
+/// Atomically publish a complete checkpoint via the OS page cache.
+fn write_atomic(tmp: &Path, target: &Path, bytes: &[u8]) -> std::io::Result<()> {
     {
         let mut f = std::fs::File::create(tmp)?;
         f.write_all(bytes)?;
-        f.sync_all()?;
     }
-    std::fs::rename(tmp, target)?;
-    if let Some(parent) = target.parent() {
-        if let Ok(dir) = std::fs::File::open(parent) {
-            let _ = dir.sync_all();
-        }
-    }
-    Ok(())
+    std::fs::rename(tmp, target)
 }
 
 // Internal helper kept private so it cannot accidentally become part of

@@ -134,6 +134,7 @@ pub(super) struct SharedState {
     /// Exclusive writer claim on this cache root, so a second writer cannot
     /// clobber our flushes (#1162). Released explicitly once the shutdown
     /// drain has persisted everything; see [`CacheRootWriterLock::release`].
+    pub(super) checkpoint_flush: crate::core::durability::FlushGuard,
     pub(super) cache_root_lock: CacheRootWriterLock,
     /// On-disk path for the persisted [`MetadataCache`] snapshot.
     ///
@@ -420,6 +421,21 @@ pub(super) struct SharedState {
 }
 
 impl SharedState {
+    pub(super) fn record_checkpoint_files(&self) -> std::io::Result<()> {
+        let index = crate::core::config::index_path_from_cache_dir(&self.cache_dir);
+        let depgraph = super::depgraph_file_path_for_cache_dir(&self.cache_dir);
+        for path in [
+            &index,
+            &self.metadata_path,
+            &self.compiler_hash_cache_path,
+            &self.system_includes_cache_path,
+            &depgraph,
+        ] {
+            self.checkpoint_flush.handle().record_file(path.as_path())?;
+        }
+        Ok(())
+    }
+
     /// Keep native root ownership through the tracked activity's final state
     /// destruction, including cleanup that happens after the operation returns.
     pub(super) fn launch_blocking_with_root<F, R>(

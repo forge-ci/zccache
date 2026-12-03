@@ -1,4 +1,4 @@
-//! Batched durable metadata over the existing checksummed KV owner.
+//! Batched atomic metadata over the existing checksummed KV owner.
 use super::compat::{decode_checkpoint_rows, decode_delta_rows};
 use super::{ArtifactIndex, ArtifactStore};
 use crate::journal::{encode_record, Journal};

@@ -236,9 +236,8 @@ impl SharedTier {
             for bytes in payloads {
                 file.write_all(bytes)?;
             }
-            file.sync_all()?;
         }
-        match temp.persist_noclobber(path.as_path()) {
+        match temp.into_temp_path().persist_noclobber(path.as_path()) {
             Ok(_) => Ok(SharedPublish::Published),
             Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => {
                 Ok(SharedPublish::AlreadyPresent)
