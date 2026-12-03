@@ -81,6 +81,7 @@ JUSTIFIED_SUFFIXES: dict[str, str] = {
 # (zackees/setup-soldr#527).  Add the new ref on each pin bump.
 SAVE_CACHE_REFS: dict[str, str] = {
     "dc2bfe7679c0e4fcd7f28a2bfa6565d73695bdab": "setup-soldr with Dell warm fast-path and default soldr v0.9.64 (#753)",
+    "df6d448b989fcf2af574eb936e902c085b47c093": "setup-soldr with warm toolchain fast-path (#748/#749)",
     "08401a52243ea9d3735722754811db367264a115": "setup-soldr with default soldr v0.9.64 (#746)",
     "86a9353d52cc7b052cc9cbdd1ff76cbb8c29c424": "setup-soldr with public node toolchain cache (#735)",
     "621fa61ba7333f90f059d9a45342a2e60cc3fabb": "setup-soldr with shared Forge node cache mounts (#744)",
@@ -96,6 +97,7 @@ SAVE_CACHE_REFS: dict[str, str] = {
 # (zackees/setup-soldr#528).  Add the new ref on each pin bump.
 COOK_DELTA_REFS: dict[str, str] = {
     "dc2bfe7679c0e4fcd7f28a2bfa6565d73695bdab": "setup-soldr with Dell warm fast-path and default soldr v0.9.64 (#753)",
+    "df6d448b989fcf2af574eb936e902c085b47c093": "setup-soldr with warm toolchain fast-path (#748/#749)",
     "08401a52243ea9d3735722754811db367264a115": "setup-soldr with default soldr v0.9.64 (#746)",
     "86a9353d52cc7b052cc9cbdd1ff76cbb8c29c424": "setup-soldr with public node toolchain cache (#735)",
     "621fa61ba7333f90f059d9a45342a2e60cc3fabb": "setup-soldr with shared Forge node cache mounts (#744)",
@@ -130,6 +132,7 @@ REMOTE_SAVE_CACHE_POLICY = MAIN_PUSH_ONLY_SAVE
 COMPOSITE_SAVE_CACHE_POLICY = "${{ inputs.save_cache }}"
 REMOTE_SAVE_CACHE_REFS: dict[str, str] = {
     "dc2bfe7679c0e4fcd7f28a2bfa6565d73695bdab": "setup-soldr with Dell warm fast-path and default soldr v0.9.64 (#753)",
+    "df6d448b989fcf2af574eb936e902c085b47c093": "setup-soldr with warm toolchain fast-path (#748/#749)",
     "08401a52243ea9d3735722754811db367264a115": "setup-soldr with default soldr v0.9.64 (#746)",
     "86a9353d52cc7b052cc9cbdd1ff76cbb8c29c424": "setup-soldr with public node toolchain cache (#735)",
     "621fa61ba7333f90f059d9a45342a2e60cc3fabb": "setup-soldr with shared Forge node cache mounts (#744)",
