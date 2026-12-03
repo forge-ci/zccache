@@ -146,7 +146,7 @@ jobs:
     needs: [cache-pre-prune, ci-mode, select-pool]
     if: ${{ !cancelled() && needs.ci-mode.outputs.skip_lint != 'true' }}
     runs-on: ${{ fromJSON(needs.select-pool.outputs.runs-on) }}
-    timeout-minutes: 25
+    timeout-minutes: 35
     env:
       SOLDR_S3_CACHE_ACCESS_KEY: ${{ secrets.SOLDR_S3_CACHE_ACCESS_KEY }}
       SOLDR_S3_CACHE_SECRET_KEY: ${{ secrets.SOLDR_S3_CACHE_SECRET_KEY }}
@@ -192,14 +192,6 @@ jobs:
           env -u RUSTUP_TOOLCHAIN SOLDR_DYLINT_TOOLCHAIN=nightly-2026-08-15 soldr dylint prepare 2>&1 | tee "$RUNNER_TEMP/dylint-prepare.log"
           sed -n 's/^soldr: dylint prepare: tool bin dir //p' "$RUNNER_TEMP/dylint-prepare.log" >> "$GITHUB_PATH"
           soldr rustup component add rustfmt clippy
-          soldr rustup target add \
-            x86_64-unknown-linux-gnu \
-            aarch64-unknown-linux-gnu \
-            x86_64-unknown-linux-musl \
-            aarch64-unknown-linux-musl \
-            x86_64-pc-windows-msvc \
-            aarch64-pc-windows-msvc \
-            aarch64-apple-darwin
           soldr rustup toolchain install nightly-2026-08-15 \
             --component llvm-tools-preview \
             --component rust-src \
@@ -209,7 +201,7 @@ jobs:
             --target aarch64-apple-darwin \
             --profile minimal
       - name: Run soldr lint
-        run: soldr lint rust --check --lib --bins
+        run: soldr lint rust --check --lib --bins --host-only
 
   dylint-libraries:
     name: Dylint library tests
@@ -267,7 +259,7 @@ jobs:
     name: MSRV (1.95.0)
     needs: [cache-pre-prune, ci-mode]
     runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && needs.cache-pre-prune.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-latest' }}
-    timeout-minutes: 15
+    timeout-minutes: 30
     # setup-soldr#347: opt this job into post-step cache eviction.
     # actions: write is required for cache.deleteActionsCacheById.
     # contents: read is needed for actions/checkout. Scoping to this

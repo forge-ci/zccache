@@ -12,20 +12,28 @@ def job(name, conclusion):
     return {"name": name, "conclusion": conclusion}
 
 
-@pytest.mark.parametrize("name", ["Lint (soldr lint)", "Dylint library tests"])
-def test_dylint_runtime_guard_blocks_a_green_job_before_timeout(monkeypatch, capsys, name):
+@pytest.mark.parametrize(
+    ("name", "completed", "label"),
+    [
+        ("Lint (soldr lint)", "2026-11-13T03:28:01Z", "28m"),
+        ("Dylint library tests", "2026-11-13T03:20:01Z", "20m"),
+    ],
+)
+def test_dylint_runtime_guard_blocks_a_green_job_before_timeout(
+    monkeypatch, capsys, name, completed, label
+):
     row = {
         **job(name, "success"),
         "started_at": "2026-11-13T03:00:00Z",
-        "completed_at": "2026-11-13T03:20:01Z",
+        "completed_at": completed,
     }
     monkeypatch.setattr(ci_summary, "fetch_jobs", lambda *args: [row])
     assert ci_summary.main([]) == 1
     output = capsys.readouterr().out
-    assert name in output and "runtime" in output and "20m" in output
+    assert name in output and "runtime" in output and label in output
 
 
-@pytest.mark.parametrize("completed", ["2026-11-13T03:00:01Z", "2026-11-13T03:20:00Z"])
+@pytest.mark.parametrize("completed", ["2026-11-13T03:00:01Z", "2026-11-13T03:28:00Z"])
 def test_dylint_runtime_guard_accepts_up_to_eighty_percent(completed):
     row = {
         **job("Lint (soldr lint)", "success"),
@@ -66,8 +74,10 @@ def test_dylint_runtime_guard_tracks_the_workflow_budget():
         if key == "lint" or key.startswith("dylint")
     }
     assert set(dylint) == ci_summary.DYLINT_JOBS
-    assert all(j["timeout-minutes"] == 25 for j in dylint.values())
-    assert ci_summary.DYLINT_RUNTIME_BUDGET_NS == 25 * 60 * 1_000_000_000 * 80 // 100
+    for name, j in dylint.items():
+        timeout_min, budget_min = ci_summary.JOB_RUNTIME_BUDGET_MINUTES[name]
+        assert j["timeout-minutes"] == timeout_min
+        assert budget_min == timeout_min * 80 // 100
 
 
 class BlockingJobsTest(unittest.TestCase):
