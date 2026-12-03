@@ -192,7 +192,7 @@ def test_release_workflow_uses_bootstrap_zccache_for_cross_builds() -> None:
     assert "needs: [preflight, bootstrap-zccache, cache-pre-prune]" in release_workflow
     assert "SOLDR_RUSTC_WRAPPER=" in release_workflow
     assert 'use_soldr: "true"' in release_workflow
-    assert "runs-on: ubuntu-24.04" in release_workflow
+    assert "fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-24.04'" in release_workflow
 
     # `runs-on: ${{ matrix.os }}` belongs to the wheel smoke jobs alone: those
     # must install the wheel on its own hardware. `build` must NOT use it --

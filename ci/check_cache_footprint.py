@@ -380,8 +380,8 @@ def _oses(job: dict) -> frozenset[str]:
         return frozenset(str(v) for v in values) or frozenset({ANY_OS})
     # FORGE_POOL_LABELS and select-pool are the repository's Linux x64 Dell pool.
     if runs_on.endswith("fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-latest' }}") or (
-        runs_on == "${{ fromJSON(needs.select-pool.outputs.runs-on) }}"
-    ):
+        runs_on.endswith("fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-24.04' }}")
+    ) or runs_on == "${{ fromJSON(needs.select-pool.outputs.runs-on) }}":
         return frozenset({"ubuntu-latest"})
     if "${{" in runs_on:
         return frozenset({ANY_OS})
