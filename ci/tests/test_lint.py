@@ -8,35 +8,40 @@ import pytest
 from ci import lint
 
 
-def test_parallel_dylint_jobs_gate_ordinary_pr_ci():
+def test_single_soldr_lint_job_replaces_sharded_dylint_and_clippy_jobs():
     workflow = (lint.SCRIPT_DIR / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-    job = workflow.split("\n  dylint:", 1)[1].split("\n  msrv:", 1)[0]
-    assert "name: Dylint" in job
-    assert job.count("vars.FORGE_DYLINT_CANARY == '1'") == 2
-    assert job.count("contains(github.event.pull_request.labels.*.name, 'ci-test')") == 2
-    assert job.count("github.event.pull_request.head.repo.full_name == github.repository") >= 2
-    assert job.count("|| 'ubuntu-latest' }}") >= 2
-    assert "dylint-platforms:" not in workflow
-    assert "dylint-coverage:" not in workflow
-    assert workflow.count("working-directory: ci/dylint-target-fixture") == 1
+    job = workflow.split("\n  lint:\n", 1)[1].split("\n  dylint-libraries:\n", 1)[0]
+    assert "name: Lint (soldr lint)" in job
+    assert "fromJSON(needs.select-pool.outputs.runs-on)" in job
+    assert "needs.ci-mode.outputs.skip_lint != 'true'" in job
+    assert "forge-ci/setup-soldr@dc2bfe7679c0e4fcd7f28a2bfa6565d73695bdab" in job
     assert "soldr dylint prepare" in job
-    assert "name: Dylint (product features)" in job
-    assert "ci.lint --dylint-only --pass default" in job
-    assert "ci.lint --dylint-only --pass product" in job
+    assert "soldr lint rust --check --lib --bins" in job
+    for retired in (
+        "\n  fmt:\n",
+        "\n  docs:\n",
+        "\n  dylint:\n",
+        "\n  dylint-product:\n",
+        "\n  clippy:\n",
+        "\n  wire-stability:\n",
+        "\n  feature-matrix:\n",
+        "dylint-platforms:",
+        "dylint-coverage:",
+    ):
+        assert retired not in workflow, retired
 
 
-def test_ci_dylint_job_lints_and_proves_every_os_target():
-    # #1740: the late lints see only cfg-selected code, so the one Linux job
-    # must also lint the Windows and macOS selections and prove each target
-    # reports a planted violation.
+def test_ci_lint_job_installs_targets_for_every_os_and_proves_fixture():
+    # #1740 / #622: the single `lint` job runs `soldr lint --cross-dylint` across
+    # all declared platforms and runs `ci.lint --dylint-fixture` via Cargo.toml
+    # extras so every OS selection is linted and fixture-proven.
     workflow = (lint.SCRIPT_DIR / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-    job = workflow.split("\n  dylint:", 1)[1].split("\n  msrv:", 1)[0]
-    install = job.split("- name: Install Dylint nightly toolchain", 1)[1].split("\n      - name:", 1)[0]
-    proof = job.split("- name: Prove custom-lint selection for every OS", 1)[1]
+    job = workflow.split("\n  lint:\n", 1)[1].split("\n  dylint-libraries:\n", 1)[0]
     for target in lint.DYLINT_OS_TARGETS.values():
-        assert f"--target {target}" in install
-        assert target in proof
-    assert "uv run python -m ci.lint --dylint-only" in job
+        assert f"--target {target}" in job
+    assert "soldr lint rust --check --lib --bins" in job
+    cargo = (lint.SCRIPT_DIR / "Cargo.toml").read_text(encoding="utf-8")
+    assert '"--dylint-fixture"' in cargo
 
 
 @pytest.mark.parametrize(
@@ -73,26 +78,15 @@ def test_dylint_sources_do_not_set_a_dated_toolchain_globally():
     )
 
 
-def test_dylint_workflow_rehydrates_the_pinned_toolchain_for_driver_builds():
+def test_dylint_libraries_job_remains_in_ci_with_pinned_nightly():
     workflow = (lint.SCRIPT_DIR / ".github/workflows/ci.yml").read_text(
         encoding="utf-8"
     )
-    dylint_job = workflow.split("\n  dylint:\n", 1)[1].split("\n  msrv:\n", 1)[0]
-
-    assert "Configure Dylint driver Cargo shim" in dylint_job
-    assert "nightly_bin=" in dylint_job
-    assert 'nightly_toolchain="$(basename "$(dirname "${nightly_bin}")")"' in dylint_job
-    assert 'subcommand="ru""stup"' in dylint_job
-    assert 'export RUSTUP_TOOLCHAIN="%s"' in dylint_job
-    assert 'exec soldr "${subcommand}" run "%s" cargo "$@"' in dylint_job
-    assert 'echo "DYLINT_CARGO_SHIM=${shim_dir}" >> "${GITHUB_ENV}"' in dylint_job
-    # The library test suites moved to the pool `dylint-libraries` job, which
-    # runs them through ci.lint's own nightly Cargo shim.
-    assert "ci.lint --dylint-libraries" in dylint_job
-    assert "--target x86_64-unknown-linux-gnu" in dylint_job
-    library_tests = dylint_job.split("\n      - name: Run Dylint\n", 1)[0]
-    assert "export PATH=\"${CARGO_HOME}/bin:${PATH}\"" not in library_tests
-    assert "$(dirname \"${RUSTC}\")" not in dylint_job
+    libs_job = workflow.split("\n  dylint-libraries:\n", 1)[1].split("\n  msrv:\n", 1)[0]
+    assert "ci.lint --dylint-libraries-run" in libs_job
+    assert "dylint-toolchain: nightly-2026-08-15" in libs_job
+    assert 'export PATH="${CARGO_HOME}/bin:${PATH}"' not in libs_job
+    assert '$(dirname "${RUSTC}")' not in libs_job
 
 
 def test_dylint_env_puts_selected_toolchain_first(monkeypatch):
@@ -314,15 +308,7 @@ def test_cross_pass_leaves_the_host_pass_to_soldr_lint(monkeypatch):
     ]
 
 
-def test_clippy_hosted_matches_the_clippy_workflow(monkeypatch):
-    import yaml
-
-    workflow = yaml.safe_load(
-        (lint.SCRIPT_DIR / ".github/workflows/clippy.yml").read_text(encoding="utf-8")
-    )
-    assert workflow["env"]["ZCCACHE_CLIPPY_FEATURES"] == ",".join(lint.CLIPPY_HOSTED_FEATURES)
-    steps = workflow["jobs"]["clippy"]["steps"]
-    ownership = next(s for s in steps if s.get("name", "").startswith("Enforce compiler spawn"))
+def test_clippy_hosted_runs_hosted_features_and_spawn_ownership(monkeypatch):
     commands = []
     monkeypatch.setattr(lint, "cargo_command", lambda *args: ["soldr", "cargo", *args])
     monkeypatch.setattr(
@@ -330,10 +316,33 @@ def test_clippy_hosted_matches_the_clippy_workflow(monkeypatch):
     )
     assert lint.lint_clippy_hosted() == 0
     assert [c[1:] for c in commands] == [
-        ["cargo", "clippy", "--workspace", "--all-targets", "--features",
-         ",".join(lint.CLIPPY_HOSTED_FEATURES), "--", "-D", "warnings"],
-        ownership["run"].split()[1:],
+        [
+            "cargo",
+            "clippy",
+            "--workspace",
+            "--all-targets",
+            "--features",
+            ",".join(lint.CLIPPY_HOSTED_FEATURES),
+            "--",
+            "-D",
+            "warnings",
+        ],
+        [
+            "cargo",
+            "clippy",
+            "-p",
+            "zccache-daemon-core",
+            "--all-targets",
+            "--features",
+            "test-support",
+            "--",
+            "-A",
+            "clippy::all",
+            "-D",
+            "clippy::disallowed_methods",
+        ],
     ]
+    assert not (lint.SCRIPT_DIR / ".github/workflows/clippy.yml").exists()
 
 
 def test_dylint_fixture_requires_a_finding_for_every_os(monkeypatch):
@@ -356,21 +365,20 @@ def test_dylint_fixture_requires_a_finding_for_every_os(monkeypatch):
     assert lint.lint_dylint_fixture() == 1
 
 
-def test_dylint_jobs_use_the_attested_checkout():
+def test_lint_job_uses_pinned_forge_ci_setup_soldr():
     workflow = (lint.SCRIPT_DIR / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-    for job, pass_name in (("dylint", "default"), ("dylint-product", "product")):
-        start = workflow.split(f"\n  {job}:\n", 1)[1]
-        block = re.split(r"\n  \S", start, maxsplit=1)[0]
-        assert "setup-soldr@df6d448b989fcf2af574eb936e902c085b47c093" in block
-        assert f"ci/with-attested-checkout.sh uv run python -m ci.lint --dylint-only --pass {pass_name}" in block
+    start = workflow.split("\n  lint:\n", 1)[1]
+    block = re.split(r"\n  \S", start, maxsplit=1)[0]
+    assert "forge-ci/setup-soldr@dc2bfe7679c0e4fcd7f28a2bfa6565d73695bdab" in block
+    assert "soldr lint rust --check --lib --bins" in block
 
 
 @pytest.mark.parametrize(
-    ("flag", "lane"),
-    [("--static-checks", "lint"), ("--docs", "docs")],
+    ("flag", "lanes"),
+    [("--static-checks", [["--lane", "py-static"], ["--lane", "lint"]]), ("--docs", [["--lane", "docs"]])],
 )
 def test_lint_extra_flags_delegate_to_local_gate_and_honor_skip_env(
-    monkeypatch, flag, lane
+    monkeypatch, flag, lanes
 ):
     from ci import local_gate
 
@@ -381,7 +389,7 @@ def test_lint_extra_flags_delegate_to_local_gate_and_honor_skip_env(
     monkeypatch.delenv("ZCCACHE_LINT_SKIP_EXTRA", raising=False)
     monkeypatch.setattr(lint.sys, "argv", ["lint", flag])
     assert lint.main() == 0
-    assert called == [["--lane", lane]]
+    assert called == lanes
 
     called.clear()
     monkeypatch.setenv("ZCCACHE_LINT_SKIP_EXTRA", "1")

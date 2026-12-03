@@ -25,9 +25,26 @@ env:
   RUSTUP_HOME: ${{ github.workspace }}/.rustup
 
 jobs:
+  select-pool:
+    name: Select runner pool
+    runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-24.04' }}
+    timeout-minutes: 2
+    permissions: {}
+    outputs:
+      runs-on: ${{ steps.pool.outputs.runs-on }}
+    steps:
+      - id: pool
+        uses: forge-ci/ci.yml/actions/pool-select@f8fc3b6771d6fb9ca5444d86e7a88ef04a3057b7
+        with:
+          labels: ${{ vars.FORGE_POOL_LABELS }}
+          fallback: ubuntu-24.04
+          source: signal
+          mode: prefer
+
   bootstrap-zccache:
     name: Bootstrap zccache (bare Cargo)
-    runs-on: ubuntu-24.04
+    needs: select-pool
+    runs-on: ${{ fromJSON(needs.select-pool.outputs.runs-on) }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -65,8 +82,8 @@ jobs:
 
   build:
     name: Build (${{ matrix.target }})
-    runs-on: ubuntu-24.04
-    needs: bootstrap-zccache
+    runs-on: ${{ fromJSON(needs.select-pool.outputs.runs-on) }}
+    needs: [select-pool, bootstrap-zccache]
     strategy:
       fail-fast: false
       matrix:

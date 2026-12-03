@@ -30,7 +30,7 @@ ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github" / "workflows" / "ci-check.yml"
 PUBLISH_ACTION = "./.github/actions/publish-isolated-build-cache"
 ACTION_FILE = ROOT / PUBLISH_ACTION / "action.yml"
-SETUP_SOLDR = "zackees/setup-soldr@"
+SETUP_SOLDR = "forge-ci/setup-soldr@"
 LINUX_X64 = "inputs.os == 'ubuntu-latest'"
 
 

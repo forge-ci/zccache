@@ -12,23 +12,31 @@ def job(name, conclusion):
     return {"name": name, "conclusion": conclusion}
 
 
-@pytest.mark.parametrize("name", ["Dylint", "Dylint (product features)"])
-def test_dylint_runtime_guard_blocks_a_green_job_before_timeout(monkeypatch, capsys, name):
+@pytest.mark.parametrize(
+    ("name", "completed", "label"),
+    [
+        ("Lint (soldr lint)", "2026-11-13T04:08:01Z", "68m"),
+        ("Dylint library tests", "2026-11-13T03:28:01Z", "28m"),
+    ],
+)
+def test_dylint_runtime_guard_blocks_a_green_job_before_timeout(
+    monkeypatch, capsys, name, completed, label
+):
     row = {
         **job(name, "success"),
         "started_at": "2026-11-13T03:00:00Z",
-        "completed_at": "2026-11-13T03:20:01Z",
+        "completed_at": completed,
     }
     monkeypatch.setattr(ci_summary, "fetch_jobs", lambda *args: [row])
     assert ci_summary.main([]) == 1
     output = capsys.readouterr().out
-    assert name in output and "runtime" in output and "20m" in output
+    assert name in output and "runtime" in output and label in output
 
 
-@pytest.mark.parametrize("completed", ["2026-11-13T03:00:01Z", "2026-11-13T03:20:00Z"])
+@pytest.mark.parametrize("completed", ["2026-11-13T03:00:01Z", "2026-11-13T04:08:00Z"])
 def test_dylint_runtime_guard_accepts_up_to_eighty_percent(completed):
     row = {
-        **job("Dylint", "success"),
+        **job("Lint (soldr lint)", "success"),
         "started_at": "2026-11-13T03:00:00Z",
         "completed_at": completed,
     }
@@ -42,7 +50,7 @@ def test_dylint_runtime_guard_accepts_up_to_eighty_percent(completed):
 ])
 def test_dylint_runtime_guard_rejects_missing_or_invalid_evidence(field, value):
     row = {
-        **job("Dylint", "success"),
+        **job("Lint (soldr lint)", "success"),
         "started_at": "2026-11-13T03:00:00Z",
         "completed_at": "2026-11-13T03:01:00Z",
         field: value,
@@ -52,7 +60,7 @@ def test_dylint_runtime_guard_rejects_missing_or_invalid_evidence(field, value):
 
 def test_dylint_runtime_guard_ignores_skips_and_other_jobs():
     assert ci_summary.runtime_violations([
-        job("Dylint", "skipped"), job("Dylint (product features)", "skipped"),
+        job("Lint (soldr lint)", "skipped"), job("Dylint library tests", "skipped"),
         job("Integration (Linux)", "success"),
     ]) == []
 
@@ -60,10 +68,16 @@ def test_dylint_runtime_guard_ignores_skips_and_other_jobs():
 def test_dylint_runtime_guard_tracks_the_workflow_budget():
     wf = pathlib.Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml"
     jobs = yaml.safe_load(wf.read_text())["jobs"]
-    dylint = {j["name"]: j for key, j in jobs.items() if key.startswith("dylint")}
+    dylint = {
+        j["name"]: j
+        for key, j in jobs.items()
+        if key == "lint" or key.startswith("dylint")
+    }
     assert set(dylint) == ci_summary.DYLINT_JOBS
-    assert all(j["timeout-minutes"] == 25 for j in dylint.values())
-    assert ci_summary.DYLINT_RUNTIME_BUDGET_NS == 25 * 60 * 1_000_000_000 * 80 // 100
+    for name, j in dylint.items():
+        timeout_min, budget_min = ci_summary.JOB_RUNTIME_BUDGET_MINUTES[name]
+        assert j["timeout-minutes"] == timeout_min
+        assert budget_min == timeout_min * 80 // 100
 
 
 class BlockingJobsTest(unittest.TestCase):
@@ -119,8 +133,7 @@ class WorkflowOwnershipTest(unittest.TestCase):
             workflow = yaml.safe_load(path.read_text())
             events = workflow.get("on", workflow.get(True, {}))
             self.assertNotIn("pull_request", events, path.name)
-            if path.name in {"ci-linux.yml", "python-tests.yml",
-                             "wire-stability.yml", "feature-matrix-check.yml"}:
+            if path.name in {"ci-linux.yml", "python-tests.yml"}:
                 self.assertIn("workflow_call", events, path.name)
                 self.assertIn(f"./.github/workflows/{path.name}", called)
 

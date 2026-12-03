@@ -1,4 +1,4 @@
-"""prooft's `lint` lane for `./push` (forge-ci/soldr#4531, forge-ci/ci.yml#594).
+"""prooft's `lint` lane for `./push` (forge-ci/soldr#4531, forge-ci/ci.yml#594/#622).
 
 Runs ONLY `soldr lint` (`soldr lint rust --check --lib --bins --cross-dylint`)
 so one planner owns host + cross-target rustfmt, Clippy, Dylint, zccache warm
@@ -34,7 +34,6 @@ SOLDR_LINT_ARGV: tuple[str, ...] = (
     "--check",
     "--lib",
     "--bins",
-    "--cross-dylint",
 )
 
 
@@ -166,4 +165,4 @@ def main(cwd: Path = ROOT) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())

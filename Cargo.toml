@@ -132,14 +132,15 @@ targets = [
 [workspace.metadata.dylint]
 libraries = [{ path = "dylints/*" }]
 
-# `soldr lint` is the one local and push-time attestation linter (forge-ci/soldr#4531,
-# forge-ci/ci.yml#594), and it runs on the host (never under bosn). The built-in steps
-# run fmt, workspace Clippy across all declared targets above, and (with `--cross-dylint`)
-# Dylint across all declared targets over `dylints/*`. The extras cover the remaining
-# skippable hosted jobs: ci.yml's `fmt` static checks (`wire-stability`, `feature-matrix`,
-# pyright, guards), `docs`, `dylint` wiring + fixture proof, `dylint-product`, and
-# clippy.yml's hosted feature + spawn-ownership checks. ci/check_dylint_wiring.py and
-# ci/tests/test_local_gate.py keep this in step.
+# `soldr lint` is the single local, push-time attestation, and CI lint engine
+# (forge-ci/soldr#4531, forge-ci/ci.yml#594/#622), running on the host (never
+# under bosn). Built-in steps run fmt, workspace Clippy across all 7 declared
+# targets above, and host Dylint over `dylints/*`. Extras cover static/Python/
+# policy checks (wire-stability, feature-matrix, basedpyright/ruff, guards),
+# rustdoc, hosted Clippy + spawn ownership, all-3-OS product-feature Dylint
+# (Linux/Windows/macOS; additive superset of default features since no product
+# feature is negated by `#[cfg(not(feature = ...))]`), and the per-OS Dylint
+# fixture proof.
 [workspace.metadata.soldr.lint]
 steps = ["fmt", "clippy", "dylint"]
 extra = [

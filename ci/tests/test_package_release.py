@@ -192,7 +192,7 @@ def test_release_workflow_uses_bootstrap_zccache_for_cross_builds() -> None:
     assert "needs: [preflight, bootstrap-zccache, cache-pre-prune]" in release_workflow
     assert "SOLDR_RUSTC_WRAPPER=" in release_workflow
     assert 'use_soldr: "true"' in release_workflow
-    assert "runs-on: ubuntu-24.04" in release_workflow
+    assert "fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-24.04'" in release_workflow
 
     # `runs-on: ${{ matrix.os }}` belongs to the wheel smoke jobs alone: those
     # must install the wheel on its own hardware. `build` must NOT use it --
@@ -276,7 +276,7 @@ def test_cross_builds_go_through_the_blessed_soldr_surface() -> None:
     assert "cargo xwin" not in action
 
     # setup-soldr owns the whole target lifecycle for cross lanes.
-    assert "zackees/setup-soldr@" in action
+    assert "forge-ci/setup-soldr@" in action
     assert "cross-targets: ${{ inputs.cross_compile == 'true'" in action
 
     # Builds go through the blessed surface, still one rustc child at a time.

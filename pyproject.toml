@@ -43,6 +43,12 @@ zccache = ["py.typed"]
 "zccache.fingerprint" = ["py.typed"]
 "zccache.watcher" = ["py.typed"]
 
-[tool.pyright]
+[tool.basedpyright]
 include = ["ci/benchmark_metrics.py"]
 typeCheckingMode = "strict"
+
+[tool.ruff]
+include = ["ci/benchmark_metrics.py"]
+
+[tool.ruff.lint]
+select = ["I"]

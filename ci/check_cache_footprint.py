@@ -58,7 +58,8 @@ import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
 
-ACTION = "zackees/setup-soldr"
+ACTION = "forge-ci/setup-soldr"
+ACTIONS = ("forge-ci/setup-soldr", "zackees/setup-soldr")
 
 # Suffixes allowed to differ from the rest of their OS x cook shape, with why.
 JUSTIFIED_SUFFIXES: dict[str, str] = {
@@ -79,7 +80,8 @@ JUSTIFIED_SUFFIXES: dict[str, str] = {
 # with `auto` (the default) skipping durable saves on pull_request
 # (zackees/setup-soldr#527).  Add the new ref on each pin bump.
 SAVE_CACHE_REFS: dict[str, str] = {
-    "df6d448b989fcf2af574eb936e902c085b47c093": "setup-soldr with warm toolchain fast-path and shallow probe (#748/#749)",
+    "dc2bfe7679c0e4fcd7f28a2bfa6565d73695bdab": "setup-soldr with Dell warm fast-path and default soldr v0.9.64 (#753)",
+    "df6d448b989fcf2af574eb936e902c085b47c093": "setup-soldr with warm toolchain fast-path (#748/#749)",
     "08401a52243ea9d3735722754811db367264a115": "setup-soldr with default soldr v0.9.64 (#746)",
     "86a9353d52cc7b052cc9cbdd1ff76cbb8c29c424": "setup-soldr with public node toolchain cache (#735)",
     "621fa61ba7333f90f059d9a45342a2e60cc3fabb": "setup-soldr with shared Forge node cache mounts (#744)",
@@ -94,7 +96,8 @@ SAVE_CACHE_REFS: dict[str, str] = {
 # setup-soldr refs whose main action honors `cook-delta: true|false`
 # (zackees/setup-soldr#528).  Add the new ref on each pin bump.
 COOK_DELTA_REFS: dict[str, str] = {
-    "df6d448b989fcf2af574eb936e902c085b47c093": "setup-soldr with warm toolchain fast-path and shallow probe (#748/#749)",
+    "dc2bfe7679c0e4fcd7f28a2bfa6565d73695bdab": "setup-soldr with Dell warm fast-path and default soldr v0.9.64 (#753)",
+    "df6d448b989fcf2af574eb936e902c085b47c093": "setup-soldr with warm toolchain fast-path (#748/#749)",
     "08401a52243ea9d3735722754811db367264a115": "setup-soldr with default soldr v0.9.64 (#746)",
     "86a9353d52cc7b052cc9cbdd1ff76cbb8c29c424": "setup-soldr with public node toolchain cache (#735)",
     "621fa61ba7333f90f059d9a45342a2e60cc3fabb": "setup-soldr with shared Forge node cache mounts (#744)",
@@ -128,7 +131,8 @@ SAVE_CACHE_POLICY = "auto"
 REMOTE_SAVE_CACHE_POLICY = MAIN_PUSH_ONLY_SAVE
 COMPOSITE_SAVE_CACHE_POLICY = "${{ inputs.save_cache }}"
 REMOTE_SAVE_CACHE_REFS: dict[str, str] = {
-    "df6d448b989fcf2af574eb936e902c085b47c093": "setup-soldr with warm toolchain fast-path and shallow probe (#748/#749)",
+    "dc2bfe7679c0e4fcd7f28a2bfa6565d73695bdab": "setup-soldr with Dell warm fast-path and default soldr v0.9.64 (#753)",
+    "df6d448b989fcf2af574eb936e902c085b47c093": "setup-soldr with warm toolchain fast-path (#748/#749)",
     "08401a52243ea9d3735722754811db367264a115": "setup-soldr with default soldr v0.9.64 (#746)",
     "86a9353d52cc7b052cc9cbdd1ff76cbb8c29c424": "setup-soldr with public node toolchain cache (#735)",
     "621fa61ba7333f90f059d9a45342a2e60cc3fabb": "setup-soldr with shared Forge node cache mounts (#744)",
@@ -299,7 +303,7 @@ MACOS_BUILD_CACHE_JOBS = {
 COOK_OFF_CALLS = {
     "wrapper-e2e.yml:wrapper-e2e#2": "none",
     "wrapper-e2e.yml:wrapper-e2e#3": "none",
-    "ci.yml:dylint#3": "none",
+    "ci.yml:lint#3": "none",
 }
 REGISTRY_RESTORE_CALLS = {
     "wrapper-e2e.yml:wrapper-e2e#2": True,
@@ -332,7 +336,7 @@ COOK_SUBACTION_LINUX_ONLY_IF = "inputs.os == 'ubuntu-latest'"
 # budget and must stay Linux-only; the cap keeps the honest transition forecast
 # inside the 9.2 GB pre-prune target with room for the other lock-keyed families.
 DYLINT_OUTPUT_BUDGETS: dict[str, int] = {
-    "ci.yml:dylint": 900_000_000,
+    "ci.yml:lint": 900_000_000,
 }
 DYLINT_OUTPUT_TOTAL_BUDGET_BYTES = 900_000_000
 SHAPE_INPUTS = (
@@ -377,21 +381,32 @@ def _oses(job: dict) -> frozenset[str]:
             if match.group(1) in i
         ]
         return frozenset(str(v) for v in values) or frozenset({ANY_OS})
-    # FORGE_POOL_LABELS is the repository's Linux x64 Dell pool.
-    if runs_on.endswith("fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-latest' }}"):
+    # FORGE_POOL_LABELS and select-pool are the repository's Linux x64 Dell pool.
+    if runs_on.endswith("fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-latest' }}") or (
+        runs_on.endswith("fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-24.04' }}")
+    ) or runs_on == "${{ fromJSON(needs.select-pool.outputs.runs-on) }}":
         return frozenset({"ubuntu-latest"})
     if "${{" in runs_on:
         return frozenset({ANY_OS})
     return frozenset({runs_on})
 
 
+def _matches_action(uses: str, subpath: str = "") -> str | None:
+    for action in ACTIONS:
+        prefix = f"{action}{subpath}@"
+        if uses.startswith(prefix):
+            return action
+    return None
+
+
 def _step(where: str, step: dict, oses: frozenset[str], pr: bool) -> Step | None:
     uses = str(step.get("uses", ""))
-    if not uses.startswith(ACTION):
+    matched = next((action for action in ACTIONS if uses.startswith(action)), None)
+    if matched is None:
         return None
     name, _, ref = uses.partition("@")
     ref = ref.split("#", 1)[0].strip()
-    if name != ACTION:  # sub-actions share the pin check only
+    if name != matched:  # sub-actions share the pin check only
         return Step(where, ref, {"cache": False}, frozenset(), False, False)
     return Step(where, ref, dict(step.get("with") or {}), oses, pr)
 
@@ -505,7 +520,7 @@ def _fs_matrix_windows_profile_errors(root: Path) -> list[str]:
     workflow = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     steps = (workflow.get("jobs") or {}).get("matrix", {}).get("steps") or []
     setup = [
-        step for step in steps if str(step.get("uses", "")).startswith(f"{ACTION}@")
+        step for step in steps if _matches_action(str(step.get("uses", ""))) is not None
     ]
     windows = [
         step for step in setup if step.get("if") == "matrix.os == 'windows-latest'"
@@ -644,7 +659,7 @@ def _cook_subaction_errors(root: Path) -> list[str]:
         doc = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
         for job_name, job in (doc.get("jobs") or {}).items():
             for index, raw in enumerate(job.get("steps") or []):
-                if not str(raw.get("uses", "")).startswith(f"{ACTION}/cook@"):
+                if _matches_action(str(raw.get("uses", "")), "/cook") is None:
                     continue
                 where = f"{path.name}:{job_name}"
                 seen.add(where)
@@ -691,7 +706,7 @@ def _dylint_output_errors(root: Path) -> list[str]:
         for job_name, job in (doc.get("jobs") or {}).items():
             for index, raw in enumerate(job.get("steps") or []):
                 uses = str(raw.get("uses", ""))
-                if not uses.startswith(f"{ACTION}@"):
+                if _matches_action(uses) is None:
                     continue
                 inputs = raw.get("with") or {}
                 if str(inputs.get("dylint", "")).strip().lower() != "true":

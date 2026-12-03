@@ -196,6 +196,33 @@ def parse_json_findings(output: str) -> tuple[Counter[tuple[str, str]], list[str
     return findings, strict, seen
 
 
+def _prebuilt_workspace_dylint_dir(env: dict[str, str]) -> Path | None:
+    """Return the prebuilt Dylint library dir when every workspace library is ready."""
+    configured = Path(env.get("CARGO_TARGET_DIR") or os.environ.get("CARGO_TARGET_DIR") or "target")
+    base_target = configured if configured.is_absolute() else SCRIPT_DIR / configured
+    libraries_root = base_target / "dylint" / "libraries"
+    if not libraries_root.is_dir():
+        return None
+    ensure_dylint_aliases()
+    expected = len(dylint_manifests())
+    for toolchain_dir in sorted(libraries_root.iterdir()):
+        if not toolchain_dir.is_dir() or not toolchain_dir.name.startswith(f"{DYLINT_TOOLCHAIN}-"):
+            continue
+        release_dir = toolchain_dir / "release"
+        if not release_dir.is_dir():
+            continue
+        libs = [
+            p
+            for p in release_dir.iterdir()
+            if p.is_file()
+            and p.suffix in {".dll", ".dylib", ".so"}
+            and f"@{toolchain_dir.name}" in p.stem
+        ]
+        if len(libs) >= expected:
+            return release_dir
+    return None
+
+
 def dylint_product_pass(env: dict[str, str], targets: list[str | None]) -> int:
     """Lint product features per OS against the shrinking baseline.
 
@@ -205,11 +232,21 @@ def dylint_product_pass(env: dict[str, str], targets: list[str | None]) -> int:
     the ratcheted ones, so no second strict build is needed. A key's count is
     its maximum across OSes.
     """
-    capped = {**env, "DYLINT_RUSTFLAGS": "--cap-lints=warn"}
+    prebuilt_dir = _prebuilt_workspace_dylint_dir(env)
+    if prebuilt_dir is not None:
+        capped = {
+            **env,
+            "DYLINT_RUSTFLAGS": "--cap-lints=warn",
+            "DYLINT_LIBRARY_PATH": str(prebuilt_dir),
+        }
+        prefix = ["soldr", "dylint", "--all", "--no-metadata", "--fail-on-no-libraries", "--"]
+    else:
+        capped = {**env, "DYLINT_RUSTFLAGS": "--cap-lints=warn"}
+        prefix = ["soldr", "dylint", "--all", "--"]
     findings: Counter[tuple[str, str]] = Counter()
     for target in targets:
         command = [
-            "soldr", "dylint", "--all", "--",
+            *prefix,
             "--workspace", "--lib", "--bins",
             "--features", ",".join(DYLINT_PRODUCT_FEATURES),
             *(["--target", target] if target else []),
@@ -482,6 +519,32 @@ def dylint_tool_env() -> dict[str, str]:
     return env
 
 
+def _prebuilt_fixture_library_dir(env: dict[str, str]) -> Path | None:
+    """Return the prebuilt Dylint library dir when `ban_std_pathbuf` is already built.
+
+    Reusing the library built by `soldr lint`'s host Dylint step avoids
+    recompiling 230+ clippy_utils dependencies into the fixture's separate
+    workspace target directory (~4-5 min saved per cold CI run).
+    """
+    configured = Path(env.get("CARGO_TARGET_DIR") or os.environ.get("CARGO_TARGET_DIR") or "target")
+    base_target = configured if configured.is_absolute() else SCRIPT_DIR / configured
+    libraries_root = base_target / "dylint" / "libraries"
+    if not libraries_root.is_dir():
+        return None
+    ensure_dylint_aliases()
+    for toolchain_dir in sorted(libraries_root.iterdir()):
+        if not toolchain_dir.is_dir() or not toolchain_dir.name.startswith(f"{DYLINT_TOOLCHAIN}-"):
+            continue
+        release_dir = toolchain_dir / "release"
+        if not release_dir.is_dir():
+            continue
+        for ext in (".so", ".dylib", ".dll"):
+            prefix = "" if ext == ".dll" else "lib"
+            if (release_dir / f"{prefix}ban_std_pathbuf@{toolchain_dir.name}{ext}").is_file():
+                return release_dir
+    return None
+
+
 def lint_dylint_fixture() -> int:
     """Prove custom-lint selection for every OS (ci.yml `dylint` job).
 
@@ -490,7 +553,15 @@ def lint_dylint_fixture() -> int:
     library can never read as green.
     """
     env = dylint_tool_env()
-    base = ["soldr", "dylint", "--all", "--"]
+    prebuilt_dir = _prebuilt_fixture_library_dir(env)
+    if prebuilt_dir is not None:
+        env = {**env, "DYLINT_LIBRARY_PATH": str(prebuilt_dir)}
+        base = [
+            "soldr", "dylint", "--lib", "ban_std_pathbuf",
+            "--no-metadata", "--fail-on-no-libraries", "--",
+        ]
+    else:
+        base = ["soldr", "dylint", "--all", "--"]
     for target in DYLINT_OS_TARGETS.values():
         negative = subprocess.run(
             [*base, "--features", "violate", "--target", target],
@@ -822,7 +893,9 @@ def main():
     if args == ["--static-checks"]:
         from ci import local_gate
 
-        return local_gate.main(["--lane", "lint"])
+        return local_gate.main(["--lane", "py-static"]) or local_gate.main(
+            ["--lane", "lint"]
+        )
     if args == ["--docs"]:
         from ci import local_gate
 

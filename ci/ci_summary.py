@@ -25,9 +25,13 @@ BLOCKING = frozenset(
 )
 # Only the running aggregate itself is outside the verdict.
 EXEMPT_PREFIXES = ("CI summary",)
-# #2202: keep 20% headroom under each Dylint job's 25-minute hang bound.
-DYLINT_JOBS = frozenset({"Dylint", "Dylint (product features)", "Dylint library tests"})
+# #2202 / #622: keep 20% headroom under each lint/Dylint job's hang bound.
+DYLINT_JOBS = frozenset({"Lint (soldr lint)", "Dylint library tests"})
 DYLINT_RUNTIME_BUDGET_NS = 20 * 60 * 1_000_000_000
+JOB_RUNTIME_BUDGET_MINUTES: dict[str, tuple[int, int]] = {
+    "Lint (soldr lint)": (85, 68),
+    "Dylint library tests": (35, 28),
+}
 
 
 def blocking_jobs(jobs: list[dict]) -> list[tuple[str, str]]:
@@ -56,10 +60,14 @@ def runtime_violations(jobs: list[dict]) -> list[str]:
         elapsed = end - start
         elapsed_ns = ((elapsed.days * 86400 + elapsed.seconds) * 1_000_000_000
                       + elapsed.microseconds * 1000)
-        if elapsed_ns > DYLINT_RUNTIME_BUDGET_NS:
+        timeout_min, budget_min = JOB_RUNTIME_BUDGET_MINUTES.get(
+            job["name"], (25, DYLINT_RUNTIME_BUDGET_NS // (60 * 1_000_000_000))
+        )
+        budget_ns = budget_min * 60 * 1_000_000_000
+        if elapsed_ns > budget_ns:
             errors.append(
                 f"{job['name']}: runtime {elapsed_ns / 1_000_000_000:.1f}s exceeds "
-                "20m (80% of the 25m timeout); split or remove duplicated work"
+                f"{budget_min}m (80% of the {timeout_min}m timeout); split or remove duplicated work"
             )
     return errors
 

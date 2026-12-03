@@ -1,5 +1,5 @@
-"""./push delegates to the prooft runner and attests via `soldr lint` only
-(ci.yml GATE-014/017/019, forge-ci/soldr#4531, forge-ci/ci.yml#594)."""
+"""./push delegates to the prooft runner and attests via `soldr lint` + `py-static`
+(ci.yml GATE-014/017/019/020, forge-ci/soldr#4531, forge-ci/ci.yml#594/#622)."""
 
 from __future__ import annotations
 
@@ -51,7 +51,6 @@ def test_lint_lane_runs_only_soldr_lint_not_ci_lint_local_gate() -> None:
         "--check",
         "--lib",
         "--bins",
-        "--cross-dylint",
     ]
     source = (ROOT / "ci" / "push_gate.py").read_text(encoding="utf-8")
     assert "local-gate" not in source or "Local-Gate:" in source
@@ -60,8 +59,8 @@ def test_lint_lane_runs_only_soldr_lint_not_ci_lint_local_gate() -> None:
     assert "ci/push_gate.py]" in text
     assert "  lint:\n    stage: lint" in text
     policy = yaml.safe_load(text)
-    assert list(policy["lanes"]) == ["lint"]
-    assert {spec["lane"] for spec in policy["gates"].values()} == {"lint"}
+    assert list(policy["lanes"]) == ["lint", "py-static"]
+    assert {spec["lane"] for spec in policy["gates"].values()} == {"lint", "py-static"}
 
 
 def test_lint_env_strips_soldr_porcelain_for_paired_routing() -> None:

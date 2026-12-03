@@ -15,12 +15,10 @@ EXPECTED_WRITERS = frozenset(
     {
         "CI",
         "Linux",
-        "Clippy",
         "Integration",
         "Coverage",
         "Python Tests",
         "Soldr Broker Stress",
-        "Feature Matrix Check",
         "Perf Guard",
         "Auto-Release",
     }
@@ -94,7 +92,7 @@ def _check_job_writers(
     for index, step in enumerate(job.get("steps", [])):
         uses = step.get("uses", "")
         values = step.get("with", {}) or {}
-        writes_cache = uses.startswith("zackees/setup-soldr@")
+        writes_cache = uses.startswith("forge-ci/setup-soldr@")
         writes_uv = (
             uses == "astral-sh/setup-uv@v6" and values.get("enable-cache") is True
         )
@@ -163,7 +161,7 @@ def test_perf_guard_preserves_independent_build_cache_writer_barrier() -> None:
     setup = [
         step
         for step in steps
-        if str(step.get("uses", "")).startswith("zackees/setup-soldr@")
+        if str(step.get("uses", "")).startswith("forge-ci/setup-soldr@")
     ]
     assert setup and all(step.get("with", {}).get("cache") is False for step in setup)
     assert all(
