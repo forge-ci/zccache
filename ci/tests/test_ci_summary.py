@@ -16,7 +16,7 @@ def job(name, conclusion):
     ("name", "completed", "label"),
     [
         ("Lint (soldr lint)", "2026-11-13T03:44:01Z", "44m"),
-        ("Dylint library tests", "2026-11-13T03:20:01Z", "20m"),
+        ("Dylint library tests", "2026-11-13T03:28:01Z", "28m"),
     ],
 )
 def test_dylint_runtime_guard_blocks_a_green_job_before_timeout(

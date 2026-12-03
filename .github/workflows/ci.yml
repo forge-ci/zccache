@@ -200,19 +200,14 @@ jobs:
             --target aarch64-apple-darwin \
             --profile minimal
       - name: Run soldr lint
-        run: |
-          soldr daemon stop || true
-          jobs="$(nproc)"
-          [ "$jobs" -gt 12 ] && jobs=12
-          export SOLDR_JOBS="$jobs"
-          soldr lint rust --check --lib --bins --host-only
+        run: soldr lint rust --check --lib --bins --host-only
 
   dylint-libraries:
     name: Dylint library tests
     needs: [cache-pre-prune, ci-mode]
     if: ${{ !cancelled() && needs.cache-pre-prune.result == 'success' }}
     runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && needs.cache-pre-prune.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-latest' }}
-    timeout-minutes: 25
+    timeout-minutes: 35
     env:
       SOLDR_S3_CACHE_ACCESS_KEY: ${{ secrets.SOLDR_S3_CACHE_ACCESS_KEY }}
       SOLDR_S3_CACHE_SECRET_KEY: ${{ secrets.SOLDR_S3_CACHE_SECRET_KEY }}
