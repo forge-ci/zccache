@@ -15,15 +15,15 @@ pub(super) enum IndexWriterCommand {
     FlushForReconciliation(std::sync::mpsc::SyncSender<bool>),
 }
 
-/// Commit queued entries every 5 seconds by default. Each entry is an atomic,
-/// checksummed KV publication; a killed process loses only uncommitted work.
-/// The in-memory lookup path performs no additional filesystem operations.
+/// Match the 100 ms depgraph commit cadence so a recently persisted context
+/// does not wait several seconds for its artifact index row. Both writers
+/// remain asynchronous and can lose work that has yet to commit.
 /// Override with `ZCCACHE_WAL_FLUSH_MS`.
 pub(super) fn wal_flush_interval() -> std::time::Duration {
     let ms: u64 = std::env::var("ZCCACHE_WAL_FLUSH_MS")
         .ok()
         .and_then(|s| s.parse().ok())
-        .unwrap_or(5000);
+        .unwrap_or(100);
     std::time::Duration::from_millis(ms.max(1))
 }
 
@@ -38,23 +38,23 @@ pub(super) fn wal_max_pending() -> usize {
 
 /// Background index-writer task.
 ///
-/// Acts as an in-memory WAL in front of the on-disk bincode blob:
+/// Batches updates in an in-memory WAL before persisting them:
 ///   * persist tasks push `(key, ArtifactIndex)` into the channel; they don't
 ///     wait for the disk write (cheap send).
 ///   * this task drains the channel into an in-memory `HashMap` (the WAL),
 ///     dedup'ing repeat keys.
 ///   * the WAL is flushed to disk on a timer (`ZCCACHE_WAL_FLUSH_MS`, default
-///     5 s) or eagerly when it exceeds a size budget
+///     100 ms) or eagerly when it exceeds a size budget
 ///     (`ZCCACHE_WAL_MAX_PENDING`, default 2048).
 ///   * each flush applies the batch to `ArtifactStore` (in-memory DashMap)
-///     and then snapshots the whole map atomically via `ArtifactStore::flush`
-///     (tmp file + rename). One sequential write per flush window.
+///     and commits the pending rows to the incremental store. A checkpoint
+///     is written when compaction is due.
 ///   * channel close signals a final flush + clean exit (used by graceful
 ///     shutdown).
 ///
 /// Reads don't consult the WAL: the daemon's authoritative in-memory state
 /// lives in `state.artifacts` (a `DashMap` populated synchronously by the
-/// persist call-sites themselves), and the on-disk blob is consulted only at
+/// persist call-sites themselves), and the on-disk index is consulted only at
 /// startup via `load_all()`. Entries that haven't yet flushed are still
 /// visible to the running daemon; they're just at risk of being lost across
 /// an abrupt crash (where the files-on-disk are durable but the next
