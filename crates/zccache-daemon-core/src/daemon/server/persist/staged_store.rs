@@ -5,7 +5,7 @@
 
 use super::*;
 use serde::{Deserialize, Serialize};
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::Path;
 
@@ -113,6 +113,7 @@ fn exclusive_publication_ns(total_ns: u64, hashing_ns: u64) -> u64 {
 pub(in crate::daemon::server) enum StagedPublishFailure {
     StoreSetup,
     OutputCopy,
+    #[cfg(test)]
     OutputDurability,
     Hash,
     DurableDigest,
@@ -133,6 +134,7 @@ impl StagedPublishFailure {
         match self {
             Self::StoreSetup => "publication",
             Self::OutputCopy => "publication_output_copy",
+            #[cfg(test)]
             Self::OutputDurability => "publication_output_durability",
             Self::Hash => "hashing",
             Self::DurableDigest => "durable_digest",
@@ -151,6 +153,7 @@ impl StagedPublishFailure {
         match self {
             Self::StoreSetup => StagedFailure::Publication,
             Self::OutputCopy => StagedFailure::PublicationOutputCopy,
+            #[cfg(test)]
             Self::OutputDurability => StagedFailure::PublicationOutputDurability,
             Self::Hash => StagedFailure::Hashing,
             Self::DurableDigest => StagedFailure::DurableDigest,
@@ -318,26 +321,6 @@ pub(super) fn temporary_path(path: &Path, suffix: &str) -> NormalizedPath {
 #[cfg(test)]
 pub(in crate::daemon::server) mod perf_counters;
 
-/// Syncs file *content* only (`fdatasync`/`sync_data`), not metadata: the
-/// staged pipeline never depends on an output or manifest file's own mtime or
-/// permission bits surviving a crash independent of its bytes, so the
-/// cheaper data-only sync suffices (#1774).
-fn sync_file(path: &Path) -> io::Result<()> {
-    #[cfg(test)]
-    perf_counters::record_file_sync();
-    OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(path)?
-        .sync_data()
-}
-
-fn sync_directory(path: &Path) -> io::Result<()> {
-    #[cfg(test)]
-    perf_counters::record_dir_sync();
-    crate::platform::fs::durability::sync_directory(path)
-}
-
 fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let parent = path
         .parent()
@@ -350,7 +333,6 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
             .open(path)
     })?;
     temporary.write_all(bytes)?;
-    temporary.as_file().sync_all()?;
     let temporary = temporary.into_temp_path();
     replace_staged_path(&temporary, path)
 }

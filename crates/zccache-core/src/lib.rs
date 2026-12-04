@@ -8,6 +8,7 @@ pub mod cache_root_lock;
 pub mod config;
 pub mod crash;
 pub mod defender;
+pub mod durability;
 pub mod error;
 pub mod file_timestamp;
 /// zccache-owned host policy shared by product crates.

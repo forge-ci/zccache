@@ -200,7 +200,7 @@ impl<'a> Journal<'a> {
         Ok(self.checkpoint_record(&self.kv()?)?.is_some())
     }
 
-    /// Ordinary batches require one atomic publication/fsync, not one per row.
+    /// Ordinary batches require one atomic publication for the entire batch.
     pub fn append(&self, bytes: &[u8]) -> io::Result<()> {
         let kv = self.kv()?;
         let payload = self.store_payload(&kv, bytes, CHUNK_BYTES)?;

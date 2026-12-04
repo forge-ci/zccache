@@ -262,8 +262,7 @@ fn decode_and_verify(label: &str, raw: &[u8]) -> KvResult<Vec<u8>> {
 ///
 /// This is deliberately not a store lock. The shard is chosen from the
 /// destination path, so writers to distinct keys never contend, and the guard
-/// is held only across the rename — never across the payload write or its
-/// fsync, which are the expensive parts.
+/// is held only across the rename — never across the payload write.
 ///
 /// Why it exists: `MOVEFILE_REPLACE_EXISTING` cannot start while another
 /// handle is open on the destination, and 16 threads hammering one key
@@ -313,7 +312,7 @@ fn namespace_gate(dir: &Path) -> &'static zccache_core::sync::PublicationBarrier
     &gates[(hasher.finish() as usize) % SHARDS]
 }
 
-/// One attempt at publishing `value` at `dest` inside `dir`: tempfile, fsync,
+/// One attempt at publishing `value` at `dest` inside `dir`: write and close a tempfile,
 /// atomic rename.
 fn write_value(dir: &Path, dest: &Path, value: &[u8]) -> KvResult<()> {
     use std::io::Write;
@@ -322,8 +321,7 @@ fn write_value(dir: &Path, dest: &Path, value: &[u8]) -> KvResult<()> {
     let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
     tmp.write_all(&encode_header(value))?;
     tmp.write_all(value)?;
-    tmp.as_file().sync_all()?;
-    persist_atomically(tmp, dest)
+    persist_atomically(tmp.into_temp_path(), dest)
 }
 
 /// Publish `tmp` at `dest`, retrying the transient Windows sharing failures.
@@ -344,10 +342,10 @@ fn write_value(dir: &Path, dest: &Path, value: &[u8]) -> KvResult<()> {
 ///
 /// Bounded so a genuine permissions error still surfaces rather than hanging:
 /// ~1 s total across exponentially-growing sleeps, then the real error.
-fn persist_atomically(mut tmp: tempfile::NamedTempFile, dest: &Path) -> KvResult<()> {
+fn persist_atomically(mut tmp: tempfile::TempPath, dest: &Path) -> KvResult<()> {
     const MAX_ELAPSED: std::time::Duration = std::time::Duration::from_secs(1);
 
-    // Held across the rename only. The payload write and fsync already
+    // Held across the rename only. The payload write and close already
     // happened in the caller, outside this critical section.
     let _shard = rename_shard(dest)
         .lock_for(zccache_core::sync::STATE_TIMEOUT)
@@ -360,8 +358,8 @@ fn persist_atomically(mut tmp: tempfile::NamedTempFile, dest: &Path) -> KvResult
             Ok(_) => return Ok(()),
             Err(e) if is_transient_share_error(&e.error) && started.elapsed() < MAX_ELAPSED => {
                 // `persist` gives the temp file back on failure, so the retry
-                // republishes the same already-fsynced bytes.
-                tmp = e.file;
+                // republishes the same complete bytes.
+                tmp = e.path;
                 std::thread::sleep(delay);
                 delay = (delay * 2).min(std::time::Duration::from_millis(64));
             }
@@ -407,8 +405,7 @@ fn read_declared_len(path: &Path) -> std::io::Result<Option<u64>> {
 /// Namespaced key/value store over content-addressed files.
 ///
 /// Cheap to clone (one `Arc<NormalizedPath>`); intended to be passed across
-/// threads. Writes are durable before the call returns (payload fsync +
-/// atomic rename). Unlike the previous redb-backed implementation this takes
+/// threads. Writes are visible after the atomic rename. This implementation takes
 /// no process-wide or cross-process lock, so concurrent readers and writers on
 /// distinct keys never contend.
 #[derive(Clone)]
@@ -484,8 +481,8 @@ impl KvStore {
             .map_err(|e| KvError::BlockingJoin(e.to_string()))?
     }
 
-    /// Last-writer-wins. Writes via tempfile + rename so a crash mid-write
-    /// leaves either the previous value or none — never a partial one.
+    /// Last-writer-wins. Writes via tempfile + rename so a process exit mid-write
+    /// leaves the previous value intact until a full replacement is visible.
     ///
     /// A put racing [`Self::clear_namespace`] lands either before the clear
     /// (and is dropped) or after it (and survives); it never fails. In one
@@ -518,7 +515,7 @@ impl KvStore {
         }
     }
 
-    /// Async wrapper for [`Self::put`] that runs file I/O and fsync on Tokio's
+    /// Async wrapper for [`Self::put`] that runs file I/O on Tokio's
     /// blocking pool.
     pub async fn put_async(&self, namespace: &str, key: &Key, value: &[u8]) -> KvResult<usize> {
         let store = self.clone();

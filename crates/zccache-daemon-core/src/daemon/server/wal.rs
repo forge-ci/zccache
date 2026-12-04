@@ -15,7 +15,7 @@ pub(super) enum IndexWriterCommand {
     FlushForReconciliation(std::sync::mpsc::SyncSender<bool>),
 }
 
-/// Commit queued entries every 100 ms by default. Each entry is an atomic,
+/// Commit queued entries every 5 seconds by default. Each entry is an atomic,
 /// checksummed KV publication; a killed process loses only uncommitted work.
 /// The in-memory lookup path performs no additional filesystem operations.
 /// Override with `ZCCACHE_WAL_FLUSH_MS`.
@@ -23,7 +23,7 @@ pub(super) fn wal_flush_interval() -> std::time::Duration {
     let ms: u64 = std::env::var("ZCCACHE_WAL_FLUSH_MS")
         .ok()
         .and_then(|s| s.parse().ok())
-        .unwrap_or(100);
+        .unwrap_or(5000);
     std::time::Duration::from_millis(ms.max(1))
 }
 

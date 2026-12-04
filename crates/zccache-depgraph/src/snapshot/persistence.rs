@@ -268,10 +268,7 @@ fn write_tmp(tmp_path: &Path, payload: &[u8], fail_injection: bool) -> Result<()
     // no second serialize pass here.
     writer.write_all(payload)?;
 
-    let file = writer
-        .into_inner()
-        .map_err(|e| SnapshotError::Io(e.into_error()))?;
-    file.sync_all()?;
+    writer.flush()?;
     Ok(())
 }
 

@@ -610,11 +610,9 @@ fn mutable_page_writer_never_shares_backend_inode() {
     assert!(!crate::platform::fs::identity::same_file(&payloads[0], &destination).unwrap());
 }
 
-/// #1774 acceptance: publication hashes each output exactly once, and stays
-/// under a small fixed fsync budget instead of fsyncing a now-removed
-/// `.cowhash` sidecar per output on top of the output/manifest syncs.
+/// Publication hashes each output once and leaves writeback to the OS.
 #[test]
-fn staged_publication_hashes_once_and_bounds_fsyncs_per_output() {
+fn staged_publication_hashes_once() {
     let _serial = perf_counters::guard();
     perf_counters::reset();
 
@@ -626,7 +624,7 @@ fn staged_publication_hashes_once_and_bounds_fsyncs_per_output() {
 
     persist_staged_artifact_paths(&artifact_dir, &"5".repeat(64), &sources).unwrap();
 
-    let (hash_calls, file_syncs, _dir_syncs) = perf_counters::snapshot();
+    let hash_calls = perf_counters::snapshot();
 
     // One hash per output: `digest_file` computes it, and the `.cowhash`
     // sidecar writer reuses that digest instead of re-hashing the file.
@@ -634,18 +632,9 @@ fn staged_publication_hashes_once_and_bounds_fsyncs_per_output() {
         hash_calls, output_count,
         "each staged output must be hashed exactly once"
     );
-
-    // One data-only fsync per output (durability of the output bytes) plus
-    // one for the manifest — the sidecar fsync is gone entirely, so the
-    // budget no longer grows with the number of outputs beyond that.
-    let expected_file_syncs = output_count + 1; // outputs + manifest
-    assert_eq!(
-        file_syncs, expected_file_syncs,
-        "fsync budget must be exactly one per output plus one for the manifest"
-    );
 }
 
-/// The same budget holds for the in-memory payload path (`zccache warm`
+/// One hash per output also holds for the in-memory payload path (`zccache warm`
 /// restores, multi-source publication), and it no longer double-writes each
 /// payload through a `.staged-payloads-*` scratch file.
 #[test]
@@ -664,9 +653,8 @@ fn staged_payload_publication_hashes_once_and_writes_each_payload_once() {
     let stats =
         persist_staged_artifact_payloads(&artifact_dir, &"6".repeat(64), &payloads).unwrap();
 
-    let (hash_calls, file_syncs, _dir_syncs) = perf_counters::snapshot();
+    let hash_calls = perf_counters::snapshot();
     assert_eq!(hash_calls, payloads.len() as u64);
-    assert_eq!(file_syncs, payloads.len() as u64 + 1);
     assert_eq!(stats.copy_count, payloads.len() as u64);
 
     // No `.staged-payloads-*` scratch directory is left in the artifact dir:
@@ -681,4 +669,21 @@ fn staged_payload_publication_hashes_once_and_writes_each_payload_once() {
         !stray_scratch,
         "payload publication must not stage a scratch copy"
     );
+}
+
+#[test]
+fn staged_publication_has_no_inline_disk_barriers() {
+    // Check the publication code and its atomic-write helper directly.
+    // A latency assertion could pass with syncs on a fast filesystem.
+    for source in [
+        include_str!("staged_store/publish.rs"),
+        include_str!("staged_store.rs"),
+    ] {
+        for barrier in [".sync_all(", ".sync_data(", "sync_directory("] {
+            assert!(
+                !source.contains(barrier),
+                "staged publication must leave writeback to the OS: {barrier}"
+            );
+        }
+    }
 }

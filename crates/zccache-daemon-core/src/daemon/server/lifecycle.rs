@@ -277,6 +277,7 @@ pub(super) fn new_shared_state(
             staging_root.map(|path| path.as_path()),
             instance,
         )?,
+        checkpoint_flush: crate::core::durability::FlushGuard::new()?,
         cache_root_lock,
         metadata_path,
         compiler_hash_cache_path,
