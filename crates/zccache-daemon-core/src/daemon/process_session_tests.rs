@@ -164,7 +164,9 @@ fn actor_owned_session_survives_caller_thread_exit() {
                 kernal_api::SpawnSpec::new("/bin/sh")
                     .args(["-c", "sleep 1; printf survived > \"$1\"", "compiler"])
                     .arg(child_marker)
-                    .kill_when_owner_dies(super::session::kernel_session_kill_when_owner_dies())
+                    .kill_when_owner_dies(super::session::kernel_session_kill_when_owner_dies(
+                        false,
+                    ))
                     .spawn_session(kernal_api::ProcessSessionOptions {
                         kill_on_drop: true,
                         ..Default::default()

@@ -370,6 +370,426 @@ pub(crate) mod process {
         };
     }
 
+    /// Linux `posix_spawn`-compatible owner-death supervision (#2268).
+    ///
+    /// Installing a `pre_exec` hook (`PR_SET_PDEATHSIG`) on every compiler
+    /// launch forces Rust's `std::process::Command::spawn` off `posix_spawn`
+    /// onto `fork()` of the large multi-threaded daemon, serializing parallel
+    /// misses on glibc's `__run_prefork_handlers` lock and copying page tables
+    /// under `mmap_lock`.
+    ///
+    /// Instead, on Linux the daemon starts one tiny single-threaded POSIX
+    /// `/bin/sh` reaper via `posix_spawn` (no `pre_exec`) with a `CLOEXEC`
+    /// `stdin` pipe. Compiler children spawn via `posix_spawn` with
+    /// `process_group(0)` and post-spawn niceness (`kill_when_owner_dies =
+    /// false`), then register `(pid, starttime)` over the pipe and unregister
+    /// on drop. If the daemon exits unexpectedly (including `SIGKILL`), the
+    /// kernel closes the pipe write end, the reaper observes EOF, verifies
+    /// `/proc/<pid>/stat` start times against PID reuse, and terminates every
+    /// remaining child process group (`SIGTERM`, escalating to `SIGKILL`).
+    ///
+    /// Windows (Job Objects) and macOS (kqueue supervisor) keep native
+    /// `kernal-api` `kill_when_owner_dies(true)`.
+    pub(crate) mod owner_death {
+        /// RAII registration for one child supervised by the Linux reaper.
+        #[must_use = "retain owner-death registration while the child is live"]
+        pub(crate) struct OwnerDeathGuard {
+            #[cfg(target_os = "linux")]
+            pid: Option<u32>,
+        }
+
+        impl OwnerDeathGuard {
+            pub(crate) const fn inactive() -> Self {
+                Self {
+                    #[cfg(target_os = "linux")]
+                    pid: None,
+                }
+            }
+        }
+
+        #[cfg(target_os = "linux")]
+        impl Drop for OwnerDeathGuard {
+            fn drop(&mut self) {
+                if let Some(pid) = self.pid.take() {
+                    linux::unregister(pid);
+                }
+            }
+        }
+
+        /// Whether this host supports the external `posix_spawn`-compatible
+        /// owner-death reaper.
+        pub(crate) const fn is_supported() -> bool {
+            cfg!(target_os = "linux")
+        }
+
+        /// Fast lock-free check for whether the external reaper is live.
+        pub(crate) fn is_reaper_ready() -> bool {
+            #[cfg(target_os = "linux")]
+            {
+                linux::is_reaper_ready()
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                false
+            }
+        }
+
+        /// Ensure the persistent owner-death reaper is running. Returns `false`
+        /// on non-Linux hosts or if the reaper could not be started (callers
+        /// then fall back to `kernal-api`'s in-spawn owner-death path).
+        pub(crate) fn ensure_reaper_ready() -> bool {
+            #[cfg(target_os = "linux")]
+            {
+                linux::ensure_reaper_ready()
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                false
+            }
+        }
+
+        /// Register a freshly spawned child process-group leader with the
+        /// reaper until the returned guard is dropped.
+        pub(crate) fn register(pid: u32) -> OwnerDeathGuard {
+            #[cfg(target_os = "linux")]
+            {
+                linux::register(pid)
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                let _ = pid;
+                OwnerDeathGuard::inactive()
+            }
+        }
+
+        #[cfg(all(test, target_os = "linux"))]
+        pub(crate) fn reaper_pid() -> Option<u32> {
+            linux::reaper_pid()
+        }
+
+        #[cfg(all(test, target_os = "linux"))]
+        pub(crate) fn parse_proc_stat_starttime(stat: &str) -> Option<u64> {
+            linux::parse_proc_stat_starttime(stat)
+        }
+
+        #[cfg(target_os = "linux")]
+        mod linux {
+            use std::io::Write;
+            use std::os::unix::process::CommandExt;
+            use std::process::{Child, ChildStdin, Command, Stdio};
+            use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+            use std::time::Duration;
+
+            use zccache_core::blocking_sync::Mutex;
+
+            use super::OwnerDeathGuard;
+
+            const REAPER_LOCK_TIMEOUT: Duration = zccache_core::sync::STATE_TIMEOUT;
+            const DEFAULT_REAPER_PATH: &str = "/usr/bin:/bin";
+
+            // Pure POSIX /bin/sh reaper:
+            // - O(1) in-shell variable map during normal `+ pid starttime` / `- pid`
+            //   traffic with zero subshells or external process forks.
+            // - On stdin EOF (daemon exit or SIGKILL), enumerates remaining `R_<pid>`
+            //   entries, verifies `/proc/<pid>/stat` field 22 (`starttime`) to prevent
+            //   PID-reuse kills, sends `SIGTERM` to `-<pid>` and `<pid>`, and if any
+            //   process remains in those groups escalates to `SIGKILL` after 200 ms.
+            const REAPER_SCRIPT: &str = r#"q="'"
+while IFS=' ' read -r op pid st; do
+  case "$pid" in ''|*[!0-9]*) continue ;; esac
+  case "$op" in
+    +)
+      case "$st" in ''|*[!0-9]*) continue ;; esac
+      eval "R_${pid}=${st}"
+      ;;
+    -)
+      eval "unset R_${pid}"
+      ;;
+  esac
+done
+live=""
+nl='
+'
+IFS=$nl
+for entry in $(set); do
+  IFS=' '
+  case "$entry" in
+    R_[0-9]*=*)
+      rest=${entry#R_}
+      pid=${rest%%=*}
+      st=${rest#*=}
+      st=${st#"$q"}
+      st=${st%"$q"}
+      if { IFS= read -r line < "/proc/$pid/stat"; } 2>/dev/null; then
+        after=${line##*\) }
+        set -- $after
+        if shift 19 2>/dev/null && [ "$1" = "$st" ]; then
+          kill -TERM "-$pid" 2>/dev/null
+          kill -TERM "$pid" 2>/dev/null
+          live="$live $pid:$st"
+        fi
+      fi
+      ;;
+  esac
+  IFS=$nl
+done
+IFS=' '
+if [ -n "$live" ]; then
+  any=0
+  for item in $live; do
+    pid=${item%%:*}
+    if kill -0 "-$pid" 2>/dev/null || kill -0 "$pid" 2>/dev/null; then
+      any=1
+      break
+    fi
+  done
+  if [ "$any" = 1 ]; then
+    sleep 0.2 2>/dev/null || sleep 1
+    for item in $live; do
+      pid=${item%%:*}
+      st=${item#*:}
+      if kill -0 "-$pid" 2>/dev/null; then
+        kill -KILL "-$pid" 2>/dev/null
+      fi
+      if { IFS= read -r line < "/proc/$pid/stat"; } 2>/dev/null; then
+        after=${line##*\) }
+        set -- $after
+        if shift 19 2>/dev/null && [ "$1" = "$st" ]; then
+          kill -KILL "$pid" 2>/dev/null
+        fi
+      fi
+    done
+  fi
+fi
+"#;
+
+            struct ReaperProcess {
+                child: Child,
+                stdin: ChildStdin,
+            }
+
+            struct ReaperState {
+                process: Option<ReaperProcess>,
+                active: Vec<(u32, u64)>,
+            }
+
+            impl ReaperState {
+                const fn new() -> Self {
+                    Self {
+                        process: None,
+                        active: Vec::new(),
+                    }
+                }
+            }
+
+            static REAPER_RUNNING: AtomicBool = AtomicBool::new(false);
+            static REAPER_PID: AtomicU32 = AtomicU32::new(0);
+            static REAPER: Mutex<ReaperState> = Mutex::new(ReaperState::new());
+
+            pub(super) fn is_reaper_ready() -> bool {
+                if !REAPER_RUNNING.load(Ordering::Acquire) {
+                    return false;
+                }
+                let pid = REAPER_PID.load(Ordering::Acquire);
+                pid != 0 && proc_is_live_non_zombie(pid)
+            }
+
+            pub(super) fn ensure_reaper_ready() -> bool {
+                if is_reaper_ready() {
+                    return true;
+                }
+                let mut state = lock_reaper();
+                ensure_process_locked(&mut state)
+            }
+
+            pub(super) fn register(pid: u32) -> OwnerDeathGuard {
+                let Some(starttime) = read_proc_stat_starttime(pid) else {
+                    return OwnerDeathGuard::inactive();
+                };
+                let mut state = lock_reaper();
+                record_active(&mut state.active, pid, starttime);
+                if !send_line_or_recover(&mut state, &format!("+ {pid} {starttime}\n"), true) {
+                    tracing::debug!(
+                        pid,
+                        "failed to register child with Linux owner-death reaper"
+                    );
+                }
+                OwnerDeathGuard { pid: Some(pid) }
+            }
+
+            pub(super) fn unregister(pid: u32) {
+                let mut state = lock_reaper();
+                state.active.retain(|(active_pid, _)| *active_pid != pid);
+                let has_remaining = !state.active.is_empty();
+                let _ = send_line_or_recover(&mut state, &format!("- {pid}\n"), has_remaining);
+            }
+
+            #[cfg(test)]
+            pub(super) fn reaper_pid() -> Option<u32> {
+                let mut state = lock_reaper();
+                prune_exited_reaper(&mut state);
+                state.process.as_ref().map(|proc| proc.child.id())
+            }
+
+            fn lock_reaper() -> zccache_core::blocking_sync::MutexGuard<'static, ReaperState> {
+                REAPER
+                    .lock_for(REAPER_LOCK_TIMEOUT)
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+            }
+
+            fn record_active(active: &mut Vec<(u32, u64)>, pid: u32, starttime: u64) {
+                if let Some((_, existing)) = active.iter_mut().find(|(p, _)| *p == pid) {
+                    *existing = starttime;
+                } else {
+                    active.push((pid, starttime));
+                }
+            }
+
+            fn prune_exited_reaper(state: &mut ReaperState) {
+                let exited = state
+                    .process
+                    .as_mut()
+                    .is_some_and(|proc| !matches!(proc.child.try_wait(), Ok(None)));
+                if exited {
+                    state.process = None;
+                    REAPER_PID.store(0, Ordering::Release);
+                    REAPER_RUNNING.store(false, Ordering::Release);
+                }
+            }
+
+            fn ensure_process_locked(state: &mut ReaperState) -> bool {
+                prune_exited_reaper(state);
+                if let Some(proc) = state.process.as_ref() {
+                    REAPER_PID.store(proc.child.id(), Ordering::Release);
+                    REAPER_RUNNING.store(true, Ordering::Release);
+                    return true;
+                }
+                match spawn_reaper() {
+                    Ok(mut proc) => {
+                        if !replay_active(&mut proc.stdin, &state.active) {
+                            let _ = proc.child.kill();
+                            let _ = proc.child.try_wait();
+                            REAPER_PID.store(0, Ordering::Release);
+                            REAPER_RUNNING.store(false, Ordering::Release);
+                            return false;
+                        }
+                        REAPER_PID.store(proc.child.id(), Ordering::Release);
+                        state.process = Some(proc);
+                        REAPER_RUNNING.store(true, Ordering::Release);
+                        true
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, "failed to spawn Linux owner-death reaper; falling back to kernel PDEATHSIG");
+                        REAPER_PID.store(0, Ordering::Release);
+                        REAPER_RUNNING.store(false, Ordering::Release);
+                        false
+                    }
+                }
+            }
+
+            fn send_line_or_recover(
+                state: &mut ReaperState,
+                line: &str,
+                respawn_if_dead: bool,
+            ) -> bool {
+                if let Some(proc) = state.process.as_mut() {
+                    if write_and_flush(&mut proc.stdin, line) {
+                        return true;
+                    }
+                    let _ = proc.child.try_wait();
+                    state.process = None;
+                    REAPER_PID.store(0, Ordering::Release);
+                    REAPER_RUNNING.store(false, Ordering::Release);
+                }
+                if !respawn_if_dead {
+                    return false;
+                }
+                // `ensure_process_locked` replays `state.active`, which already
+                // reflects the caller's latest insert/remove mutation.
+                ensure_process_locked(state)
+            }
+
+            fn replay_active(stdin: &mut ChildStdin, active: &[(u32, u64)]) -> bool {
+                for &(pid, starttime) in active {
+                    if stdin
+                        .write_all(format!("+ {pid} {starttime}\n").as_bytes())
+                        .is_err()
+                    {
+                        return false;
+                    }
+                }
+                stdin.flush().is_ok()
+            }
+
+            fn write_and_flush(stdin: &mut ChildStdin, line: &str) -> bool {
+                stdin.write_all(line.as_bytes()).is_ok() && stdin.flush().is_ok()
+            }
+
+            fn sanitized_reaper_path() -> String {
+                std::env::var_os("PATH")
+                    .and_then(|value| value.into_string().ok())
+                    .map(|value| value.replace(['\r', '\n'], ""))
+                    .filter(|value| !value.is_empty())
+                    .unwrap_or_else(|| DEFAULT_REAPER_PATH.to_owned())
+            }
+
+            fn spawn_reaper() -> std::io::Result<ReaperProcess> {
+                let dev_null_out = std::fs::OpenOptions::new().write(true).open("/dev/null")?;
+                let dev_null_err = std::fs::OpenOptions::new().write(true).open("/dev/null")?;
+                let mut command = Command::new("/bin/sh");
+                command
+                    .args(["-c", REAPER_SCRIPT])
+                    .env_clear()
+                    .env("PATH", sanitized_reaper_path())
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::from(dev_null_out))
+                    .stderr(Stdio::from(dev_null_err))
+                    // Isolate from terminal Ctrl+C while staying posix_spawn-compatible
+                    // (no `pre_exec` hook).
+                    .process_group(0);
+                let mut child = command.spawn()?;
+                let Some(stdin) = child.stdin.take() else {
+                    let _ = child.kill();
+                    let _ = child.try_wait();
+                    return Err(std::io::Error::other(
+                        "Linux owner-death reaper missing stdin pipe",
+                    ));
+                };
+                Ok(ReaperProcess { child, stdin })
+            }
+
+            fn read_proc_stat_starttime(pid: u32) -> Option<u64> {
+                let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+                parse_proc_stat_starttime(&stat)
+            }
+
+            fn proc_is_live_non_zombie(pid: u32) -> bool {
+                let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
+                    return false;
+                };
+                let Some((_, after_comm)) = stat.rsplit_once(')') else {
+                    return false;
+                };
+                let Some(state) = after_comm.split_whitespace().next() else {
+                    return false;
+                };
+                !matches!(state, "Z" | "X" | "x")
+            }
+
+            /// Extract field 22 (`starttime`) from Linux `/proc/<pid>/stat`,
+            /// anchoring after the final `')'` of the `(comm)` field so process
+            /// names containing spaces or parentheses parse accurately.
+            pub(super) fn parse_proc_stat_starttime(stat: &str) -> Option<u64> {
+                let (_, after_comm) = stat.rsplit_once(')')?;
+                // Fields after `)`: 0=state (field 3), ..., 19=starttime (field 22).
+                after_comm
+                    .split_whitespace()
+                    .nth(19)
+                    .and_then(|value| value.parse::<u64>().ok())
+            }
+        }
+    }
+
     #[cfg(test)]
     pub(crate) mod terminate {
         /// Best-effort, generation-safe force kill for test cleanup.

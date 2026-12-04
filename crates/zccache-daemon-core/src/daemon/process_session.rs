@@ -164,6 +164,8 @@ async fn async_builder_compiler_output_with_effective_priority(
 
     let input = stdin_bytes.unwrap_or_default();
     let started = std::time::Instant::now();
+    let use_external_owner_death = prepare_external_owner_death(policy.total).await;
+    let remaining_for_spawn = policy.total.saturating_sub(started.elapsed());
     let spawn = builder
         .stdin(if input.is_empty() {
             StreamMode::Null
@@ -172,11 +174,20 @@ async fn async_builder_compiler_output_with_effective_priority(
         })
         .stdout(StreamMode::Piped)
         .stderr(StreamMode::Piped)
-        .kill_when_owner_dies(kernel_session_kill_when_owner_dies())
+        .create_process_group(kernel_session_create_process_group(
+            use_external_owner_death,
+        ))
+        .kill_when_owner_dies(kernel_session_kill_when_owner_dies(
+            use_external_owner_death,
+        ))
         .priority_best_effort(kernel_process_priority(priority))
         .spawn_admission(kernel_spawn_admission())
         .spawn_session(session_options(policy.post_exit_grace));
-    let session = kernal_api::async_engine::timeout(policy.total, spawn)
+    // Declare before `session` so on cancellation/return `session` drops first
+    // (killing its child via `kill_on_drop`) before unregistering from the
+    // external Linux reaper.
+    let mut _owner_death = crate::platform::process::owner_death::OwnerDeathGuard::inactive();
+    let session = kernal_api::async_engine::timeout(remaining_for_spawn, spawn)
         .await
         .map_err(|_| {
             io::Error::new(
@@ -184,6 +195,9 @@ async fn async_builder_compiler_output_with_effective_priority(
                 "process spawn exceeded its liveness budget; cancellation requested",
             )
         })??;
+    if use_external_owner_death {
+        _owner_death = crate::platform::process::owner_death::register(session.id());
+    }
     let remaining = policy.total.saturating_sub(started.elapsed());
     match kernal_api::async_engine::timeout(
         remaining,
@@ -729,10 +743,46 @@ fn kernel_spawn_admission() -> kernal_api::SpawnAdmission {
     crate::daemon::spawn_exclusion::spawn_admission()
 }
 
-/// The semantic session builder, unlike the legacy Tokio bridge, owns the
-/// host-specific owner-death implementation at spawn time.
-pub(super) fn kernel_session_kill_when_owner_dies() -> bool {
-    true
+/// Ensure the Linux `posix_spawn`-compatible owner-death reaper is running
+/// before spawning a child (#2268).
+///
+/// The fast path after the first spawn is a single atomic load; non-Linux
+/// hosts return `false` immediately so Windows Job Objects and macOS kqueue
+/// supervision stay unchanged.
+async fn prepare_external_owner_death(budget: std::time::Duration) -> bool {
+    if crate::platform::process::owner_death::is_reaper_ready() {
+        return true;
+    }
+    if !crate::platform::process::owner_death::is_supported() {
+        return false;
+    }
+    let startup = kernal_api::async_engine::launch_blocking(
+        crate::platform::process::owner_death::ensure_reaper_ready,
+    )
+    .detach_on_drop();
+    kernal_api::async_engine::timeout(budget, startup)
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .unwrap_or(false)
+}
+
+/// Whether `kernal-api` should install its in-spawn owner-death mechanism.
+///
+/// On Linux, when the external reaper is ready (#2268), this returns `false`
+/// so `running-process` skips `Command::pre_exec` (`PR_SET_PDEATHSIG`) and
+/// Rust's `std::process::Command::spawn` uses `posix_spawn` instead of
+/// `fork()`ing the large daemon. Windows (Job Object), macOS (kqueue), and
+/// Linux fallback when the reaper is unavailable keep `true`.
+pub(super) fn kernel_session_kill_when_owner_dies(external_reaper_ready: bool) -> bool {
+    !external_reaper_ready
+}
+
+/// Put each child in its own process group (`process_group(0)`, which is
+/// `posix_spawn`-compatible on Linux) when supervised by the external reaper
+/// so owner-death kills the compiler and all of its descendants cleanly.
+pub(super) fn kernel_session_create_process_group(external_reaper_ready: bool) -> bool {
+    external_reaper_ready
 }
 
 /// Cleanup after an existing operation error; never replace that error or

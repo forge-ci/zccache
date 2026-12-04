@@ -533,4 +533,8 @@ mod session_tests;
 #[cfg(test)]
 #[path = "process_liveness_tests.rs"]
 mod liveness_tests;
+
+#[cfg(test)]
+#[path = "process_owner_death_tests.rs"]
+mod owner_death_tests;
 // test inside `cargo test` because the test runner's own stdio

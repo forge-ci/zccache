@@ -5,8 +5,9 @@
 use super::*;
 
 use super::session::{
-    forward_compiler_session_event, kernel_process_priority, kernel_session_kill_when_owner_dies,
-    session_cpu_time_advanced, session_fault_error, CompilerSessionEvent,
+    forward_compiler_session_event, kernel_process_priority, kernel_session_create_process_group,
+    kernel_session_kill_when_owner_dies, session_cpu_time_advanced, session_fault_error,
+    CompilerSessionEvent,
 };
 
 struct KillAndWaitGuard(Option<std::process::Child>);
@@ -559,9 +560,17 @@ fn invalid_link_priority_env_falls_back_to_low() {
 
 #[test]
 fn kernel_session_owner_death_is_enabled_on_every_host() {
-    // Windows needs this just as much as Unix: the canonical builder turns it
-    // into its Job Object containment during native spawn.
-    assert!(kernel_session_kill_when_owner_dies());
+    // When no external reaper is active (Windows Job Objects, macOS kqueue, or
+    // Linux fallback), the canonical builder installs its native owner-death
+    // mechanism at spawn time.
+    assert!(kernel_session_kill_when_owner_dies(false));
+    assert!(!kernel_session_create_process_group(false));
+
+    // When the Linux external reaper is active (#2268), in-spawn PDEATHSIG
+    // pre_exec is disabled so std uses posix_spawn, and each child gets its
+    // own process group via posix_spawn-compatible `process_group(0)`.
+    assert!(!kernel_session_kill_when_owner_dies(true));
+    assert!(kernel_session_create_process_group(true));
 }
 
 #[tokio::test]
