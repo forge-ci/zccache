@@ -1,3 +1,9 @@
+# #1954 restart warmth
+
+- [x] Check the field report against current persistence and Rust key rules.
+- [x] Reproduce the gap between context and index commits in the embedded crash test.
+- [x] Align the default commit windows and verify that the same compile hits on restart.
+
 # PyPI source distribution (1.15.17 recovery)
 
 - [x] Inspect setuptools backend and native release artifact build commands.

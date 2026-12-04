@@ -68,22 +68,22 @@ async fn committed_compile_hits_after_host_sigkill_without_a_checkpoint() {
                 "embedded::metadata_persist_tests::incremental_crash::crash_persistence_child",
                 "--nocapture",
             ])
-            .env(CHILD_REQUEST, encoded);
+            .env(CHILD_REQUEST, encoded)
+            .env_remove("ZCCACHE_WAL_FLUSH_MS");
         let mut child = TestChild::spawn(command).unwrap();
         let readiness = child
-            .wait_until(Duration::from_secs(60), || {
-                committed_root(&marker).is_some()
-            })
+            .wait_until(Duration::from_secs(60), || marker.exists())
             .unwrap();
-        let root = committed_root(&marker);
+        assert_eq!(readiness, Readiness::Ready, "child did not compile");
+        // Give both incremental writers time to commit, then kill even if
+        // they have not. Waiting through the old five-second index window
+        // would hide the early-restart miss this test exercises.
+        child
+            .wait_until(Duration::from_secs(2), || committed_root(&marker).is_some())
+            .unwrap();
+        let root = std::fs::read_to_string(&marker).map(PathBuf::from);
         child.terminate().unwrap();
         let output = child.collect();
-        assert_eq!(
-            readiness,
-            Readiness::Ready,
-            "child stderr: {}",
-            output.stderr_text()
-        );
         (root.unwrap(), output)
     })
     .await
@@ -103,6 +103,10 @@ async fn committed_compile_hits_after_host_sigkill_without_a_checkpoint() {
     let service = start_service(&fx.cache_root).await;
     let response = service.compile(fx.request).await.unwrap();
     assert_eq!(response.exit_code, 0);
-    assert!(response.cached, "committed entries must survive SIGKILL");
     service.shutdown(ShutdownMode::Graceful).await.unwrap();
+    eprintln!("post-kill cache hits: {}/1", usize::from(response.cached));
+    assert!(
+        response.cached,
+        "an early restart must retain the compiled entry"
+    );
 }
