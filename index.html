@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>zccache benchmark stats</title>
+    <style>
+      body {
+        margin: 0;
+        padding: 32px 20px 44px;
+        font-family: Arial, sans-serif;
+        color: #f0f6fc;
+        background: #0d1117;
+      }
+      main {
+        max-width: 1080px;
+        margin: 0 auto;
+      }
+      h1 {
+        margin: 0 0 10px;
+        font-size: 34px;
+      }
+      h2 {
+        margin: 28px 0 10px;
+        font-size: 22px;
+      }
+      p, li {
+        line-height: 1.5;
+      }
+      .meta {
+        color: #8b949e;
+      }
+      .note {
+        padding: 12px 14px;
+        background: #161b22;
+        border: 1px solid #30363d;
+      }
+      a {
+        color: #58a6ff;
+      }
+      .images {
+        display: grid;
+        gap: 16px;
+        grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+        margin: 20px 0;
+      }
+      figure {
+        margin: 0;
+      }
+      figcaption {
+        color: #8b949e;
+        font-size: 13px;
+        margin-top: 6px;
+      }
+      .table-wrap {
+        overflow-x: auto;
+      }
+      table {
+        width: 100%;
+        min-width: 820px;
+        border-collapse: collapse;
+        margin-top: 18px;
+        background: #161b22;
+      }
+      th, td {
+        border: 1px solid #30363d;
+        padding: 10px 12px;
+        text-align: left;
+        font-size: 14px;
+      }
+      thead th, tr.group th {
+        background: #21262d;
+      }
+      .strong {
+        font-weight: 700;
+      }
+      img {
+        max-width: 100%;
+        border: 1px solid #30363d;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>zccache benchmark stats</h1>
+      <p class="meta">
+        Generated 2026-12-05T18:14:42+00:00 |
+        ref main |
+        sha 3f35a8df12b8 |
+        ZCCACHE_MODE=REFLINK_OR_LINK_OR_COPY | <a href="https://github.com/forge-ci/zccache/actions/runs/47550626842">workflow run</a>
+      </p>
+      <p class="note">
+        Raw machine-readable data: <a href="latest.json">latest.json</a> and
+        <a href="history.jsonl">history.jsonl</a>.
+        Per-language README images:
+      </p>
+      <ul>
+        <li><a href="benchmark-c.jpg">benchmark-c.jpg</a></li>
+<li><a href="benchmark-cpp.jpg">benchmark-cpp.jpg</a></li>
+<li><a href="benchmark-emscripten.jpg">benchmark-emscripten.jpg</a></li>
+<li><a href="benchmark-rust.jpg">benchmark-rust.jpg</a></li>
+      </ul>
+      <div class="images">
+        <figure><a href="benchmark-c.jpg"><img src="benchmark-c.jpg" alt="Latest zccache C benchmark stats" /></a><figcaption>C</figcaption></figure>
+<figure><a href="benchmark-cpp.jpg"><img src="benchmark-cpp.jpg" alt="Latest zccache C++ benchmark stats" /></a><figcaption>C++</figcaption></figure>
+<figure><a href="benchmark-emscripten.jpg"><img src="benchmark-emscripten.jpg" alt="Latest zccache Emscripten benchmark stats" /></a><figcaption>Emscripten</figcaption></figure>
+<figure><a href="benchmark-rust.jpg"><img src="benchmark-rust.jpg" alt="Latest zccache Rust benchmark stats" /></a><figcaption>Rust</figcaption></figure>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Scenario</th>
+              <th>Bare compiler</th>
+              <th>sccache</th>
+              <th>zccache</th>
+              <th>bare cache</th>
+              <th>sccache cache</th>
+              <th>zccache cache</th>
+              <th>zccache vs sccache</th>
+              <th>zccache vs bare</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr class="group"><th colspan="9">C inline args</th></tr><tr><td>Single-file, Cold</td><td>2.350s</td><td>4.289s</td><td class="strong">2.739s</td><td>0 B</td><td>576 KiB</td><td>647 KiB</td><td>1.6x faster</td><td>1.2x slower</td></tr><tr><td>Single-file, Warm</td><td>2.345s</td><td>138.386ms</td><td class="strong">28.219ms</td><td>0 B</td><td>576 KiB</td><td>1.2 MiB</td><td>4.9x faster</td><td>83.1x faster</td></tr><tr class="group"><th colspan="9">C static-library link</th></tr><tr><td>Static archive, Cold</td><td>59.43ms</td><td>60.279ms</td><td class="strong">64.408ms</td><td>0 B</td><td>0 B</td><td>370 KiB</td><td>n/a</td><td>1.1x slower</td></tr><tr><td>Static archive, Warm</td><td>60.152ms</td><td>58.236ms</td><td class="strong">0.568ms</td><td>0 B</td><td>0 B</td><td>374 KiB</td><td>n/a</td><td>105.9x faster</td></tr><tr class="group"><th colspan="9">C++ inline args</th></tr><tr><td>Single-file, Cold</td><td>10.249s</td><td>13.222s</td><td class="strong">10.366s</td><td>0 B</td><td>907 KiB</td><td>937 KiB</td><td>1.3x faster</td><td>1.0x slower</td></tr><tr><td>Single-file, Warm</td><td>10.366s</td><td>138.716ms</td><td class="strong">36.641ms</td><td>0 B</td><td>907 KiB</td><td>1.8 MiB</td><td>3.8x faster</td><td>282.9x faster</td></tr><tr><td>Multi-file, Cold (per-TU)</td><td>10.155s</td><td>13.269s</td><td class="strong">10.415s</td><td>0 B</td><td>907 KiB</td><td>275 KiB</td><td>1.3x faster</td><td>1.0x slower</td></tr><tr><td>Multi-file, Warm</td><td>10.024s</td><td>9.980s</td><td class="strong">16.164ms</td><td>0 B</td><td>0 B</td><td>1.0 MiB</td><td>n/a</td><td>620.2x faster</td></tr><tr class="group"><th colspan="9">C++ response files</th></tr><tr><td>Single-file RSP, Cold</td><td>10.237s</td><td>13.493s</td><td class="strong">10.638s</td><td>0 B</td><td>919 KiB</td><td>1.8 MiB</td><td>1.3x faster</td><td>1.0x slower</td></tr><tr><td>Single-file RSP, Warm</td><td>10.203s</td><td>165.934ms</td><td class="strong">62.102ms</td><td>0 B</td><td>919 KiB</td><td>3.1 MiB</td><td>2.7x faster</td><td>164.3x faster</td></tr><tr><td>Multi-file RSP, Cold (per-TU)</td><td>10.076s</td><td>13.546s</td><td class="strong">10.914s</td><td>0 B</td><td>919 KiB</td><td>730 KiB</td><td>1.2x faster</td><td>1.1x slower</td></tr><tr><td>Multi-file RSP, Warm</td><td>10.021s</td><td>10.193s</td><td class="strong">20.554ms</td><td>0 B</td><td>0 B</td><td>1.9 MiB</td><td>n/a</td><td>487.6x faster</td></tr><tr class="group"><th colspan="9">Emscripten em++</th></tr><tr><td>Single-file, Cold</td><td>8.322s</td><td>14.315s</td><td class="strong">8.985s</td><td>0 B</td><td>1.8 MiB</td><td>2.1 MiB</td><td>1.6x faster</td><td>1.1x slower</td></tr><tr><td>Single-file, Warm</td><td>8.261s</td><td>158.34ms</td><td class="strong">62.612ms</td><td>0 B</td><td>1.8 MiB</td><td>4.1 MiB</td><td>2.5x faster</td><td>131.9x faster</td></tr><tr><td>Multi-file, Cold (per-TU)</td><td>8.168s</td><td>14.237s</td><td class="strong">5.076s</td><td>0 B</td><td>1.8 MiB</td><td>221 KiB</td><td>2.8x faster</td><td>1.6x faster</td></tr><tr><td>Multi-file, Warm</td><td>4.352s</td><td>4.304s</td><td class="strong">24.007ms</td><td>0 B</td><td>0 B</td><td>3.2 MiB</td><td>n/a</td><td>181.3x faster</td></tr><tr class="group"><th colspan="9">C++ driver link</th></tr><tr><td>Driver link, Cold</td><td>73.472ms</td><td>136.342ms</td><td class="strong">74.534ms</td><td>0 B</td><td>0 B</td><td>44 KiB</td><td>n/a</td><td>1.0x slower</td></tr><tr><td>Driver link, Warm</td><td>69.306ms</td><td>74.219ms</td><td class="strong">0.548ms</td><td>0 B</td><td>0 B</td><td>48 KiB</td><td>n/a</td><td>126.6x faster</td></tr><tr class="group"><th colspan="9">Emscripten link</th></tr><tr><td>HTML link, Cold</td><td>412.155ms</td><td>793.359ms</td><td class="strong">440.403ms</td><td>0 B</td><td>0 B</td><td>72 KiB</td><td>n/a</td><td>1.1x slower</td></tr><tr><td>HTML link, Warm</td><td>413.871ms</td><td>422.736ms</td><td class="strong">0.854ms</td><td>0 B</td><td>0 B</td><td>77 KiB</td><td>n/a</td><td>484.8x faster</td></tr><tr><td>Wasm link, Cold</td><td>182.098ms</td><td>552.15ms</td><td class="strong">188.432ms</td><td>0 B</td><td>0 B</td><td>2.0 KiB</td><td>n/a</td><td>1.0x slower</td></tr><tr><td>Wasm link, Warm</td><td>180.462ms</td><td>181.879ms</td><td class="strong">0.499ms</td><td>0 B</td><td>0 B</td><td>6.9 KiB</td><td>n/a</td><td>361.6x faster</td></tr><tr class="group"><th colspan="9">Rust workspace link</th></tr><tr><td>Workspace staticlib link, Cold</td><td>40.939ms</td><td>159.035ms</td><td class="strong">129.357ms</td><td>0 B</td><td>0 B</td><td>30.3 MiB</td><td>1.2x faster</td><td>3.2x slower</td></tr><tr><td>Workspace staticlib link, Warm</td><td>41.169ms</td><td>42.878ms</td><td class="strong">10.618ms</td><td>0 B</td><td>0 B</td><td>46.7 MiB</td><td>n/a</td><td>3.9x faster</td></tr><tr class="group"><th colspan="9">Rust rustc</th></tr><tr><td>Build, Cold</td><td>1.880s</td><td>3.009s</td><td class="strong">2.014s</td><td>0 B</td><td>1.0 MiB</td><td>3.0 MiB</td><td>1.5x faster</td><td>1.1x slower</td></tr><tr><td>Build, Warm</td><td>1.867s</td><td>153.705ms</td><td class="strong">42.265ms</td><td>0 B</td><td>1.0 MiB</td><td>3.2 MiB</td><td>3.6x faster</td><td>44.2x faster</td></tr><tr><td>Check, Cold</td><td>951.592ms</td><td>2.053s</td><td class="strong">1.216s</td><td>0 B</td><td>94 KiB</td><td>466 KiB</td><td>1.7x faster</td><td>1.3x slower</td></tr><tr><td>Check, Warm</td><td>930.535ms</td><td>132.509ms</td><td class="strong">33.491ms</td><td>0 B</td><td>94 KiB</td><td>644 KiB</td><td>4.0x faster</td><td>27.8x faster</td></tr><tr class="group"><th colspan="9">C++ sibling git remap</th></tr><tr><td>Sibling-workspace no __FILE__, Warm</td><td>10.093s</td><td>147.171ms</td><td class="strong">49.885ms</td><td>0 B</td><td>1.7 MiB</td><td>2.6 MiB</td><td>3.0x faster</td><td>202.3x faster</td></tr><tr><td>Sibling-workspace with __FILE__, Warm</td><td>10.237s</td><td>13.405s</td><td class="strong">49.072ms</td><td>0 B</td><td>1.8 MiB</td><td>2.7 MiB</td><td>n/a</td><td>208.6x faster</td></tr><tr class="group"><th colspan="9">Emscripten sibling git remap</th></tr><tr><td>Sibling-workspace, Warm</td><td>8.338s</td><td>161.663ms</td><td class="strong">74.305ms</td><td>0 B</td><td>1.8 MiB</td><td>6.5 MiB</td><td>2.2x faster</td><td>112.2x faster</td></tr><tr class="group"><th colspan="9">Rust sibling git remap</th></tr><tr><td>Sibling-workspace, Warm</td><td>1.832s</td><td>155.685ms</td><td class="strong">44.882ms</td><td>0 B</td><td>1.0 MiB</td><td>3.7 MiB</td><td>3.5x faster</td><td>40.8x faster</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <h2>Environment</h2>
+      <ul>
+        <li><strong>Runner</strong>: Linux-7.0.0-1020-azure-x86_64-with-glibc2.39</li>
+        <li><strong>Benchmark command</strong>: <code>soldr --no-cache cargo test --release -p zccache --test perf_bench_test -- perf_c_zccache_vs_bare --nocapture --ignored --test-threads=1 ; soldr --no-cache cargo test --release -p zccache --test perf_bench_test -- perf_c_archive_link --nocapture --ignored --test-threads=1 ; soldr --no-cache cargo test --release -p zccache --test perf_bench_test -- perf_warm_cache_zccache_vs_sccache --nocapture --ignored --test-threads=1 ; soldr --no-cache cargo test --release -p zccache --test perf_bench_test -- perf_response_file --nocapture --ignored --test-threads=1 ; soldr --no-cache cargo test --release -p zccache --test perf_bench_test -- perf_cpp_sibling_remap_warm --nocapture --ignored --test-threads=1 ; soldr --no-cache cargo test --release -p zccache --test perf_bench_test -- perf_cpp_driver_link --nocapture --ignored --test-threads=1 ; soldr --no-cache cargo test --release -p zccache --test perf_bench_test -- perf_emcc_warm_cache_zccache_vs_sccache --nocapture --ignored --test-threads=1 ; soldr --no-cache cargo test --release -p zccache --test perf_bench_test -- perf_emcc_sibling_remap_warm --nocapture --ignored --test-threads=1 ; soldr --no-cache cargo test --release -p zccache --test perf_bench_test -- perf_emcc_link --nocapture --ignored --test-threads=1 ; soldr --no-cache cargo test --release -p zccache --test perf_bench_test -- perf_rustc_zccache_vs_sccache --nocapture --ignored --test-threads=1 ; soldr --no-cache cargo test --release -p zccache --test perf_bench_test -- perf_rustc_sibling_remap_warm --nocapture --ignored --test-threads=1 ; soldr --no-cache cargo test --release -p zccache --test perf_bench_test -- perf_rust_workspace_link --nocapture --ignored --test-threads=1</code></li>
+        <li><strong>soldr</strong>: soldr broker endpoint: ci=github_actions executable=/home/runner/.soldr/broker/soldr-broker logical=/home/runner/.soldr/broker/soldr-broker.sock bind=/home/runner/.soldr/broker/soldr-broker.sock log=/home/runner/.soldr/broker/broker-spawn.log</li>
+<li><strong>rustc</strong>: soldr broker endpoint: ci=github_actions executable=/home/runner/.soldr/broker/soldr-broker logical=/home/runner/.soldr/broker/soldr-broker.sock bind=/home/runner/.soldr/broker/soldr-broker.sock log=/home/runner/.soldr/broker/broker-spawn.log</li>
+<li><strong>clang</strong>: Ubuntu clang version 18.1.3 (1ubuntu1)</li>
+<li><strong>sccache</strong>: sccache 0.21.0</li>
+      </ul>
+    </main>
+  </body>
+</html>
