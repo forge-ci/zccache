@@ -1,6 +1,7 @@
 //! Unit-only publication/admission barriers: permits never expose user data.
 
-use super::sync::{synchronization_failed, LockTimeout};
+use super::sync::LockTimeout;
+use super::sync_watchdog::warn_acquisition;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -30,7 +31,7 @@ impl Barrier {
             inner: Arc::new(tokio::sync::RwLock::new(())),
         }
     }
-    /// Acquire shared ownership within a mandatory budget.
+    /// Acquire shared ownership, warning if the wait exceeds `bound`.
     #[track_caller]
     pub fn read_for(
         &self,
@@ -38,9 +39,8 @@ impl Barrier {
     ) -> impl std::future::Future<Output = ReadPermit> + use<'_> {
         let site = std::panic::Location::caller();
         async move {
-            match tokio::time::timeout(bound, Arc::clone(&self.inner).read_owned()).await {
-                Ok(guard) => ReadPermit { _guard: guard },
-                Err(_) => synchronization_failed(site, LockTimeout(bound)),
+            ReadPermit {
+                _guard: acquire(Arc::clone(&self.inner).read_owned(), bound, site).await,
             }
         }
     }
@@ -51,7 +51,7 @@ impl Barrier {
             .map(|guard| WritePermit { _guard: guard })
             .map_err(|_| LockTimeout(bound))
     }
-    /// Acquire essential exclusive ownership with an explicit budget.
+    /// Acquire exclusive ownership, warning if the wait exceeds `bound`.
     #[track_caller]
     pub fn write_for(
         &self,
@@ -59,9 +59,8 @@ impl Barrier {
     ) -> impl std::future::Future<Output = WritePermit> + use<'_> {
         let site = std::panic::Location::caller();
         async move {
-            match self.try_write_for(bound).await {
-                Ok(permit) => permit,
-                Err(error) => synchronization_failed(site, error),
+            WritePermit {
+                _guard: acquire(Arc::clone(&self.inner).write_owned(), bound, site).await,
             }
         }
     }
@@ -77,7 +76,7 @@ impl Barrier {
             .try_write_owned()
             .map(|guard| WritePermit { _guard: guard })
     }
-    /// Shared ownership for blocking workers, with a mandatory budget.
+    /// Shared ownership for blocking workers, with a warning budget.
     #[track_caller]
     pub fn blocking_read_for(&self, bound: Duration) -> ReadPermit {
         ReadPermit {
@@ -103,6 +102,22 @@ impl std::task::Wake for ThreadWake {
     }
 }
 
+/// Warn once and keep polling the same future to retain its FIFO position.
+pub(super) async fn acquire<F: std::future::Future>(
+    future: F,
+    bound: Duration,
+    site: &std::panic::Location<'_>,
+) -> F::Output {
+    let mut future = std::pin::pin!(future);
+    match tokio::time::timeout(bound, future.as_mut()).await {
+        Ok(value) => value,
+        Err(_) => {
+            warn_acquisition(site, bound);
+            future.await
+        }
+    }
+}
+
 /// Poll one acquisition for its entire wait. Recreating try-lock attempts
 /// loses Tokio's queue position and lets later readers starve a writer.
 /// The semaphore acquisition future needs no runtime or timer; its waker
@@ -110,25 +125,43 @@ impl std::task::Wake for ThreadWake {
 #[track_caller]
 pub(super) fn blocking_for<F: std::future::Future>(future: F, bound: Duration) -> F::Output {
     let site = std::panic::Location::caller();
-    try_blocking_for(future, bound).unwrap_or_else(|error| synchronization_failed(site, error))
+    poll_blocking(future, bound, Some(site)).expect("essential acquisition keeps waiting")
 }
 
 pub(super) fn try_blocking_for<F: std::future::Future>(
     future: F,
     bound: Duration,
 ) -> Result<F::Output, LockTimeout> {
+    poll_blocking(future, bound, None)
+}
+
+fn poll_blocking<F: std::future::Future>(
+    future: F,
+    bound: Duration,
+    warn_at: Option<&std::panic::Location<'_>>,
+) -> Result<F::Output, LockTimeout> {
     let started = Instant::now();
     let waker = std::task::Waker::from(Arc::new(ThreadWake(std::thread::current())));
     let mut context = std::task::Context::from_waker(&waker);
     let mut future = std::pin::pin!(future);
+    let mut reported = false;
     loop {
         if let std::task::Poll::Ready(value) = future.as_mut().poll(&mut context) {
             return Ok(value);
         }
+        if reported {
+            std::thread::park();
+            continue;
+        }
         let remaining = bound.saturating_sub(started.elapsed());
         if remaining.is_zero() {
-            return Err(LockTimeout(bound));
+            let Some(site) = warn_at else {
+                return Err(LockTimeout(bound));
+            };
+            warn_acquisition(site, bound);
+            reported = true;
+        } else {
+            std::thread::park_timeout(remaining);
         }
-        std::thread::park_timeout(remaining);
     }
 }

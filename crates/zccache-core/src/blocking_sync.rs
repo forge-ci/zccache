@@ -1,8 +1,8 @@
-//! Timeout-only synchronous locks. Async callers must use [`super::sync::State`].
+//! Watched synchronous locks. Async callers must use [`super::sync::State`].
 //!
 //! Poisoning retains std's semantics: callers deciding to fail on poison must
-//! not silently recover partially mutated cache metadata. Acquisition expiry
-//! fails loudly at the caller, rather than leaving an executor wedged.
+//! not silently recover partially mutated cache metadata. An overdue
+//! acquisition is reported while the caller remains queued.
 
 use super::sync_watchdog::Ticket;
 use std::mem::ManuallyDrop;
@@ -171,19 +171,27 @@ fn acquire_for<G>(
     wakeup.waiters.fetch_add(1, Ordering::SeqCst);
     let _parked = Parked(wakeup);
     let mut park = wakeup.park.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut reported = false;
     loop {
         match attempt() {
             Ok(guard) => return Ok(guard),
             Err(TryLockError::Poisoned(error)) => return Err(error),
             Err(TryLockError::WouldBlock) => {}
         }
+        if reported {
+            park = wakeup
+                .released
+                .wait(park)
+                .unwrap_or_else(PoisonError::into_inner);
+            continue;
+        }
         let remaining = bound.saturating_sub(started.elapsed());
         if remaining.is_zero() {
             drop(park);
-            super::sync::synchronization_failed(
-                std::panic::Location::caller(),
-                super::sync::LockTimeout(bound),
-            );
+            super::sync_watchdog::warn_acquisition(std::panic::Location::caller(), bound);
+            reported = true;
+            park = wakeup.park.lock().unwrap_or_else(PoisonError::into_inner);
+            continue;
         }
         park = wakeup
             .released
@@ -220,7 +228,7 @@ impl<T> Mutex<T> {
     }
 }
 impl<T: ?Sized> Mutex<T> {
-    /// Acquire within `bound`; expiry diagnoses a broken synchronization invariant.
+    /// Acquire, warning if the wait exceeds `bound`.
     #[track_caller]
     pub fn lock_for(&self, bound: Duration) -> LockResult<MutexGuard<'_, T>> {
         let ticket = Ticket::waiting(self, "Mutex", std::panic::Location::caller());
@@ -298,7 +306,7 @@ impl<T> RwLock<T> {
     }
 }
 impl<T: ?Sized> RwLock<T> {
-    /// Acquire shared access within a mandatory budget.
+    /// Acquire shared access, warning if the wait exceeds `bound`.
     #[track_caller]
     pub fn read_for(&self, bound: Duration) -> LockResult<RwLockReadGuard<'_, T>> {
         let ticket = Ticket::waiting(self, "RwLock(read)", std::panic::Location::caller());
@@ -319,7 +327,7 @@ impl<T: ?Sized> RwLock<T> {
             },
         )
     }
-    /// Acquire exclusive access within a mandatory budget.
+    /// Acquire exclusive access, warning if the wait exceeds `bound`.
     #[track_caller]
     pub fn write_for(&self, bound: Duration) -> LockResult<RwLockWriteGuard<'_, T>> {
         // Polling try_write alone never joins std's native writer queue:

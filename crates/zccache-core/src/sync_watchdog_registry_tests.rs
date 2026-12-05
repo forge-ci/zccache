@@ -87,15 +87,15 @@ fn poisoned_reader_and_writer_guards_remain_registered_until_release() {
 }
 
 // Exercise the production decision, formatter and acknowledged writer with real
-// registrations, independently of the monitor's best-effort abort grace.
+// registrations, independently of the monitor's best-effort delivery.
 fn report_expired_holder<T>(owner: &T) {
     let _waiter = Ticket::waiting(owner, "diagnostic waiter", Location::caller());
     let now = Instant::now() + crate::sync::STATE_TIMEOUT;
-    let (abort, entries) = with_entries(|entries| decision(entries, now)).unwrap();
-    assert!(abort, "an expired real holder must request termination");
+    let (holding, entries) = with_entries(|entries| decision(entries, now)).unwrap();
+    assert!(holding, "an expired real holder must be reported");
     assert!(report_for(
         reporter(),
-        report(&entries, now, abort),
+        report(&entries, now, holding),
         Duration::from_secs(5),
     ));
 }

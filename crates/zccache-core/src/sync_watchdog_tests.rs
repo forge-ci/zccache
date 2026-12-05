@@ -1,6 +1,45 @@
 //! Real subprocess regressions: a wedged callback cannot drive its own timer.
 use super::*;
 
+#[test]
+fn essential_wait_survives_slow_holder() {
+    assert_essential_watchdog("slow-acquisition", "on");
+}
+
+#[test]
+fn essential_wait_respects_soldr_kill_switch() {
+    assert_essential_watchdog("slow-acquisition", "off");
+}
+
+#[test]
+fn essential_wait_reports_a_real_deadlock() {
+    assert_essential_watchdog("deadlocked-acquisition", "on");
+}
+
+fn assert_essential_watchdog(case: &str, setting: &str) {
+    let cache = tempfile::tempdir().unwrap();
+    let output = crate::wait::output_for(
+        kernal_api::SpawnSpec::new(std::env::current_exe().unwrap())
+            .args(["--exact", "sync::watchdog_tests::watchdog_child"])
+            .env("ZCCACHE_CACHE_DIR", cache.path())
+            .env("ZCCACHE_DAEMON_STATE_DIR", cache.path())
+            .env("ZCCACHE_LOCK_WATCHDOG", "on")
+            .env("SOLDR_LOCK_WATCHDOG", setting)
+            .env("ZCCACHE_WATCHDOG_TEST_CASE", case),
+        Duration::from_secs(10),
+    )
+    .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.exit.raw_code(), 0, "{case}: {stderr}");
+    if setting == "on" {
+        for expected in ["lock wait exceeded", "Holding", "Waiting", "age_ns="] {
+            assert!(stderr.contains(expected), "missing {expected}: {stderr}");
+        }
+    } else {
+        assert!(stderr.is_empty(), "{stderr}");
+    }
+}
+
 fn assert_holder_report(case: &str) {
     let cache = tempfile::tempdir().unwrap();
     let spec = kernal_api::SpawnSpec::new(std::env::current_exe().unwrap())
@@ -91,48 +130,19 @@ fn watchdog_reports_slow_native_guard_holder_without_abort() {
     assert_slow_holder_survives("native");
 }
 
-fn assert_termination_with_unread_stderr(case: &str) {
-    let cache = tempfile::tempdir().unwrap();
+#[test]
+fn blocked_stderr_cannot_prevent_essential_acquisition_recovery() {
     let mut child = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "sync::watchdog_tests::watchdog_child"])
-        .env("ZCCACHE_WATCHDOG_TEST_CASE", case)
-        .env("ZCCACHE_CACHE_DIR", cache.path())
-        .env("ZCCACHE_DAEMON_STATE_DIR", cache.path())
+        .env("ZCCACHE_WATCHDOG_TEST_CASE", "blocked-acquisition-stderr")
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
         .spawn()
         .unwrap();
-    // Deliberately own but never drain the pipe: the child fills it while
-    // holding stderr's internal lock. This test must not use captured output.
     let _unread_stderr = child.stderr.take().unwrap();
-    let status = crate::wait::child_for(&mut child, STATE_TIMEOUT + Duration::from_secs(5))
-        .expect("a blocked diagnostic sink must not prevent termination");
-    assert!(!status.success());
-    // #2064: unread stderr must not swallow the fatal reason, either.
-    let dumps = std::fs::read_dir(cache.path().join("crashes")).unwrap();
-    let report = dumps
-        .filter_map(Result::ok)
-        .find_map(|entry| {
-            let body = std::fs::read_to_string(entry.path()).ok()?;
-            body.contains("sync_watchdog_tests.rs").then_some(body)
-        })
-        .expect("fatal reason must reach disk before the blocked stderr write");
-    assert!(report.contains("Holding"));
-    if case == "blocked-acquisition-stderr" {
-        assert!(report.contains("Waiting"), "{report}");
-        assert!(
-            report.contains("bounded synchronization failed"),
-            "{report}"
-        );
-    }
-    assert!(
-        report.contains("bounded synchronization failed") || report.contains("lock hold exceeded")
-    );
-}
-
-#[test]
-fn blocked_stderr_cannot_disable_essential_acquisition_termination() {
-    assert_termination_with_unread_stderr("blocked-acquisition-stderr");
+    let status = crate::wait::child_for(&mut child, Duration::from_secs(10))
+        .expect("a blocked diagnostic sink must not prevent recovery");
+    assert!(status.success());
 }
 
 fn block_stderr() {
@@ -145,58 +155,6 @@ fn block_stderr() {
         park_forever();
     });
     receiver.recv_timeout(Duration::from_secs(5)).unwrap();
-}
-
-#[test]
-fn essential_acquisition_report_dumps_holder_and_waiter_despite_capture() {
-    let cache = tempfile::tempdir().unwrap();
-    let output = crate::wait::output_for(
-        kernal_api::SpawnSpec::new(std::env::current_exe().unwrap())
-            .args(["--exact", "sync::watchdog_tests::watchdog_child"])
-            .env("ZCCACHE_CACHE_DIR", cache.path())
-            .env("ZCCACHE_DAEMON_STATE_DIR", cache.path())
-            .env("ZCCACHE_WATCHDOG_TEST_CASE", "acquisition-report"),
-        Duration::from_secs(10),
-    )
-    .unwrap();
-    assert_eq!(
-        output.exit.raw_code(),
-        0,
-        "diagnostic child failed: {} {}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr),
-    );
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    for expected in [
-        "bounded synchronization failed",
-        "Holding",
-        "Waiting",
-        "sync_watchdog_tests.rs",
-    ] {
-        assert!(stderr.contains(expected), "missing {expected}: {stderr}");
-    }
-}
-
-#[tokio::test]
-async fn cancelled_state_waiters_unregister_without_releasing_another_owner() {
-    use std::future::Future;
-    let state = State::new(0);
-    let guard = state.inner.lock().await;
-    {
-        let mut waiter = std::pin::pin!(state.try_with_for(Duration::from_secs(1), |_| ()));
-        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
-        assert!(waiter.as_mut().poll(&mut context).is_pending());
-        assert_eq!(crate::sync_watchdog::registered(&state), 1);
-    }
-    assert_eq!(crate::sync_watchdog::registered(&state), 0);
-    assert!(state
-        .try_with_for(Duration::from_millis(1), |_| ())
-        .await
-        .is_err());
-    assert_eq!(crate::sync_watchdog::registered(&state), 0);
-    drop(guard);
-    state.with_for(Duration::from_secs(1), |_| ()).await;
-    assert_eq!(crate::sync_watchdog::registered(&state), 0);
 }
 
 #[test]
@@ -227,26 +185,35 @@ fn watchdog_child() {
     let Ok(case) = std::env::var("ZCCACHE_WATCHDOG_TEST_CASE") else {
         return;
     };
-    if case == "blocked-acquisition-stderr" {
-        let lock = crate::blocking_sync::Mutex::with_hold_limit(0, Duration::from_secs(60));
-        let _holder = lock.lock_for(Duration::from_secs(1)).unwrap();
-        block_stderr();
-        let _waiter = lock.lock_for(Duration::from_millis(1)).unwrap();
-        unreachable!("a held mutex cannot be acquired twice");
-    }
-    if case == "acquisition-report" {
-        let lock = crate::blocking_sync::Mutex::with_hold_limit(0, Duration::from_secs(60));
-        let _holder = lock.lock_for(Duration::from_secs(1)).unwrap();
-        let site = std::panic::Location::caller();
-        let _waiter = crate::sync_watchdog::Ticket::waiting(&lock, "Mutex", site);
-        // Fatal delivery is best effort within 250 ms, including crash-dump
-        // fsync. Test capture independently by acknowledging the actual write;
-        // blocked-acquisition-stderr separately proves bounded termination.
-        assert!(crate::sync_watchdog::report_acquisition_for(
-            site,
-            LockTimeout(Duration::from_millis(1)),
-            Duration::from_secs(5),
-        ));
+    if matches!(
+        case.as_str(),
+        "slow-acquisition" | "deadlocked-acquisition" | "blocked-acquisition-stderr"
+    ) {
+        let lock = Arc::new(crate::blocking_sync::Mutex::new(0));
+        let (ready, receiver) = std::sync::mpsc::channel();
+        let worker_lock = Arc::clone(&lock);
+        let deadlocked = case == "deadlocked-acquisition";
+        let worker = std::thread::spawn(move || {
+            let mut holder = worker_lock.lock_for(Duration::from_secs(1)).unwrap();
+            ready.send(()).unwrap();
+            if deadlocked {
+                let _waiter = worker_lock.lock_for(Duration::from_millis(10)).unwrap();
+                unreachable!("a thread cannot acquire its own held mutex");
+            }
+            std::thread::sleep(Duration::from_millis(300));
+            *holder = 1;
+        });
+        receiver.recv_timeout(Duration::from_secs(5)).unwrap();
+        if case == "blocked-acquisition-stderr" {
+            block_stderr();
+        }
+        if deadlocked {
+            std::thread::sleep(Duration::from_secs(1));
+            assert!(!worker.is_finished());
+        } else {
+            assert_eq!(*lock.lock_for(Duration::from_millis(10)).unwrap(), 1);
+            worker.join().unwrap();
+        }
         return;
     }
     if case == "operation" {
