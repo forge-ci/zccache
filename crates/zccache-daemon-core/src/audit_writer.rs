@@ -16,7 +16,7 @@
 //! - [`crate::audit_writer::AuditSink::emit`] — non-blocking enqueue of a single event.
 //!   Honors [`crate::audit::AuditSinkPolicy`] when the channel is at
 //!   capacity (drop / block / degrade / fail-lossless).
-//! - [`crate::audit_writer::AuditSink::flush`] — drain the queue and `fsync` the file.
+//! - [`crate::audit_writer::AuditSink::flush`] — drain the queue and flush buffered writes to the OS.
 //!   Called from [`crate::embedded::ZccacheService::flush`].
 //! - [`crate::audit_writer::AuditSink::shutdown`] — flush, close, await the writer task.
 //!   Called from [`crate::embedded::ZccacheService::shutdown`].
@@ -304,7 +304,7 @@ impl AuditSink {
         }
     }
 
-    /// Drain the queue and `fsync` the underlying file. Called from
+    /// Drain the queue and flush buffered writes to the OS. Called from
     /// [`crate::embedded::ZccacheService::flush`].
     pub async fn flush(&self) -> Result<(), AuditSinkError> {
         let (tx, mut rx) = async_engine::oneshot_channel();

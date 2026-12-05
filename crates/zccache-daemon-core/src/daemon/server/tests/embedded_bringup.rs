@@ -178,6 +178,9 @@ async fn early_flush_keeps_the_graph_the_load_is_restoring() {
     assert_eq!(
         steps,
         [
+            "pending_writes",
+            "publication_barrier",
+            "index_writer_flush",
             "artifact_store",
             "metadata",
             "compiler_hash",

@@ -85,6 +85,8 @@ jobs:
     env: # setup-soldr#629: S3 remote build cache credentials
       SOLDR_S3_CACHE_ACCESS_KEY: ${{ secrets.SOLDR_S3_CACHE_ACCESS_KEY }}
       SOLDR_S3_CACHE_SECRET_KEY: ${{ secrets.SOLDR_S3_CACHE_SECRET_KEY }}
+      # The seeded store can exceed the capacity of the runner's temporary mount.
+      ZCCACHE_TEST_CACHE_DIR: ${{ github.workspace }}/../.zccache-self-tests
     name: Test
     runs-on: ${{ inputs.runner != '' && fromJSON(inputs.runner) || inputs.os }}
     # Without this the job inherits GitHub's 360-minute default, so a hung
@@ -93,6 +95,9 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6
+      - name: Clear stale isolated test cache
+        shell: bash
+        run: rm -rf -- "$ZCCACHE_TEST_CACHE_DIR"
       - name: Ensure Clang is available for native test fixtures
         if: startsWith(inputs.os, 'ubuntu')
         shell: bash
@@ -158,7 +163,7 @@ jobs:
           # #240: seed the isolated test SOLDR_CACHE_DIR (per-OS) from the
           # restored build-cache so the daemon-isolated test phase starts warm
           # across Linux/macOS/Windows.
-          seed-isolated-build-cache: ${{ runner.temp }}/zccache-self-tests/test-${{ inputs.os }}
+          seed-isolated-build-cache: ${{ env.ZCCACHE_TEST_CACHE_DIR }}
           verify-compile-cache: warn
           # #1677: install the pinned toolchain normally; the standalone
           # cache's 7-11s measured saving did not justify its footprint.
@@ -177,7 +182,7 @@ jobs:
         if: inputs.os == 'ubuntu-latest'
         uses: forge-ci/setup-soldr/cook@dc2bfe7679c0e4fcd7f28a2bfa6565d73695bdab # setup-soldr#746
         env:
-          SOLDR_CACHE_DIR: ${{ runner.temp }}/zccache-self-tests/test-${{ inputs.os }}
+          SOLDR_CACHE_DIR: ${{ env.ZCCACHE_TEST_CACHE_DIR }}
           SOLDR_BROKER_FIRST_RESPONSE_MS: "30000"
           SOLDR_CACHE_LIFECYCLE: command
           SOLDR_CACHE_SHUTDOWN_TIMEOUT_SECS: "30"
@@ -200,7 +205,7 @@ jobs:
         # every core (or setup-soldr's ci-tests bound on small runners).
         shell: bash
         env:
-          SOLDR_CACHE_DIR: ${{ runner.temp }}/zccache-self-tests/test-${{ inputs.os }}
+          SOLDR_CACHE_DIR: ${{ env.ZCCACHE_TEST_CACHE_DIR }}
           # Full-parallel compile on a loaded hosted runner can take >2 s to
           # get the broker's first response (zackees/soldr#3449).
           SOLDR_BROKER_FIRST_RESPONSE_MS: "30000"
@@ -218,7 +223,7 @@ jobs:
       - name: Test
         shell: bash
         env:
-          SOLDR_CACHE_DIR: ${{ runner.temp }}/zccache-self-tests/test-${{ inputs.os }}
+          SOLDR_CACHE_DIR: ${{ env.ZCCACHE_TEST_CACHE_DIR }}
           SOLDR_CACHE_LIFECYCLE: command
           SOLDR_CACHE_SHUTDOWN_TIMEOUT_SECS: "30"
           # The workspace lib/bin test profile includes the daemon-core
@@ -256,7 +261,7 @@ jobs:
         if: always() && startsWith(inputs.os, 'ubuntu')
         shell: bash
         env:
-          SOLDR_CACHE_DIR: ${{ runner.temp }}/zccache-self-tests/test-${{ inputs.os }}
+          SOLDR_CACHE_DIR: ${{ env.ZCCACHE_TEST_CACHE_DIR }}
           SOLDR_CACHE_LIFECYCLE: command
           SOLDR_CACHE_SHUTDOWN_TIMEOUT_SECS: "30"
         run: |
@@ -270,7 +275,7 @@ jobs:
         if: always()
         shell: bash
         env:
-          SOLDR_CACHE_DIR: ${{ runner.temp }}/zccache-self-tests/test-${{ inputs.os }}
+          SOLDR_CACHE_DIR: ${{ env.ZCCACHE_TEST_CACHE_DIR }}
         run: |
           unset ZCCACHE_CACHE_DIR
           soldr cache shutdown --archive-logs "$SOLDR_CACHE_DIR/cache/zccache/logs/archive" || true
@@ -281,5 +286,9 @@ jobs:
         if: always() && inputs.os == 'ubuntu-latest'
         uses: ./.github/actions/publish-isolated-build-cache
         with:
-          isolated-soldr-cache-dir: ${{ runner.temp }}/zccache-self-tests/test-${{ inputs.os }}
+          isolated-soldr-cache-dir: ${{ env.ZCCACHE_TEST_CACHE_DIR }}
           build-cache-path: ${{ steps.soldr.outputs.build-cache-path }}
+      - name: Remove isolated test cache
+        if: always()
+        shell: bash
+        run: rm -rf -- "$ZCCACHE_TEST_CACHE_DIR"

@@ -73,7 +73,7 @@ fn durable_read(key: (ContentHash, ContentHash)) -> Option<Metadata> {
     parse(&std::fs::read_to_string(durable_path(key)?.as_path()).ok()?).ok()
 }
 
-fn durable_write(key: (ContentHash, ContentHash), text: &str) {
+fn write_disk_cache(key: (ContentHash, ContentHash), text: &str) {
     let Some(path) = durable_path(key) else {
         return;
     };
@@ -296,7 +296,7 @@ pub(super) fn inspect(
             );
             let text = probe(spec, compiler.as_path())?;
             let metadata = parse(&text)?;
-            durable_write((compiler_hash, digest), &text);
+            write_disk_cache((compiler_hash, digest), &text);
             Ok(metadata)
         })?;
     // The shared result describes the verified snapshot. Each caller that

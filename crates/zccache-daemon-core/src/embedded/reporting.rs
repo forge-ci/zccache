@@ -10,6 +10,10 @@ use crate::daemon::server::{
     MaintenanceKind as InternalMaintenanceKind, MaintenancePressure as InternalMaintenancePressure,
 };
 
+pub(super) fn elapsed_ms(elapsed_ns: u128) -> u64 {
+    u64::try_from(elapsed_ns / 1_000_000).unwrap_or(u64::MAX)
+}
+
 impl ServiceStats {
     pub(super) fn from_snapshot(snapshot: EmbeddedStatsSnapshot) -> Self {
         let status = snapshot.status;
@@ -63,6 +67,7 @@ impl DetailedFlushReport {
                 .into_iter()
                 .map(|step| FlushStepReport {
                     step: step.step,
+                    elapsed_ms: elapsed_ms(step.elapsed_ns),
                     outcome: match step.outcome {
                         InternalFlushStepOutcome::Completed => FlushStepOutcome::Completed,
                         InternalFlushStepOutcome::Failed(error) => FlushStepOutcome::Failed(error),

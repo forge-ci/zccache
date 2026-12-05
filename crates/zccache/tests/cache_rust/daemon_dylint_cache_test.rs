@@ -118,24 +118,28 @@ async fn compile(
         .await
         .unwrap();
 
+    match recv_compile_reply(client).await {
+        Some(Response::CompileResult {
+            exit_code,
+            cached,
+            stdout,
+            stderr,
+        }) => (
+            exit_code,
+            cached,
+            Arc::unwrap_or_clone(stdout),
+            Arc::unwrap_or_clone(stderr),
+        ),
+        Some(Response::Error { message }) => panic!("compile error: {message}"),
+        other => panic!("unexpected response: {other:?}"),
+    }
+}
+
+async fn recv_compile_reply(client: &mut ClientConn) -> Option<Response> {
     loop {
-        match client.recv().await.unwrap() {
-            Some(Response::CompileProgress { .. }) => continue,
-            Some(Response::CompileResult {
-                exit_code,
-                cached,
-                stdout,
-                stderr,
-            }) => {
-                break (
-                    exit_code,
-                    cached,
-                    Arc::unwrap_or_clone(stdout),
-                    Arc::unwrap_or_clone(stderr),
-                )
-            }
-            Some(Response::Error { message }) => panic!("compile error: {message}"),
-            other => panic!("unexpected response: {other:?}"),
+        let reply = client.recv().await.unwrap();
+        if !matches!(reply, Some(Response::CompileProgress { .. })) {
+            return reply;
         }
     }
 }
@@ -688,10 +692,21 @@ async fn perf_dylint_tests_tree_cdylib_restores_primary_and_toolchain_sidecar() 
 /// artifact *and* the toolchain sidecar. Parameterized on the output tree
 /// because the tree is exactly what must no longer matter (soldr#3044).
 async fn dylint_cdylib_restores_primary_and_toolchain_sidecar(out_dir_rel: &str) {
-    let Some(rustc) = zccache::test_support::find_rustc() else {
-        eprintln!("skipping test: rustc not found");
-        return;
-    };
+    // The synthetic RUSTUP_TOOLCHAIN below names the linker's sidecar.
+    // Use the concrete compiler to keep that value away from the rustup proxy.
+    let probe = kernal_api::async_engine::launch_blocking(|| {
+        zccache::core::wait::output_for(
+            kernal_api::SpawnSpec::new("soldr").args(["rustc", "--print", "sysroot"]),
+            zccache::core::wait::PROBE,
+        )
+    })
+    .await
+    .expect("join sysroot probe")
+    .expect("resolve the pinned Rust sysroot");
+    assert_eq!(probe.exit.raw_code(), 0, "sysroot probe: {probe:?}");
+    let sysroot = std::str::from_utf8(&probe.stdout).expect("UTF-8 Rust sysroot");
+    let rustc = NormalizedPath::new(sysroot.trim()).join("bin/rustc");
+    assert!(rustc.as_path().is_file(), "missing compiler: {rustc:?}");
     let out_dir_rel = out_dir_rel.to_string();
 
     zccache::test_support::test_timeout(async move {
@@ -746,15 +761,18 @@ async fn dylint_cdylib_restores_primary_and_toolchain_sidecar(out_dir_rel: &str)
             })
             .await
             .unwrap();
-        let first = client.recv().await.unwrap().unwrap();
-        assert!(matches!(
-            first,
-            Response::CompileResult {
-                exit_code: 0,
-                cached: false,
-                ..
-            }
-        ));
+        let first = recv_compile_reply(&mut client).await.unwrap();
+        assert!(
+            matches!(
+                first,
+                Response::CompileResult {
+                    exit_code: 0,
+                    cached: false,
+                    ..
+                }
+            ),
+            "cold Dylint cdylib compile: {first:?}"
+        );
         assert!(primary.is_file());
         assert!(sidecar.is_file());
         assert_eq!(
@@ -775,7 +793,7 @@ async fn dylint_cdylib_restores_primary_and_toolchain_sidecar(out_dir_rel: &str)
             })
             .await
             .unwrap();
-        let warm = client.recv().await.unwrap().unwrap();
+        let warm = recv_compile_reply(&mut client).await.unwrap();
         if !matches!(
             warm,
             Response::CompileResult {

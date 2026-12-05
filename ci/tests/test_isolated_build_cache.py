@@ -79,6 +79,24 @@ def test_linux_x64_test_job_owns_its_build_cache_key() -> None:
     assert LINUX_X64 in suffix and "'test'" in suffix, suffix
 
 
+def test_isolated_cache_uses_the_workspace_volume() -> None:
+    doc = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    job = doc["jobs"]["test"]
+    steps = _test_job_steps()
+    setup = _setup_soldr(steps)
+    publish = next(s for s in steps if s.uses == PUBLISH_ACTION)
+    assert job["env"]["ZCCACHE_TEST_CACHE_DIR"] == (
+        "${{ github.workspace }}/../.zccache-self-tests"
+    )
+    assert (
+        setup.with_["seed-isolated-build-cache"] == "${{ env.ZCCACHE_TEST_CACHE_DIR }}"
+    )
+    reset = next(s for s in steps if s.name == "Clear stale isolated test cache")
+    cleanup = next(s for s in steps if s.name == "Remove isolated test cache")
+    assert reset.index < setup.index < publish.index < cleanup.index
+    assert cleanup.if_ == "always()"
+
+
 def test_isolated_store_is_published_after_its_daemon_stops() -> None:
     steps = _test_job_steps()
     setup = _setup_soldr(steps)

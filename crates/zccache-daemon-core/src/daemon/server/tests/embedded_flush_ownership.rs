@@ -17,11 +17,17 @@ async fn ready_step_reports_completion() {
 
 #[tokio::test]
 async fn failed_step_preserves_error() {
-    let outcome = flush_step("test", async { Err::<(), String>("disk full".into()) }).await;
+    let delay = Duration::from_millis(2);
+    let outcome = flush_step("test", async {
+        kernal_api::async_engine::sleep(delay).await;
+        Err::<(), String>("disk full".into())
+    })
+    .await;
     assert_eq!(
         outcome.outcome,
         FlushStepOutcome::Failed("disk full".into())
     );
+    assert!(outcome.elapsed_ns >= delay.as_nanos());
 }
 
 #[tokio::test]
