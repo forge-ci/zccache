@@ -229,15 +229,13 @@ fn start() {
         let sender = reporter().clone();
         if let Err(error) = std::thread::Builder::new()
             .name("zccache-lock-watchdog".into())
-            .spawn(move || {
-                loop {
-                    std::thread::sleep(Duration::from_millis(100));
-                    let now = Instant::now();
-                    let observation = with_entries(|entries| decision(entries, now));
-                    if let Some((holding, entries)) = observation {
-                        let text = report(&entries, now, holding);
-                        warn(&sender, text);
-                    }
+            .spawn(move || loop {
+                std::thread::sleep(Duration::from_millis(100));
+                let now = Instant::now();
+                let observation = with_entries(|entries| decision(entries, now));
+                if let Some((holding, entries)) = observation {
+                    let text = report(&entries, now, holding);
+                    warn(&sender, text);
                 }
             })
         {
