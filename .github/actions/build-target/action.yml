@@ -236,7 +236,10 @@ runs:
         prebuild-deps: ${{ inputs.prebuild_deps }}
         prebuild-deps-flags: "--release --target ${{ inputs.target }}"
         compile-cache-stats: detailed
-        verify-compile-cache: ${{ inputs.cross_compile == 'true' && 'error' || 'off' }}
+        # warn, not error, until forge-ci/soldr#4615 is fixed: soldr archives the
+        # job's session stats as `no-session` before the compile report, so a
+        # build that did go through zccache reads 0/0 and blocked 1.15.27.
+        verify-compile-cache: ${{ inputs.cross_compile == 'true' && 'warn' || 'off' }}
 
     - name: Verify Rust host toolchain
       shell: bash
