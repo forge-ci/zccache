@@ -42,22 +42,28 @@ fn thread_name() -> String {
         .map_or_else(|| format!("{:?}", thread.id()), str::to_owned)
 }
 
-pub(crate) fn acquisition_failed(site: &Location<'_>, error: super::sync::LockTimeout) -> ! {
-    let _ = report_acquisition_for(site, error, REPORT_GRACE);
-    std::process::abort()
-}
-
-pub(crate) fn report_acquisition_for(
-    site: &Location<'_>,
-    error: super::sync::LockTimeout,
-    bound: Duration,
-) -> bool {
+pub(crate) fn warn_acquisition(site: &Location<'_>, bound: Duration) {
+    if !enabled() {
+        return;
+    }
     let entries = with_entries(|entries| entries.clone());
     let text = format!(
-        "bounded synchronization failed at {site}: {error}\n{}",
+        "zccache: essential acquisition at {site} is still waiting after {bound:?}\n{}",
         report(&entries, Instant::now(), false)
     );
-    report_for(reporter(), text, bound)
+    warn(reporter(), text);
+}
+
+fn warn(sender: &SyncSender<Diagnostic>, text: String) {
+    let _ = sender.try_send(Diagnostic {
+        text,
+        complete: None,
+    });
+}
+
+fn enabled() -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(crate::config::lock_watchdog_enabled)
 }
 
 struct Diagnostic {
@@ -66,45 +72,36 @@ struct Diagnostic {
 }
 
 /// Exactly one process-lifetime writer and one queued report. A stuck sink
-/// cannot accumulate writers or prevent the monitor from enforcing hold limits.
+/// cannot accumulate writers or block the monitor.
 fn reporter() -> &'static SyncSender<Diagnostic> {
     static REPORTER: OnceLock<SyncSender<Diagnostic>> = OnceLock::new();
     REPORTER.get_or_init(|| {
         let (sender, receiver) = mpsc::sync_channel::<Diagnostic>(1);
         let _worker = std::thread::Builder::new()
             .name("zccache-lock-diagnostics".into())
-            .spawn(move || loop {
-                let diagnostic = match receiver.recv_timeout(Duration::from_secs(1)) {
-                    Ok(diagnostic) => diagnostic,
-                    Err(mpsc::RecvTimeoutError::Timeout) => continue,
-                    Err(mpsc::RecvTimeoutError::Disconnected) => return,
-                };
-                // Preserve the reason before touching stderr: detached daemons
-                // and blocked pipes can otherwise lose everything but SIGABRT.
-                if diagnostic.complete.is_some() {
-                    let _ = crate::crash::write_watchdog_dump(&diagnostic.text);
+            .spawn(move || {
+                loop {
+                    let diagnostic = match receiver.recv_timeout(Duration::from_secs(1)) {
+                        Ok(diagnostic) => diagnostic,
+                        Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                        Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                    };
+                    if diagnostic.complete.is_some() {
+                        let _ = crate::crash::write_watchdog_dump(&diagnostic.text);
+                    }
+                    // Direct I/O survives libtest capture. Only this dedicated
+                    // writer can block on the sink.
+                    let _ = std::io::stderr().write_all(diagnostic.text.as_bytes());
+                    if let Some(complete) = diagnostic.complete {
+                        let _ = complete.try_send(());
+                    }
                 }
-                // Direct I/O survives libtest capture. Only this dedicated
-                // writer can block on the sink; never the monitor/abort path.
-                let _ = std::io::stderr().write_all(diagnostic.text.as_bytes());
-                if let Some(complete) = diagnostic.complete {
-                    let _ = complete.try_send(());
-                }
-            })
-            .unwrap_or_else(|_| std::process::abort());
+            });
         sender
     })
 }
 
-const REPORT_GRACE: Duration = Duration::from_millis(250);
-
-fn abort_after_report(sender: &SyncSender<Diagnostic>, text: String) -> ! {
-    // Healthy sinks get a chance to finish the complete context. A full
-    // pipe, logging lock, broken worker or full queue cannot defer abort.
-    let _ = report_for(sender, text, REPORT_GRACE);
-    std::process::abort()
-}
-
+#[cfg(test)]
 fn report_for(sender: &SyncSender<Diagnostic>, text: String, bound: Duration) -> bool {
     let (complete, receiver) = mpsc::sync_channel(1);
     sender
@@ -132,6 +129,9 @@ impl Ticket {
         kind: &'static str,
         site: &'static Location<'static>,
     ) -> Self {
+        if !enabled() {
+            return Self(0);
+        }
         start();
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
@@ -151,6 +151,9 @@ impl Ticket {
     }
 
     pub(crate) fn holding(&mut self, limit: Duration) {
+        if self.0 == 0 {
+            return;
+        }
         let thread = thread_name();
         with_entries(|entries| {
             if let Some(entry) = entries.iter_mut().find(|entry| entry.id == self.0) {
@@ -170,6 +173,9 @@ mod tests;
 
 impl Drop for Ticket {
     fn drop(&mut self) {
+        if self.0 == 0 {
+            return;
+        }
         with_entries(|entries| {
             if let Some(index) = entries.iter().position(|entry| entry.id == self.0) {
                 entries.swap_remove(index);
@@ -220,10 +226,6 @@ fn decision(entries: &mut [Entry], now: Instant) -> Option<(bool, Vec<Entry>)> {
 fn start() {
     static STARTED: OnceLock<()> = OnceLock::new();
     STARTED.get_or_init(|| {
-        // Operator kill switch: ZCCACHE_LOCK_WATCHDOG / SOLDR_LOCK_WATCHDOG=off.
-        if !crate::config::lock_watchdog_enabled() {
-            return;
-        }
         let sender = reporter().clone();
         if let Err(error) = std::thread::Builder::new()
             .name("zccache-lock-watchdog".into())
@@ -233,15 +235,11 @@ fn start() {
                 let observation = with_entries(|entries| decision(entries, now));
                 if let Some((holding, entries)) = observation {
                     let text = report(&entries, now, holding);
-                    let _ = sender.try_send(Diagnostic {
-                        text,
-                        complete: None,
-                    });
+                    warn(&sender, text);
                 }
             })
         {
-            // A missing backstop must not silently downgrade the safety contract.
-            abort_after_report(
+            warn(
                 reporter(),
                 format!("zccache: lock watchdog could not start: {error}\n"),
             );

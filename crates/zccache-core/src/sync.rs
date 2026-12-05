@@ -94,7 +94,7 @@ impl<T> State<T> {
         Ok(result)
     }
 
-    /// Access essential state; fail loudly rather than silently wedge on expiry.
+    /// Access essential state, warning if the wait exceeds `bound`.
     #[track_caller]
     pub fn with_for<R, F: FnOnce(&mut T) -> R>(
         &self,
@@ -103,10 +103,10 @@ impl<T> State<T> {
     ) -> impl std::future::Future<Output = R> + use<'_, R, T, F> {
         let site = std::panic::Location::caller();
         async move {
-            match self.try_with_at(bound, operation, site).await {
-                Ok(result) => result,
-                Err(error) => synchronization_failed(site, error),
-            }
+            let mut ticket = Ticket::waiting(self, "State", site);
+            let mut guard = super::sync_barrier::acquire(self.inner.lock(), bound, site).await;
+            ticket.holding(STATE_TIMEOUT);
+            operation(&mut guard)
         }
     }
 
@@ -115,8 +115,9 @@ impl<T> State<T> {
     pub fn with_blocking_for<R>(&self, bound: Duration, operation: impl FnOnce(&mut T) -> R) -> R {
         let site = std::panic::Location::caller();
         let mut ticket = Ticket::waiting(self, "State(blocking)", site);
-        self.with_blocking_ticket(bound, operation, &mut ticket)
-            .unwrap_or_else(|error| synchronization_failed(site, error))
+        let mut guard = super::sync_barrier::blocking_for(self.inner.lock(), bound);
+        ticket.holding(STATE_TIMEOUT);
+        operation(&mut guard)
     }
 
     /// Access from a blocking worker, returning an error if acquisition expires.
@@ -127,30 +128,9 @@ impl<T> State<T> {
         operation: impl FnOnce(&mut T) -> R,
     ) -> Result<R, LockTimeout> {
         let mut ticket = Ticket::waiting(self, "State(blocking)", std::panic::Location::caller());
-        self.with_blocking_ticket(bound, operation, &mut ticket)
-    }
-
-    fn with_blocking_ticket<R>(
-        &self,
-        bound: Duration,
-        operation: impl FnOnce(&mut T) -> R,
-        ticket: &mut Ticket,
-    ) -> Result<R, LockTimeout> {
-        let started = std::time::Instant::now();
-        loop {
-            if let Ok(mut guard) = self.inner.try_lock() {
-                ticket.holding(STATE_TIMEOUT);
-                let result = operation(&mut guard);
-                drop(guard);
-                return Ok(result);
-            }
-            if started.elapsed() >= bound {
-                return Err(LockTimeout(bound));
-            }
-            std::thread::sleep(
-                Duration::from_millis(1).min(bound.saturating_sub(started.elapsed())),
-            );
-        }
+        let mut guard = super::sync_barrier::try_blocking_for(self.inner.lock(), bound)?;
+        ticket.holding(STATE_TIMEOUT);
+        Ok(operation(&mut guard))
     }
 }
 
@@ -222,7 +202,7 @@ impl Gate {
         }
     }
 
-    /// Acquire an essential operation permit, diagnosing expiry at the caller.
+    /// Acquire an essential operation permit, warning if the wait exceeds `bound`.
     #[track_caller]
     pub fn acquire_for(
         self: &Arc<Self>,
@@ -230,9 +210,13 @@ impl Gate {
     ) -> impl std::future::Future<Output = GatePermit> + use<'_> {
         let site = std::panic::Location::caller();
         async move {
-            match self.try_acquire_for(bound).await {
-                Ok(permit) => permit,
-                Err(error) => synchronization_failed(site, error),
+            let future = Arc::clone(&self.inner).acquire_owned();
+            GatePermit {
+                _permit: match super::sync_barrier::acquire(future, bound, site).await {
+                    Ok(permit) => permit,
+                    Err(_closed) => semaphore_closed(site),
+                },
+                _gate: Arc::clone(self),
             }
         }
     }
@@ -241,8 +225,14 @@ impl Gate {
     #[track_caller]
     pub fn blocking_acquire_for(self: &Arc<Self>, bound: Duration) -> GatePermit {
         let site = std::panic::Location::caller();
-        self.try_blocking_acquire_for(bound)
-            .unwrap_or_else(|error| synchronization_failed(site, error))
+        let future = Arc::clone(&self.inner).acquire_owned();
+        GatePermit {
+            _permit: match super::sync_barrier::blocking_for_at(future, bound, site) {
+                Ok(permit) => permit,
+                Err(_closed) => semaphore_closed(site),
+            },
+            _gate: Arc::clone(self),
+        }
     }
 
     /// Attempt FIFO admission on a blocking worker within the specified budget.
@@ -259,10 +249,13 @@ impl Gate {
     }
 }
 
-pub(crate) fn synchronization_failed(site: &std::panic::Location<'_>, error: LockTimeout) -> ! {
-    // Essential state is unavailable. End the service so its supervisor can
-    // restart it; a detached task panic can otherwise leave a partial service.
-    super::sync_watchdog::acquisition_failed(site, error)
+/// The gate owns its semaphore and never closes it, so a closed-semaphore
+/// error means the process state is corrupt. End the service so its
+/// supervisor restarts it, rather than continuing without admission control.
+#[cold]
+fn semaphore_closed(site: &std::panic::Location<'_>) -> ! {
+    tracing::error!(%site, "zccache: private operation semaphore closed; aborting");
+    std::process::abort()
 }
 
 #[cfg(test)]
