@@ -118,24 +118,28 @@ async fn compile(
         .await
         .unwrap();
 
+    match recv_compile_reply(client).await {
+        Some(Response::CompileResult {
+            exit_code,
+            cached,
+            stdout,
+            stderr,
+        }) => (
+            exit_code,
+            cached,
+            Arc::unwrap_or_clone(stdout),
+            Arc::unwrap_or_clone(stderr),
+        ),
+        Some(Response::Error { message }) => panic!("compile error: {message}"),
+        other => panic!("unexpected response: {other:?}"),
+    }
+}
+
+async fn recv_compile_reply(client: &mut ClientConn) -> Option<Response> {
     loop {
-        match client.recv().await.unwrap() {
-            Some(Response::CompileProgress { .. }) => continue,
-            Some(Response::CompileResult {
-                exit_code,
-                cached,
-                stdout,
-                stderr,
-            }) => {
-                break (
-                    exit_code,
-                    cached,
-                    Arc::unwrap_or_clone(stdout),
-                    Arc::unwrap_or_clone(stderr),
-                )
-            }
-            Some(Response::Error { message }) => panic!("compile error: {message}"),
-            other => panic!("unexpected response: {other:?}"),
+        let reply = client.recv().await.unwrap();
+        if !matches!(reply, Some(Response::CompileProgress { .. })) {
+            return reply;
         }
     }
 }
@@ -757,7 +761,7 @@ async fn dylint_cdylib_restores_primary_and_toolchain_sidecar(out_dir_rel: &str)
             })
             .await
             .unwrap();
-        let first = client.recv().await.unwrap().unwrap();
+        let first = recv_compile_reply(&mut client).await.unwrap();
         assert!(
             matches!(
                 first,
@@ -789,7 +793,7 @@ async fn dylint_cdylib_restores_primary_and_toolchain_sidecar(out_dir_rel: &str)
             })
             .await
             .unwrap();
-        let warm = client.recv().await.unwrap().unwrap();
+        let warm = recv_compile_reply(&mut client).await.unwrap();
         if !matches!(
             warm,
             Response::CompileResult {
