@@ -302,14 +302,23 @@ mod tests {
             ));
         }
         assert_eq!(dir_values[0], dir_values[1]);
+        // Keys are case-folded off Linux (`normalize_for_key`), so the
+        // expected token follows the same normalization as production.
+        let key = |p: &str| crate::core::path::normalize_for_key(Path::new(p));
         assert_eq!(
-            dir_values[0].as_deref(),
-            Some("zccache:root-relative-manifest-dir:v1:crates/demo")
+            dir_values[0],
+            Some(format!(
+                "{ROOT_RELATIVE_MANIFEST_DIR_PREFIX}{}",
+                key("crates/demo")
+            ))
         );
         assert_eq!(path_values[0], path_values[1]);
         assert_eq!(
-            path_values[0].as_deref(),
-            Some("zccache:root-relative-manifest-path:v1:crates/demo/Cargo.toml")
+            path_values[0],
+            Some(format!(
+                "{ROOT_RELATIVE_MANIFEST_PATH_PREFIX}{}",
+                key("crates/demo/Cargo.toml")
+            ))
         );
     }
 
