@@ -124,22 +124,38 @@ pub(super) async fn acquire<F: std::future::Future>(
 /// unparks this blocking worker, and park_timeout supplies the deadline.
 #[track_caller]
 pub(super) fn blocking_for<F: std::future::Future>(future: F, bound: Duration) -> F::Output {
-    let site = std::panic::Location::caller();
-    poll_blocking(future, bound, Some(site)).expect("essential acquisition keeps waiting")
+    blocking_for_at(future, bound, std::panic::Location::caller())
+}
+
+/// Like [`blocking_for`], with an explicit call site for the warning.
+pub(super) fn blocking_for_at<F: std::future::Future>(
+    future: F,
+    bound: Duration,
+    site: &std::panic::Location<'_>,
+) -> F::Output {
+    match poll_blocking::<F, std::convert::Infallible>(future, bound, |bound| {
+        warn_acquisition(site, bound);
+        None
+    }) {
+        Ok(value) => value,
+        Err(never) => match never {},
+    }
 }
 
 pub(super) fn try_blocking_for<F: std::future::Future>(
     future: F,
     bound: Duration,
 ) -> Result<F::Output, LockTimeout> {
-    poll_blocking(future, bound, None)
+    poll_blocking(future, bound, |bound| Some(LockTimeout(bound)))
 }
 
-fn poll_blocking<F: std::future::Future>(
+/// Poll `future` on this thread. When `bound` elapses, `on_timeout` either
+/// returns an error to stop waiting, or `None` to keep waiting indefinitely.
+fn poll_blocking<F: std::future::Future, E>(
     future: F,
     bound: Duration,
-    warn_at: Option<&std::panic::Location<'_>>,
-) -> Result<F::Output, LockTimeout> {
+    mut on_timeout: impl FnMut(Duration) -> Option<E>,
+) -> Result<F::Output, E> {
     let started = Instant::now();
     let waker = std::task::Waker::from(Arc::new(ThreadWake(std::thread::current())));
     let mut context = std::task::Context::from_waker(&waker);
@@ -155,10 +171,9 @@ fn poll_blocking<F: std::future::Future>(
         }
         let remaining = bound.saturating_sub(started.elapsed());
         if remaining.is_zero() {
-            let Some(site) = warn_at else {
-                return Err(LockTimeout(bound));
-            };
-            warn_acquisition(site, bound);
+            if let Some(error) = on_timeout(bound) {
+                return Err(error);
+            }
             reported = true;
         } else {
             std::thread::park_timeout(remaining);

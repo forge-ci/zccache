@@ -212,9 +212,10 @@ impl Gate {
         async move {
             let future = Arc::clone(&self.inner).acquire_owned();
             GatePermit {
-                _permit: super::sync_barrier::acquire(future, bound, site)
-                    .await
-                    .expect("private operation semaphore is never closed"),
+                _permit: match super::sync_barrier::acquire(future, bound, site).await {
+                    Ok(permit) => permit,
+                    Err(_closed) => semaphore_closed(site),
+                },
                 _gate: Arc::clone(self),
             }
         }
@@ -223,10 +224,13 @@ impl Gate {
     /// Acquire on a blocking worker, preserving FIFO admission and ownership.
     #[track_caller]
     pub fn blocking_acquire_for(self: &Arc<Self>, bound: Duration) -> GatePermit {
+        let site = std::panic::Location::caller();
         let future = Arc::clone(&self.inner).acquire_owned();
         GatePermit {
-            _permit: super::sync_barrier::blocking_for(future, bound)
-                .expect("private operation semaphore is never closed"),
+            _permit: match super::sync_barrier::blocking_for_at(future, bound, site) {
+                Ok(permit) => permit,
+                Err(_closed) => semaphore_closed(site),
+            },
             _gate: Arc::clone(self),
         }
     }
@@ -243,6 +247,15 @@ impl Gate {
             })
             .map_err(|_| LockTimeout(bound))
     }
+}
+
+/// The gate owns its semaphore and never closes it, so a closed-semaphore
+/// error means the process state is corrupt. End the service so its
+/// supervisor restarts it, rather than continuing without admission control.
+#[cold]
+fn semaphore_closed(site: &std::panic::Location<'_>) -> ! {
+    tracing::error!(%site, "zccache: private operation semaphore closed; aborting");
+    std::process::abort()
 }
 
 #[cfg(test)]
