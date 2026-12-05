@@ -478,6 +478,7 @@ impl EmbeddedDaemon {
     }
 
     async fn stop_maintenance_task(&self) -> EmbeddedFlushStepReport {
+        let started = std::time::Instant::now();
         // `notify_one` retains a permit if the maintenance loop is between
         // polls. The latched shutdown flag remains the authoritative stop
         // condition.
@@ -512,6 +513,7 @@ impl EmbeddedDaemon {
         EmbeddedFlushStepReport {
             step: "maintenance_shutdown".to_owned(),
             outcome,
+            elapsed_ns: started.elapsed().as_nanos(),
         }
     }
 }
@@ -527,6 +529,7 @@ async fn stop_index_writer_task(
     shutdown: &kernal_api::async_engine::Notify,
     handle: Option<kernal_api::async_engine::Task<()>>,
 ) -> Option<EmbeddedFlushStepReport> {
+    let started = std::time::Instant::now();
     // `notify_one` retains a permit when the writer is between polls. Using
     // `notify_waiters` here can lose the signal in the small window after the
     // preceding Flush acknowledgement and before the writer reaches select!,
@@ -537,6 +540,7 @@ async fn stop_index_writer_task(
     Some(EmbeddedFlushStepReport {
         step: "index_writer_shutdown".to_owned(),
         outcome,
+        elapsed_ns: started.elapsed().as_nanos(),
     })
 }
 
@@ -599,10 +603,12 @@ async fn flush_step<F>(step: &str, fut: F) -> EmbeddedFlushStepReport
 where
     F: std::future::Future<Output = Result<(), String>>,
 {
+    let started = std::time::Instant::now();
     let outcome = match fut.await {
         Ok(()) => FlushStepOutcome::Completed,
         Err(error) => FlushStepOutcome::Failed(error),
     };
+    let elapsed_ns = started.elapsed().as_nanos();
     match &outcome {
         FlushStepOutcome::Completed => {}
         FlushStepOutcome::Failed(error) => {
@@ -625,6 +631,7 @@ where
     EmbeddedFlushStepReport {
         step: step.to_owned(),
         outcome,
+        elapsed_ns,
     }
 }
 
@@ -732,12 +739,20 @@ async fn flush_embedded_state(
     index_writer_handle: &AsyncState<Option<kernal_api::async_engine::Task<()>>>,
     shutdown_writer: bool,
 ) -> EmbeddedFlushReport {
+    let started = std::time::Instant::now();
     let pending_writes_drained = pending_writes::await_all(
         &state.pending_cache_writes,
         std::time::Duration::from_secs(30),
     )
     .await;
+    let mut steps = Vec::with_capacity(10);
+    steps.push(drain_step(
+        "pending_writes",
+        pending_writes_drained,
+        started,
+    ));
 
+    let started = std::time::Instant::now();
     // Detached publishers acquire an owned read guard before their handler
     // returns. Taking the write guard here waits for every such handoff before
     // the index writer is flushed or stopped, so no row can arrive afterward.
@@ -761,26 +776,41 @@ async fn flush_embedded_state(
         .await
         .ok()
     };
+    steps.push(drain_step(
+        "publication_barrier",
+        publication_guard.is_some(),
+        started,
+    ));
     let Some(_publication_guard) = publication_guard else {
         return EmbeddedFlushReport {
             pending_writes_drained,
             index_writer_drained: false,
-            steps: vec![EmbeddedFlushStepReport {
-                step: "publication_barrier".to_owned(),
-                outcome: FlushStepOutcome::TimedOut,
-            }],
+            steps,
             artifact_entries: state.artifact_store.len() as u64,
             metadata_entries: state.cache_system.metadata().len() as u64,
         };
     };
 
-    let index_writer_drained =
-        flush_index_writer(&state.index_writer_tx, std::time::Duration::from_secs(30)).await;
+    let started = std::time::Instant::now();
+    let index_flush =
+        flush_index_writer_result(&state.index_writer_tx, std::time::Duration::from_secs(30)).await;
+    let index_writer_drained = index_flush.is_ok();
+    let outcome = match index_flush {
+        Ok(()) => FlushStepOutcome::Completed,
+        Err(shutdown_completion::ShutdownError::BudgetExceeded) => FlushStepOutcome::TimedOut,
+        Err(shutdown_completion::ShutdownError::Persistence) => {
+            FlushStepOutcome::Failed("artifact index writer flush failed".to_owned())
+        }
+    };
+    steps.push(EmbeddedFlushStepReport {
+        step: "index_writer_flush".to_owned(),
+        outcome,
+        elapsed_ns: started.elapsed().as_nanos(),
+    });
     if !index_writer_drained {
-        tracing::warn!("timed out waiting for artifact index writer flush");
+        tracing::warn!(?index_flush, "artifact index writer flush did not complete");
     }
 
-    let mut steps = Vec::with_capacity(6);
     if shutdown_writer {
         if let Some(step) = stop_index_writer_task(
             state.index_writer_shutdown.as_ref(),
@@ -920,6 +950,18 @@ async fn flush_embedded_state(
 
 fn embedded_depgraph_file_path(state: &SharedState) -> crate::core::NormalizedPath {
     depgraph_file_path_for_cache_dir(&state.cache_dir)
+}
+
+fn drain_step(step: &str, drained: bool, started: std::time::Instant) -> EmbeddedFlushStepReport {
+    EmbeddedFlushStepReport {
+        step: step.to_owned(),
+        outcome: if drained {
+            FlushStepOutcome::Completed
+        } else {
+            FlushStepOutcome::TimedOut
+        },
+        elapsed_ns: started.elapsed().as_nanos(),
+    }
 }
 
 #[cfg(test)]

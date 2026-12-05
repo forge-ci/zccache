@@ -161,6 +161,7 @@ impl FlushStepOutcome {
 pub(crate) struct EmbeddedFlushStepReport {
     pub(crate) step: String,
     pub(crate) outcome: FlushStepOutcome,
+    pub(crate) elapsed_ns: u128,
 }
 
 #[derive(Debug, Clone)]

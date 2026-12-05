@@ -67,6 +67,31 @@ mod streaming_tests {
         assert_eq!(child_memory, memory);
     }
 
+    #[tokio::test]
+    async fn detailed_shutdown_reports_checkpoint_timing() {
+        let temp = TempDir::new().expect("temp cache");
+        let service = start_test_service(&temp).await;
+        let report = service
+            .shutdown_detailed(ShutdownMode::Graceful)
+            .await
+            .expect("graceful shutdown");
+        for phase in [
+            "maintenance_shutdown",
+            "pending_writes",
+            "publication_barrier",
+            "index_writer_flush",
+            "durability_flush",
+        ] {
+            let step = report
+                .flushed
+                .steps
+                .iter()
+                .find(|step| step.step == phase)
+                .unwrap_or_else(|| panic!("missing shutdown phase {phase}"));
+            assert!(step.elapsed_ms <= report.elapsed_ms);
+        }
+    }
+
     #[test]
     fn compile_chunk_stdout_stderr_carry_bytes() {
         match CompileChunk::Stdout(b"hello".to_vec()) {

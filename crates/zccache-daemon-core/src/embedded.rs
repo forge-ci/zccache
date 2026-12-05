@@ -410,6 +410,8 @@ impl DetailedFlushReport {
 pub struct DetailedShutdownReport {
     pub mode: ShutdownMode,
     pub flushed: DetailedFlushReport,
+    /// Wall-clock milliseconds spent shutting down the service, including the audit drain.
+    pub elapsed_ms: u64,
 }
 
 /// Outcome of one cache-persistence step.
@@ -425,6 +427,8 @@ pub enum FlushStepOutcome {
 pub struct FlushStepReport {
     pub step: String,
     pub outcome: FlushStepOutcome,
+    /// Wall-clock milliseconds spent in this step, rounded down.
+    pub elapsed_ms: u64,
 }
 
 /// Scope of a host-requested disk-maintenance pass.
@@ -959,10 +963,12 @@ impl ZccacheService {
 
     /// Shut down the service and report every durability phase.
     pub async fn shutdown_detailed(self, mode: ShutdownMode) -> Result<DetailedShutdownReport> {
+        let started = std::time::Instant::now();
         let report = self.shutdown_internal(mode).await?;
         Ok(DetailedShutdownReport {
             mode,
             flushed: DetailedFlushReport::from_report(report),
+            elapsed_ms: reporting::elapsed_ms(started.elapsed().as_nanos()),
         })
     }
 }
