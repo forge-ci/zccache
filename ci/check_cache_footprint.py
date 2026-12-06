@@ -50,7 +50,7 @@ from __future__ import annotations
 
 import re
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TypeAlias
 
@@ -304,7 +304,21 @@ COOK_OFF_CALLS = {
     "wrapper-e2e.yml:wrapper-e2e#2": "none",
     "wrapper-e2e.yml:wrapper-e2e#3": "none",
     "ci.yml:lint#4": "none",
+    "ci.yml:dylint-libraries#4": "none",
 }
+# forge-ci first (forge-ci/ci.yml forge-ci-first fleet rule): the #1677 cook
+# cut measured the GitHub-hosted Actions-cache footprint. A forge-routed job
+# (runs-on from a Signal-leased pool-select selector AND holding the forge node
+# cache slot) cooks into the persistent node cache instead, so it may cook --
+# but only while the slot is held. On the hosted fallback the slot is never
+# acquired and the expression resolves to the measured #1677 policy, `none`.
+FORGE_LEASE_RUNS_ON = re.compile(
+    r"\$\{\{\s*fromJSON\(needs\.pool-[\w-]+\.outputs\.runs-on\)\s*\}\}"
+)
+FORGE_NODE_CACHE_ACQUIRE = "ci/node_cache_domain.py acquire"
+FORGE_NODE_CACHE_COOK = (
+    "${{ env.FORGE_NODE_CACHE_HELD == '1' && 'soldr-cook' || 'none' }}"
+)
 REGISTRY_RESTORE_CALLS = {
     "wrapper-e2e.yml:wrapper-e2e#2": True,
     "wrapper-e2e.yml:wrapper-e2e#3": True,
@@ -358,6 +372,7 @@ class Step:
     oses: frozenset[str]
     pr_reachable: bool
     main_action: bool = True
+    forge_routed: bool = False
 
 
 def _triggers(doc: dict) -> set[str]:
@@ -396,6 +411,16 @@ def _oses(job: dict) -> frozenset[str]:
     return frozenset({runs_on})
 
 
+def _forge_routed(job: dict) -> bool:
+    """A Signal-leased forge-ci job that holds the persistent node cache slot."""
+    if not FORGE_LEASE_RUNS_ON.fullmatch(str(job.get("runs-on", "")).strip()):
+        return False
+    return any(
+        FORGE_NODE_CACHE_ACQUIRE in str(step.get("run", ""))
+        for step in job.get("steps") or []
+    )
+
+
 def _matches_action(uses: str, subpath: str = "") -> str | None:
     for action in ACTIONS:
         prefix = f"{action}{subpath}@"
@@ -428,9 +453,11 @@ def collect(root: Path) -> list[Step]:
         if pr:
             pr_texts.append(text)
         for job_name, job in (doc.get("jobs") or {}).items():
+            forge = _forge_routed(job)
             for index, raw in enumerate(job.get("steps") or []):
                 found = _step(f"{path.name}:{job_name}#{index}", raw, _oses(job), pr)
                 if found:
+                    found = replace(found, forge_routed=forge)
                     steps.append(found)
     # Composite actions: PR-reachable when a PR-reachable workflow uses them.
     for path in sorted((root / ".github" / "actions").glob("*/action.y*ml")):
@@ -792,8 +819,18 @@ def check(root: Path = ROOT) -> list[str]:
                 errors.append(f"{where} is missing its guarded #1677 producer")
             continue
         actual = str(step.inputs.get("prebuild-deps", "<default>")).strip()
-        if _normal_expression(actual) != _normal_expression(expected):
-            errors.append(f"{where} must use the measured cook policy {expected!r}")
+        allowed = {_normal_expression(expected)}
+        if step.forge_routed:
+            allowed.add(_normal_expression(FORGE_NODE_CACHE_COOK))
+        if _normal_expression(actual) not in allowed:
+            hint = (
+                f" or the forge-ci node-cache policy {FORGE_NODE_CACHE_COOK!r}"
+                if step.forge_routed
+                else ""
+            )
+            errors.append(
+                f"{where} must use the measured cook policy {expected!r}{hint}"
+            )
 
     for where, expected in REGISTRY_RESTORE_CALLS.items():
         step = by_location.get(where)

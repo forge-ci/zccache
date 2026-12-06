@@ -209,7 +209,8 @@ jobs:
           # Distinct cache identity (#1677): retains the nightly Dylint driver/tool profile.
           cache-key-suffix: dylint
           linker: fast
-          prebuild-deps: none
+          # forge-ci first: cook into the node cache slot; hosted fallback keeps #1677 `none`.
+          prebuild-deps: ${{ env.FORGE_NODE_CACHE_HELD == '1' && 'soldr-cook' || 'none' }}
           dylint: true
           dylint-cache: true
           solo-toolchain-cache: false # #1677 retires the standalone toolchain archive.
@@ -312,7 +313,8 @@ jobs:
           cargo-registry-cache: false
           cache-key-suffix: dylint
           linker: fast
-          prebuild-deps: none
+          # forge-ci first: cook into the node cache slot; hosted fallback keeps #1677 `none`.
+          prebuild-deps: ${{ env.FORGE_NODE_CACHE_HELD == '1' && 'soldr-cook' || 'none' }}
           ci-tests: true
           dylint: true
           dylint-cache: false
