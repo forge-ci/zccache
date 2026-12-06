@@ -303,7 +303,7 @@ MACOS_BUILD_CACHE_JOBS = {
 COOK_OFF_CALLS = {
     "wrapper-e2e.yml:wrapper-e2e#2": "none",
     "wrapper-e2e.yml:wrapper-e2e#3": "none",
-    "ci.yml:lint#3": "none",
+    "ci.yml:lint#4": "none",
 }
 REGISTRY_RESTORE_CALLS = {
     "wrapper-e2e.yml:wrapper-e2e#2": True,
