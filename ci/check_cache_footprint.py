@@ -384,7 +384,12 @@ def _oses(job: dict) -> frozenset[str]:
     # FORGE_POOL_LABELS and select-pool are the repository's Linux x64 Dell pool.
     if runs_on.endswith("fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-latest' }}") or (
         runs_on.endswith("fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-24.04' }}")
-    ) or runs_on == "${{ fromJSON(needs.select-pool.outputs.runs-on) }}":
+    ) or runs_on in (
+        "${{ fromJSON(needs.select-pool.outputs.runs-on) }}",
+        # zccache#2360: leased Linux x64 Dell selectors with a Linux hosted fallback.
+        "${{ fromJSON(needs.pool-lint.outputs.runs-on) }}",
+        "${{ fromJSON(needs.pool-dylint-libraries.outputs.runs-on) }}",
+    ):
         return frozenset({"ubuntu-latest"})
     if "${{" in runs_on:
         return frozenset({ANY_OS})
