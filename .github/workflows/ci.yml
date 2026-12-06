@@ -158,6 +158,10 @@ jobs:
           version: "0.12.13"
       - name: Wait for current-main cache pre-prune
         uses: ./.github/actions/wait-cache-pre-prune
+      # soldr#4649 port: current forge node-cache path. Acquire the slot BEFORE
+      # setup-soldr can replace the runner's cache variables.
+      - name: Acquire forge node cache slot
+        run: uv run --no-project python ci/node_cache_domain.py acquire --target x86_64-unknown-linux-gnu --runner-temp "${{ runner.temp }}" --workspace "$GITHUB_WORKSPACE"
       - id: setup-soldr
         uses: forge-ci/setup-soldr@dc2bfe7679c0e4fcd7f28a2bfa6565d73695bdab # setup-soldr#753
         env:
@@ -177,13 +181,18 @@ jobs:
           # Distinct cache identity (#1677): retains the nightly Dylint driver/tool profile.
           cache-key-suffix: dylint
           linker: fast
-          prebuild-deps: none
+          prebuild-deps: soldr-cook # soldr#4649: let cook seed the dependency layer
           dylint: true
           dylint-cache: true
           solo-toolchain-cache: false # #1677 retires the standalone toolchain archive.
           dylint-toolchain: nightly-2026-08-15
           cargo-dylint-version: 6.2.0
           dylint-link-version: 6.2.0
+      - name: Select forge node cache domain
+        run: uv run --no-project python ci/node_cache_domain.py select --target x86_64-unknown-linux-gnu --runner-temp "${{ runner.temp }}"
+      - name: Attach Dylint trees to the node cache slot
+        if: env.FORGE_NODE_CACHE_HELD == '1' && env.FORGE_NODE_CACHE_WARM != '1'
+        run: uv run --no-project python ci/node_cache_domain.py attach-dylint --runner-temp "${{ runner.temp }}" --workspace "$GITHUB_WORKSPACE"
       - name: Prepare Dylint tools and Rust targets
         env:
           RUSTUP_PERMIT_COPY_RENAME: "1"
@@ -201,6 +210,13 @@ jobs:
             --profile minimal
       - name: Run soldr lint
         run: soldr lint rust --check --lib --bins --host-only
+      - name: Release forge node cache slot
+        if: always()
+        timeout-minutes: 3
+        continue-on-error: true
+        env:
+          FORGE_NODE_CACHE_JOB_STATUS: ${{ job.status }}
+        run: uv run --no-project python ci/node_cache_domain.py release --runner-temp "${{ runner.temp }}"
 
   dylint-libraries:
     name: Dylint library tests
@@ -219,6 +235,10 @@ jobs:
           version: "0.12.13"
       - name: Wait for current-main cache pre-prune
         uses: ./.github/actions/wait-cache-pre-prune
+      # soldr#4649 port: current forge node-cache path. Acquire the slot BEFORE
+      # setup-soldr can replace the runner's cache variables.
+      - name: Acquire forge node cache slot
+        run: uv run --no-project python ci/node_cache_domain.py acquire --target x86_64-unknown-linux-gnu --runner-temp "${{ runner.temp }}" --workspace "$GITHUB_WORKSPACE"
       - id: setup-soldr
         uses: forge-ci/setup-soldr@dc2bfe7679c0e4fcd7f28a2bfa6565d73695bdab # setup-soldr#753
         env:
@@ -236,7 +256,7 @@ jobs:
           cargo-registry-cache: false
           cache-key-suffix: dylint
           linker: fast
-          prebuild-deps: none
+          prebuild-deps: soldr-cook # soldr#4649: let cook seed the dependency layer
           ci-tests: true
           dylint: true
           dylint-cache: false
@@ -246,10 +266,22 @@ jobs:
           dylint-toolchain: nightly-2026-08-15
           cargo-dylint-version: 6.2.0
           dylint-link-version: 6.2.0
+      - name: Select forge node cache domain
+        run: uv run --no-project python ci/node_cache_domain.py select --target x86_64-unknown-linux-gnu --runner-temp "${{ runner.temp }}"
+      - name: Attach Dylint trees to the node cache slot
+        if: env.FORGE_NODE_CACHE_HELD == '1' && env.FORGE_NODE_CACHE_WARM != '1'
+        run: uv run --no-project python ci/node_cache_domain.py attach-dylint --runner-temp "${{ runner.temp }}" --workspace "$GITHUB_WORKSPACE"
       - name: Install Dylint nightly toolchain
         run: soldr rustup toolchain install nightly-2026-08-15 --component llvm-tools-preview --component rust-src --component rustc-dev --profile minimal
       - name: Test every Dylint library
         run: uv run --no-project python -m ci.lint --dylint-libraries-run
+      - name: Release forge node cache slot
+        if: always()
+        timeout-minutes: 3
+        continue-on-error: true
+        env:
+          FORGE_NODE_CACHE_JOB_STATUS: ${{ job.status }}
+        run: uv run --no-project python ci/node_cache_domain.py release --runner-temp "${{ runner.temp }}"
 
   msrv:
     env: # setup-soldr#629: S3 remote build cache credentials
