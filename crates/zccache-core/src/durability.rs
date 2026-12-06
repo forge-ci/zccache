@@ -10,6 +10,35 @@ use std::path::Path;
 use std::sync::mpsc;
 use std::time::Duration;
 
+/// Environment switch for checkpoint disk barriers.
+pub const DURABILITY_ENV: &str = "ZCCACHE_DURABILITY";
+
+/// Whether explicit checkpoints should fsync their files and directories.
+///
+/// `ZCCACHE_DURABILITY=none` keeps every checkpoint write (the files are still
+/// rewritten and renamed into place) but skips the `fsync` barriers, for hosts
+/// whose cache is disposable, such as CI runners. Unset, empty or
+/// `checkpoint` keep the barriers; any other value keeps them and warns.
+#[must_use]
+pub fn checkpoint_sync_from_env() -> bool {
+    checkpoint_sync_for(std::env::var(DURABILITY_ENV).ok().as_deref())
+}
+
+#[must_use]
+pub fn checkpoint_sync_for(value: Option<&str>) -> bool {
+    match value.map(str::trim) {
+        None | Some("" | "checkpoint") => true,
+        Some("none") => false,
+        Some(other) => {
+            tracing::warn!(
+                value = other,
+                "unknown {DURABILITY_ENV} value; keeping checkpoint fsync (expected none or checkpoint)"
+            );
+            true
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct AsyncFlushHandle {
     sender: mpsc::Sender<Command>,
@@ -193,6 +222,16 @@ mod tests {
             .unwrap();
         assert_eq!(guard.shutdown(crate::wait::HELPER_JOIN).await.unwrap(), 2);
         assert_eq!(guard.shutdown(crate::wait::HELPER_JOIN).await.unwrap(), 0);
+    }
+
+    #[test]
+    fn durability_none_disables_only_on_the_exact_value() {
+        assert!(checkpoint_sync_for(None));
+        assert!(checkpoint_sync_for(Some("")));
+        assert!(checkpoint_sync_for(Some("checkpoint")));
+        assert!(!checkpoint_sync_for(Some("none")));
+        assert!(!checkpoint_sync_for(Some(" none ")));
+        assert!(checkpoint_sync_for(Some("off")));
     }
 
     #[test]

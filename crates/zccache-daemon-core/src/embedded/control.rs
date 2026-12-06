@@ -167,6 +167,23 @@ impl ZccacheService {
         self.daemon.max_memory_bytes()
     }
 
+    /// Turn checkpoint `fsync` barriers on or off.
+    ///
+    /// Defaults to the `ZCCACHE_DURABILITY` environment value (on unless it is
+    /// `none`). Checkpoints still rewrite and rename their files either way;
+    /// off skips only the file and directory `fsync`s, for hosts whose cache
+    /// is disposable (soldr's `SOLDR_DURABILITY=none`). The setter avoids
+    /// depending on the embedding process's inherited environment.
+    pub fn set_checkpoint_sync(&self, enabled: bool) {
+        self.daemon.set_checkpoint_sync(enabled);
+    }
+
+    /// Whether checkpoints currently `fsync` their files and directories.
+    #[must_use]
+    pub fn checkpoint_sync(&self) -> bool {
+        self.daemon.checkpoint_sync()
+    }
+
     /// Reserve one unit from the shared embedded compiler-work budget for
     /// host-owned work. The returned opaque guard releases its reservation on
     /// drop, including when a host task is cancelled.

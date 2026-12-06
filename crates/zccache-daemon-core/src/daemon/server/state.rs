@@ -135,6 +135,9 @@ pub(super) struct SharedState {
     /// clobber our flushes (#1162). Released explicitly once the shutdown
     /// drain has persisted everything; see [`CacheRootWriterLock::release`].
     pub(super) checkpoint_flush: crate::core::durability::FlushGuard,
+    /// False under `ZCCACHE_DURABILITY=none` or when an embedded host turns
+    /// checkpoint barriers off: checkpoints still write, but skip fsync.
+    pub(super) checkpoint_sync: AtomicBool,
     pub(super) cache_root_lock: CacheRootWriterLock,
     /// On-disk path for the persisted [`MetadataCache`] snapshot.
     ///
@@ -422,6 +425,9 @@ pub(super) struct SharedState {
 
 impl SharedState {
     pub(super) fn record_checkpoint_files(&self) -> std::io::Result<()> {
+        if !self.checkpoint_sync.load(Ordering::Relaxed) {
+            return Ok(());
+        }
         let index = crate::core::config::index_path_from_cache_dir(&self.cache_dir);
         let depgraph = super::depgraph_file_path_for_cache_dir(&self.cache_dir);
         for path in [
