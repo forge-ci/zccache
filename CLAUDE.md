@@ -28,6 +28,32 @@ zccache is a local-first compiler cache (23 crates) for C/C++/Rust/Emscripten, i
 > assertion in the crate where the regression lived. See PERF.md →
 > "Preventing regressions — add a perf unit test."
 
+## CI runs forge-ci first
+
+Treat the forge-ci Dell fleet as the primary CI platform: self-hosted runners
+reserved through a Signal lease (`pool-*` jobs using `pool-select`) and backed
+by the persistent node cache (`ci/node_cache_domain.py`). GitHub-hosted runners
+are only the fallback. A job routed to forge-ci may use features that hosted
+runners cannot afford, such as cook bases stored in the node cache. On the
+hosted fallback, keep the conservative behaviour: the #1677 Actions-cache
+budgets still apply. Guards that restrict caching to protect hosted runners
+must exempt forge-routed jobs explicitly; see
+`FORGE_NODE_CACHE_COOK` in `ci/check_cache_footprint.py`. Fleet rule:
+forge-ci/ci.yml "forge-ci first".
+
+## CI runs forge-ci first
+
+Treat the forge-ci Dell fleet as the primary CI platform: self-hosted runners
+reserved through a Signal lease (`pool-*` jobs using `pool-select`) and backed
+by the persistent node cache (`ci/node_cache_domain.py`). GitHub-hosted runners
+are only the fallback. A job routed to forge-ci may use features that hosted
+runners cannot afford, such as cook bases stored in the node cache. On the
+hosted fallback, keep the conservative behaviour: the #1677 Actions-cache
+budgets still apply. Guards that restrict caching to protect hosted runners
+must exempt forge-routed jobs explicitly; see
+`FORGE_NODE_CACHE_COOK` in `ci/check_cache_footprint.py`. Fleet rule:
+forge-ci/ci.yml "forge-ci first".
+
 ## Essential Rules
 
 - **Always use `soldr <tool>` directly** to execute Rust commands. Bare cargo/rustc, legacy root trampolines, and `uv run cargo` are blocked by hook. soldr resolves repo-local `.cargo` / `.rustup` homes and the rustup-managed toolchain pinned by `rust-toolchain.toml`.

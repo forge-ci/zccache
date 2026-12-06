@@ -48,8 +48,23 @@ def test_measured_cache_cuts_cannot_be_reintroduced(tmp_path: Path) -> None:
         ),
         (
             "ci.yml",
-            "cache-key-suffix: dylint\n          linker: fast\n          prebuild-deps: none",
-            "cache-key-suffix: dylint\n          linker: fast\n          prebuild-deps: soldr-cook",
+            # forge-ci first: an unconditional cook would also cook on hosted fallback.
+            "prebuild-deps: ${{ env.FORGE_NODE_CACHE_HELD == '1' && 'soldr-cook' || 'none' }}",
+            "prebuild-deps: soldr-cook",
+            "measured cook policy",
+        ),
+        (
+            # Hosted-only job: the forge node-cache cook expression is not allowed.
+            "ci.yml",
+            "runs-on: ${{ fromJSON(needs.pool-lint.outputs.runs-on) }}",
+            "runs-on: ubuntu-latest",
+            "measured cook policy",
+        ),
+        (
+            # Leased runner without the node-cache slot: no forge exemption.
+            "ci.yml",
+            "run: uv run --no-project python ci/node_cache_domain.py acquire",
+            "run: uv run --no-project python ci/node_cache_domain.py status",
             "measured cook policy",
         ),
         (
@@ -558,3 +573,26 @@ def test_a_refused_pre_prune_barrier_makes_main_push_restore_only() -> None:
         assert evaluate("true") == "auto"
         assert evaluate("false") == "false"
         assert evaluate("") == "false"
+
+
+def test_forge_routed_job_may_cook_into_node_cache(tmp_path: Path) -> None:
+    body = (
+        "  lint:\n    runs-on: ${{ fromJSON(needs.pool-lint.outputs.runs-on) }}\n"
+        "    steps:\n      - run: uv run --no-project python ci/node_cache_domain.py acquire\n"
+        f"      - uses: zackees/setup-soldr@{CURRENT}\n        with:\n"
+        f"          prebuild-deps: \"{guard.FORGE_NODE_CACHE_COOK}\"\n"
+    )
+    _workflow(tmp_path, "ci.yml", body)
+    (step,) = guard.collect(tmp_path)
+    assert step.forge_routed
+
+
+def test_hosted_job_is_not_forge_routed(tmp_path: Path) -> None:
+    body = (
+        "  lint:\n    runs-on: ubuntu-latest\n"
+        "    steps:\n      - run: uv run --no-project python ci/node_cache_domain.py acquire\n"
+        f"      - uses: zackees/setup-soldr@{CURRENT}\n"
+    )
+    _workflow(tmp_path, "ci.yml", body)
+    (step,) = guard.collect(tmp_path)
+    assert not step.forge_routed
