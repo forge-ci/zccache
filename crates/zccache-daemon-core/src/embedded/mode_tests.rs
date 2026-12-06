@@ -201,6 +201,22 @@ async fn an_invalid_request_mode_is_an_error_response() {
 }
 
 #[tokio::test]
+async fn checkpoint_with_sync_off_still_completes() {
+    let temp = TempDir::new().expect("tempdir");
+    let service = start_service(&temp).await;
+    service.set_checkpoint_sync(false);
+    assert!(!service.checkpoint_sync());
+    let flush = service.flush_detailed().await.expect("checkpoint");
+    assert!(flush.pending_writes_drained && flush.index_writer_drained);
+    service.set_checkpoint_sync(true);
+    assert!(service.checkpoint_sync());
+    service
+        .shutdown(ShutdownMode::Graceful)
+        .await
+        .expect("shutdown");
+}
+
+#[tokio::test]
 async fn embedded_max_memory_bytes_defaults_and_is_configurable() {
     let temp = TempDir::new().expect("tempdir");
     let service = start_service(&temp).await;

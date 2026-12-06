@@ -410,6 +410,14 @@ impl EmbeddedDaemon {
         self.state.max_memory_bytes.load(Ordering::Relaxed)
     }
 
+    pub(crate) fn set_checkpoint_sync(&self, enabled: bool) {
+        self.state.checkpoint_sync.store(enabled, Ordering::Relaxed);
+    }
+
+    pub(crate) fn checkpoint_sync(&self) -> bool {
+        self.state.checkpoint_sync.load(Ordering::Relaxed)
+    }
+
     pub(crate) async fn stats(&self) -> EmbeddedStatsSnapshot {
         EmbeddedStatsSnapshot {
             status: status_snapshot(&self.state).await,

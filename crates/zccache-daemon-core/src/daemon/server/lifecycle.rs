@@ -278,6 +278,7 @@ pub(super) fn new_shared_state(
             instance,
         )?,
         checkpoint_flush: crate::core::durability::FlushGuard::new()?,
+        checkpoint_sync: AtomicBool::new(crate::core::durability::checkpoint_sync_from_env()),
         cache_root_lock,
         metadata_path,
         compiler_hash_cache_path,
