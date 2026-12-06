@@ -181,7 +181,7 @@ jobs:
           # Distinct cache identity (#1677): retains the nightly Dylint driver/tool profile.
           cache-key-suffix: dylint
           linker: fast
-          prebuild-deps: soldr-cook # soldr#4649: let cook seed the dependency layer
+          prebuild-deps: none
           dylint: true
           dylint-cache: true
           solo-toolchain-cache: false # #1677 retires the standalone toolchain archive.
@@ -256,7 +256,7 @@ jobs:
           cargo-registry-cache: false
           cache-key-suffix: dylint
           linker: fast
-          prebuild-deps: soldr-cook # soldr#4649: let cook seed the dependency layer
+          prebuild-deps: none
           ci-tests: true
           dylint: true
           dylint-cache: false
