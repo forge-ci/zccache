@@ -12,7 +12,7 @@ def test_single_soldr_lint_job_replaces_sharded_dylint_and_clippy_jobs():
     workflow = (lint.SCRIPT_DIR / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     job = workflow.split("\n  lint:\n", 1)[1].split("\n  dylint-libraries:\n", 1)[0]
     assert "name: Lint (soldr lint)" in job
-    assert "fromJSON(needs.select-pool.outputs.runs-on)" in job
+    assert "fromJSON(needs.pool-lint.outputs.runs-on)" in job  # zccache#2360 leased runner
     assert "needs.ci-mode.outputs.skip_lint != 'true'" in job
     assert "forge-ci/setup-soldr@dc2bfe7679c0e4fcd7f28a2bfa6565d73695bdab" in job
     assert "soldr dylint prepare" in job

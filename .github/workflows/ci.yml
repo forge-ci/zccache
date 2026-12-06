@@ -141,11 +141,39 @@ jobs:
   # sharded fmt, docs, dylint, dylint-product, wire-stability, feature-matrix,
   # and clippy.yml fan-out. Skipped in ~5s when validly client-attested;
   # otherwise runs once on warm Dell runners via actions/pool-select.
+  # zccache#2360 (port of soldr#4651): a plain forge-pool `runs-on` takes
+  # gh-runner's legacy JIT path with no Signal lease. A lease-less slot fails
+  # closed to trust `internal` (read-only tenant caches) and gets no per-ref
+  # repo-cache snapshot (`missing:zccache`), so every compile was cold.
+  # Reserve a leased runner, which carries the trust class and the snapshot.
+  pool-lint:
+    name: Select Lint runner
+    needs: [cache-pre-prune]
+    if: ${{ !cancelled() }}
+    runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-24.04' }}
+    timeout-minutes: 2
+    permissions:
+      id-token: write
+    outputs:
+      runs-on: ${{ steps.select.outputs.runs-on || '"ubuntu-24.04"' }}
+    steps:
+      - name: Reserve a leased Dell runner or fall back to hosted
+        id: select
+        if: ${{ vars.FORGE_POOL_LABELS != '' && vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LEASE_CLASS != '' && needs.cache-pre-prune.outputs.pool-unavailable != 'true' }}
+        continue-on-error: true
+        uses: forge-ci/ci.yml/actions/pool-select@52f6ada3ed0cb8622e31f1a16d506fb853b731b0
+        with:
+          labels: ${{ vars.FORGE_POOL_LABELS }}
+          source: lease
+          lease-class: ${{ vars.FORGE_POOL_LEASE_CLASS }}
+          lease-job: lint
+          fallback: ubuntu-24.04
+
   lint:
     name: Lint (soldr lint)
-    needs: [cache-pre-prune, ci-mode, select-pool]
+    needs: [cache-pre-prune, ci-mode, pool-lint]
     if: ${{ !cancelled() && needs.ci-mode.outputs.skip_lint != 'true' }}
-    runs-on: ${{ fromJSON(needs.select-pool.outputs.runs-on) }}
+    runs-on: ${{ fromJSON(needs.pool-lint.outputs.runs-on) }}
     timeout-minutes: 85
     env:
       SOLDR_S3_CACHE_ACCESS_KEY: ${{ secrets.SOLDR_S3_CACHE_ACCESS_KEY }}
@@ -218,11 +246,39 @@ jobs:
           FORGE_NODE_CACHE_JOB_STATUS: ${{ job.status }}
         run: uv run --no-project python ci/node_cache_domain.py release --runner-temp "${{ runner.temp }}"
 
+  # zccache#2360 (port of soldr#4651): a plain forge-pool `runs-on` takes
+  # gh-runner's legacy JIT path with no Signal lease. A lease-less slot fails
+  # closed to trust `internal` (read-only tenant caches) and gets no per-ref
+  # repo-cache snapshot (`missing:zccache`), so every compile was cold.
+  # Reserve a leased runner, which carries the trust class and the snapshot.
+  pool-dylint-libraries:
+    name: Select Dylint library tests runner
+    needs: [cache-pre-prune]
+    if: ${{ !cancelled() }}
+    runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-24.04' }}
+    timeout-minutes: 2
+    permissions:
+      id-token: write
+    outputs:
+      runs-on: ${{ steps.select.outputs.runs-on || '"ubuntu-24.04"' }}
+    steps:
+      - name: Reserve a leased Dell runner or fall back to hosted
+        id: select
+        if: ${{ vars.FORGE_POOL_LABELS != '' && vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LEASE_CLASS != '' && needs.cache-pre-prune.outputs.pool-unavailable != 'true' }}
+        continue-on-error: true
+        uses: forge-ci/ci.yml/actions/pool-select@52f6ada3ed0cb8622e31f1a16d506fb853b731b0
+        with:
+          labels: ${{ vars.FORGE_POOL_LABELS }}
+          source: lease
+          lease-class: ${{ vars.FORGE_POOL_LEASE_CLASS }}
+          lease-job: dylint-libraries
+          fallback: ubuntu-24.04
+
   dylint-libraries:
     name: Dylint library tests
-    needs: [cache-pre-prune, ci-mode]
+    needs: [cache-pre-prune, ci-mode, pool-dylint-libraries]
     if: ${{ !cancelled() && needs.cache-pre-prune.result == 'success' }}
-    runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && needs.cache-pre-prune.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-latest' }}
+    runs-on: ${{ fromJSON(needs.pool-dylint-libraries.outputs.runs-on) }}
     timeout-minutes: 35
     env:
       SOLDR_S3_CACHE_ACCESS_KEY: ${{ secrets.SOLDR_S3_CACHE_ACCESS_KEY }}
@@ -497,7 +553,7 @@ jobs:
   # Adding or renaming a CI job needs no ruleset edit; list it in `needs`.
   ci-summary:
     name: CI summary
-    needs: [cancel-superseded, select-pool, cache-janitor, linux, python-tests, ci-mode, cache-pre-prune, lint, dylint-libraries, msrv, reflink-e2e, miss-overhead, msvc-cl-cache]
+    needs: [cancel-superseded, select-pool, pool-lint, pool-dylint-libraries, cache-janitor, linux, python-tests, ci-mode, cache-pre-prune, lint, dylint-libraries, msrv, reflink-e2e, miss-overhead, msvc-cl-cache]
     if: ${{ always() }}
     runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && needs.cache-pre-prune.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-24.04' }}
     timeout-minutes: 10
