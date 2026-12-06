@@ -167,7 +167,10 @@ jobs:
           source: lease
           lease-class: ${{ vars.FORGE_POOL_LEASE_CLASS }}
           lease-job: lint
-          fallback: ubuntu-24.04
+          # Forge-ci first: a declined lease falls back to the Dell pool
+          # (legacy JIT, still a Dell), not hosted. Forks and an unavailable
+          # pool skip this step; the job output default keeps them hosted.
+          fallback: ${{ vars.FORGE_POOL_LABELS }}
 
   lint:
     name: Lint (soldr lint)
@@ -273,7 +276,10 @@ jobs:
           source: lease
           lease-class: ${{ vars.FORGE_POOL_LEASE_CLASS }}
           lease-job: dylint-libraries
-          fallback: ubuntu-24.04
+          # Forge-ci first: a declined lease falls back to the Dell pool
+          # (legacy JIT, still a Dell), not hosted. Forks and an unavailable
+          # pool skip this step; the job output default keeps them hosted.
+          fallback: ${{ vars.FORGE_POOL_LABELS }}
 
   dylint-libraries:
     name: Dylint library tests
