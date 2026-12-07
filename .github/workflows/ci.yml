@@ -148,7 +148,7 @@ jobs:
   # Reserve a leased runner, which carries the trust class and the snapshot.
   pool-lint:
     name: Select Lint runner
-    needs: [cache-pre-prune]
+    needs: [cache-pre-prune, ci-mode]
     if: ${{ !cancelled() }}
     runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-24.04' }}
     timeout-minutes: 2
@@ -257,7 +257,7 @@ jobs:
   # Reserve a leased runner, which carries the trust class and the snapshot.
   pool-dylint-libraries:
     name: Select Dylint library tests runner
-    needs: [cache-pre-prune]
+    needs: [cache-pre-prune, ci-mode]
     if: ${{ !cancelled() }}
     runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-24.04' }}
     timeout-minutes: 2
