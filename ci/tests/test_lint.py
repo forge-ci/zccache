@@ -205,6 +205,11 @@ def test_split_dylint_passes_preserve_every_os_and_product_check(monkeypatch, pa
     expected = [None, "x86_64-pc-windows-msvc", "aarch64-apple-darwin"]
     assert targets == ([] if pass_name == "product" else expected)
     assert product_targets == ([] if pass_name == "default" else expected)
+    active_add = [
+        "soldr", "rustup", "target", "add",
+        "x86_64-pc-windows-msvc", "aarch64-apple-darwin",
+    ]
+    assert (active_add in calls) == (pass_name in ("all", "product"))
 
 
 @pytest.mark.parametrize("pass_name", ["all", "default", "product", "cross"])

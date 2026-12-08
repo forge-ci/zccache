@@ -654,6 +654,23 @@ def lint_dylint_only(pass_name: str = "all", *, all_platforms: bool = False):
             return result.returncode
     if pass_name in ("default", "cross"):
         return 0
+    if cross_targets:
+        # Pre-install cross targets on the workspace's active toolchain once
+        # serially before `dylint_product_pass` fans out across OS targets in
+        # parallel: `cargo-dylint` re-enters soldr's cargo front door, which
+        # ensures targets against `rust-toolchain.toml`, and concurrent
+        # `rustup target add` runs race `multirust-config.toml` writes and
+        # leave orphaned `rust-std` rlibs that fail `Dylint (fixture)`.
+        active_targets = subprocess.run(
+            ["soldr", "rustup", "target", "add", *cross_targets],
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            cwd=str(SCRIPT_DIR),
+            env=env,
+        )
+        if active_targets.returncode != 0:
+            return active_targets.returncode
     return dylint_product_pass(env, [None, *cross_targets])
 
 
