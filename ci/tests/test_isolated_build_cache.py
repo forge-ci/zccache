@@ -193,3 +193,41 @@ def test_publish_is_a_noop_without_both_ends(tmp_path: Path, case: str) -> None:
         result = _run_publish(isolated, "")
     assert result.returncode == 0, result.stderr
     assert "nothing to publish" in result.stdout
+
+
+@needs_bash
+@pytest.mark.skipif(
+    getattr(os, "geteuid", lambda: 1)() == 0,
+    reason="root ignores parent directory 0555 permissions",
+)
+def test_publish_works_when_build_cache_parent_is_readonly_mount_parent(
+    tmp_path: Path,
+) -> None:
+    """Forge Dell runners bind-mount /opt/forge-cache/zccache under a read-only parent.
+
+    Replacing the directory itself (`rm -rf "$dst"`) fails with Permission denied
+    (gh-runner#786); clearing its contents and copying into `$dst/` succeeds.
+    """
+    isolated = tmp_path / "zccache-self-tests" / "test-ubuntu-latest"
+    store = isolated / "cache" / "zccache"
+    _write(store / "daemon-state" / "embedded-v1" / "artifacts" / "ab" / "abcd", "rlib")
+    _write(store / "daemon-state" / "embedded-v1" / "index.bin", "new-index")
+    _write(store / ".hidden-marker", "ok")
+
+    mount_parent = tmp_path / "opt-forge-cache"
+    build_cache = mount_parent / "zccache"
+    _write(build_cache / "daemon-state" / "embedded-v1" / "index.bin", "stale-index")
+    _write(build_cache / ".stale-hidden", "old")
+    mount_parent.chmod(0o555)
+    try:
+        result = _run_publish(isolated, str(build_cache))
+    finally:
+        mount_parent.chmod(0o755)
+
+    assert result.returncode == 0, result.stderr
+    published = build_cache / "daemon-state" / "embedded-v1"
+    assert (published / "artifacts" / "ab" / "abcd").read_text() == "rlib"
+    assert (published / "index.bin").read_text() == "new-index"
+    assert (build_cache / ".hidden-marker").read_text() == "ok"
+    assert not (build_cache / ".stale-hidden").exists()
+    assert not (build_cache / "zccache").exists()

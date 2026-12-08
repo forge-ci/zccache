@@ -183,6 +183,10 @@ jobs:
         uses: forge-ci/setup-soldr/cook@dc2bfe7679c0e4fcd7f28a2bfa6565d73695bdab # setup-soldr#746
         env:
           SOLDR_CACHE_DIR: ${{ env.ZCCACHE_TEST_CACHE_DIR }}
+          # Keep ZCCACHE_CACHE_DIR inside the isolated SOLDR_CACHE_DIR so
+          # soldr 0.9.64 does not reject setup-soldr's outer ZCCACHE_CACHE_DIR
+          # on Dell runners when cook runs cold.
+          ZCCACHE_CACHE_DIR: ${{ env.ZCCACHE_TEST_CACHE_DIR }}/cache/zccache
           SOLDR_BROKER_FIRST_RESPONSE_MS: "30000"
           SOLDR_CACHE_LIFECYCLE: command
           SOLDR_CACHE_SHUTDOWN_TIMEOUT_SECS: "30"

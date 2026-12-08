@@ -148,7 +148,7 @@ jobs:
   # Reserve a leased runner, which carries the trust class and the snapshot.
   pool-lint:
     name: Select Lint runner
-    needs: [cache-pre-prune]
+    needs: [cache-pre-prune, ci-mode]
     if: ${{ !cancelled() }}
     runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-24.04' }}
     timeout-minutes: 2
@@ -257,7 +257,7 @@ jobs:
   # Reserve a leased runner, which carries the trust class and the snapshot.
   pool-dylint-libraries:
     name: Select Dylint library tests runner
-    needs: [cache-pre-prune]
+    needs: [cache-pre-prune, ci-mode]
     if: ${{ !cancelled() }}
     runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-24.04' }}
     timeout-minutes: 2
@@ -454,7 +454,12 @@ jobs:
           # The daemon-core library test build is memory-heavy on hosted runners.
           CARGO_BUILD_JOBS: "1"
           SOLDR_JOBS: "1"
-        run: soldr cargo test -p zccache-daemon-core --features test-support --lib miss_overhead_budget -- --ignored --nocapture  # ci-lint: allow RUST-017 one budget probe, prints the measured overhead
+        run: |
+          # Forge Dell runners set ZCCACHE_CACHE_DIR=/opt/forge-cache/zccache
+          # outside SOLDR_CACHE_DIR=/opt/forge-cache/soldr; soldr 0.9.64 rejects
+          # that cross-root logs path unless ZCCACHE_CACHE_DIR is unset (matching ci-check.yml).
+          unset ZCCACHE_CACHE_DIR
+          soldr cargo test -p zccache-daemon-core --features test-support --lib miss_overhead_budget -- --ignored --nocapture  # ci-lint: allow RUST-017 one budget probe, prints the measured overhead
 
   # Windows MSVC cl.exe cache coverage (zccache#1940). The platform Test job in
   # ci-check.yml runs only `--lib --bins`, so the `cache_native` integration

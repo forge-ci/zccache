@@ -30,10 +30,19 @@ runs:
           exit 0
         fi
         # The isolated store was seeded from this path and then grew, so it is
-        # a superset: replace rather than merge, keeping one consistent index.
+        # a superset: replace contents rather than unlinking $dst itself, because
+        # on Forge Dell runners $dst (/opt/forge-cache/zccache) is a bind mount
+        # inside a read-only parent directory (gh-runner#786).
         # Hardlinks are safe (content-addressed, immutable entries) and free.
-        rm -rf "$dst"
-        mkdir -p "$(dirname "$dst")"
-        cp -al "$src" "$dst" 2>/dev/null || { rm -rf "$dst"; cp -a "$src" "$dst"; }
+        if [ -d "$dst" ] && [ ! -L "$dst" ]; then
+          find "$dst" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+        else
+          rm -rf -- "$dst"
+          mkdir -p -- "$dst"
+        fi
+        cp -al "$src/." "$dst/" 2>/dev/null || {
+          find "$dst" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+          cp -a "$src/." "$dst/"
+        }
         files=$(find "$dst" -type f | wc -l | tr -d ' ')
         echo "publish-isolated-build-cache: published ${files} file(s) from $src to $dst"
