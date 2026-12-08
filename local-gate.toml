@@ -13,7 +13,7 @@ run = ["uv", "run", "--no-project", "--python", "3.13", "python", "ci/local_gate
 mirrors = []
 setup-steps = ["actions/checkout", "astral-sh/setup-uv", "forge-ci/setup-soldr", "./.github/actions/wait-cache-pre-prune"]
 verify = "ci.yml:ci-mode"
-verify-exempt = ["cache-pre-prune", "cancel-superseded", "select-pool"]
+verify-exempt = ["cache-pre-prune", "cancel-superseded", "select-pool", "pool-lint", "pool-dylint-libraries"]
 # Client-optional (GATE-003): unattested PRs never fail verify; CI runs `lint`.
 mode = "shadow"
 

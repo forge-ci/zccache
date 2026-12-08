@@ -161,6 +161,13 @@ pub fn run_with(args: Args) {
         // succeed while the daemon is running. See issue #134.
         crate::daemon::trampoline::unlock_exe();
         crate::daemon::trampoline::release_cwd();
+        // #2268: launch compilers through kernal-api's small single-threaded
+        // helper so the large daemon never fork()s for a child (Linux; a no-op
+        // elsewhere). On failure every launch stays in-process, which is the
+        // previous behaviour, so report it and continue.
+        if let Err(error) = kernal_api::spawn_helper::enable_current_exe() {
+            tracing::warn!(%error, "spawn helper unavailable; launching compilers in-process");
+        }
         run_server(args);
     } else {
         print_status(&args);

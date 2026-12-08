@@ -20,6 +20,10 @@ static GLOBAL: kernal_api::allocator::Allocator = kernal_api::allocator::Allocat
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
+    // #2268: when the daemon (this multicall image) re-executes itself as its
+    // small `posix_spawn` helper, run the helper loop and exit. Must come
+    // before anything can start a thread.
+    kernal_api::spawn_helper::run_if_requested();
     if let Err(error) = zccache::dev_daemon_identity::initialize() {
         eprintln!("zccache: failed to establish development daemon identity: {error}");
         return ExitCode::FAILURE;

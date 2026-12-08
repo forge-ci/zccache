@@ -10,6 +10,9 @@
 static GLOBAL: kernal_api::allocator::Allocator = kernal_api::allocator::Allocator::new();
 
 fn main() -> std::process::ExitCode {
+    // #2268: the daemon's `posix_spawn` helper is this executable re-run with
+    // `KERNAL_API_SPAWN_HELPER`; enter its loop before any thread starts.
+    kernal_api::spawn_helper::run_if_requested();
     if let Err(error) = zccache::dev_daemon_identity::initialize() {
         eprintln!("zccache-daemon: failed to establish development daemon identity: {error}");
         return std::process::ExitCode::FAILURE;

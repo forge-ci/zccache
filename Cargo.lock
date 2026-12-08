@@ -1463,9 +1463,9 @@ dependencies = [
 
 [[package]]
 name = "kernal-api"
-version = "0.1.42"
+version = "0.1.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fb9913318e4cb4c9910c7430855f580cc0f39215220c26d375a4563360f5af30"
+checksum = "2a194454e03dd7f8bf6fa4282ada0f2da60c2661edcc6ed34dba69846daaedcd"
 dependencies = [
  "blake3",
  "crash-handler",
