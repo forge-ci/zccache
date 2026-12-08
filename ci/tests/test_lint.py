@@ -41,7 +41,9 @@ def test_ci_lint_job_installs_targets_for_every_os_and_proves_fixture():
         assert f"--target {target}" in job
     assert "soldr lint rust --check --lib --bins" in job
     cargo = (lint.SCRIPT_DIR / "Cargo.toml").read_text(encoding="utf-8")
-    assert '"--dylint-fixture"' in cargo
+    assert '"--ci-extras"' in cargo
+    extras = [" ".join(cmd) for _, cmd in lint.CI_EXTRAS]
+    assert any("--dylint-fixture" in extra for extra in extras)
 
 
 @pytest.mark.parametrize(
@@ -203,6 +205,11 @@ def test_split_dylint_passes_preserve_every_os_and_product_check(monkeypatch, pa
     expected = [None, "x86_64-pc-windows-msvc", "aarch64-apple-darwin"]
     assert targets == ([] if pass_name == "product" else expected)
     assert product_targets == ([] if pass_name == "default" else expected)
+    active_add = [
+        "soldr", "rustup", "target", "add",
+        "x86_64-pc-windows-msvc", "aarch64-apple-darwin",
+    ]
+    assert (active_add in calls) == (pass_name in ("all", "product"))
 
 
 @pytest.mark.parametrize("pass_name", ["all", "default", "product", "cross"])
@@ -310,12 +317,18 @@ def test_cross_pass_leaves_the_host_pass_to_soldr_lint(monkeypatch):
 
 def test_clippy_hosted_runs_hosted_features_and_spawn_ownership(monkeypatch):
     commands = []
+    target_dirs = []
     monkeypatch.setattr(lint, "cargo_command", lambda *args: ["soldr", "cargo", *args])
-    monkeypatch.setattr(
-        lint, "run_cmd", lambda c: commands.append(c) or SimpleNamespace(returncode=0)
-    )
+    monkeypatch.setattr(lint, "self_build_env", lambda: {"CARGO_TARGET_DIR": "/base/target"})
+
+    def fake_run(command, **kwargs):
+        commands.append(command)
+        target_dirs.append(kwargs["env"]["CARGO_TARGET_DIR"])
+        return SimpleNamespace(returncode=0, stdout="")
+
+    monkeypatch.setattr(lint.subprocess, "run", fake_run)
     assert lint.lint_clippy_hosted() == 0
-    assert [c[1:] for c in commands] == [
+    assert sorted(c[1:] for c in commands) == sorted([
         [
             "cargo",
             "clippy",
@@ -341,7 +354,10 @@ def test_clippy_hosted_runs_hosted_features_and_spawn_ownership(monkeypatch):
             "-D",
             "clippy::disallowed_methods",
         ],
-    ]
+    ])
+    assert len(set(target_dirs)) == 2
+    assert "/base/target" in target_dirs
+    assert any("lint-targets" in td and "clippy-hosted-spawn-ownership" in td for td in target_dirs)
     assert not (lint.SCRIPT_DIR / ".github/workflows/clippy.yml").exists()
 
 
@@ -375,7 +391,7 @@ def test_lint_job_uses_pinned_forge_ci_setup_soldr():
 
 @pytest.mark.parametrize(
     ("flag", "lanes"),
-    [("--static-checks", [["--lane", "py-static"], ["--lane", "lint"]]), ("--docs", [["--lane", "docs"]])],
+    [("--static-checks", [["--lane", "py-static", "--lane", "lint"]]), ("--docs", [["--lane", "docs"]])],
 )
 def test_lint_extra_flags_delegate_to_local_gate_and_honor_skip_env(
     monkeypatch, flag, lanes
@@ -395,3 +411,81 @@ def test_lint_extra_flags_delegate_to_local_gate_and_honor_skip_env(
     monkeypatch.setenv("ZCCACHE_LINT_SKIP_EXTRA", "1")
     assert lint.main() == 0
     assert called == []
+
+
+def test_format_dylint_libraries_batches_rustfmt_by_edition(monkeypatch):
+    commands = []
+    monkeypatch.setattr(lint, "_resolve_rustfmt_command", lambda: ["/toolchain/bin/rustfmt"])
+
+    def fake_run_cmd(cmd, *, env_overrides=None):
+        commands.append((cmd, env_overrides))
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(lint, "run_cmd", fake_run_cmd)
+    assert lint.format_dylint_libraries() == 0
+    assert len(commands) == 1
+    cmd, overrides = commands[0]
+    assert cmd[:4] == ["/toolchain/bin/rustfmt", "--edition", "2021", "--check"]
+    assert len(cmd) > 20
+    assert overrides == {"SOLDR_VERDICTS": "off"}
+
+
+def test_resolve_rustfmt_command_falls_back_when_rustup_missing(monkeypatch):
+    monkeypatch.setattr(lint, "which", lambda _name: None)
+    monkeypatch.setattr(lint, "rust_tool_command", lambda tool, *args: ["soldr", tool, *args])
+    assert lint._resolve_rustfmt_command() == ["soldr", "rustfmt"]
+
+
+def test_dylint_product_pass_isolates_target_dirs_and_reuses_prebuilt(monkeypatch, tmp_path):
+    baseline = tmp_path / "baseline.txt"
+    baseline.write_text("", encoding="utf-8")
+    prebuilt = tmp_path / "libs"
+    prebuilt.mkdir()
+    monkeypatch.setattr(lint, "DYLINT_FEATURE_BASELINE", baseline)
+    monkeypatch.setattr(lint, "_prebuilt_workspace_dylint_dir", lambda _env: prebuilt)
+    monkeypatch.setenv("SOLDR_LINT_PARALLELISM", "3")
+
+    calls = []
+
+    def fake_run(command, **kwargs):
+        calls.append((command, kwargs["env"]))
+        return SimpleNamespace(returncode=0, stdout="")
+
+    monkeypatch.setattr(lint.subprocess, "run", fake_run)
+    targets = [None, "x86_64-pc-windows-msvc", "aarch64-apple-darwin"]
+    assert lint.dylint_product_pass({"CARGO_TARGET_DIR": str(tmp_path / "target")}, targets) == 0
+    # Each target runs with prebuilt DYLINT_LIBRARY_PATH and its own disjoint CARGO_TARGET_DIR.
+    target_dirs = {env["CARGO_TARGET_DIR"] for _, env in calls}
+    assert len(target_dirs) == 3
+    assert all(env["DYLINT_LIBRARY_PATH"] == str(prebuilt) for _, env in calls)
+    assert all("--no-metadata" in cmd for cmd, _ in calls)
+
+
+def test_ci_extras_runs_all_waves_and_honors_skip_env(monkeypatch):
+    real_lint_ci_extras = lint.lint_ci_extras
+    monkeypatch.setattr(lint, "validate_release_metadata", lambda: None)
+    monkeypatch.setattr(lint.check_kernal_api_baseline, "check", lambda: [])
+    monkeypatch.setenv("ZCCACHE_LINT_SKIP_EXTRA", "1")
+    monkeypatch.setattr(lint.sys, "argv", ["lint", "--ci-extras"])
+    monkeypatch.setattr(lint, "lint_ci_extras", lambda: pytest.fail("should skip"))
+    assert lint.main() == 0
+
+    monkeypatch.setattr(lint, "lint_ci_extras", real_lint_ci_extras)
+    monkeypatch.delenv("ZCCACHE_LINT_SKIP_EXTRA", raising=False)
+    ran = []
+
+    def fake_run(command, **kwargs):
+        ran.append((command, kwargs["env"]))
+        return SimpleNamespace(returncode=0, stdout="")
+
+    monkeypatch.setattr(lint.subprocess, "run", fake_run)
+    assert lint.lint_ci_extras() == 0
+    ran_cmds = [" ".join(cmd) for cmd, _ in ran]
+    for expected in (
+        "ci.lint --static-checks",
+        "ci.lint --docs",
+        "ci.lint --clippy-hosted",
+        "ci.lint --dylint-only --pass product",
+        "ci.lint --dylint-fixture",
+    ):
+        assert any(expected in cmd for cmd in ran_cmds), expected
