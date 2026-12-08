@@ -145,11 +145,7 @@ libraries = [{ path = "dylints/*" }]
 steps = ["fmt", "clippy", "dylint"]
 extra = [
     ["uv", "run", "--no-project", "python", "ci/check_dylint_wiring.py"],
-    ["uv", "run", "--no-project", "--python", "3.13", "python", "-m", "ci.lint", "--static-checks"],
-    ["uv", "run", "--no-project", "--python", "3.13", "python", "-m", "ci.lint", "--docs"],
-    ["uv", "run", "--no-project", "python", "-m", "ci.lint", "--clippy-hosted"],
-    ["uv", "run", "--no-project", "python", "-m", "ci.lint", "--dylint-only", "--pass", "product"],
-    ["uv", "run", "--no-project", "python", "-m", "ci.lint", "--dylint-fixture"],
+    ["uv", "run", "--no-project", "--python", "3.13", "python", "-m", "ci.lint", "--ci-extras"],
 ]
 
 # The workspace MSRV tracks rust-toolchain.toml. Lint configuration is also

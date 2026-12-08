@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import re
-import tomllib
 from pathlib import Path
 
+import tomllib
 import yaml
 
 from ci import local_gate
@@ -251,18 +251,22 @@ def test_soldr_lint_covers_the_skipped_lint_jobs() -> None:
     assert metadata["soldr"]["targets"] == [
         platform["target"] for platform in platforms.values()
     ]
+    from ci import lint
+
     config = metadata["soldr"]["lint"]
     assert config["steps"] == ["fmt", "clippy", "dylint"]
     extras = [" ".join(extra) for extra in config["extra"]]
+    assert any("ci/check_dylint_wiring.py" in extra for extra in extras), extras
+    assert any("ci.lint --ci-extras" in extra for extra in extras), extras
+    orchestrated = [" ".join(cmd) for _, cmd in lint.CI_EXTRAS]
     for command in (
-        "ci/check_dylint_wiring.py",
         "ci.lint --static-checks",
         "ci.lint --docs",
         "ci.lint --clippy-hosted",
         "ci.lint --dylint-only --pass product",
         "ci.lint --dylint-fixture",
     ):
-        assert any(command in extra for extra in extras), command
+        assert any(command in extra for extra in orchestrated), command
     assert _job_block("ci.yml", "lint")
     assert "clippy" not in _job_block("ci.yml", "msrv").lower().replace(
         "clippy.toml", ""

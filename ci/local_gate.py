@@ -47,11 +47,12 @@ import shutil
 import subprocess
 import tempfile
 import time
-import tomllib
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+
+import tomllib
 
 ROOT = Path(__file__).resolve().parent.parent
 # Workflow checkouts use the same pin (guarded by ci/tests/test_local_gate.py).
@@ -363,13 +364,20 @@ def main(argv: list[str] | None = None) -> int:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument(
-        "--lane", choices=("all", *LANES), default="all", help="one GATE-007 lane"
+        "--lane",
+        action="append",
+        choices=("all", *LANES),
+        help="one or more GATE-007 lanes (default: all)",
     )
     parser.add_argument("--list", action="store_true", help="print the checks and exit")
     parser.add_argument("--jobs", type=int, default=min(8, os.cpu_count() or 2))
     args = parser.parse_args(argv)
 
-    selected = [c for c in checks() if args.lane in ("all", c.lane)]
+    requested_lanes = args.lane or ["all"]
+    lane_label = "+".join(requested_lanes)
+    selected = [
+        c for c in checks() if "all" in requested_lanes or c.lane in requested_lanes
+    ]
     if args.list:
         for check in selected:
             env = " ".join(f"{k}={v!r}" for k, v in check.env)
@@ -401,7 +409,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"full output: {_save_log(result)}")
     total = time.monotonic() - start
     print(
-        f"\nlocal gate ({args.lane}): {len(results) - len(failed)}/{len(results)} passed in {total:.0f}s"
+        f"\nlocal gate ({lane_label}): {len(results) - len(failed)}/{len(results)} passed in {total:.0f}s"
     )
     return 1 if failed else 0
 
