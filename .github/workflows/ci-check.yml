@@ -49,6 +49,18 @@ jobs:
         if: runner.environment == 'github-hosted' && startsWith(inputs.os, 'ubuntu')
         shell: bash
         run: python3 ci/reclaim_runner_disk.py
+      # Keep ZCCACHE_CACHE_DIR inside SOLDR_CACHE_DIR on Dell node-cache slots
+      # so soldr 0.9.64 does not reject sibling daemon-state/.../logs (soldr#4665).
+      - name: Align ZCCACHE_CACHE_DIR under SOLDR_CACHE_DIR
+        if: startsWith(inputs.os, 'ubuntu')
+        shell: bash
+        run: |
+          if [ -n "${SOLDR_CACHE_DIR:-}" ] && [ -n "${ZCCACHE_CACHE_DIR:-}" ]; then
+            case "$ZCCACHE_CACHE_DIR" in
+              "$SOLDR_CACHE_DIR"|"$SOLDR_CACHE_DIR"/*) ;;
+              *) echo "ZCCACHE_CACHE_DIR=$SOLDR_CACHE_DIR/cache/zccache" >> "$GITHUB_ENV" ;;
+            esac
+          fi
       - uses: forge-ci/setup-soldr@dc2bfe7679c0e4fcd7f28a2bfa6565d73695bdab # setup-soldr#746
         with:
           s3-bucket: forge-ci-cache # setup-soldr#629 S3 remote build cache
@@ -123,6 +135,18 @@ jobs:
         if: startsWith(inputs.os, 'ubuntu')
         shell: bash
         run: echo "PYO3_PYTHON=python3" >> "$GITHUB_ENV"
+      # Keep ZCCACHE_CACHE_DIR inside SOLDR_CACHE_DIR on Dell node-cache slots
+      # so soldr 0.9.64 does not reject sibling daemon-state/.../logs (soldr#4665).
+      - name: Align ZCCACHE_CACHE_DIR under SOLDR_CACHE_DIR
+        if: startsWith(inputs.os, 'ubuntu')
+        shell: bash
+        run: |
+          if [ -n "${SOLDR_CACHE_DIR:-}" ] && [ -n "${ZCCACHE_CACHE_DIR:-}" ]; then
+            case "$ZCCACHE_CACHE_DIR" in
+              "$SOLDR_CACHE_DIR"|"$SOLDR_CACHE_DIR"/*) ;;
+              *) echo "ZCCACHE_CACHE_DIR=$SOLDR_CACHE_DIR/cache/zccache" >> "$GITHUB_ENV" ;;
+            esac
+          fi
       - id: soldr
         uses: forge-ci/setup-soldr@dc2bfe7679c0e4fcd7f28a2bfa6565d73695bdab # setup-soldr#746
         with:
