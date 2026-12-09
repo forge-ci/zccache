@@ -161,7 +161,7 @@ jobs:
         with:
           python-version: "3.13"
 
-      - uses: forge-ci/setup-soldr@dc2bfe7679c0e4fcd7f28a2bfa6565d73695bdab # Match the setup-soldr ref on main.
+      - uses: forge-ci/setup-soldr@4cdeb7a54477924f1455be810e50b3571fe1a75a # Match the setup-soldr ref on main.
         with:
           toolchain: 1.95.0
           job-status: ${{ job.status }}
@@ -204,7 +204,7 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: ./.github/actions/wait-cache-pre-prune
 
-      - uses: forge-ci/setup-soldr@dc2bfe7679c0e4fcd7f28a2bfa6565d73695bdab # Match the setup-soldr ref on main.
+      - uses: forge-ci/setup-soldr@4cdeb7a54477924f1455be810e50b3571fe1a75a # Match the setup-soldr ref on main.
         with:
           toolchain: 1.95.0
           job-status: ${{ job.status }}
@@ -486,7 +486,7 @@ jobs:
       - name: Wait for current-main cache pre-prune
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: ./.github/actions/wait-cache-pre-prune
-      - uses: forge-ci/setup-soldr@dc2bfe7679c0e4fcd7f28a2bfa6565d73695bdab
+      - uses: forge-ci/setup-soldr@4cdeb7a54477924f1455be810e50b3571fe1a75a
         # Read-only builds still wait for the common main-push cache barrier.
         with:
           toolchain: 1.95.0
@@ -761,7 +761,7 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: ./.github/actions/wait-cache-pre-prune
 
-      - uses: forge-ci/setup-soldr@dc2bfe7679c0e4fcd7f28a2bfa6565d73695bdab # Match the setup-soldr ref on main.
+      - uses: forge-ci/setup-soldr@4cdeb7a54477924f1455be810e50b3571fe1a75a # Match the setup-soldr ref on main.
         with:
           toolchain: 1.95.0
           job-status: ${{ job.status }}
