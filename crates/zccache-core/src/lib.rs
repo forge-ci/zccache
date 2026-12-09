@@ -14,6 +14,7 @@ pub mod file_timestamp;
 /// zccache-owned host policy shared by product crates.
 pub mod host;
 pub mod key_env;
+pub mod kv_store;
 pub mod lifecycle;
 pub mod mtime;
 pub mod path;

@@ -42,7 +42,10 @@ pub(super) async fn handle_compile(
         return response;
     }
     let _active_request = state_arc.begin_cache_request();
-    pipeline::handle_compile_request(CompileRequest {
+    let physical_out_dir = compiler_is_rustc_like(compiler_path)
+        .then(|| external_out_dir_for_remap(client_env.as_deref(), None).map(str::to_owned))
+        .flatten();
+    let mut response = pipeline::handle_compile_request(CompileRequest {
         state_arc,
         session_id,
         args,
@@ -51,5 +54,16 @@ pub(super) async fn handle_compile(
         client_env,
         stdin,
     })
-    .await
+    .await;
+    if let (Some(out_dir), Response::CompileResult { stdout, stderr, .. }) =
+        (physical_out_dir.as_deref(), &mut response)
+    {
+        if let Some(unmapped) = unmap_out_dir_token_in_bytes(stdout.as_slice(), out_dir) {
+            *stdout = Arc::new(unmapped);
+        }
+        if let Some(unmapped) = unmap_out_dir_token_in_bytes(stderr.as_slice(), out_dir) {
+            *stderr = Arc::new(unmapped);
+        }
+    }
+    response
 }

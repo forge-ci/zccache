@@ -59,22 +59,25 @@ pub(super) fn wal_max_pending() -> usize {
 /// visible to the running daemon; they're just at risk of being lost across
 /// an abrupt crash (where the files-on-disk are durable but the next
 /// session's `load_all()` won't see them, forcing a one-time re-miss).
+#[cfg(test)]
 pub(super) async fn run_index_writer(
     rx: kernal_api::async_engine::UnboundedReceiver<IndexWriterCommand>,
     store: Arc<ArtifactStore>,
     shutdown: Arc<kernal_api::async_engine::Notify>,
     root: CacheRootWriterLease,
 ) {
-    run_index_writer_with_shared(rx, store, shutdown, root, None).await;
+    run_index_writer_with_shared(rx, store, shutdown, root, None, None).await;
 }
 
-/// [`run_index_writer`], also offering each insert to the shared tier (#1864).
+/// [`run_index_writer`], also offering each insert to the shared tier (#1864)
+/// and persisting deltas into Fjall KV when `kv` is active (soldr#4705).
 pub(super) async fn run_index_writer_with_shared(
     mut rx: kernal_api::async_engine::UnboundedReceiver<IndexWriterCommand>,
     store: Arc<ArtifactStore>,
     shutdown: Arc<kernal_api::async_engine::Notify>,
     root: CacheRootWriterLease,
     shared: Option<super::shared_tier::SharedPublisher>,
+    kv: Option<std::sync::Weak<crate::core::kv_store::FjallMetadataStore>>,
 ) {
     use std::collections::HashMap;
     // The actor owns its service claim; each accepted write gets an independent
@@ -120,6 +123,7 @@ pub(super) async fn run_index_writer_with_shared(
                             &root,
                             &mut rx,
                             shared.as_ref(),
+                            kv.as_ref(),
                         )
                         .await;
                         // Drain whatever else is already queued in this tick.
@@ -132,6 +136,7 @@ pub(super) async fn run_index_writer_with_shared(
                                 &root,
                                 &mut rx,
                                 shared.as_ref(),
+                                kv.as_ref(),
                             )
                             .await;
                         }
@@ -139,14 +144,16 @@ pub(super) async fn run_index_writer_with_shared(
                     Err(kernal_api::async_engine::RecvTimeoutError::TimedOut) => continue,
                     Err(kernal_api::async_engine::RecvTimeoutError::Disconnected) => {
                         // Channel closed (last sender dropped). Final flush.
-                        flush_wal_to_disk(&store, &mut wal, &root).await;
+                        flush_wal_to_disk_with_kv(&store, &mut wal, &root, kv.as_ref()).await;
                         return;
                     }
                 }
             }
             kernal_api::async_engine::FairRace3::Second(()) => {
-                if !wal.is_empty() || store.has_pending_entries() || store.needs_checkpoint() {
-                    flush_wal_to_disk(&store, &mut wal, &root).await;
+                let needs_legacy =
+                    kv.is_none() && (store.has_pending_entries() || store.needs_checkpoint());
+                if !wal.is_empty() || needs_legacy {
+                    flush_wal_to_disk_with_kv(&store, &mut wal, &root, kv.as_ref()).await;
                 }
             }
             kernal_api::async_engine::FairRace3::Third(()) => {
@@ -161,6 +168,7 @@ pub(super) async fn run_index_writer_with_shared(
                         &root,
                         &mut rx,
                         shared.as_ref(),
+                        kv.as_ref(),
                     )
                     .await;
                 }
@@ -168,13 +176,14 @@ pub(super) async fn run_index_writer_with_shared(
                     pending = wal.len(),
                     "index-writer shutdown signal received, draining and flushing"
                 );
-                flush_wal_to_disk(&store, &mut wal, &root).await;
+                flush_wal_to_disk_with_kv(&store, &mut wal, &root, kv.as_ref()).await;
                 return;
             }
         }
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn process_index_writer_command(
     command: IndexWriterCommand,
     store: &Arc<ArtifactStore>,
@@ -183,6 +192,7 @@ async fn process_index_writer_command(
     root: &Arc<CacheRootWriterLease>,
     rx: &mut kernal_api::async_engine::UnboundedReceiver<IndexWriterCommand>,
     shared: Option<&super::shared_tier::SharedPublisher>,
+    kv: Option<&std::sync::Weak<crate::core::kv_store::FjallMetadataStore>>,
 ) {
     match command {
         IndexWriterCommand::Insert(k, v) => {
@@ -191,7 +201,7 @@ async fn process_index_writer_command(
             }
             wal.insert(k, v);
             if wal.len() >= max_pending {
-                flush_wal_to_disk(store, wal, root).await;
+                flush_wal_to_disk_with_kv(store, wal, root, kv).await;
             }
         }
         IndexWriterCommand::Touch(k, stored_at_secs) => {
@@ -202,7 +212,7 @@ async fn process_index_writer_command(
                 wal.insert(k, meta);
             }
             if wal.len() >= max_pending {
-                flush_wal_to_disk(store, wal, root).await;
+                flush_wal_to_disk_with_kv(store, wal, root, kv).await;
             }
         }
         IndexWriterCommand::Remove(keys) => {
@@ -211,10 +221,21 @@ async fn process_index_writer_command(
             }
             let refs: Vec<&str> = keys.iter().map(String::as_str).collect();
             let removed = store.remove_batch(&refs);
-            match launch_index_flush(store, root)
+            let result = if let Some(kv_store) = kv.and_then(std::sync::Weak::upgrade) {
+                let root = Arc::clone(root);
+                kernal_api::async_engine::launch_blocking(move || {
+                    let _root = root;
+                    let key_refs: Vec<&str> = keys.iter().map(String::as_str).collect();
+                    kv_store.remove_artifact_index_batch(kv_checkpoint::DEFAULT_KV_REPO, &key_refs)
+                })
                 .await
                 .unwrap_or_else(|error| Err(io::Error::other(error)))
-            {
+            } else {
+                launch_index_flush(store, root)
+                    .await
+                    .unwrap_or_else(|error| Err(io::Error::other(error)))
+            };
+            match result {
                 Ok(()) => tracing::info!(removed, "artifact-index removals flushed to disk"),
                 Err(error) => {
                     tracing::warn!(removed, %error, "artifact-index removal flush failed")
@@ -250,9 +271,19 @@ async fn process_index_writer_command(
             // commit may end now; disk completion has its own acknowledgement.
             drop(publication);
             let _ = ordered.try_send(());
-            let result = launch_index_flush(store, root)
+            let result = if let Some(kv_store) = kv.and_then(std::sync::Weak::upgrade) {
+                let root = Arc::clone(root);
+                kernal_api::async_engine::launch_blocking(move || {
+                    let _root = root;
+                    kv_store.clear_artifact_index(kv_checkpoint::DEFAULT_KV_REPO)
+                })
                 .await
-                .unwrap_or_else(|error| Err(io::Error::other(error)));
+                .unwrap_or_else(|error| Err(io::Error::other(error)))
+            } else {
+                launch_index_flush(store, root)
+                    .await
+                    .unwrap_or_else(|error| Err(io::Error::other(error)))
+            };
             if let Err(error) = &result {
                 tracing::warn!(%error, "cleared artifact index flush failed");
             }
@@ -265,11 +296,11 @@ async fn process_index_writer_command(
             }
         }
         IndexWriterCommand::Flush(ack) => {
-            let committed = flush_wal_to_disk(store, wal, root).await;
+            let committed = flush_wal_to_disk_with_kv(store, wal, root, kv).await;
             let _ = ack.send(committed);
         }
         IndexWriterCommand::FlushForReconciliation(ack) => {
-            let committed = flush_wal_to_disk(store, wal, root).await;
+            let committed = flush_wal_to_disk_with_kv(store, wal, root, kv).await;
             let _ = ack.try_send(committed);
         }
     }
@@ -451,11 +482,49 @@ fn clear_index_writer_blocking(
         .is_some_and(|pending| pending.wait_for(timeout))
 }
 
+#[allow(dead_code)]
 pub(super) async fn flush_wal_to_disk(
     store: &Arc<ArtifactStore>,
     wal: &mut std::collections::HashMap<String, ArtifactIndex>,
     root: &Arc<CacheRootWriterLease>,
 ) -> bool {
+    flush_wal_to_disk_with_kv(store, wal, root, None).await
+}
+
+pub(super) async fn flush_wal_to_disk_with_kv(
+    store: &Arc<ArtifactStore>,
+    wal: &mut std::collections::HashMap<String, ArtifactIndex>,
+    root: &Arc<CacheRootWriterLease>,
+    kv: Option<&std::sync::Weak<crate::core::kv_store::FjallMetadataStore>>,
+) -> bool {
+    if kv.is_some() {
+        if wal.is_empty() {
+            return true;
+        }
+        let Some(kv_store) = kv.and_then(std::sync::Weak::upgrade) else {
+            return true;
+        };
+        let drained: Vec<(String, ArtifactIndex)> = wal.drain().collect();
+        let count = drained.len();
+        store.insert_many(drained.clone());
+        let root = Arc::clone(root);
+        let res = kernal_api::async_engine::launch_blocking(move || {
+            let _root = root;
+            kv_checkpoint::put_artifact_delta_to_kv(&kv_store, &drained)
+        })
+        .await
+        .unwrap_or_else(|error| Err(io::Error::other(error)));
+        return match res {
+            Ok(()) => {
+                tracing::debug!(committed = count, "WAL delta flushed to Fjall KV");
+                true
+            }
+            Err(e) => {
+                tracing::warn!(count, "WAL delta flush to Fjall KV failed: {e}");
+                false
+            }
+        };
+    }
     if wal.is_empty() && !store.has_pending_entries() && !store.needs_checkpoint() {
         return true;
     }
@@ -684,6 +753,7 @@ mod tests {
             &root,
             &mut rx,
             None,
+            None,
         )
         .await;
         process_index_writer_command(
@@ -693,6 +763,7 @@ mod tests {
             usize::MAX,
             &root,
             &mut rx,
+            None,
             None,
         )
         .await;
@@ -730,6 +801,7 @@ mod tests {
             &root,
             &mut rx,
             None,
+            None,
         )
         .await;
         assert!(wal.contains_key(&key));
@@ -741,6 +813,7 @@ mod tests {
             usize::MAX,
             &root,
             &mut rx,
+            None,
             None,
         )
         .await;

@@ -209,6 +209,10 @@ pub(super) fn new_shared_state(
         KvError::Io(error) => error,
         other => std::io::Error::other(format!("cannot open exec cache: {other}")),
     })?;
+    let kv_store = kv_checkpoint::open_daemon_kv(cache_dir.as_path());
+    if let Some(ref kv) = kv_store {
+        crate::daemon::server::rustc::library_metadata::set_durable_kv(kv);
+    }
 
     // Issue #813 / #810: log the effective compile-priority default
     // policy at daemon start so the behaviour is observable without
@@ -252,6 +256,7 @@ pub(super) fn new_shared_state(
         backend_probe: crate::ipc::backend_probe_responder(backend_identity),
         daemon_namespace: crate::core::config::daemon_namespace_label(),
         cache_dir: cache_dir.clone(),
+        kv_store: arc_swap::ArcSwapOption::new(kv_store),
         private_daemon: PrivateDaemonLifecycle::new(),
         sessions: SessionManager::new(std::time::Duration::from_secs(300)),
         session_staged_profiles: DashMap::new(),

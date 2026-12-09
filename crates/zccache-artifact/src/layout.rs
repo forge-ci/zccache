@@ -404,9 +404,13 @@ fn write_blob_digest_sidecar(blob: &Path, digest_hex: &str) -> io::Result<()> {
 
 fn copy_snapshot_file(source: &Path, destination: &Path) -> io::Result<()> {
     let metadata = fs::metadata(source)?;
-    let mut input = fs::File::open(source)?;
-    let mut output = fs::File::create(destination)?;
-    io::copy(&mut input, &mut output)?;
+    // soldr#4708: prefer zero-copy CoW reflink on XFS/Btrfs/APFS/ReFS, falling
+    // back cleanly to byte-copy on EXDEV/EOPNOTSUPP/ext4.
+    if kernal_api::platform::fs::reflink_file(source, destination).is_err() {
+        let mut input = fs::File::open(source)?;
+        let mut output = fs::File::create(destination)?;
+        io::copy(&mut input, &mut output)?;
+    }
     zccache_core::mtime::stamp_mtime(
         destination,
         zccache_core::mtime::FileTime::from_last_modification_time(&metadata),

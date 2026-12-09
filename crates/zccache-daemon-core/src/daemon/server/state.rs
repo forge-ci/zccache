@@ -66,6 +66,10 @@ pub(super) struct SharedState {
     pub(super) daemon_namespace: String,
     /// Cache root this daemon was created with.
     pub(super) cache_dir: NormalizedPath,
+    /// Daemon-exclusive Fjall KV metadata store (`<cache_dir>/kv/`, soldr#4705).
+    /// Stored in `ArcSwapOption` so graceful shutdown releases Fjall's exclusive
+    /// directory lock deterministically alongside `cache_root_lock.release()`.
+    pub(super) kv_store: arc_swap::ArcSwapOption<crate::core::kv_store::FjallMetadataStore>,
     /// Private daemon lifetime/ref-count state.
     pub(super) private_daemon: PrivateDaemonLifecycle,
     pub(super) sessions: SessionManager,
@@ -424,6 +428,13 @@ pub(super) struct SharedState {
 }
 
 impl SharedState {
+    pub(super) fn kv_store(&self) -> Option<Arc<crate::core::kv_store::FjallMetadataStore>> {
+        self.kv_store.load_full()
+    }
+
+    pub(super) fn release_kv_store(&self) {
+        self.kv_store.store(None);
+    }
     pub(super) fn record_checkpoint_files(&self) -> std::io::Result<()> {
         if !self.checkpoint_sync.load(Ordering::Relaxed) {
             return Ok(());

@@ -31,6 +31,7 @@ use super::scanner::{IncludeDirective, IncludeKind};
 use super::search_paths::IncludeSearchPaths;
 
 mod incremental;
+mod kv_persist;
 mod persistence;
 pub mod quarantine;
 #[cfg(test)]

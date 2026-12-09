@@ -301,12 +301,15 @@ pub(in crate::daemon::server) fn rehydrate_rustc_out_dir_depfile(
         ));
     }
     let current = current_out_dir.to_string_lossy();
-    if old_out_dir == current {
+    let token_prefix = format!("{}/", super::super::OUT_DIR_REMAP_TOKEN);
+    let has_token = memchr::memmem::find(&bytes, token_prefix.as_bytes()).is_some();
+    if old_out_dir == current && !has_token {
         return Ok(());
     }
     // A certificate names its one generated input; the root-relative rule
     // (zccache#1955) rebases every path beneath OUT_DIR, so match the
     // directory with a trailing separator.
+    let separator = std::path::MAIN_SEPARATOR;
     let (old_generated, new_generated) = match generated_name {
         Some(name) => (
             Path::new(old_out_dir)
@@ -315,14 +318,12 @@ pub(in crate::daemon::server) fn rehydrate_rustc_out_dir_depfile(
                 .into_owned(),
             current_out_dir.join(name).to_string_lossy().into_owned(),
         ),
-        None => {
-            let separator = std::path::MAIN_SEPARATOR;
-            (
-                format!("{old_out_dir}{separator}"),
-                format!("{current}{separator}"),
-            )
-        }
+        None => (
+            format!("{old_out_dir}{separator}"),
+            format!("{current}{separator}"),
+        ),
     };
+    let new_token_replacement = format!("{current}{separator}");
     let mut rewritten = Vec::with_capacity(bytes.len() + current.len());
     let mut saw_generated_path = false;
     for line in bytes.split_inclusive(|byte| *byte == b'\n') {
@@ -335,8 +336,18 @@ pub(in crate::daemon::server) fn rehydrate_rustc_out_dir_depfile(
                 rewritten.push(b'\n');
             }
         } else {
-            let rebased_line =
-                replace_make_depfile_path(line, old_generated.as_bytes(), new_generated.as_bytes());
+            let mut rebased_line = if old_out_dir != current {
+                replace_make_depfile_path(line, old_generated.as_bytes(), new_generated.as_bytes())
+            } else {
+                line.to_vec()
+            };
+            if has_token {
+                rebased_line = replace_make_depfile_path(
+                    &rebased_line,
+                    token_prefix.as_bytes(),
+                    new_token_replacement.as_bytes(),
+                );
+            }
             saw_generated_path |= rebased_line != line;
             rewritten.extend_from_slice(&rebased_line);
         }

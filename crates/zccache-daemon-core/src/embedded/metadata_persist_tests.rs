@@ -77,19 +77,26 @@ fn fixture(compiler: crate::core::NormalizedPath) -> Fixture {
     }
 }
 
-/// Assert `metadata.bin` exists under the cache root, decodes at the current
-/// format, and carries a hash for the compiled source.
+/// Assert metadata is persisted in `<cache_root>/kv/` (Fjall), decodes at the
+/// current format, and carries a hash for the compiled source.
 fn assert_metadata_persisted(cache_root: &std::path::Path, source: &std::path::Path) {
-    let path = crate::core::config::metadata_path_from_cache_dir(
-        &crate::core::NormalizedPath::new(cache_root),
-    );
+    let kv_dir = cache_root.join("kv");
     assert!(
-        path.exists(),
-        "metadata.bin must be persisted under the embedded cache root: {}",
-        path.display()
+        kv_dir.is_dir(),
+        "Fjall KV store must be persisted under the embedded cache root: {}",
+        kv_dir.display()
     );
+    let kv = crate::core::kv_store::FjallMetadataStore::open_default(&kv_dir)
+        .expect("open Fjall KV store");
+    let bytes = kv
+        .get_singleton_meta(
+            crate::core::kv_store::SingletonMetaKind::FscacheMetadata,
+            b"snapshot",
+        )
+        .expect("read metadata from Fjall")
+        .expect("metadata snapshot must exist in Fjall");
     let restored =
-        crate::fscache::MetadataCache::load_from_disk(path.as_path()).expect("metadata.bin loads");
+        crate::fscache::MetadataCache::decode_snapshot_bytes(&bytes).expect("metadata decodes");
     assert!(
         restored
             .get_cached_hash(&crate::core::NormalizedPath::new(source))
@@ -176,18 +183,32 @@ async fn partial_flush_with_new_index_and_old_graph_serves_current_inputs() {
         .await
         .expect("first shutdown");
 
-    let cache_dir = crate::core::NormalizedPath::new(&state_root);
-    let depgraph_path =
-        crate::core::config::depgraph_dir_from_cache_dir(&cache_dir).join("depgraph.bin");
-    let metadata_path = crate::core::config::metadata_path_from_cache_dir(&cache_dir);
-    let compiler_hash_path =
-        crate::core::config::compiler_hash_cache_path_from_cache_dir(&cache_dir);
-    let system_includes_path =
-        crate::core::config::system_includes_cache_path_from_cache_dir(&cache_dir);
-    let old_depgraph = std::fs::read(&depgraph_path).expect("old depgraph");
-    let old_metadata = std::fs::read(&metadata_path).expect("old metadata");
-    let old_compiler_hash = std::fs::read(&compiler_hash_path).ok();
-    let old_system_includes = std::fs::read(&system_includes_path).ok();
+    let kv_dir = state_root.join("kv");
+    let (old_depgraph, old_metadata, old_compiler_hash, old_system_includes) = {
+        let kv = crate::core::kv_store::FjallMetadataStore::open_default(&kv_dir)
+            .expect("open kv gen 1");
+        let dg = kv.list_depgraph_entries("default").expect("old depgraph");
+        let meta = kv
+            .get_singleton_meta(
+                crate::core::kv_store::SingletonMetaKind::FscacheMetadata,
+                b"snapshot",
+            )
+            .expect("old metadata")
+            .expect("old metadata present");
+        let ch = kv
+            .get_singleton_meta(
+                crate::core::kv_store::SingletonMetaKind::CompilerHash,
+                b"snapshot",
+            )
+            .expect("old compiler hash");
+        let si = kv
+            .get_singleton_meta(
+                crate::core::kv_store::SingletonMetaKind::SystemIncludes,
+                b"snapshot",
+            )
+            .expect("old system includes");
+        (dg, meta, ch, si)
+    };
 
     std::fs::write(
         fx.source.parent().unwrap().join("persist.h"),
@@ -211,20 +232,37 @@ async fn partial_flush_with_new_index_and_old_graph_serves_current_inputs() {
         .await
         .expect("second shutdown");
 
-    // Model the interruption boundary: index.bin and artifact payloads are
-    // from the second compile, while the other snapshots are from the first.
-    // A partial flush leaves exactly these generations on disk.
-    std::fs::write(&depgraph_path, old_depgraph).expect("restore old depgraph");
-    std::fs::write(&metadata_path, old_metadata).expect("restore old metadata");
-    for (path, prior) in [
-        (&compiler_hash_path, old_compiler_hash),
-        (&system_includes_path, old_system_includes),
-    ] {
-        match prior {
-            Some(bytes) => std::fs::write(path, bytes).expect("restore old snapshot"),
-            None if path.exists() => std::fs::remove_file(path).expect("restore absent snapshot"),
-            None => {}
+    // Model the interruption boundary: artifact_index and artifact payloads are
+    // from the second compile, while depgraph + metadata snapshots are from the
+    // first generation.
+    {
+        let kv = crate::core::kv_store::FjallMetadataStore::open_default(&kv_dir)
+            .expect("open kv gen 2");
+        kv.put_depgraph_batch("default", &old_depgraph)
+            .expect("restore old depgraph");
+        kv.put_singleton_meta(
+            crate::core::kv_store::SingletonMetaKind::FscacheMetadata,
+            b"snapshot",
+            &old_metadata,
+        )
+        .expect("restore old metadata");
+        if let Some(bytes) = old_compiler_hash {
+            kv.put_singleton_meta(
+                crate::core::kv_store::SingletonMetaKind::CompilerHash,
+                b"snapshot",
+                &bytes,
+            )
+            .expect("restore old compiler hash");
         }
+        if let Some(bytes) = old_system_includes {
+            kv.put_singleton_meta(
+                crate::core::kv_store::SingletonMetaKind::SystemIncludes,
+                b"snapshot",
+                &bytes,
+            )
+            .expect("restore old system includes");
+        }
+        kv.sync_durable().expect("sync partial state");
     }
     std::fs::remove_file(&object).expect("remove output before restart");
 

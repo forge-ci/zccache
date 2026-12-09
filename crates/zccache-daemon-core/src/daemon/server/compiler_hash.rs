@@ -588,6 +588,45 @@ impl CompilerHashCache {
     ///
     /// Returns I/O errors from `create_dir_all`, `write`, `rename`, or
     /// bincode serialization.
+    pub(super) fn encode_snapshot_bytes(&self) -> std::io::Result<Option<Vec<u8>>> {
+        let entries: Vec<(CompilerHashKey, CompilerHashEntry)> = self
+            .entries
+            .iter()
+            .map(|e| (e.key().clone(), *e.value()))
+            .collect();
+        if entries.is_empty() {
+            return Ok(None);
+        }
+        let snapshot = PersistedCompilerHashes {
+            version: FORMAT_VERSION,
+            entries,
+        };
+        bincode::serialize(&snapshot)
+            .map(Some)
+            .map_err(|e| std::io::Error::other(format!("bincode serialize: {e}")))
+    }
+
+    pub(super) fn decode_snapshot_bytes(bytes: &[u8]) -> std::io::Result<Self> {
+        let snapshot: PersistedCompilerHashes = bincode::deserialize(bytes)
+            .map_err(|e| std::io::Error::other(format!("bincode deserialize: {e}")))?;
+        if snapshot.version != FORMAT_VERSION {
+            return Err(std::io::Error::other(format!(
+                "compiler hash cache version mismatch: file={}, expected={}",
+                snapshot.version, FORMAT_VERSION
+            )));
+        }
+        let entries = DashMap::with_capacity(snapshot.entries.len());
+        for (key, value) in snapshot.entries {
+            entries.insert(key, value);
+        }
+        Ok(Self {
+            entries,
+            scoped_entries: DashMap::new(),
+            probes: KeyedLocks::default(),
+            dirty: AtomicBool::new(false),
+        })
+    }
+
     pub(super) fn save_to_disk(&self, path: &Path) -> std::io::Result<()> {
         let entries: Vec<(CompilerHashKey, CompilerHashEntry)> = self
             .entries
