@@ -27,11 +27,11 @@ Lanes (GATE-007: each is cached on its own input set):
   host and on both Linux musl targets exercised by CI.
 GitHub Actions still runs the product test suites (GATE-019).
 
-Build output: off CI, every lane builds into one per-repository target root
-shared by all zccache clones on the host (`$SOLDR_HOME/cargo-target/zccache/
-<lane>`, see `shared_target_dir`), so a fresh clone starts warm. Each lane keeps
-its own subdirectory because the lanes build with different RUSTFLAGS and run
-concurrently; two clones linting at once queue on cargo's own build lock.
+Build output: off CI, every lane builds into a per-checkout target root
+(`$SOLDR_HOME/cargo-target/zccache-<path hash>/<lane>`, see
+`shared_target_dir`); clones that shared one root raced on its build products
+(forge-ci/soldr#4400). Each lane keeps its own subdirectory because the lanes
+build with different RUSTFLAGS and run concurrently.
 
 Checks in a lane run in parallel; each one's output is shown only when it
 fails, then a timing table. Exit 1 when any check fails.
@@ -40,6 +40,7 @@ fails, then a timing table. Exit 1 when any check fails.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import os
 import platform
 import re
@@ -142,17 +143,22 @@ def compile_checks() -> list[Check]:
     ]
 
 
-def shared_target_dir(lane: str, environ: dict[str, str] | None = None) -> str | None:
-    """The per-repository, per-lane target dir shared by every local clone.
+def shared_target_dir(
+    lane: str, environ: dict[str, str] | None = None, checkout: Path = ROOT
+) -> str | None:
+    """The per-checkout, per-lane target dir under the soldr root.
 
-    None on CI (runners keep their own cached target) or when the caller
-    already chose CARGO_TARGET_DIR.
+    Keyed by a short hash of the checkout's absolute path: clones that shared
+    one dir raced on its build products (forge-ci/soldr#4400). None on CI
+    (runners keep their own cached target) or when the caller already chose
+    CARGO_TARGET_DIR.
     """
     environ = os.environ if environ is None else environ
     if environ.get("CI") or environ.get("CARGO_TARGET_DIR"):
         return None
     home = environ.get("SOLDR_HOME") or str(Path.home() / ".soldr")
-    return str(Path(home) / "cargo-target" / REPO_TARGET_NAME / lane)
+    digest = hashlib.sha256(str(checkout.resolve()).encode()).hexdigest()[:12]
+    return str(Path(home) / "cargo-target" / f"{REPO_TARGET_NAME}-{digest}" / lane)
 
 
 @dataclass(frozen=True)
