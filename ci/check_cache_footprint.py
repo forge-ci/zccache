@@ -80,7 +80,7 @@ JUSTIFIED_SUFFIXES: dict[str, str] = {
 # with `auto` (the default) skipping durable saves on pull_request
 # (zackees/setup-soldr#527).  Add the new ref on each pin bump.
 SAVE_CACHE_REFS: dict[str, str] = {
-    "4cdeb7a54477924f1455be810e50b3571fe1a75a": "setup-soldr with mount-aware quarantine and bounded cleanup (#756)",
+    "383e5e87026bad632af3b74fae78157397480292": "setup-soldr with mount-aware quarantine and bounded cleanup (#756)",
     "dc2bfe7679c0e4fcd7f28a2bfa6565d73695bdab": "setup-soldr with Dell warm fast-path and default soldr v0.9.64 (#753)",
     "df6d448b989fcf2af574eb936e902c085b47c093": "setup-soldr with warm toolchain fast-path (#748/#749)",
     "08401a52243ea9d3735722754811db367264a115": "setup-soldr with default soldr v0.9.64 (#746)",
@@ -97,7 +97,7 @@ SAVE_CACHE_REFS: dict[str, str] = {
 # setup-soldr refs whose main action honors `cook-delta: true|false`
 # (zackees/setup-soldr#528).  Add the new ref on each pin bump.
 COOK_DELTA_REFS: dict[str, str] = {
-    "4cdeb7a54477924f1455be810e50b3571fe1a75a": "setup-soldr with mount-aware quarantine and bounded cleanup (#756)",
+    "383e5e87026bad632af3b74fae78157397480292": "setup-soldr with mount-aware quarantine and bounded cleanup (#756)",
     "dc2bfe7679c0e4fcd7f28a2bfa6565d73695bdab": "setup-soldr with Dell warm fast-path and default soldr v0.9.64 (#753)",
     "df6d448b989fcf2af574eb936e902c085b47c093": "setup-soldr with warm toolchain fast-path (#748/#749)",
     "08401a52243ea9d3735722754811db367264a115": "setup-soldr with default soldr v0.9.64 (#746)",
@@ -133,7 +133,7 @@ SAVE_CACHE_POLICY = "auto"
 REMOTE_SAVE_CACHE_POLICY = MAIN_PUSH_ONLY_SAVE
 COMPOSITE_SAVE_CACHE_POLICY = "${{ inputs.save_cache }}"
 REMOTE_SAVE_CACHE_REFS: dict[str, str] = {
-    "4cdeb7a54477924f1455be810e50b3571fe1a75a": "setup-soldr with mount-aware quarantine and bounded cleanup (#756)",
+    "383e5e87026bad632af3b74fae78157397480292": "setup-soldr with mount-aware quarantine and bounded cleanup (#756)",
     "dc2bfe7679c0e4fcd7f28a2bfa6565d73695bdab": "setup-soldr with Dell warm fast-path and default soldr v0.9.64 (#753)",
     "df6d448b989fcf2af574eb936e902c085b47c093": "setup-soldr with warm toolchain fast-path (#748/#749)",
     "08401a52243ea9d3735722754811db367264a115": "setup-soldr with default soldr v0.9.64 (#746)",
