@@ -171,8 +171,15 @@ async fn a_compile_rewriting_a_hardlinked_object_leaves_the_cache_blob_unchanged
     assert_eq!(std::fs::read(&out).unwrap(), OBJECT);
 }
 
-/// Perf budget (#1764): a LINK hit of a large object moves no bytes and stays
-/// far under the cost of copying it.
+/// Structural perf guard (#1764): a LINK hit of a large object moves no bytes,
+/// does not re-hash the verified blob, and shares the cached inode directly.
+///
+/// Asserts counters and OS inode sharing directly instead of a wall-clock
+/// deadline (PERF.md Kind 2): `materialize_verified_cached_file_observed`
+/// acquires the process-wide `SPAWN_MATERIALIZE_LOCK` which sibling unit tests
+/// intentionally hold across 100-500 ms sleeps in the same test binary, so a
+/// wall-clock cap flakes under host load while still failing to catch an 8 MiB
+/// copy on fast tmpfs/NVMe.
 #[tokio::test(flavor = "current_thread")]
 async fn link_hit_delivery_copies_no_bytes_within_budget() {
     let hit = Hit::new("out.o");
@@ -181,14 +188,15 @@ async fn link_hit_delivery_copies_no_bytes_within_budget() {
     std::fs::write(&hit.blob, &big).unwrap();
     write_authoritative_blob_digest(&hit.blob).unwrap();
 
-    // Verification hashes the whole blob; in a debug test build on a slow
-    // runner that alone can exceed the budget (345 ms on macOS, #1823). It is
-    // identical in every mode, so verify outside the timer and budget only
-    // the delivery that LINK changes.
+    // Verification hashes the whole blob once up front; delivery must neither
+    // re-hash nor copy any of the 8 MiB payload.
     verify_registered_blob(&hit.blob).unwrap();
-    let start = Instant::now();
+    let out = hit.root().join("out.o");
+
+    let _counter_guard = crate::daemon::server::perf_counters::guard();
+    crate::daemon::server::perf_counters::reset();
     let stats = materialize_verified_cached_file_observed(
-        &hit.root().join("out.o"),
+        &out,
         &hit.blob,
         crate::compiler::DeliveryPolicy::HardlinkEligible,
         MaterializationMode::Link,
@@ -196,11 +204,28 @@ async fn link_hit_delivery_copies_no_bytes_within_budget() {
         SiblingFloorPass::PerFile,
     )
     .unwrap();
-    let elapsed = start.elapsed();
+    let delivery_hashes = crate::daemon::server::perf_counters::snapshot();
+    drop(_counter_guard);
+
+    assert_eq!(
+        delivery_hashes, 0,
+        "LINK delivery must not re-hash a verified blob"
+    );
     assert_eq!(stats.copy_bytes, 0, "LINK must not copy the object");
+    assert_eq!(stats.copy_count, 0, "LINK must not fall back to copy");
+    assert_eq!(
+        stats.reflink_count, 0,
+        "LINK must hardlink rather than reflink"
+    );
     assert_eq!(stats.hardlink_count, 1);
     assert!(
-        elapsed < std::time::Duration::from_millis(250),
-        "LINK delivery of an 8 MiB object took {elapsed:?}"
+        same_file(&out, &hit.blob),
+        "LINK must share the cached blob inode"
     );
+    assert_eq!(
+        crate::platform::fs::links::hard_link_count(&hit.blob).unwrap(),
+        2,
+        "LINK must add one hardlink to the cached blob"
+    );
+    assert_eq!(std::fs::metadata(&out).unwrap().len(), 8 << 20);
 }
