@@ -152,3 +152,120 @@ async fn concurrent_embedded_daemons_keep_explicit_staging_roots_independent() {
     assert!(report_a.is_complete());
     assert!(report_b.is_complete());
 }
+
+#[tokio::test]
+async fn embedded_flush_returns_bounded_when_disk_maintenance_held() {
+    let temp = tempfile::tempdir().expect("temp cache");
+    let daemon = EmbeddedDaemon::start_with_maintenance(
+        crate::ipc::unique_test_endpoint(),
+        crate::core::NormalizedPath::new(temp.path()),
+        None,
+        None,
+        MaintenancePolicy::default(),
+        false,
+        None,
+    )
+    .await
+    .expect("embedded daemon");
+
+    let maintenance_guard = daemon
+        .state
+        .disk_maintenance
+        .acquire_for(crate::core::sync::STATE_TIMEOUT)
+        .await;
+
+    let report = tokio::time::timeout(Duration::from_secs(2), daemon.flush())
+        .await
+        .expect("flush must not block for OPERATION_TIMEOUT while disk_maintenance is held");
+    assert!(report.pending_writes_drained);
+    assert!(report.index_writer_drained);
+
+    drop(maintenance_guard);
+    let shutdown = daemon.shutdown().await;
+    assert!(shutdown.is_complete());
+}
+
+#[tokio::test]
+async fn embedded_shutdown_returns_bounded_when_disk_maintenance_held() {
+    let temp = tempfile::tempdir().expect("temp cache");
+    let mut daemon = EmbeddedDaemon::start_with_maintenance(
+        crate::ipc::unique_test_endpoint(),
+        crate::core::NormalizedPath::new(temp.path()),
+        None,
+        None,
+        MaintenancePolicy::default(),
+        false,
+        None,
+    )
+    .await
+    .expect("embedded daemon");
+    daemon.shutdown_drain_deadline = Duration::from_millis(100);
+
+    let maintenance_guard = daemon
+        .state
+        .disk_maintenance
+        .acquire_for(crate::core::sync::STATE_TIMEOUT)
+        .await;
+
+    let report = tokio::time::timeout(Duration::from_secs(2), daemon.shutdown())
+        .await
+        .expect("shutdown must not block for OPERATION_TIMEOUT while disk_maintenance is held");
+    assert!(report.steps.iter().any(|step| {
+        step.step == "disk_maintenance_acquire"
+            && matches!(step.outcome, FlushStepOutcome::TimedOut)
+    }));
+
+    drop(maintenance_guard);
+}
+
+#[tokio::test]
+async fn embedded_shutdown_returns_bounded_when_artifact_publication_held() {
+    let temp = tempfile::tempdir().expect("temp cache");
+    let mut daemon = EmbeddedDaemon::start_with_maintenance(
+        crate::ipc::unique_test_endpoint(),
+        crate::core::NormalizedPath::new(temp.path()),
+        None,
+        None,
+        MaintenancePolicy::default(),
+        false,
+        None,
+    )
+    .await
+    .expect("embedded daemon");
+    daemon.shutdown_drain_deadline = Duration::from_millis(100);
+
+    let publication_guard = daemon
+        .state
+        .artifact_publication
+        .read_for(crate::core::sync::STATE_TIMEOUT)
+        .await;
+
+    let report = tokio::time::timeout(Duration::from_secs(2), daemon.shutdown())
+        .await
+        .expect("shutdown must not block for OPERATION_TIMEOUT while artifact_publication is held");
+    assert!(report.steps.iter().any(|step| {
+        step.step == "publication_barrier" && matches!(step.outcome, FlushStepOutcome::TimedOut)
+    }));
+
+    drop(publication_guard);
+}
+
+#[test]
+fn embedded_shutdown_drain_deadline_defaults_to_15s_and_honors_override() {
+    assert_eq!(
+        super::parse_shutdown_drain_deadline(None),
+        Duration::from_secs(15)
+    );
+    assert_eq!(
+        super::parse_shutdown_drain_deadline(Some("7")),
+        Duration::from_secs(7)
+    );
+    assert_eq!(
+        super::parse_shutdown_drain_deadline(Some("0")),
+        Duration::from_secs(15)
+    );
+    assert_eq!(
+        super::parse_shutdown_drain_deadline(Some("invalid")),
+        Duration::from_secs(15)
+    );
+}

@@ -358,3 +358,7 @@ cmd = "CARGO_TARGET_DIR=/target soldr cargo nextest run --locked --lib -p zccach
 [task.executor-verification-test]
 stack = "gate"
 cmd = "CARGO_TARGET_DIR=/target soldr cargo nextest run --locked --lib -p zccache-daemon-core --features test-support -E 'test(executor_tests) | test(keys_env_tests)' --test-threads 2 --no-fail-fast --status-level fail --final-status-level fail --failure-output immediate"
+
+[task.perf-2390-test]
+stack = "gate"
+cmd = "CARGO_TARGET_DIR=/target soldr cargo nextest run --locked --lib -p zccache-daemon-core --features test-support -E 'test(persist_workers) | test(embedded_flush) | test(embedded_shutdown_) | test(issue_1148_shutdown_waits_for_running_maintenance)' --test-threads 2 --no-fail-fast --status-level fail --final-status-level fail --failure-output immediate"
