@@ -21,7 +21,7 @@
 use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use dashmap::DashMap;
@@ -187,6 +187,7 @@ pub struct FjallMetadataStore {
     resident_shards: DashMap<String, RepoResidentShard>,
     buffered_flushes: AtomicU64,
     sync_flushes: AtomicU64,
+    dirty: AtomicBool,
 }
 
 impl FjallMetadataStore {
@@ -217,6 +218,7 @@ impl FjallMetadataStore {
             resident_shards: DashMap::new(),
             buffered_flushes: AtomicU64::new(0),
             sync_flushes: AtomicU64::new(0),
+            dirty: AtomicBool::new(false),
         })
     }
 
@@ -298,6 +300,7 @@ impl FjallMetadataStore {
         let ks = self.repo_keyspace(&canonical)?;
         let prefixed = prefix_key(PREFIX_DEPGRAPH, key);
         ks.insert(prefixed, value).map_err(fjall_err)?;
+        self.dirty.store(true, Ordering::Release);
         self.record_resident_depgraph(&canonical, key, value);
         Ok(())
     }
@@ -319,6 +322,7 @@ impl FjallMetadataStore {
             batch.insert(&ks, prefix_key(PREFIX_DEPGRAPH, k.as_ref()), v.as_ref());
         }
         batch.commit().map_err(fjall_err)?;
+        self.dirty.store(true, Ordering::Release);
         self.buffered_flushes.fetch_add(1, Ordering::Relaxed);
         for (k, v) in entries {
             self.record_resident_depgraph(&canonical, k.as_ref(), v.as_ref());
@@ -336,7 +340,10 @@ impl FjallMetadataStore {
                 return Ok(Some(val.clone()));
             }
         }
-        let ks = self.repo_keyspace(&canonical)?;
+        let ks_name = repo_keyspace_name(&canonical);
+        let Some(ks) = self.existing_keyspace(&ks_name)? else {
+            return Ok(None);
+        };
         let found = ks
             .get(prefix_key(PREFIX_DEPGRAPH, key))
             .map_err(fjall_err)?
@@ -354,6 +361,7 @@ impl FjallMetadataStore {
         let ks = self.repo_keyspace(&canonical)?;
         ks.insert(prefix_key(PREFIX_ARTIFACT_INDEX, key), value)
             .map_err(fjall_err)?;
+        self.dirty.store(true, Ordering::Release);
         self.record_resident_index(&canonical, key, value);
         Ok(())
     }
@@ -383,6 +391,7 @@ impl FjallMetadataStore {
             );
         }
         batch.commit().map_err(fjall_err)?;
+        self.dirty.store(true, Ordering::Release);
         self.buffered_flushes.fetch_add(1, Ordering::Relaxed);
         for (k, v) in entries {
             self.record_resident_index(&canonical, k.as_ref(), v.as_ref());
@@ -402,6 +411,7 @@ impl FjallMetadataStore {
             batch.remove(&ks, prefix_key(PREFIX_ARTIFACT_INDEX, key.as_bytes()));
         }
         batch.commit().map_err(fjall_err)?;
+        self.dirty.store(true, Ordering::Release);
         self.buffered_flushes.fetch_add(1, Ordering::Relaxed);
         if let Some(mut shard) = self.resident_shards.get_mut(&canonical) {
             for key in keys {
@@ -425,6 +435,7 @@ impl FjallMetadataStore {
                 batch.remove(&ks, prefix_key(PREFIX_ARTIFACT_INDEX, k));
             }
             batch.commit().map_err(fjall_err)?;
+            self.dirty.store(true, Ordering::Release);
             self.buffered_flushes.fetch_add(1, Ordering::Relaxed);
         }
         if let Some(mut shard) = self.resident_shards.get_mut(&canonical) {
@@ -445,7 +456,10 @@ impl FjallMetadataStore {
                 return Ok(Some(val.clone()));
             }
         }
-        let ks = self.repo_keyspace(&canonical)?;
+        let ks_name = repo_keyspace_name(&canonical);
+        let Some(ks) = self.existing_keyspace(&ks_name)? else {
+            return Ok(None);
+        };
         let found = ks
             .get(prefix_key(PREFIX_ARTIFACT_INDEX, key))
             .map_err(fjall_err)?
@@ -485,6 +499,7 @@ impl FjallMetadataStore {
         let ks = self.ensure_keyspace(KS_RUST_LIB_META_V1)?;
         ks.insert(key.as_bytes(), text.as_bytes())
             .map_err(fjall_err)?;
+        self.dirty.store(true, Ordering::Release);
         self.flush_buffered()
     }
 
@@ -509,6 +524,7 @@ impl FjallMetadataStore {
     ) -> io::Result<()> {
         let ks = self.ensure_keyspace(kind.keyspace_name())?;
         ks.insert(key, value).map_err(fjall_err)?;
+        self.dirty.store(true, Ordering::Release);
         Ok(())
     }
 
@@ -537,7 +553,12 @@ impl FjallMetadataStore {
     /// rotates memtables into compressed LZ4 SSTables and syncs cleanly.
     pub fn checkpoint_idle(&self, inflight_compiles: usize) -> io::Result<bool> {
         if inflight_compiles > 0 {
-            self.flush_buffered()?;
+            if self.dirty.load(Ordering::Acquire) {
+                self.flush_buffered()?;
+            }
+            return Ok(false);
+        }
+        if !self.dirty.load(Ordering::Acquire) {
             return Ok(false);
         }
         self.sync_durable()?;
@@ -588,6 +609,7 @@ impl FjallMetadataStore {
             }
         }
         self.db.persist(PersistMode::SyncAll).map_err(fjall_err)?;
+        self.dirty.store(false, Ordering::Release);
         self.sync_flushes.fetch_add(1, Ordering::Relaxed);
         Ok(())
     }
@@ -676,7 +698,9 @@ impl FjallMetadataStore {
 
     /// List all registered repositories in `repo_registry`.
     pub fn list_repos(&self) -> io::Result<Vec<RepoShardInfo>> {
-        let reg = self.ensure_keyspace(KS_REPO_REGISTRY)?;
+        let Some(reg) = self.existing_keyspace(KS_REPO_REGISTRY)? else {
+            return Ok(Vec::new());
+        };
         let mut out = Vec::new();
         for guard in reg.iter() {
             let (_k, v) = guard.into_inner().map_err(fjall_err)?;

@@ -77,7 +77,7 @@ pub(super) async fn run_index_writer_with_shared(
     shutdown: Arc<kernal_api::async_engine::Notify>,
     root: CacheRootWriterLease,
     shared: Option<super::shared_tier::SharedPublisher>,
-    kv: Option<std::sync::Weak<crate::core::kv_store::FjallMetadataStore>>,
+    kv: Option<std::sync::Weak<super::SharedState>>,
 ) {
     use std::collections::HashMap;
     // The actor owns its service claim; each accepted write gets an independent
@@ -192,7 +192,7 @@ async fn process_index_writer_command(
     root: &Arc<CacheRootWriterLease>,
     rx: &mut kernal_api::async_engine::UnboundedReceiver<IndexWriterCommand>,
     shared: Option<&super::shared_tier::SharedPublisher>,
-    kv: Option<&std::sync::Weak<crate::core::kv_store::FjallMetadataStore>>,
+    kv: Option<&std::sync::Weak<super::SharedState>>,
 ) {
     match command {
         IndexWriterCommand::Insert(k, v) => {
@@ -221,15 +221,20 @@ async fn process_index_writer_command(
             }
             let refs: Vec<&str> = keys.iter().map(String::as_str).collect();
             let removed = store.remove_batch(&refs);
-            let result = if let Some(kv_store) = kv.and_then(std::sync::Weak::upgrade) {
-                let root = Arc::clone(root);
-                kernal_api::async_engine::launch_blocking(move || {
-                    let _root = root;
-                    let key_refs: Vec<&str> = keys.iter().map(String::as_str).collect();
-                    kv_store.remove_artifact_index_batch(kv_checkpoint::DEFAULT_KV_REPO, &key_refs)
-                })
-                .await
-                .unwrap_or_else(|error| Err(io::Error::other(error)))
+            let result = if let Some(state_weak) = kv {
+                if let Some(kv_store) = state_weak.upgrade().and_then(|s| s.kv_store_if_open()) {
+                    let root = Arc::clone(root);
+                    kernal_api::async_engine::launch_blocking(move || {
+                        let _root = root;
+                        let key_refs: Vec<&str> = keys.iter().map(String::as_str).collect();
+                        kv_store
+                            .remove_artifact_index_batch(kv_checkpoint::DEFAULT_KV_REPO, &key_refs)
+                    })
+                    .await
+                    .unwrap_or_else(|error| Err(io::Error::other(error)))
+                } else {
+                    Ok(())
+                }
             } else {
                 launch_index_flush(store, root)
                     .await
@@ -271,14 +276,18 @@ async fn process_index_writer_command(
             // commit may end now; disk completion has its own acknowledgement.
             drop(publication);
             let _ = ordered.try_send(());
-            let result = if let Some(kv_store) = kv.and_then(std::sync::Weak::upgrade) {
-                let root = Arc::clone(root);
-                kernal_api::async_engine::launch_blocking(move || {
-                    let _root = root;
-                    kv_store.clear_artifact_index(kv_checkpoint::DEFAULT_KV_REPO)
-                })
-                .await
-                .unwrap_or_else(|error| Err(io::Error::other(error)))
+            let result = if let Some(state_weak) = kv {
+                if let Some(kv_store) = state_weak.upgrade().and_then(|s| s.kv_store_if_open()) {
+                    let root = Arc::clone(root);
+                    kernal_api::async_engine::launch_blocking(move || {
+                        let _root = root;
+                        kv_store.clear_artifact_index(kv_checkpoint::DEFAULT_KV_REPO)
+                    })
+                    .await
+                    .unwrap_or_else(|error| Err(io::Error::other(error)))
+                } else {
+                    Ok(())
+                }
             } else {
                 launch_index_flush(store, root)
                     .await
@@ -495,13 +504,13 @@ pub(super) async fn flush_wal_to_disk_with_kv(
     store: &Arc<ArtifactStore>,
     wal: &mut std::collections::HashMap<String, ArtifactIndex>,
     root: &Arc<CacheRootWriterLease>,
-    kv: Option<&std::sync::Weak<crate::core::kv_store::FjallMetadataStore>>,
+    kv: Option<&std::sync::Weak<super::SharedState>>,
 ) -> bool {
-    if kv.is_some() {
+    if let Some(state_weak) = kv {
         if wal.is_empty() {
             return true;
         }
-        let Some(kv_store) = kv.and_then(std::sync::Weak::upgrade) else {
+        let Some(kv_store) = state_weak.upgrade().and_then(|s| s.kv_store()) else {
             return true;
         };
         let drained: Vec<(String, ArtifactIndex)> = wal.drain().collect();

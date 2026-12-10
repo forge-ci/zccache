@@ -61,7 +61,7 @@ async fn drain(
     save_metadata(state).await;
     save_compiler_hashes(state).await;
     save_system_includes(state).await;
-    if let Some(kv) = state.kv_store() {
+    if let Some(kv) = state.kv_store_if_open() {
         let _ = kernal_api::async_engine::launch_blocking(move || {
             kv_checkpoint::checkpoint_idle(Some(kv.as_ref()), 0)
         })

@@ -273,11 +273,17 @@ pub(super) fn checkpoint_idle(
 /// `artifact_store`, `metadata`, `compiler_hash`, and `system_includes` via
 /// Fjall (or legacy files if KV is unavailable).
 pub(super) fn save_embedded_artifact_store(state: &super::SharedState) -> Result<(), String> {
+    if state.artifact_store.is_empty() && state.kv_store_if_open().is_none() {
+        return Ok(());
+    }
     let kv = state.kv_store();
     sync_artifact_store(kv.as_deref(), &state.artifact_store).map_err(|error| error.to_string())
 }
 
 pub(super) fn save_embedded_metadata(state: &super::SharedState) -> Result<(), String> {
+    if state.cache_system.metadata().is_empty() && state.kv_store_if_open().is_none() {
+        return Ok(());
+    }
     let kv = state.kv_store();
     save_metadata(
         kv.as_deref(),
@@ -288,6 +294,9 @@ pub(super) fn save_embedded_metadata(state: &super::SharedState) -> Result<(), S
 }
 
 pub(super) fn save_embedded_compiler_hashes(state: &super::SharedState) -> Result<(), String> {
+    if state.compiler_hash_cache.entries.is_empty() && state.kv_store_if_open().is_none() {
+        return Ok(());
+    }
     let kv = state.kv_store();
     save_compiler_hashes(
         kv.as_deref(),
@@ -301,6 +310,9 @@ pub(super) fn save_embedded_system_includes(
     state: &super::SharedState,
     includes: &SystemIncludeCache,
 ) -> Result<(), String> {
+    if includes.is_empty() && state.kv_store_if_open().is_none() {
+        return Ok(());
+    }
     let kv = state.kv_store();
     save_system_includes(
         kv.as_deref(),
@@ -315,6 +327,15 @@ pub(super) fn save_embedded_depgraph(
     dg: &DepGraph,
     legacy_path: &Path,
 ) -> Result<(), String> {
+    if dg.stats().context_count == 0 && state.kv_store_if_open().is_none() {
+        if crate::depgraph::take_injected_save_failure_for_tests(legacy_path) {
+            return Err("injected depgraph save failure for test".to_string());
+        }
+        state
+            .dep_graph_persisted
+            .store(true, std::sync::atomic::Ordering::Release);
+        return Ok(());
+    }
     let kv = state.kv_store();
     if kv.is_none() {
         if let Some(parent) = legacy_path.parent() {

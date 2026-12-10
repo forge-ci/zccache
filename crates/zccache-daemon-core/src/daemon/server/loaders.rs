@@ -112,7 +112,7 @@ impl DepGraphSetter {
     /// Fjall before falling back to legacy `depgraph.bin`.
     #[allow(dead_code)]
     pub(crate) fn kv_store(&self) -> Option<Arc<crate::core::kv_store::FjallMetadataStore>> {
-        self.state.kv_store()
+        self.state.kv_store_if_open()
     }
 
     /// Atomically install a loaded depgraph (and optional warning).
@@ -202,7 +202,7 @@ impl ArtifactStoreLoader {
     /// `artifact_store_loaded` is set so subsequent on-demand calls
     /// from `lookup_artifact_with_disk_fallback` short-circuit.
     pub fn load_and_install(self) {
-        let kv = self.state.kv_store();
+        let kv = self.state.kv_store_if_open();
         if let Err(e) = kv_checkpoint::load_artifact_store(kv.as_deref(), &self.store) {
             tracing::warn!("artifact index load failed, continuing with empty store: {e}");
         }
@@ -238,7 +238,7 @@ impl SystemIncludesLoader {
     /// `system_includes_loaded` is set so `run.rs`'s shutdown path
     /// knows the in-memory state is canonical and safe to save.
     pub fn load_and_install(self) {
-        let kv = self.state.kv_store();
+        let kv = self.state.kv_store_if_open();
         match kv_checkpoint::load_system_includes(kv.as_deref(), self.path.as_path()) {
             Ok(loaded) => {
                 let loaded_len = loaded.len();
@@ -281,7 +281,7 @@ impl CompilerHashCacheLoader {
     /// set so `run.rs`'s shutdown path knows the in-memory state is
     /// canonical and safe to save.
     pub fn load_and_install(self) {
-        let kv = self.state.kv_store();
+        let kv = self.state.kv_store_if_open();
         match kv_checkpoint::load_compiler_hashes(kv.as_deref(), self.path.as_path()) {
             Ok(loaded) => {
                 self.state.compiler_hash_cache.merge_from(loaded);
@@ -325,7 +325,7 @@ impl MetadataCacheLoader {
     /// is set so `run.rs`'s shutdown path knows the in-memory state is
     /// canonical and safe to save.
     pub fn load_and_install(self) {
-        let kv = self.state.kv_store();
+        let kv = self.state.kv_store_if_open();
         match kv_checkpoint::load_metadata(kv.as_deref(), self.path.as_path()) {
             Ok(loaded) => {
                 let loaded_len = loaded.len();

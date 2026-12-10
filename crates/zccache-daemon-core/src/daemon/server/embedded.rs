@@ -154,8 +154,8 @@ impl EmbeddedDaemon {
                 .cache_root_lock
                 .lease_for(STATE_TIMEOUT)
                 .expect("index writer startup requires an owned cache root");
-            let kv = self.state.kv_store().map(|store| Arc::downgrade(&store));
-            let task = run_index_writer_with_shared(rx, store, shutdown, root, None, kv);
+            let kv_state = Some(Arc::downgrade(&self.state));
+            let task = run_index_writer_with_shared(rx, store, shutdown, root, None, kv_state);
             // zccache#922: when the embedded host supplied a canonical handle,
             // route the persistent index-writer spawn through it. Otherwise
             // fall back to the ambient runtime (the calling runtime is the
@@ -179,7 +179,7 @@ impl EmbeddedDaemon {
                     if let Err(error) = state.staging.cleanup_abandoned() {
                         tracing::debug!(%error, "abandoned private staging cleanup skipped");
                     }
-                    let kv = state.kv_store();
+                    let kv = state.kv_store_if_open();
                     if let Err(e) =
                         kv_checkpoint::load_artifact_store(kv.as_deref(), &state.artifact_store)
                     {
@@ -680,44 +680,56 @@ fn drop_time_checkpoint(state: &SharedState) {
     // and merges it in the background (#784 phase 2d), and the moment that
     // treatment reaches the embedded path an ungated flush here would silently
     // destroy the accumulated index. Cheap gate, unbounded downside.
-    let kv = state.kv_store();
-    if state.artifact_store_loaded.load(Ordering::Acquire)
-        && kv_checkpoint::sync_artifact_store(kv.as_deref(), &state.artifact_store).is_ok()
-    {
-        persisted.push("index");
-    }
+    let has_dirty_state = (state.artifact_store_loaded.load(Ordering::Acquire)
+        && !state.artifact_store.is_empty())
+        || (state.dep_graph_load_complete.load(Ordering::Acquire)
+            && state.with_depgraph_snapshot(|dg| dg.stats().context_count > 0))
+        || (state.metadata_cache_loaded.load(Ordering::Acquire)
+            && !state.cache_system.metadata().is_empty());
+    let kv = if has_dirty_state {
+        state.kv_store()
+    } else {
+        state.kv_store_if_open()
+    };
+    if has_dirty_state || kv.is_some() {
+        if state.artifact_store_loaded.load(Ordering::Acquire)
+            && kv_checkpoint::sync_artifact_store(kv.as_deref(), &state.artifact_store).is_ok()
+        {
+            persisted.push("index");
+        }
 
-    if state.dep_graph_load_complete.load(Ordering::Acquire) {
-        let depgraph_path = depgraph_file_path_for_cache_dir(&state.cache_dir);
-        if kv.is_none() {
-            if let Some(parent) = depgraph_path.parent() {
-                std::fs::create_dir_all(parent).ok();
+        if state.dep_graph_load_complete.load(Ordering::Acquire) {
+            let depgraph_path = depgraph_file_path_for_cache_dir(&state.cache_dir);
+            if kv.is_none() {
+                if let Some(parent) = depgraph_path.parent() {
+                    std::fs::create_dir_all(parent).ok();
+                }
+            }
+            // zccache#1661: a failed save is logged and the drop carries on to the
+            // metadata snapshot; it must never abort the rest of the recovery.
+            match state.with_depgraph_snapshot(|dg| {
+                kv_checkpoint::save_depgraph(kv.as_deref(), dg, &depgraph_path, 0)
+            }) {
+                Ok(()) => persisted.push("depgraph"),
+                Err(error) => tracing::warn!(
+                    path = %depgraph_path.display(),
+                    "embedded drop: depgraph save failed, continuing: {error}"
+                ),
             }
         }
-        // zccache#1661: a failed save is logged and the drop carries on to the
-        // metadata snapshot; it must never abort the rest of the recovery.
-        match state.with_depgraph_snapshot(|dg| {
-            kv_checkpoint::save_depgraph(kv.as_deref(), dg, &depgraph_path, 0)
-        }) {
-            Ok(()) => persisted.push("depgraph"),
-            Err(error) => tracing::warn!(
-                path = %depgraph_path.display(),
-                "embedded drop: depgraph save failed, continuing: {error}"
-            ),
-        }
-    }
 
-    if state.metadata_cache_loaded.load(Ordering::Acquire)
-        && kv_checkpoint::save_metadata(
-            kv.as_deref(),
-            state.cache_system.metadata(),
-            state.metadata_path.as_path(),
-        )
-        .is_ok()
-    {
-        persisted.push("metadata");
+        if state.metadata_cache_loaded.load(Ordering::Acquire)
+            && kv_checkpoint::save_metadata(
+                kv.as_deref(),
+                state.cache_system.metadata(),
+                state.metadata_path.as_path(),
+            )
+            .is_ok()
+        {
+            persisted.push("metadata");
+        }
+        let _ = kv_checkpoint::checkpoint_idle(kv.as_deref(), 0);
     }
-    let _ = kv_checkpoint::checkpoint_idle(kv.as_deref(), 0);
     drop(kv);
     state.release_kv_store();
     if let Err(error) = state.record_checkpoint_files().and_then(|()| {
@@ -852,7 +864,11 @@ async fn flush_embedded_state(
     let artifact_state = Arc::clone(state);
     steps.push(
         flush_step("artifact_store", async move {
-            if artifact_state.kv_store().is_some() {
+            if artifact_state.artifact_store.is_empty()
+                && artifact_state.kv_store_if_open().is_none()
+            {
+                Ok(())
+            } else if artifact_state.kv_store().is_some() {
                 launch_embedded_blocking(runtime_handle, move || {
                     kv_checkpoint::save_embedded_artifact_store(&artifact_state)
                 })
@@ -938,7 +954,7 @@ async fn flush_embedded_state(
         .await,
     );
 
-    if let Some(kv) = state.kv_store() {
+    if let Some(kv) = state.kv_store_if_open() {
         let _ = launch_embedded_blocking(runtime_handle, move || {
             kv_checkpoint::checkpoint_idle(Some(&kv), 0)
         })

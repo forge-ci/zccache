@@ -209,7 +209,11 @@ pub(super) fn new_shared_state(
         KvError::Io(error) => error,
         other => std::io::Error::other(format!("cannot open exec cache: {other}")),
     })?;
-    let kv_store = kv_checkpoint::open_daemon_kv(cache_dir.as_path());
+    let kv_store = if cache_dir.as_path().join("kv").exists() {
+        kv_checkpoint::open_daemon_kv(cache_dir.as_path())
+    } else {
+        None
+    };
     if let Some(ref kv) = kv_store {
         crate::daemon::server::rustc::library_metadata::set_durable_kv(kv);
     }
@@ -257,6 +261,8 @@ pub(super) fn new_shared_state(
         daemon_namespace: crate::core::config::daemon_namespace_label(),
         cache_dir: cache_dir.clone(),
         kv_store: arc_swap::ArcSwapOption::new(kv_store),
+        kv_store_init: StdMutex::new(()),
+        kv_store_released: AtomicBool::new(false),
         private_daemon: PrivateDaemonLifecycle::new(),
         sessions: SessionManager::new(std::time::Duration::from_secs(300)),
         session_staged_profiles: DashMap::new(),

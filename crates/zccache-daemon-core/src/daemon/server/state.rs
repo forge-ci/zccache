@@ -70,6 +70,12 @@ pub(super) struct SharedState {
     /// Stored in `ArcSwapOption` so graceful shutdown releases Fjall's exclusive
     /// directory lock deterministically alongside `cache_root_lock.release()`.
     pub(super) kv_store: arc_swap::ArcSwapOption<crate::core::kv_store::FjallMetadataStore>,
+    /// Serializes lazy on-demand opening of `<cache_dir>/kv/`.
+    pub(super) kv_store_init: StdMutex<()>,
+    /// Once shutdown calls [`SharedState::release_kv_store`], prevents late
+    /// background tasks from reopening `<cache_dir>/kv/` and reclaiming Fjall's
+    /// exclusive directory lock.
+    pub(super) kv_store_released: AtomicBool,
     /// Private daemon lifetime/ref-count state.
     pub(super) private_daemon: PrivateDaemonLifecycle,
     pub(super) sessions: SessionManager,
@@ -428,11 +434,42 @@ pub(super) struct SharedState {
 }
 
 impl SharedState {
-    pub(super) fn kv_store(&self) -> Option<Arc<crate::core::kv_store::FjallMetadataStore>> {
+    /// Return the Fjall KV store only if it is already open (used on read-only
+    /// startup loaders and idle/shutdown checkpoints so clean empty cache roots
+    /// avoid eager Fjall database creation and `fsync` storms).
+    pub(super) fn kv_store_if_open(
+        &self,
+    ) -> Option<Arc<crate::core::kv_store::FjallMetadataStore>> {
         self.kv_store.load_full()
     }
 
+    /// Return the Fjall KV store, lazily opening `<cache_dir>/kv/` on first
+    /// write or explicit access unless [`Self::release_kv_store`] has run.
+    pub(super) fn kv_store(&self) -> Option<Arc<crate::core::kv_store::FjallMetadataStore>> {
+        if let Some(store) = self.kv_store.load_full() {
+            return Some(store);
+        }
+        if self.kv_store_released.load(Ordering::Acquire) {
+            return None;
+        }
+        let Ok(_guard) = self.kv_store_init.lock_for(STATE_TIMEOUT) else {
+            return None;
+        };
+        if let Some(store) = self.kv_store.load_full() {
+            return Some(store);
+        }
+        if self.kv_store_released.load(Ordering::Acquire) {
+            return None;
+        }
+        let store = kv_checkpoint::open_daemon_kv(self.cache_dir.as_path())?;
+        crate::daemon::server::rustc::library_metadata::set_durable_kv(&store);
+        self.kv_store.store(Some(Arc::clone(&store)));
+        Some(store)
+    }
+
     pub(super) fn release_kv_store(&self) {
+        self.kv_store_released.store(true, Ordering::Release);
+        let _guard = self.kv_store_init.lock_for(STATE_TIMEOUT);
         self.kv_store.store(None);
     }
     pub(super) fn record_checkpoint_files(&self) -> std::io::Result<()> {

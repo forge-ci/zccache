@@ -98,7 +98,7 @@ pub(super) async fn load_persisted_caches(
         .phase(
             "metadata",
             super::embedded::launch_embedded_blocking(runtime_handle, move || {
-                let kv = metadata_state.kv_store();
+                let kv = metadata_state.kv_store_if_open();
                 match kv_checkpoint::load_metadata(kv.as_deref(), metadata_path.as_path()) {
                     Ok(loaded) => metadata_state.cache_system.metadata().merge_from(loaded),
                     Err(e) => tracing::warn!(
@@ -119,7 +119,7 @@ pub(super) async fn load_persisted_caches(
         .phase(
             "compiler_hash",
             super::embedded::launch_embedded_blocking(runtime_handle, move || {
-                let kv = compiler_state.kv_store();
+                let kv = compiler_state.kv_store_if_open();
                 match kv_checkpoint::load_compiler_hashes(
                     kv.as_deref(),
                     compiler_hash_cache_path.as_path(),
@@ -143,7 +143,7 @@ pub(super) async fn load_persisted_caches(
         .phase(
             "system_includes",
             super::embedded::launch_embedded_blocking(runtime_handle, move || {
-                let kv = includes_state.kv_store();
+                let kv = includes_state.kv_store_if_open();
                 match kv_checkpoint::load_system_includes(
                     kv.as_deref(),
                     system_includes_cache_path.as_path(),
@@ -212,7 +212,7 @@ pub(super) fn spawn_depgraph_load(
         #[cfg(test)]
         wait_while_test_holds_load(depgraph_path.as_path());
         let contexts = state.with_depgraph_snapshot(|_| {
-            let kv = state.kv_store();
+            let kv = state.kv_store_if_open();
             let outcome = kv_checkpoint::load_depgraph(kv.as_deref(), depgraph_path.as_path());
             let warning = outcome.warning(depgraph_path.as_path());
             let contexts = if let Some(graph) = outcome.into_graph() {

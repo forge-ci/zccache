@@ -89,9 +89,9 @@ impl DaemonServer {
             let runtime = kernal_api::async_engine::RuntimeHandle::current()
                 .expect("daemon run requires an async runtime");
             let shared = self.state.shared_publisher.get().cloned();
-            let kv = self.state.kv_store().map(|store| Arc::downgrade(&store));
+            let kv_state = Some(Arc::downgrade(&self.state));
             index_writer_handle = Some(runtime.launch(run_index_writer_with_shared(
-                rx, store, shutdown, root, shared, kv,
+                rx, store, shutdown, root, shared, kv_state,
             )));
         }
 
