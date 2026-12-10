@@ -280,6 +280,11 @@ async fn a_depgraph_failure_does_not_abort_embedded_shutdown() {
             .is_ok());
     }
 
+    assert!(super::super::embedded_bringup::await_depgraph_load(&state).await);
+    state
+        .dep_graph
+        .load()
+        .register(context(tmp.path(), "dirty.c"));
     crate::depgraph::inject_save_failures_for_tests(tmp.path(), 1);
     let report = daemon.shutdown().await;
     crate::depgraph::inject_save_failures_for_tests(tmp.path(), 0);

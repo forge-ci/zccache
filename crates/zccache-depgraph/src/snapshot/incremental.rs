@@ -135,15 +135,31 @@ impl DepGraph {
         self.migration_requested.store(false, Ordering::Release);
         Ok(())
     }
-    pub(super) fn checkpoint_incremental_locked(&self, path: &Path) -> Result<(), SnapshotError> {
+    pub(super) fn checkpoint_incremental_locked_with(
+        &self,
+        path: &Path,
+        opts: &SaveOptions,
+    ) -> Result<(), SnapshotError> {
         self.persist_incremental_locked(path)?;
         let journal = self.journal(path);
         let view = journal.read().map_err(io_error)?;
         let covered = view.covered.clone();
-        let contexts: Vec<_> = replay(view, Vec::new())?.into_values().collect();
-        journal
-            .checkpoint(&encode_record(&contexts).map_err(io_error)?, &covered)
-            .map_err(io_error)
+        let mut contexts: Vec<_> = replay(view, Vec::new())?.into_values().collect();
+        let mut encoded = encode_record(&contexts).map_err(io_error)?;
+        for _ in 0..16 {
+            if encoded.len() as u64 <= opts.budget_bytes || contexts.is_empty() {
+                break;
+            }
+            contexts.sort_by_key(|ctx| ctx.last_accessed_unix_ms);
+            let drop_count = (contexts.len() / 4).max(1);
+            let victims: Vec<ContextKey> = contexts
+                .drain(..drop_count)
+                .map(|ctx| ContextKey::from_raw(ctx.context_key))
+                .collect();
+            self.evict_contexts(&victims);
+            encoded = encode_record(&contexts).map_err(io_error)?;
+        }
+        journal.checkpoint(&encoded, &covered).map_err(io_error)
     }
 }
 pub(super) fn load_committed(
@@ -398,5 +414,51 @@ mod tests {
             load_from_file(&path).unwrap().contexts_with_artifact_key(),
             0
         );
+    }
+
+    #[test]
+    fn save_to_file_with_incremental_skips_legacy_depgraph_bin_rewrite() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("depgraph.bin");
+        let graph = DepGraph::new();
+        let k1 = graph.register(super::super::tests::make_ctx("one.c"));
+        graph
+            .update(
+                &k1,
+                ScanResult {
+                    resolved: Vec::new(),
+                    unresolved: Vec::new(),
+                    has_computed: false,
+                },
+                super::super::tests::dummy_hash,
+            )
+            .unwrap();
+        graph.persist_incremental(&path).unwrap();
+        assert!(!path.exists());
+
+        let k2 = graph.register(super::super::tests::make_ctx("two.c"));
+        graph
+            .update(
+                &k2,
+                ScanResult {
+                    resolved: Vec::new(),
+                    unresolved: Vec::new(),
+                    has_computed: false,
+                },
+                super::super::tests::dummy_hash,
+            )
+            .unwrap();
+        save_to_file(&graph, &path).unwrap();
+
+        assert!(
+            !path.exists(),
+            "save_to_file must not rewrite legacy depgraph.bin when incremental checkpoint succeeds"
+        );
+        assert!(
+            !path.with_extension("bin.tmp").exists(),
+            "no legacy depgraph.bin.tmp should be left behind"
+        );
+        let restored = load_from_file(&path).unwrap();
+        assert_eq!(restored.contexts_with_artifact_key(), 2);
     }
 }

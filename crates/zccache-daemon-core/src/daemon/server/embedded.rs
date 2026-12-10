@@ -917,9 +917,19 @@ async fn flush_embedded_state(
         }
     }
 
+    let mut any_persisted = false;
+
     let artifact_entries = state.artifact_store.len() as u64;
+    let artifact_dirty =
+        state.artifact_store.is_dirty() || state.artifact_store.has_pending_entries();
+    if artifact_dirty {
+        any_persisted = true;
+    }
     steps.push(
-        flush_step("artifact_store", async {
+        flush_step("artifact_store", async move {
+            if !artifact_dirty {
+                return Ok(());
+            }
             Arc::clone(&state.artifact_store)
                 .flush_async()
                 .await
@@ -930,10 +940,17 @@ async fn flush_embedded_state(
 
     let metadata_entries = state.cache_system.metadata().len() as u64;
     if state.metadata_cache_loaded.load(Ordering::Acquire) {
+        let metadata_dirty = state.cache_system.metadata().take_dirty();
+        if metadata_dirty {
+            any_persisted = true;
+        }
         let metadata_state = Arc::clone(state);
         let metadata_path = state.metadata_path.clone();
         steps.push(
             flush_step("metadata", async move {
+                if !metadata_dirty {
+                    return Ok(());
+                }
                 launch_embedded_blocking(runtime_handle, move || {
                     metadata_state
                         .cache_system
@@ -949,10 +966,17 @@ async fn flush_embedded_state(
     }
 
     if state.compiler_hash_cache_loaded.load(Ordering::Acquire) {
+        let compiler_dirty = state.compiler_hash_cache.take_dirty();
+        if compiler_dirty {
+            any_persisted = true;
+        }
         let compiler_state = Arc::clone(state);
         let compiler_hash_cache_path = state.compiler_hash_cache_path.clone();
         steps.push(
             flush_step("compiler_hash", async move {
+                if !compiler_dirty {
+                    return Ok(());
+                }
                 launch_embedded_blocking(runtime_handle, move || {
                     compiler_state
                         .compiler_hash_cache
@@ -969,11 +993,19 @@ async fn flush_embedded_state(
     if state.system_includes_loaded.load(Ordering::Acquire) {
         let includes = state
             .system_includes
-            .with_for(STATE_TIMEOUT, |includes| includes.clone())
+            .with_for(STATE_TIMEOUT, |includes| {
+                includes.take_dirty().then(|| includes.clone())
+            })
             .await;
+        if includes.is_some() {
+            any_persisted = true;
+        }
         let system_includes_cache_path = state.system_includes_cache_path.clone();
         steps.push(
             flush_step("system_includes", async move {
+                let Some(includes) = includes else {
+                    return Ok(());
+                };
                 launch_embedded_blocking(runtime_handle, move || {
                     includes
                         .save_to_disk(system_includes_cache_path.as_path())
@@ -991,6 +1023,8 @@ async fn flush_embedded_state(
     // budget can keep their latest state even when the graph is still loading.
     let depgraph_path = embedded_depgraph_file_path(state);
     let depgraph_state = Arc::clone(state);
+    let depgraph_persisted = Arc::new(AtomicBool::new(false));
+    let depgraph_persisted_step = Arc::clone(&depgraph_persisted);
     steps.push(
         flush_step("depgraph", async move {
             if !super::embedded_bringup::await_depgraph_load(&depgraph_state).await {
@@ -999,6 +1033,11 @@ async fn flush_embedded_state(
                 );
                 return Ok(());
             }
+            let dg = depgraph_state.dep_graph.load_full();
+            if !dg.take_dirty() && !dg.has_pending_contexts() {
+                return Ok(());
+            }
+            depgraph_persisted_step.store(true, Ordering::Release);
             run_depgraph_save_with(Arc::clone(&depgraph_state), runtime_handle, move |dg| {
                 if let Some(parent) = depgraph_path.parent() {
                     std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
@@ -1015,9 +1054,15 @@ async fn flush_embedded_state(
         })
         .await,
     );
+    if depgraph_persisted.load(Ordering::Acquire) {
+        any_persisted = true;
+    }
 
     steps.push(
         flush_step("durability_flush", async {
+            if !any_persisted {
+                return Ok(());
+            }
             state
                 .record_checkpoint_files()
                 .map_err(|error| error.to_string())?;

@@ -52,6 +52,8 @@ fn kv_error(error: KvError) -> io::Error {
 pub struct JournalState {
     batches: AtomicUsize,
     observed_ns: AtomicU64,
+    #[cfg(test)]
+    read_count: AtomicUsize,
 }
 
 impl JournalState {
@@ -59,6 +61,12 @@ impl JournalState {
     #[must_use]
     pub fn needs_checkpoint(&self) -> bool {
         self.batches.load(Ordering::Acquire) >= MAX_BATCHES
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub fn read_count(&self) -> usize {
+        self.read_count.load(Ordering::Acquire)
     }
 }
 
@@ -255,6 +263,8 @@ impl<'a> Journal<'a> {
     }
 
     pub fn read(&self) -> io::Result<JournalView> {
+        #[cfg(test)]
+        self.state.read_count.fetch_add(1, Ordering::AcqRel);
         if !self.root.as_path().exists() {
             return Ok(JournalView {
                 checkpoint: None,

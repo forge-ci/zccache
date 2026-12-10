@@ -454,12 +454,33 @@ impl ArtifactStore {
     /// The actual write, called with [`Self::flush_lock`] held and the dirty
     /// flag already cleared by [`Self::flush`].
     fn flush_locked(&self) -> std::io::Result<()> {
+        let pending_keys: Vec<String> = self
+            .pending
+            .iter()
+            .map(|entry| entry.key().clone())
+            .collect::<Vec<_>>()
+            .into_iter()
+            .filter_map(|key| self.pending.remove(&key).map(|(k, ())| k))
+            .collect();
+        let was_cleared = self
+            .clear_requested
+            .swap(false, std::sync::atomic::Ordering::AcqRel);
         let snapshot: Vec<(String, ArtifactIndex)> = self
             .entries
             .iter()
             .map(|e| (e.key().clone(), e.value().clone()))
             .collect();
-        self.write_legacy_rows(&snapshot)
+        let result = self.write_legacy_rows(&snapshot);
+        if result.is_err() {
+            for key in pending_keys {
+                self.pending.entry(key).or_insert(());
+            }
+            if was_cleared {
+                self.clear_requested
+                    .store(true, std::sync::atomic::Ordering::Release);
+            }
+        }
+        result
     }
 
     fn write_legacy_rows(&self, snapshot: &[(String, ArtifactIndex)]) -> std::io::Result<()> {
