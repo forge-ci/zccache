@@ -153,6 +153,7 @@ pub fn run_with(args: Args) {
             Some(path) => crate::daemon::trampoline::redirect_stdio_to_log(path),
             None => crate::daemon::trampoline::detach_stdio(),
         }
+        crate::daemon::trampoline::restore_io_priority();
         init_tracing(&args.log_level);
         // Long-lived process: release exe-file lock and cwd handle so
         // `pip install --upgrade zccache` and `rm -rf <project>` can
