@@ -179,6 +179,7 @@ async fn cancellation_interrupts_a_stalled_body() {
     let url = stalled_server(partial_body).await;
     let source = CancellationSource::new();
     let patient = HttpPolicy {
+        headers: HANG * 2,
         stall: HANG * 2,
         ..SHORT
     };
