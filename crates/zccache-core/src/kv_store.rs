@@ -203,12 +203,13 @@ impl FjallMetadataStore {
         std::fs::create_dir_all(dir)?;
         let db = Database::builder(dir)
             .cache_size(config.cache_size_bytes)
+            .worker_threads(1)
             .max_journal_value_bytes(Some(config.max_journal_value_bytes))
             .manual_journal_persist(true)
             .open()
             .map_err(fjall_err)?;
 
-        let store = Self {
+        Ok(Self {
             root: NormalizedPath::new(dir),
             config,
             db,
@@ -216,19 +217,7 @@ impl FjallMetadataStore {
             resident_shards: DashMap::new(),
             buffered_flushes: AtomicU64::new(0),
             sync_flushes: AtomicU64::new(0),
-        };
-        // Pre-open singleton keyspaces with strict `PinningPolicy::all(false)`.
-        for name in [
-            PORTABLE_DEPS_NAMESPACE,
-            KS_META_FSCACHE,
-            KS_META_COMPILER_HASH,
-            KS_META_SYSTEM_INCLUDES,
-            KS_RUST_LIB_META_V1,
-            KS_REPO_REGISTRY,
-        ] {
-            let _ = store.ensure_keyspace(name)?;
-        }
-        Ok(store)
+        })
     }
 
     /// Root directory of this Fjall store on disk.
@@ -470,7 +459,10 @@ impl FjallMetadataStore {
     /// Read all depgraph entries for a single `repo_id`.
     pub fn list_depgraph_entries(&self, repo_id: &str) -> io::Result<Vec<(Vec<u8>, Vec<u8>)>> {
         let canonical = canonical_repo_identity(repo_id);
-        let ks = self.repo_keyspace(&canonical)?;
+        let ks_name = repo_keyspace_name(&canonical);
+        let Some(ks) = self.existing_keyspace(&ks_name)? else {
+            return Ok(Vec::new());
+        };
         collect_prefixed(&ks, PREFIX_DEPGRAPH)
     }
 
@@ -480,7 +472,10 @@ impl FjallMetadataStore {
         repo_id: &str,
     ) -> io::Result<Vec<(Vec<u8>, Vec<u8>)>> {
         let canonical = canonical_repo_identity(repo_id);
-        let ks = self.repo_keyspace(&canonical)?;
+        let ks_name = repo_keyspace_name(&canonical);
+        let Some(ks) = self.existing_keyspace(&ks_name)? else {
+            return Ok(Vec::new());
+        };
         collect_prefixed(&ks, PREFIX_ARTIFACT_INDEX)
     }
 
@@ -495,7 +490,9 @@ impl FjallMetadataStore {
 
     /// Fetch a `rust-library-metadata-v1` probe result from `rust_lib_meta_v1`.
     pub fn get_rust_lib_meta(&self, key: &str) -> io::Result<Option<String>> {
-        let ks = self.ensure_keyspace(KS_RUST_LIB_META_V1)?;
+        let Some(ks) = self.existing_keyspace(KS_RUST_LIB_META_V1)? else {
+            return Ok(None);
+        };
         let Some(bytes) = ks.get(key.as_bytes()).map_err(fjall_err)? else {
             return Ok(None);
         };
@@ -521,7 +518,9 @@ impl FjallMetadataStore {
         kind: SingletonMetaKind,
         key: &[u8],
     ) -> io::Result<Option<Vec<u8>>> {
-        let ks = self.ensure_keyspace(kind.keyspace_name())?;
+        let Some(ks) = self.existing_keyspace(kind.keyspace_name())? else {
+            return Ok(None);
+        };
         Ok(ks.get(key).map_err(fjall_err)?.map(|slice| slice.to_vec()))
     }
 
@@ -704,6 +703,16 @@ impl FjallMetadataStore {
             }
         }
         Ok(ks)
+    }
+
+    fn existing_keyspace(&self, name: &str) -> io::Result<Option<Keyspace>> {
+        if let Some(existing) = self.keyspaces.get(name) {
+            return Ok(Some(existing.value().clone()));
+        }
+        if !self.db.keyspace_exists(name) {
+            return Ok(None);
+        }
+        Ok(Some(self.ensure_keyspace(name)?))
     }
 
     fn ensure_keyspace(&self, name: &str) -> io::Result<Keyspace> {
