@@ -201,6 +201,8 @@ fn raw_link_and_clone_calls_stay_in_mode_aware_modules() {
         // `zccache warm` and rust-plan bundles (`tiers_for_shareable`).
         "zccache-cli-core/src/cli/commands/warm_delivery.rs",
         "zccache-artifact/src/rust_plan/local.rs",
+        // Snapshot export respects `MaterializationMode::from_env()` (soldr#4708).
+        "zccache-artifact/src/layout.rs",
     ];
     let needles = [concat!("fs::hard_", "link("), concat!("reflink_", "file(")];
     let offenders: Vec<String> = production_sources()

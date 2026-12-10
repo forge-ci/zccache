@@ -549,8 +549,44 @@ impl FjallMetadataStore {
     /// open keyspace memtables into compressed SSTables and calls
     /// `PersistMode::SyncAll`.
     pub fn sync_durable(&self) -> io::Result<()> {
-        for ks in self.keyspaces.iter() {
-            ks.value().rotate_memtable_and_wait().map_err(fjall_err)?;
+        if !self.root.as_path().exists() {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("fjall kv store directory missing: {}", self.root.display()),
+            ));
+        }
+        let keyspaces: Vec<Keyspace> = self
+            .keyspaces
+            .iter()
+            .map(|entry| entry.value().clone())
+            .collect();
+        let mut rotated = Vec::new();
+        for ks in keyspaces {
+            if ks.rotate_memtable().map_err(fjall_err)? {
+                rotated.push(ks);
+            }
+        }
+        if !rotated.is_empty() {
+            let started = std::time::Instant::now();
+            let budget = std::time::Duration::from_secs(5);
+            while self.db.outstanding_flushes() > 0
+                || self.db.journal_count() > 1
+                || rotated.iter().any(|ks| ks.sealed_memtable_count() > 0)
+            {
+                if !self.root.as_path().exists() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::NotFound,
+                        format!(
+                            "fjall kv store directory removed during flush: {}",
+                            self.root.display()
+                        ),
+                    ));
+                }
+                if started.elapsed() >= budget {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
         }
         self.db.persist(PersistMode::SyncAll).map_err(fjall_err)?;
         self.sync_flushes.fetch_add(1, Ordering::Relaxed);

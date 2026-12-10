@@ -179,6 +179,11 @@ pub(super) fn save_depgraph(
     let Some(store) = kv else {
         return crate::depgraph::save_to_file(graph, legacy_path);
     };
+    if crate::depgraph::take_injected_save_failure_for_tests(legacy_path) {
+        return Err(crate::depgraph::SnapshotError::Io(io::Error::other(
+            "injected depgraph save failure for test",
+        )));
+    }
     let _ = graph.save_to_fjall(store, DEFAULT_KV_REPO)?;
     let _ = store
         .checkpoint_idle(inflight_compiles)

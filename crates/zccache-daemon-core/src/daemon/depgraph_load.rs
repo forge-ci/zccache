@@ -64,6 +64,7 @@ pub(crate) fn snapshot_bytes(path: &Path) -> Option<u64> {
 ///
 /// Emits the durable lifecycle event for every degraded arm before returning;
 /// callers only have to print the warning and install the result.
+#[cfg(test)]
 pub(crate) fn load_for_startup(path: &Path) -> StartupLoad {
     load_for_startup_with_kv(path, None)
 }

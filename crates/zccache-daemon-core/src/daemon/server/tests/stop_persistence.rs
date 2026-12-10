@@ -101,7 +101,7 @@ async fn start_on(cache: &std::path::Path) -> (String, tokio::task::JoinHandle<(
     let mut server = super::bind_isolated_server_at(&endpoint, cache);
     let path = depgraph_file_path_for_cache_dir(&server.state.cache_dir);
     if let crate::depgraph::DepGraphLoadOutcome::Loaded { graph } =
-        crate::depgraph::classify_load(path.as_path())
+        kv_checkpoint::load_depgraph(server.state.kv_store().as_deref(), path.as_path())
     {
         server.set_dep_graph(graph);
     }
@@ -239,6 +239,8 @@ async fn stop_persistence_disk_failure_returns_typed_error() {
     let endpoint = crate::ipc::unique_test_endpoint();
     let mut server = super::bind_isolated_server_at(&endpoint, cache.path());
     let state = server.test_state_arc();
+    // Exercise legacy flush disk failure directly on shutdown.
+    state.release_kv_store();
     let index = crate::core::config::index_path_from_cache_dir(&state.cache_dir);
     std::fs::write(
         index.as_path().with_extension("entries"),
