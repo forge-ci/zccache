@@ -185,25 +185,52 @@ async fn shutdown_persists_every_cache_when_dirty() {
     assert_eq!(resp, Some(Response::ShuttingDown));
     handle.await.unwrap();
 
+    let kv =
+        crate::core::kv_store::FjallMetadataStore::open_default(&cache_dir.as_path().join("kv"))
+            .expect("reopen Fjall KV store after shutdown");
     assert!(
-        index_path.as_path().exists(),
-        "a dirty artifact store must still be persisted at shutdown"
+        !kv.list_artifact_index_entries("default")
+            .unwrap()
+            .is_empty(),
+        "a dirty artifact store must still be persisted in Fjall at shutdown"
     );
     assert!(
-        depgraph_path.as_path().exists(),
-        "a dirty depgraph must still be persisted at shutdown"
+        !kv.list_depgraph_entries("default").unwrap().is_empty(),
+        "a dirty depgraph must still be persisted in Fjall at shutdown"
     );
     assert!(
-        metadata_path.as_path().exists(),
-        "a dirty metadata cache must still be persisted at shutdown"
+        kv.get_singleton_meta(
+            crate::core::kv_store::SingletonMetaKind::FscacheMetadata,
+            b"snapshot",
+        )
+        .unwrap()
+        .is_some(),
+        "a dirty metadata cache must still be persisted in Fjall at shutdown"
     );
     assert!(
-        compiler_hash_path.as_path().exists(),
-        "a dirty compiler-hash cache must still be persisted at shutdown"
+        kv.get_singleton_meta(
+            crate::core::kv_store::SingletonMetaKind::CompilerHash,
+            b"snapshot",
+        )
+        .unwrap()
+        .is_some(),
+        "a dirty compiler-hash cache must still be persisted in Fjall at shutdown"
     );
     assert!(
-        system_includes_path.as_path().exists(),
-        "a dirty system-includes cache must still be persisted at shutdown"
+        kv.get_singleton_meta(
+            crate::core::kv_store::SingletonMetaKind::SystemIncludes,
+            b"snapshot",
+        )
+        .unwrap()
+        .is_some(),
+        "a dirty system-includes cache must still be persisted in Fjall at shutdown"
+    );
+    let _ = (
+        index_path,
+        depgraph_path,
+        metadata_path,
+        compiler_hash_path,
+        system_includes_path,
     );
 }
 

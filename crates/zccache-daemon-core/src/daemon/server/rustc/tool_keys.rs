@@ -51,6 +51,17 @@ pub(super) fn normalize_managed_remaps(
         // NUL cannot occur in real argv, so the marker cannot alias a literal source.
         *remap = format!("\0managed-remap:{name}={destination}");
     }
+    for remap in remaps.iter_mut() {
+        if let Some((source, destination)) = remap.rsplit_once('=') {
+            if destination == super::super::OUT_DIR_REMAP_TOKEN {
+                if let Some(suffix) =
+                    super::super::target_relative_out_dir_suffix(Path::new(source))
+                {
+                    *remap = format!("\0managed-out-dir-remap:{suffix}={destination}");
+                }
+            }
+        }
+    }
     remaps.sort_unstable();
 }
 

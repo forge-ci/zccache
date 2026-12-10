@@ -31,6 +31,7 @@ use super::scanner::{IncludeDirective, IncludeKind};
 use super::search_paths::IncludeSearchPaths;
 
 mod incremental;
+mod kv_persist;
 mod persistence;
 pub mod quarantine;
 #[cfg(test)]
@@ -38,8 +39,8 @@ mod tests;
 
 pub use persistence::{
     classify_load, depgraph_file_path, inject_save_failures_for_tests, load_from_file,
-    load_from_file_with, save_to_file, save_to_file_with, DepGraphLoadOutcome, LoadOptions,
-    SaveOptions, GC_TTL, SNAPSHOT_BUDGET_BYTES,
+    load_from_file_with, save_to_file, save_to_file_with, take_injected_save_failure_for_tests,
+    DepGraphLoadOutcome, LoadOptions, SaveOptions, GC_TTL, SNAPSHOT_BUDGET_BYTES,
 };
 
 /// On-disk format version. Bump when snapshot layout changes.

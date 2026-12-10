@@ -154,7 +154,8 @@ impl EmbeddedDaemon {
                 .cache_root_lock
                 .lease_for(STATE_TIMEOUT)
                 .expect("index writer startup requires an owned cache root");
-            let task = run_index_writer(rx, store, shutdown, root);
+            let kv_state = Some(Arc::downgrade(&self.state));
+            let task = run_index_writer_with_shared(rx, store, shutdown, root, None, kv_state);
             // zccache#922: when the embedded host supplied a canonical handle,
             // route the persistent index-writer spawn through it. Otherwise
             // fall back to the ambient runtime (the calling runtime is the
@@ -178,7 +179,10 @@ impl EmbeddedDaemon {
                     if let Err(error) = state.staging.cleanup_abandoned() {
                         tracing::debug!(%error, "abandoned private staging cleanup skipped");
                     }
-                    if let Err(e) = state.artifact_store.load_from_disk() {
+                    let kv = state.kv_store_if_open();
+                    if let Err(e) =
+                        kv_checkpoint::load_artifact_store(kv.as_deref(), &state.artifact_store)
+                    {
                         tracing::warn!(
                             "embedded artifact index load failed, continuing empty: {e}"
                         );
@@ -480,6 +484,7 @@ impl EmbeddedDaemon {
         if report.steps.iter().any(|step| {
             step.step == "durability_flush" && matches!(step.outcome, FlushStepOutcome::Completed)
         }) {
+            self.state.release_kv_store();
             self.state.cache_root_lock.release();
         }
         report
@@ -675,35 +680,58 @@ fn drop_time_checkpoint(state: &SharedState) {
     // and merges it in the background (#784 phase 2d), and the moment that
     // treatment reaches the embedded path an ungated flush here would silently
     // destroy the accumulated index. Cheap gate, unbounded downside.
-    if state.artifact_store_loaded.load(Ordering::Acquire) && state.artifact_store.flush().is_ok() {
-        persisted.push("index");
-    }
-
-    if state.dep_graph_load_complete.load(Ordering::Acquire) {
-        let depgraph_path = depgraph_file_path_for_cache_dir(&state.cache_dir);
-        if let Some(parent) = depgraph_path.parent() {
-            std::fs::create_dir_all(parent).ok();
+    let has_dirty_state = (state.artifact_store_loaded.load(Ordering::Acquire)
+        && !state.artifact_store.is_empty())
+        || (state.dep_graph_load_complete.load(Ordering::Acquire)
+            && state.with_depgraph_snapshot(|dg| dg.stats().context_count > 0))
+        || (state.metadata_cache_loaded.load(Ordering::Acquire)
+            && !state.cache_system.metadata().is_empty());
+    let kv = if has_dirty_state {
+        state.kv_store()
+    } else {
+        state.kv_store_if_open()
+    };
+    if has_dirty_state || kv.is_some() {
+        if state.artifact_store_loaded.load(Ordering::Acquire)
+            && kv_checkpoint::sync_artifact_store(kv.as_deref(), &state.artifact_store).is_ok()
+        {
+            persisted.push("index");
         }
-        // zccache#1661: a failed save is logged and the drop carries on to the
-        // metadata snapshot; it must never abort the rest of the recovery.
-        match state.with_depgraph_snapshot(|dg| crate::depgraph::save_to_file(dg, &depgraph_path)) {
-            Ok(()) => persisted.push("depgraph"),
-            Err(error) => tracing::warn!(
-                path = %depgraph_path.display(),
-                "embedded drop: depgraph save failed, continuing: {error}"
-            ),
-        }
-    }
 
-    if state.metadata_cache_loaded.load(Ordering::Acquire)
-        && state
-            .cache_system
-            .metadata()
-            .save_to_disk(state.metadata_path.as_path())
+        if state.dep_graph_load_complete.load(Ordering::Acquire) {
+            let depgraph_path = depgraph_file_path_for_cache_dir(&state.cache_dir);
+            if kv.is_none() {
+                if let Some(parent) = depgraph_path.parent() {
+                    std::fs::create_dir_all(parent).ok();
+                }
+            }
+            // zccache#1661: a failed save is logged and the drop carries on to the
+            // metadata snapshot; it must never abort the rest of the recovery.
+            match state.with_depgraph_snapshot(|dg| {
+                kv_checkpoint::save_depgraph(kv.as_deref(), dg, &depgraph_path, 0)
+            }) {
+                Ok(()) => persisted.push("depgraph"),
+                Err(error) => tracing::warn!(
+                    path = %depgraph_path.display(),
+                    "embedded drop: depgraph save failed, continuing: {error}"
+                ),
+            }
+        }
+
+        if state.metadata_cache_loaded.load(Ordering::Acquire)
+            && kv_checkpoint::save_metadata(
+                kv.as_deref(),
+                state.cache_system.metadata(),
+                state.metadata_path.as_path(),
+            )
             .is_ok()
-    {
-        persisted.push("metadata");
+        {
+            persisted.push("metadata");
+        }
+        let _ = kv_checkpoint::checkpoint_idle(kv.as_deref(), 0);
     }
+    drop(kv);
+    state.release_kv_store();
     if let Err(error) = state.record_checkpoint_files().and_then(|()| {
         state
             .checkpoint_flush
@@ -833,12 +861,25 @@ async fn flush_embedded_state(
     }
 
     let artifact_entries = state.artifact_store.len() as u64;
+    let artifact_state = Arc::clone(state);
     steps.push(
-        flush_step("artifact_store", async {
-            Arc::clone(&state.artifact_store)
-                .flush_async()
+        flush_step("artifact_store", async move {
+            if artifact_state.artifact_store.is_empty()
+                && artifact_state.kv_store_if_open().is_none()
+            {
+                Ok(())
+            } else if artifact_state.kv_store().is_some() {
+                launch_embedded_blocking(runtime_handle, move || {
+                    kv_checkpoint::save_embedded_artifact_store(&artifact_state)
+                })
                 .await
-                .map_err(|error| error.to_string())
+                .map_err(|error| format!("artifact store kv sync failed: {error}"))?
+            } else {
+                Arc::clone(&artifact_state.artifact_store)
+                    .flush_async()
+                    .await
+                    .map_err(|error| error.to_string())
+            }
         })
         .await,
     );
@@ -846,15 +887,10 @@ async fn flush_embedded_state(
     let metadata_entries = state.cache_system.metadata().len() as u64;
     if state.metadata_cache_loaded.load(Ordering::Acquire) {
         let metadata_state = Arc::clone(state);
-        let metadata_path = state.metadata_path.clone();
         steps.push(
             flush_step("metadata", async move {
                 launch_embedded_blocking(runtime_handle, move || {
-                    metadata_state
-                        .cache_system
-                        .metadata()
-                        .save_to_disk(metadata_path.as_path())
-                        .map_err(|error| error.to_string())
+                    kv_checkpoint::save_embedded_metadata(&metadata_state)
                 })
                 .await
                 .map_err(|error| format!("metadata save task failed: {error}"))?
@@ -865,14 +901,10 @@ async fn flush_embedded_state(
 
     if state.compiler_hash_cache_loaded.load(Ordering::Acquire) {
         let compiler_state = Arc::clone(state);
-        let compiler_hash_cache_path = state.compiler_hash_cache_path.clone();
         steps.push(
             flush_step("compiler_hash", async move {
                 launch_embedded_blocking(runtime_handle, move || {
-                    compiler_state
-                        .compiler_hash_cache
-                        .save_to_disk(compiler_hash_cache_path.as_path())
-                        .map_err(|error| error.to_string())
+                    kv_checkpoint::save_embedded_compiler_hashes(&compiler_state)
                 })
                 .await
                 .map_err(|error| format!("compiler hash save task failed: {error}"))?
@@ -886,13 +918,11 @@ async fn flush_embedded_state(
             .system_includes
             .with_for(STATE_TIMEOUT, |includes| includes.clone())
             .await;
-        let system_includes_cache_path = state.system_includes_cache_path.clone();
+        let includes_state = Arc::clone(state);
         steps.push(
             flush_step("system_includes", async move {
                 launch_embedded_blocking(runtime_handle, move || {
-                    includes
-                        .save_to_disk(system_includes_cache_path.as_path())
-                        .map_err(|error| error.to_string())
+                    kv_checkpoint::save_embedded_system_includes(&includes_state, &includes)
                 })
                 .await
                 .map_err(|error| format!("system includes save task failed: {error}"))?
@@ -914,22 +944,22 @@ async fn flush_embedded_state(
                 );
                 return Ok(());
             }
-            run_depgraph_save_with(Arc::clone(&depgraph_state), runtime_handle, move |dg| {
-                if let Some(parent) = depgraph_path.parent() {
-                    std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-                }
-                crate::depgraph::save_to_file(dg, depgraph_path.as_path())
-                    .map_err(|error| error.to_string())?;
-                depgraph_state
-                    .dep_graph_persisted
-                    .store(true, Ordering::Release);
-                Ok::<(), String>(())
+            let save_state = Arc::clone(&depgraph_state);
+            run_depgraph_save_with(depgraph_state, runtime_handle, move |dg| {
+                kv_checkpoint::save_embedded_depgraph(&save_state, dg, depgraph_path.as_path())
             })
             .await
             .map_err(|error| format!("depgraph save task failed: {error}"))?
         })
         .await,
     );
+
+    if let Some(kv) = state.kv_store_if_open() {
+        let _ = launch_embedded_blocking(runtime_handle, move || {
+            kv_checkpoint::checkpoint_idle(Some(&kv), 0)
+        })
+        .await;
+    }
 
     steps.push(
         flush_step("durability_flush", async {

@@ -231,6 +231,11 @@ pub(super) fn normalize_rust_remap_path_prefix_value_for_key(
     key_root: Option<&Path>,
 ) -> Option<String> {
     let (old, new) = value.split_once('=')?;
+    if new == OUT_DIR_REMAP_TOKEN {
+        if let Some(suffix) = target_relative_out_dir_suffix(Path::new(old)) {
+            return Some(format!("{OUT_DIR_REMAP_TOKEN}/{suffix}={new}"));
+        }
+    }
     normalize_request_path_value(old, key_root)
         .map(|normalized_old| format!("{normalized_old}={new}"))
 }
@@ -371,6 +376,49 @@ pub(super) fn request_key_root(
     }
 }
 
+fn rust_args_have_any_remap(args: &[String]) -> bool {
+    args.iter()
+        .any(|arg| arg == "--remap-path-prefix" || arg.starts_with("--remap-path-prefix="))
+}
+
+fn effective_rustc_remap_args(
+    mut expanded_args: Vec<String>,
+    compiler_path: &Path,
+    worktree_root: Option<&NormalizedPath>,
+    client_env: Option<&[(String, String)]>,
+) -> Vec<String> {
+    let user_has_any_remap = rust_args_have_any_remap(&expanded_args);
+    let inject_root = worktree_root
+        .map(NormalizedPath::as_path)
+        .filter(|root| !rust_args_have_remap_for_old(&expanded_args, root));
+    let inject_out_dir = (!user_has_any_remap)
+        .then(|| external_out_dir_for_remap(client_env, worktree_root.map(NormalizedPath::as_path)))
+        .flatten();
+    if inject_root.is_none() && inject_out_dir.is_none() {
+        return expanded_args;
+    }
+
+    let is_dylint = crate::compiler::is_dylint_driver(&compiler_path.to_string_lossy());
+    if is_dylint && expanded_args.is_empty() {
+        return expanded_args;
+    }
+
+    let mut effective = Vec::with_capacity(expanded_args.len() + 4);
+    if is_dylint {
+        effective.push(expanded_args.remove(0));
+    }
+    if let Some(root_path) = inject_root {
+        effective.push("--remap-path-prefix".to_string());
+        effective.push(format!("{}=.", root_path.to_string_lossy()));
+    }
+    if let Some(out_dir) = inject_out_dir {
+        effective.push("--remap-path-prefix".to_string());
+        effective.push(format!("{out_dir}={OUT_DIR_REMAP_TOKEN}"));
+    }
+    effective.append(&mut expanded_args);
+    effective
+}
+
 pub(super) fn effective_compile_args(
     mut expanded_args: Vec<String>,
     compiler_path: &Path,
@@ -382,32 +430,15 @@ pub(super) fn effective_compile_args(
         return expanded_args;
     }
 
+    if compiler_is_rustc_like(compiler_path) {
+        return effective_rustc_remap_args(expanded_args, compiler_path, worktree_root, client_env);
+    }
+
     let Some(root) = worktree_root else {
         return expanded_args;
     };
 
     let root_path = root.as_path();
-    if compiler_is_rustc_like(compiler_path) {
-        if rust_args_have_remap_for_old(&expanded_args, root_path) {
-            return expanded_args;
-        }
-
-        let mut effective = Vec::with_capacity(expanded_args.len() + 2);
-        if crate::compiler::is_dylint_driver(&compiler_path.to_string_lossy()) {
-            if expanded_args.is_empty() {
-                return expanded_args;
-            };
-            effective.push(expanded_args.remove(0));
-            effective.push("--remap-path-prefix".to_string());
-            effective.push(format!("{}=.", root_path.to_string_lossy()));
-            effective.append(&mut expanded_args);
-            return effective;
-        }
-        effective.push("--remap-path-prefix".to_string());
-        effective.push(format!("{}=.", root_path.to_string_lossy()));
-        effective.append(&mut expanded_args);
-        return effective;
-    }
 
     if !compiler_supports_ffile_prefix_map(compiler_path) {
         return expanded_args;

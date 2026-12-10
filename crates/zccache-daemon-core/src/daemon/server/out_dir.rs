@@ -49,6 +49,9 @@ const ROOT_RELATIVE_OUT_DIR_PREFIX: &str = "zccache:root-relative-out-dir:v1:";
 /// Identity value for a Cargo `OUT_DIR` outside the remapped root, proven to
 /// be an input lookup location (zccache#2269).
 const TARGET_RELATIVE_OUT_DIR_PREFIX: &str = "zccache:target-relative-out-dir:v1:";
+/// Stable remap destination token injected via `--remap-path-prefix=<OUT_DIR>=...`
+/// for external `CARGO_TARGET_DIR` builds (zccache#2359).
+pub(super) const OUT_DIR_REMAP_TOKEN: &str = "/zccache-out-dir";
 
 const PATH_ONLY_OUT_DIR_VALUE: &str = "zccache:path-only-out-dir:libsqlite3-sys-0.30.1:v1";
 const LIBSQLITE3_SYS_SOURCES: &[(&str, &str)] = &[
@@ -211,18 +214,66 @@ pub(super) fn root_relative_out_dir_value(
         .map(|suffix| format!("{TARGET_RELATIVE_OUT_DIR_PREFIX}{suffix}"))
 }
 
-/// `build/<pkg>-<hash>/out` for a Cargo build-script `OUT_DIR`.
-fn target_relative_out_dir_suffix(out_dir: &Path) -> Option<String> {
-    let out = out_dir.file_name()?;
-    let unit = out_dir.parent()?;
-    let build = unit.parent()?;
-    if out != "out" || build.file_name()? != "build" {
+/// `build/<pkg>-<hash>/out` or `build/<pkg>/<hash>/out` (#2269, #2359).
+pub(super) fn target_relative_out_dir_suffix(out_dir: &Path) -> Option<String> {
+    if out_dir.file_name()? != "out" {
         return None;
     }
-    let unit = unit.file_name()?.to_str()?;
-    let (_, hash) = unit.rsplit_once('-')?;
-    (hash.len() == 16 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
-        .then(|| format!("build/{unit}/out"))
+    let parent = out_dir.parent()?;
+    let parent_str = parent.file_name()?.to_str()?;
+    let grandparent = parent.parent()?;
+    if grandparent.file_name()? == "build" {
+        let (_, hash) = parent_str.rsplit_once('-')?;
+        return is_cargo_unit_hash(hash).then(|| format!("build/{parent_str}/out"));
+    }
+    if is_cargo_unit_hash(parent_str) {
+        let pkg = grandparent.file_name()?.to_str()?;
+        let build = grandparent.parent()?;
+        if build.file_name()? == "build" && !pkg.is_empty() {
+            return Some(format!("build/{pkg}/{parent_str}/out"));
+        }
+    }
+    None
+}
+
+fn is_cargo_unit_hash(hash: &str) -> bool {
+    hash.len() == 16 && hash.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Physical `OUT_DIR` outside `worktree_root` eligible for auto remap (#2359).
+pub(super) fn external_out_dir_for_remap<'a>(
+    client_env: Option<&'a [(String, String)]>,
+    worktree_root: Option<&Path>,
+) -> Option<&'a str> {
+    if !path_remap_auto_enabled(client_env) {
+        return None;
+    }
+    let raw = rustc_env_dep_value(client_env, "OUT_DIR")?;
+    let out_dir = Path::new(raw);
+    if !out_dir.is_absolute() || worktree_root.is_some_and(|root| out_dir.starts_with(root)) {
+        return None;
+    }
+    target_relative_out_dir_suffix(out_dir).map(|_| raw)
+}
+
+/// Un-map [`OUT_DIR_REMAP_TOKEN`] back to `physical_out_dir` in diagnostics.
+pub(super) fn unmap_out_dir_token_in_bytes(
+    bytes: &[u8],
+    physical_out_dir: &str,
+) -> Option<Vec<u8>> {
+    let needle = OUT_DIR_REMAP_TOKEN.as_bytes();
+    let mut positions = memchr::memmem::find_iter(bytes, needle).peekable();
+    positions.peek()?;
+    let replacement = physical_out_dir.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len() + replacement.len());
+    let mut cursor = 0;
+    for pos in positions {
+        out.extend_from_slice(&bytes[cursor..pos]);
+        out.extend_from_slice(replacement);
+        cursor = pos + needle.len();
+    }
+    out.extend_from_slice(&bytes[cursor..]);
+    Some(out)
 }
 
 /// Map a recorded dependency path beneath another checkout's `OUT_DIR` for

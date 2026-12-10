@@ -72,6 +72,25 @@ fn context(root: &std::path::Path, name: &str) -> CompileContext {
     }
 }
 
+/// Context count persisted in Fjall KV (when open) or legacy snapshot file.
+fn persisted_contexts_in_state(state: &SharedState, path: &std::path::Path) -> Option<usize> {
+    if let Some(kv) = state.kv_store() {
+        let rows = kv
+            .list_depgraph_entries(super::super::kv_checkpoint::DEFAULT_KV_REPO)
+            .ok()?;
+        if rows.is_empty() {
+            return None;
+        }
+        return crate::depgraph::DepGraph::load_from_fjall(
+            &kv,
+            super::super::kv_checkpoint::DEFAULT_KV_REPO,
+        )
+        .ok()
+        .map(|graph| graph.stats().context_count);
+    }
+    persisted_contexts(path)
+}
+
 /// Context count of the snapshot on disk, or `None` if it cannot be loaded.
 fn persisted_contexts(path: &std::path::Path) -> Option<usize> {
     crate::depgraph::load_from_file(path)
@@ -120,17 +139,15 @@ async fn a_failed_periodic_save_keeps_the_loop_running_and_retries() {
     // file on a blocking thread and the loop sets the flag after it returns,
     // so wait for both rather than asserting the flag the instant the file
     // appears.
-    let saved =
-        wait_until(|| depgraph_path.exists() && state.dep_graph_persisted.load(Ordering::Acquire))
-            .await;
+    let saved = wait_until(|| state.dep_graph_persisted.load(Ordering::Acquire)).await;
     assert!(
         saved,
         "the tick after the injected failures must retry and persist"
     );
 
-    // Still ticking: remove the snapshot and the same loop writes it again.
-    std::fs::remove_file(&depgraph_path).unwrap();
-    let saved_again = wait_until(|| depgraph_path.exists()).await;
+    // Still ticking: reset the persisted flag and the same loop writes it again.
+    state.dep_graph_persisted.store(false, Ordering::Release);
+    let saved_again = wait_until(|| state.dep_graph_persisted.load(Ordering::Acquire)).await;
     stop(&state);
     crate::depgraph::inject_save_failures_for_tests(root.path(), 0);
     assert!(
@@ -165,7 +182,7 @@ async fn a_save_after_failures_persists_later_registrations() {
     .with_intervals(fast_intervals())
     .start();
 
-    let first = wait_until(|| persisted_contexts(&depgraph_path) == Some(1)).await;
+    let first = wait_until(|| persisted_contexts_in_state(&state, &depgraph_path) == Some(1)).await;
     assert!(
         first,
         "the first successful save after the failures must land"
@@ -175,7 +192,8 @@ async fn a_save_after_failures_persists_later_registrations() {
         .dep_graph
         .load()
         .register(context(root.path(), "second.c"));
-    let second = wait_until(|| persisted_contexts(&depgraph_path) == Some(2)).await;
+    let second =
+        wait_until(|| persisted_contexts_in_state(&state, &depgraph_path) == Some(2)).await;
     stop(&state);
     crate::depgraph::inject_save_failures_for_tests(root.path(), 0);
     assert!(
@@ -308,6 +326,10 @@ async fn a_depgraph_failure_does_not_abort_embedded_shutdown() {
 
     let index_path = crate::core::config::index_path_from_cache_dir(&cache_dir);
     let reopened = crate::artifact::ArtifactStore::open(index_path.as_path()).unwrap();
+    let kv =
+        crate::core::kv_store::FjallMetadataStore::open_default(&cache_dir.as_path().join("kv"))
+            .unwrap();
+    super::super::kv_checkpoint::load_artifact_store(Some(&kv), &reopened).unwrap();
     assert_eq!(
         reopened.len(),
         expected,

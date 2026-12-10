@@ -64,9 +64,32 @@ pub(crate) fn snapshot_bytes(path: &Path) -> Option<u64> {
 ///
 /// Emits the durable lifecycle event for every degraded arm before returning;
 /// callers only have to print the warning and install the result.
+#[cfg(test)]
 pub(crate) fn load_for_startup(path: &Path) -> StartupLoad {
+    load_for_startup_with_kv(path, None)
+}
+
+/// Classify the snapshot at `path` (preferring Fjall `kv` when populated, with
+/// transparent one-way read migration from legacy `depgraph.bin`).
+pub(crate) fn load_for_startup_with_kv(
+    path: &Path,
+    kv: Option<&crate::core::kv_store::FjallMetadataStore>,
+) -> StartupLoad {
     let start = std::time::Instant::now();
-    let outcome = crate::depgraph::classify_load(path);
+    let outcome = if let Some(store) = kv {
+        match store.list_depgraph_entries("default") {
+            Ok(rows) if !rows.is_empty() => match DepGraph::load_from_fjall(store, "default") {
+                Ok(graph) => DepGraphLoadOutcome::Loaded { graph },
+                Err(error) => {
+                    tracing::warn!(%error, "failed to load depgraph from Fjall; falling back to legacy snapshot");
+                    crate::depgraph::classify_load(path)
+                }
+            },
+            _ => crate::depgraph::classify_load(path),
+        }
+    } else {
+        crate::depgraph::classify_load(path)
+    };
     let warning = outcome.warning(path);
     match outcome {
         DepGraphLoadOutcome::Loaded { graph } => {

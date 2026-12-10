@@ -583,7 +583,11 @@ fn run_server(args: Args) {
             // a unit test — inline here they could only ever be pinned by
             // re-emitting their events by hand, which cannot catch an arm that
             // stops firing.
-            let load = crate::daemon::depgraph_load::load_for_startup(&depgraph_path);
+            let kv = setter.kv_store();
+            let load = crate::daemon::depgraph_load::load_for_startup_with_kv(
+                &depgraph_path,
+                kv.as_deref(),
+            );
             if let Some(ref w) = load.warning {
                 eprintln!("{w}");
             }
