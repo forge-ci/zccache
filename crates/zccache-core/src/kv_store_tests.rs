@@ -214,21 +214,21 @@ fn crash_crc_tail_truncation_recovers_cleanly_and_folds_rust_lib_meta_with_zero_
     // Append partial/corrupt torn-write tail to journal file to simulate mid-write SIGKILL.
     let journals_dir = kv_dir.join("journals");
     if journals_dir.is_dir() {
-        let mut newest: Option<std::path::PathBuf> = None;
+        let mut newest: Option<NormalizedPath> = None;
         for entry in std::fs::read_dir(&journals_dir)
             .expect("read journals")
             .flatten()
         {
             let p = entry.path();
             if p.is_file() {
-                newest = Some(p);
+                newest = Some(NormalizedPath::new(p));
             }
         }
         if let Some(jpath) = newest {
             use std::io::Write;
             let mut f = std::fs::OpenOptions::new()
                 .append(true)
-                .open(&jpath)
+                .open(jpath.as_path())
                 .expect("open journal");
             // Half-written torn record bytes (invalid CRC tail).
             f.write_all(&[0xDE, 0xAD, 0xBE, 0xEF, 0x01, 0x02, 0x03])
