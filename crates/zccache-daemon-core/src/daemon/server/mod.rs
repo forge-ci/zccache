@@ -101,6 +101,7 @@ pub(crate) struct EmbeddedDaemon {
     /// so the parity guard can assert against a real embedded service rather
     /// than against the schedule in isolation.
     maintenance_tasks: Vec<&'static str>,
+    shutdown_drain_deadline: std::time::Duration,
 }
 
 pub(crate) struct EmbeddedCompileRequest {
