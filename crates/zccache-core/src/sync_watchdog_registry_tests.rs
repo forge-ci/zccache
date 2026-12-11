@@ -133,3 +133,35 @@ fn lock_watchdog_kill_switch_values() {
         assert!(!crate::config::lock_watchdog_disabled_by(on), "{on:?}");
     }
 }
+
+#[test]
+fn wait_facades_register_and_unregister_in_watchdog() {
+    let (tx, rx) = std::sync::mpsc::sync_channel::<u8>(1);
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel::<()>();
+    let rx_ptr = std::ptr::from_ref(&rx) as usize;
+    let waiter = std::thread::spawn(move || {
+        let _ = entered_tx.send(());
+        let _ = crate::wait::recv_for(&rx, Duration::from_millis(250));
+    });
+    entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    let deadline = Instant::now() + Duration::from_millis(200);
+    let mut observed = false;
+    while Instant::now() < deadline {
+        if with_entries(|entries| entries.iter().any(|e| e.kind == "wait::recv_for")) {
+            observed = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let _ = tx.try_send(1);
+    let _ = rx_ptr;
+    waiter.join().unwrap();
+    assert!(
+        observed,
+        "wait::recv_for must register an active waiter in sync_watchdog"
+    );
+    assert!(
+        with_entries(|entries| !entries.iter().any(|e| e.kind == "wait::recv_for")),
+        "wait::recv_for must unregister cleanly once the wait finishes"
+    );
+}

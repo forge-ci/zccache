@@ -164,14 +164,26 @@ impl PollingWatcher {
         match zccache_core::wait::recv_for(&ready_rx, zccache_core::wait::PROBE) {
             Ok(Ok(())) => {}
             Ok(Err(scan_error)) => {
-                let _ =
-                    zccache_core::wait::join_for(worker_handle, zccache_core::wait::HELPER_JOIN);
+                if let Err(_still_running) =
+                    zccache_core::wait::join_for(worker_handle, zccache_core::wait::HELPER_JOIN)
+                {
+                    tracing::warn!(
+                        "polling watcher worker did not exit within {:?} after startup scan error",
+                        zccache_core::wait::HELPER_JOIN
+                    );
+                }
                 return Err(scan_error);
             }
             Err(_) => {
                 let _ = worker_shutdown_tx.send(());
-                let _ =
-                    zccache_core::wait::join_for(worker_handle, zccache_core::wait::HELPER_JOIN);
+                if let Err(_still_running) =
+                    zccache_core::wait::join_for(worker_handle, zccache_core::wait::HELPER_JOIN)
+                {
+                    tracing::warn!(
+                        "polling watcher worker did not exit within {:?} after startup timeout",
+                        zccache_core::wait::HELPER_JOIN
+                    );
+                }
                 return Err(std::io::Error::other(
                     "watcher worker exited before initialization completed",
                 ));
