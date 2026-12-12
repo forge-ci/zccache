@@ -252,16 +252,22 @@ impl Drop for FsFixture {
                     image.as_path().display()
                 );
                 let _ = std::fs::write(&script, body);
-                let _ = Command::new("diskpart")
+                if let Err(error) = Command::new("diskpart")
                     .args(["/s", &script.to_string_lossy()])
-                    .output_for(zccache_core::wait::PROBE);
+                    .output_for(zccache_core::wait::PROBE)
+                {
+                    eprintln!("zccache-test-support: diskpart detach failed: {error}");
+                }
             }
             #[cfg(windows)]
             Backing::WindowsSmb { temp, share } => {
                 let _ = temp.path();
-                let _ = Command::new("net")
+                if let Err(error) = Command::new("net")
                     .args(["share", share, "/delete", "/y"])
-                    .output_for(zccache_core::wait::PROBE);
+                    .output_for(zccache_core::wait::PROBE)
+                {
+                    eprintln!("zccache-test-support: net share delete failed: {error}");
+                }
             }
             #[cfg(target_os = "linux")]
             Backing::LinuxLoop { temp, device } => {
@@ -517,9 +523,12 @@ fn detach_macos_image(mount: &Path) {
             hdiutil_retry_pause(attempt);
         }
     }
-    let _ = Command::new("hdiutil")
+    if let Err(error) = Command::new("hdiutil")
         .args(["detach", "-force", &mount.to_string_lossy()])
-        .output_for(zccache_core::wait::PROBE);
+        .output_for(zccache_core::wait::PROBE)
+    {
+        eprintln!("zccache-test-support: hdiutil detach -force failed: {error}");
+    }
 }
 
 #[cfg(not(target_os = "macos"))]
