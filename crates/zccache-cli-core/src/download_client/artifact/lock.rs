@@ -9,9 +9,9 @@ use crate::download::stable_download_id;
 use super::resolve::ResolvedFetchRequest;
 use super::WaitMode;
 
-/// A waiter sits behind the owner's entire download, so it gets the same budget
-/// as a whole user-requested command rather than a brief state access.
-const FETCH_LOCK_WAIT: Duration = zccache_core::wait::WHOLE_COMMAND;
+/// A waiter sits behind the owner's in-flight download, so it uses the bounded
+/// operation queue budget (30 min) rather than a 24 h whole-command wait.
+const FETCH_LOCK_WAIT: Duration = zccache_core::sync::OPERATION_TIMEOUT;
 
 pub(super) struct FetchLock {
     // The lock owns the handle: under `fs2` the open `File` *was* the token,

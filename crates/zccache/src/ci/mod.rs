@@ -200,7 +200,11 @@ impl<P: ProgressSink> StageRunner<P> {
             Err(e) => {
                 let _ = writeln!(std::io::stderr(), "{stage}: wait error: {e}");
                 let _ = child.kill();
-                let _ = crate::core::wait::child_for(&mut child, crate::core::wait::PROBE);
+                if let Err(reap_err) =
+                    crate::core::wait::child_for(&mut child, crate::core::wait::PROBE)
+                {
+                    let _ = writeln!(std::io::stderr(), "{stage}: reap error: {reap_err}");
+                }
                 StageOutcome::SpawnFailed
             }
         }
@@ -265,7 +269,12 @@ pub fn kill_process_tree(child: &mut Child) {
     // Reap the direct child to avoid a zombie even on platforms where the
     // group-kill above did the heavy lifting.
     let _ = child.kill();
-    let _ = crate::core::wait::child_for(child, crate::core::wait::PROBE);
+    if let Err(reap_err) = crate::core::wait::child_for(child, crate::core::wait::PROBE) {
+        let _ = writeln!(
+            std::io::stderr(),
+            "kill_process_tree: reap error: {reap_err}"
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------

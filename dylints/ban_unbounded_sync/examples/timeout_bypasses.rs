@@ -16,4 +16,11 @@ async fn admission(gate: &Admission) {
     let _function_item = Admission::acquire_many;
 }
 
+fn anti_deadlock_guards() {
+    let _barrier = std::sync::Barrier::new(2);
+    let (_tx, rx) = std::sync::mpsc::channel::<u8>();
+    let _ = zccache_core::wait::recv_for(&rx, zccache_core::wait::PROBE);
+    let _whole = zccache_core::wait::recv_for(&rx, zccache_core::wait::WHOLE_COMMAND);
+}
+
 fn main() {}

@@ -129,6 +129,15 @@ impl Ticket {
         kind: &'static str,
         site: &'static Location<'static>,
     ) -> Self {
+        Self::waiting_with_limit(owner, kind, site, super::sync::STATE_TIMEOUT)
+    }
+
+    pub(crate) fn waiting_with_limit<T: ?Sized>(
+        owner: &T,
+        kind: &'static str,
+        site: &'static Location<'static>,
+        limit: Duration,
+    ) -> Self {
         if !enabled() {
             return Self(0);
         }
@@ -143,7 +152,7 @@ impl Ticket {
             site,
             thread: thread_name(),
             since: Instant::now(),
-            limit: super::sync::STATE_TIMEOUT,
+            limit,
             reported: false,
         };
         with_entries(|entries| entries.push(entry));

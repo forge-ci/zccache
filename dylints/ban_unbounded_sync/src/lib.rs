@@ -29,11 +29,21 @@ rustc_session::declare_lint! {
     Deny,
     "a data lock guard is held across await; use sync::State's synchronous callback"
 }
+rustc_session::declare_lint! {
+    /// Bounded wait results must not be silently discarded via `let _ = wait::*(...)`.
+    pub BAN_DISCARDED_WAIT_RESULT,
+    Deny,
+    "do not discard wait/join/send/recv/lock results with `let _ =`; handle or log timeouts explicitly"
+}
 struct BoundedSync;
-rustc_session::impl_lint_pass!(BoundedSync => [BAN_UNBOUNDED_SYNC, BAN_GUARD_ACROSS_AWAIT]);
+rustc_session::impl_lint_pass!(BoundedSync => [BAN_UNBOUNDED_SYNC, BAN_GUARD_ACROSS_AWAIT, BAN_DISCARDED_WAIT_RESULT]);
 #[unsafe(no_mangle)]
 pub fn register_lints(_: &rustc_session::Session, store: &mut rustc_lint::LintStore) {
-    store.register_lints(&[BAN_UNBOUNDED_SYNC, BAN_GUARD_ACROSS_AWAIT]);
+    store.register_lints(&[
+        BAN_UNBOUNDED_SYNC,
+        BAN_GUARD_ACROSS_AWAIT,
+        BAN_DISCARDED_WAIT_RESULT,
+    ]);
     store.register_late_lint_pass(Box::new(|_| Box::new(BoundedSync)));
 }
 
@@ -185,8 +195,38 @@ const BANNED_WAITS: &[(&str, &str, &str, &str)] = &[
     (
         "std",
         "Barrier",
+        "new",
+        "monotonic thread join or channel completion instead of cyclic Barrier",
+    ),
+    (
+        "std",
+        "Barrier",
         "wait",
-        "a timeout-bounded channel rendezvous",
+        "monotonic thread join or channel completion instead of cyclic Barrier",
+    ),
+    (
+        "tokio",
+        "Barrier",
+        "new",
+        "monotonic task join or channel completion instead of cyclic Barrier",
+    ),
+    (
+        "tokio",
+        "Barrier",
+        "wait",
+        "monotonic task join or channel completion instead of cyclic Barrier",
+    ),
+    (
+        "rayon",
+        "ThreadPool",
+        "spawn",
+        "dedicated OS threads or pure pool.install(|| par_iter())",
+    ),
+    (
+        "rayon",
+        "ThreadPool",
+        "spawn_fifo",
+        "dedicated OS threads or pure pool.install(|| par_iter())",
     ),
     ("tokio", "Runtime", "block_on", "wait::block_on_for"),
     ("tokio", "Handle", "block_on", "wait::block_on_for"),
@@ -298,11 +338,55 @@ impl<'tcx> LateLintPass<'tcx> for BoundedSync {
         }
     }
 
+    fn check_local(&mut self, cx: &LateContext<'tcx>, local: &'tcx rustc_hir::LetStmt<'tcx>) {
+        if !span_is_in_scope(cx, local.span) {
+            return;
+        }
+        if !matches!(local.pat.kind, rustc_hir::PatKind::Wild) {
+            return;
+        }
+        let Some(init) = local.init else {
+            return;
+        };
+        let Some(def_id) = call_def_id(cx, init) else {
+            return;
+        };
+        let path = cx.get_def_path(def_id);
+        let is_wait_call = path.first() == Some(&Symbol::intern("zccache_core"))
+            && path.iter().any(|part| part.as_str() == "wait")
+            && matches!(
+                path.last().map(Symbol::as_str),
+                Some(
+                    "recv_for"
+                        | "send_for"
+                        | "join_for"
+                        | "join_whole_command_thread"
+                        | "child_for"
+                        | "output_for"
+                        | "block_on_for"
+                        | "lock_exclusive_for"
+                        | "lock_shared_for"
+                        | "lock_shared_owned_for"
+                        | "lock_exclusive_owned_for"
+                )
+            );
+        if is_wait_call {
+            emit(
+                cx,
+                local.span,
+                BAN_DISCARDED_WAIT_RESULT,
+                "wait facade result discarded with `let _ =`; propagate or log timeouts explicitly (zccache#2396)"
+                    .into(),
+            );
+        }
+    }
+
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
         if !span_is_in_scope(cx, expr.span) {
             return;
         }
         check_coroutine(cx, expr);
+        check_whole_command_internal_sync(cx, expr);
         let def_id = match expr.kind {
             ExprKind::MethodCall(..) => cx.typeck_results().type_dependent_def_id(expr.hir_id),
             // UFCS calls and function items resolve through a path; matching
@@ -317,6 +401,23 @@ impl<'tcx> LateLintPass<'tcx> for BoundedSync {
             return;
         };
         let path = cx.get_def_path(def_id);
+        if path.first() == Some(&Symbol::intern("rayon"))
+            && matches!(
+                path.last().map(Symbol::as_str),
+                Some("spawn" | "spawn_fifo")
+            )
+            && !path_ends_with(&path, &[&"ThreadPool", &"spawn"])
+            && !path_ends_with(&path, &[&"ThreadPool", &"spawn_fifo"])
+        {
+            emit(
+                cx,
+                expr.span,
+                BAN_UNBOUNDED_SYNC,
+                "raw `rayon::spawn` risks bounded-pool oversubscription; use dedicated OS threads or pure `pool.install(|| par_iter())` (zccache#2396)"
+                    .into(),
+            );
+            return;
+        }
         if path.first() == Some(&Symbol::intern("kernal_api"))
             && path.last().is_some_and(|name| {
                 matches!(
@@ -459,6 +560,69 @@ impl<'tcx> LateLintPass<'tcx> for BoundedSync {
                     diag.primary_message(message);
                 }),
             );
+        }
+    }
+}
+
+fn call_def_id<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) -> Option<DefId> {
+    match expr.kind {
+        ExprKind::MethodCall(..) => cx.typeck_results().type_dependent_def_id(expr.hir_id),
+        ExprKind::Call(callee, _) => match callee.kind {
+            ExprKind::Path(qpath) => match cx.qpath_res(&qpath, callee.hir_id) {
+                Res::Def(_, def_id) => Some(def_id),
+                _ => None,
+            },
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn check_whole_command_internal_sync<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
+    let ExprKind::Call(callee, args) = expr.kind else {
+        return;
+    };
+    let ExprKind::Path(qpath) = callee.kind else {
+        return;
+    };
+    let Res::Def(_, callee_id) = cx.qpath_res(&qpath, callee.hir_id) else {
+        return;
+    };
+    let callee_path = cx.get_def_path(callee_id);
+    let is_internal_sync = callee_path.first() == Some(&Symbol::intern("zccache_core"))
+        && callee_path.iter().any(|part| part.as_str() == "wait")
+        && matches!(
+            callee_path.last().map(Symbol::as_str),
+            Some(
+                "recv_for"
+                    | "send_for"
+                    | "join_for"
+                    | "lock_exclusive_for"
+                    | "lock_shared_for"
+                    | "lock_shared_owned_for"
+                    | "lock_exclusive_owned_for"
+            )
+        );
+    if !is_internal_sync {
+        return;
+    }
+    for arg in args {
+        let ExprKind::Path(arg_qpath) = arg.kind else {
+            continue;
+        };
+        if let Res::Def(_, arg_id) = cx.qpath_res(&arg_qpath, arg.hir_id) {
+            let arg_path = cx.get_def_path(arg_id);
+            if arg_path.first() == Some(&Symbol::intern("zccache_core"))
+                && arg_path.last().map(Symbol::as_str) == Some("WHOLE_COMMAND")
+            {
+                emit(
+                    cx,
+                    arg.span,
+                    BAN_UNBOUNDED_SYNC,
+                    "`wait::WHOLE_COMMAND` (24 h) is forbidden on internal sync waits; use `PROBE`, `HELPER_JOIN`, `STATE_TIMEOUT`, or `OPERATION_TIMEOUT` (zccache#2396)"
+                        .into(),
+                );
+            }
         }
     }
 }

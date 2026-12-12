@@ -48,5 +48,25 @@ error: raw `kernal_api::..::Semaphore::acquire_many` blocks without a bound; use
 LL |     let _function_item = Admission::acquire_many;
    |                          ^^^^^^^^^^^^^^^^^^^^^^^
 
-error: aborting due to 8 previous errors
+error: raw `std::..::Barrier::new` blocks without a bound; use `monotonic thread join or channel completion instead of cyclic Barrier`, which takes a mandatory timeout (soldr#3836)
+  --> $DIR/timeout_bypasses.rs:20:20
+   |
+LL |     let _barrier = std::sync::Barrier::new(2);
+   |                    ^^^^^^^^^^^^^^^^^^^^^^^
+
+error: wait facade result discarded with `let _ =`; propagate or log timeouts explicitly (zccache#2396)
+  --> $DIR/timeout_bypasses.rs:22:5
+   |
+LL |     let _ = zccache_core::wait::recv_for(&rx, zccache_core::wait::PROBE);
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[deny(ban_discarded_wait_result)]` on by default
+
+error: `wait::WHOLE_COMMAND` (24 h) is forbidden on internal sync waits; use `PROBE`, `HELPER_JOIN`, `STATE_TIMEOUT`, or `OPERATION_TIMEOUT` (zccache#2396)
+  --> $DIR/timeout_bypasses.rs:23:52
+   |
+LL |     let _whole = zccache_core::wait::recv_for(&rx, zccache_core::wait::WHOLE_COMMAND);
+   |                                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: aborting due to 11 previous errors
 

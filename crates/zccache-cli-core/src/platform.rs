@@ -58,7 +58,7 @@ pub(crate) mod process {
                 .stack_size(8 * 1024 * 1024)
                 .spawn(entry)
             {
-                Ok(handle) => crate::core::wait::join_for(handle, crate::core::wait::WHOLE_COMMAND)
+                Ok(handle) => crate::core::wait::join_whole_command_thread(handle)
                     .unwrap_or_else(|_owned_thread| {
                         // The CLI thread owns the complete command. Rust cannot
                         // cancel it safely; terminate its owning process rather
