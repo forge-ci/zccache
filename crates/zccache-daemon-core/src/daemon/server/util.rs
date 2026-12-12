@@ -44,52 +44,30 @@ pub(super) fn begin_artifact_publication_blocking(
 /// The daemon's persist path writes each cached artifact to disk via
 /// `std::fs::write` inside `tokio::task::spawn_blocking`.
 ///
-/// **Platform split (ISSUE-501, Linux Docker 2026-06-25):**
+/// **Sizing (zccache#2390 / gh-runner#866):**
 ///
-/// - **Windows:** Defender real-time protection serializes file writes —
-///   every `std::fs::write` blocks until Defender finishes scanning the
-///   file. The hardcoded default of 8 was retained because raising it
-///   without other changes regressed wall-clock on this machine (see
-///   `tests/persist_pool_bench.rs`).
-/// - **Non-Windows (Linux/macOS):** No AV serialization. The previous
-///   `8` cap throttled cold-miss waves on Linux to Windows-Defender
-///   width — a 50-file fan-out only got 8 concurrent persists.
-///   PR #919 sized the non-Windows default at `max(16, parallelism)`.
-///   The follow-up bump (this revision) takes it to
-///   `max(32, parallelism * 2)` so the persist pool stays *non-critical*
-///   relative to the compile path: cold-miss persists never queue
-///   behind a 50-wide cargo wave on any host with ≥ 8 cores, and
-///   small hosts still get a hard floor of 32 (4× the Windows
-///   Defender floor) before file-descriptor pressure becomes a concern.
-///
-/// The env var gives operators a lever when their workload differs —
-/// e.g. cache on a network mount, or a slow AV setup that benefits
-/// from more (or fewer) in-flight writes.
+/// Capped at `available_parallelism().clamp(4, 8)` by default. This saturates
+/// single-container NVMe write concurrency without spawning 32+ concurrent
+/// writers per container (which caused 768-way queue collapse across 24
+/// containers on DRAM-less NVMe) and also stays within the Windows Defender
+/// write-scan ceiling of 8.
 ///
 /// Override with `ZCCACHE_STORE_WORKERS=<N>` (must be ≥ 1, clamped to 1024).
 pub(super) fn persist_workers_default() -> usize {
-    if let Ok(v) = std::env::var("ZCCACHE_STORE_WORKERS") {
+    let env_override = std::env::var("ZCCACHE_STORE_WORKERS").ok();
+    let parallelism = crate::platform::host::available_parallelism().unwrap_or(8);
+    persist_workers_for_parallelism(env_override.as_deref(), parallelism)
+}
+
+fn persist_workers_for_parallelism(env_override: Option<&str>, parallelism: usize) -> usize {
+    if let Some(v) = env_override {
         if let Ok(n) = v.parse::<usize>() {
             if n >= 1 {
                 return n.min(1024);
             }
         }
     }
-    if crate::platform::host::is_windows() {
-        // Windows Defender serializes write-scan; raising this above 8
-        // regressed wall-clock in `tests/persist_pool_bench.rs`.
-        8
-    } else {
-        // Follow-up to ISSUE-501 (Linux Docker 2026-06-25): on non-AV
-        // hosts persist is non-critical work; size it generously above
-        // the cold-miss wave width so it never queues. `parallelism * 2`
-        // covers a 50-wide cargo cold burst on hosts with ≥ 25 cores;
-        // the `max(32, …)` floor covers the same burst on smaller hosts
-        // (32 simultaneous hardlinks is well under the per-process fd
-        // ceiling even on default-configured Linux).
-        let parallelism = crate::platform::host::available_parallelism().unwrap_or(8);
-        parallelism.saturating_mul(2).max(32)
-    }
+    parallelism.clamp(4, 8)
 }
 
 /// Hash a file using the metadata cache (with watcher-assisted confidence).
@@ -408,5 +386,38 @@ pub(super) fn record_artifact_access(
             key_hex.to_string(),
             stored_at_secs,
         ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{persist_workers_default, persist_workers_for_parallelism};
+
+    #[test]
+    fn persist_workers_default_clamped_across_1_to_64_cpus() {
+        for cpus in 1..=64 {
+            let workers = persist_workers_for_parallelism(None, cpus);
+            assert!(
+                (4..=8).contains(&workers),
+                "expected persist workers in [4, 8] for {cpus} CPUs, got {workers}"
+            );
+            assert_eq!(workers, cpus.clamp(4, 8));
+        }
+        if std::env::var_os("ZCCACHE_STORE_WORKERS").is_none() {
+            let workers = persist_workers_default();
+            assert!(
+                (4..=8).contains(&workers),
+                "persist_workers_default() should be in [4, 8], got {workers}"
+            );
+        }
+    }
+
+    #[test]
+    fn persist_workers_honors_explicit_override() {
+        assert_eq!(persist_workers_for_parallelism(Some("1"), 64), 1);
+        assert_eq!(persist_workers_for_parallelism(Some("16"), 4), 16);
+        assert_eq!(persist_workers_for_parallelism(Some("2048"), 8), 1024);
+        assert_eq!(persist_workers_for_parallelism(Some("0"), 64), 8);
+        assert_eq!(persist_workers_for_parallelism(Some("not-a-number"), 2), 4);
     }
 }

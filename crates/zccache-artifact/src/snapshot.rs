@@ -7,6 +7,20 @@ use std::{fs, io, path::Path};
 
 use crate::{ArtifactStore, StagedReadGuard};
 
+// Thread-local so concurrent `cargo test` threads exporting snapshots cannot
+// inflate the count observed by the durability test (flake: 14 != 2).
+#[cfg(test)]
+thread_local! {
+    static SNAPSHOT_FLUSH_BARRIER_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn flush_snapshot_barrier(handle: &zccache_core::durability::AsyncFlushHandle) -> io::Result<()> {
+    #[cfg(test)]
+    SNAPSHOT_FLUSH_BARRIER_CALLS.with(|calls| calls.set(calls.get() + 1));
+    handle.flush_blocking(zccache_core::wait::HELPER_JOIN)?;
+    Ok(())
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SnapshotManifest {
@@ -125,18 +139,21 @@ fn publish_snapshot(
     )?;
     // Windows refuses a directory rename while a child file is still open.
     drop(manifest_file);
-    let flush = zccache_core::durability::FlushGuard::new()?;
-    flush.handle().record_file(&index)?;
-    flush.handle().record_file(&manifest_path)?;
-    flush.handle().record_directory(&target)?;
-    flush
-        .handle()
-        .flush_blocking(zccache_core::wait::HELPER_JOIN)?;
+    let flush = if zccache_core::durability::checkpoint_sync_from_env() {
+        let flush = zccache_core::durability::FlushGuard::new()?;
+        flush.handle().record_file(&index)?;
+        flush.handle().record_file(&manifest_path)?;
+        flush.handle().record_directory(&target)?;
+        flush_snapshot_barrier(flush.handle())?;
+        Some(flush)
+    } else {
+        None
+    };
     kernal_api::platform::fs::replacement::rename_generation(pending.path(), destination)?;
-    flush.handle().record_directory(parent)?;
-    flush
-        .handle()
-        .flush_blocking(zccache_core::wait::HELPER_JOIN)?;
+    if let Some(flush) = flush {
+        flush.handle().record_directory(parent)?;
+        flush_snapshot_barrier(flush.handle())?;
+    }
     Ok(SnapshotReceipt {
         entries: rows.len(),
         outputs,
@@ -672,5 +689,46 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn export_snapshot_respects_durability_none_without_fsync() {
+        let (temp, store, key) = fixture();
+        let artifacts = temp.path().join("source/artifacts");
+        let compatibility = "b".repeat(64);
+        let prior = std::env::var(zccache_core::durability::DURABILITY_ENV).ok();
+
+        std::env::set_var(zccache_core::durability::DURABILITY_ENV, "none");
+        SNAPSHOT_FLUSH_BARRIER_CALLS.with(|calls| calls.set(0));
+        let snap_none = temp.path().join("snapshot-none");
+        let receipt = export_snapshot(&store, &artifacts, &compatibility, &snap_none).unwrap();
+        let calls_none = SNAPSHOT_FLUSH_BARRIER_CALLS.with(std::cell::Cell::get);
+
+        std::env::set_var(zccache_core::durability::DURABILITY_ENV, "checkpoint");
+        SNAPSHOT_FLUSH_BARRIER_CALLS.with(|calls| calls.set(0));
+        let snap_sync = temp.path().join("snapshot-sync");
+        export_snapshot(&store, &artifacts, &compatibility, &snap_sync).unwrap();
+        let calls_sync = SNAPSHOT_FLUSH_BARRIER_CALLS.with(std::cell::Cell::get);
+
+        match prior {
+            Some(val) => std::env::set_var(zccache_core::durability::DURABILITY_ENV, val),
+            None => std::env::remove_var(zccache_core::durability::DURABILITY_ENV),
+        }
+
+        assert_eq!(
+            calls_none, 0,
+            "ZCCACHE_DURABILITY=none must skip FlushGuard::flush_blocking()"
+        );
+        assert_eq!(
+            calls_sync, 2,
+            "ZCCACHE_DURABILITY=checkpoint must flush both snapshot barriers"
+        );
+        assert_eq!(receipt.entries, 1);
+        let restored = temp.path().join("restored-none");
+        import_snapshot(&snap_none, &compatibility, &restored).unwrap();
+        assert!(ArtifactStore::open(&restored.join("index.bin"))
+            .unwrap()
+            .get(&key)
+            .is_some());
     }
 }

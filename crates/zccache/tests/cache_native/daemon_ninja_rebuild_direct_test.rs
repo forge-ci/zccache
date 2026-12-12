@@ -436,9 +436,19 @@ async fn ninja_persistent_artifacts_survive_restart() {
     let index_path = zccache::core::config::index_path_from_cache_dir(
         &zccache::core::config::default_cache_dir(),
     );
+    let entries_dir = index_path.with_extension("entries");
+    let entries_size: u64 = std::fs::read_dir(&entries_dir)
+        .ok()
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter_map(|entry| entry.metadata().ok())
+        .map(|metadata| metadata.len())
+        .sum();
     let index_size = std::fs::metadata(&index_path)
         .map(|metadata| metadata.len())
-        .unwrap_or(0);
+        .unwrap_or(0)
+        + entries_size;
     let persisted_artifacts = zccache::artifact::ArtifactStore::open(&index_path)
         .map(|store| store.len())
         .unwrap_or(0);
@@ -446,7 +456,10 @@ async fn ninja_persistent_artifacts_survive_restart() {
         "Before restart: artifact index {} has {index_size} bytes and {persisted_artifacts} rows",
         index_path.display()
     );
-    assert!(index_size > 0, "graceful shutdown should persist index.bin");
+    assert!(
+        index_size > 0,
+        "graceful shutdown should persist index.bin or index.entries"
+    );
     assert!(
         persisted_artifacts > 0,
         "graceful shutdown should persist artifact index rows"

@@ -186,8 +186,15 @@ async fn shutdown_persists_every_cache_when_dirty() {
     handle.await.unwrap();
 
     assert!(
-        index_path.as_path().exists(),
+        crate::artifact::ArtifactStore::has_persisted_index(index_path.as_path()),
         "a dirty artifact store must still be persisted at shutdown"
+    );
+    assert!(
+        crate::artifact::ArtifactStore::open(index_path.as_path())
+            .unwrap()
+            .get("deadbeef")
+            .is_some(),
+        "persisted artifact store must round-trip its dirty entry"
     );
     assert!(
         depgraph_path.as_path().exists(),

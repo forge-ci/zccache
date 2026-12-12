@@ -153,6 +153,43 @@ fn same_object_except_coff_timestamp(left: &[u8], right: &[u8]) -> bool {
     }
 }
 
+fn snapshot_tree(root: &std::path::Path) -> Vec<(PathBuf, Vec<u8>)> {
+    fn walk(base: &std::path::Path, dir: &std::path::Path, out: &mut Vec<(PathBuf, Vec<u8>)>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries {
+            let entry = entry.expect("read_dir entry");
+            let path = entry.path();
+            let file_type = entry.file_type().expect("file_type");
+            if file_type.is_dir() {
+                walk(base, &path, out);
+            } else if file_type.is_file() {
+                let rel = path.strip_prefix(base).expect("strip_prefix").to_path_buf();
+                let bytes = std::fs::read(&path).expect("read snapshot file");
+                out.push((rel, bytes));
+            }
+        }
+    }
+    let mut files = Vec::new();
+    walk(root, root, &mut files);
+    files
+}
+
+fn restore_tree(root: &std::path::Path, snapshot: &[(PathBuf, Vec<u8>)]) {
+    if root.exists() {
+        std::fs::remove_dir_all(root).expect("remove depgraph dir before restore");
+    }
+    std::fs::create_dir_all(root).expect("recreate depgraph dir");
+    for (rel, bytes) in snapshot {
+        let dst = root.join(rel);
+        if let Some(parent) = dst.parent() {
+            std::fs::create_dir_all(parent).expect("create snapshot parent");
+        }
+        std::fs::write(&dst, bytes).expect("restore snapshot file");
+    }
+}
+
 /// A host can stop after the artifact checkpoint but before the depgraph and
 /// metadata snapshots. The restored old graph/hash must validate inputs before
 /// it can select an artifact from the newer index.
@@ -177,14 +214,18 @@ async fn partial_flush_with_new_index_and_old_graph_serves_current_inputs() {
         .expect("first shutdown");
 
     let cache_dir = crate::core::NormalizedPath::new(&state_root);
-    let depgraph_path =
-        crate::core::config::depgraph_dir_from_cache_dir(&cache_dir).join("depgraph.bin");
+    let depgraph_dir = crate::core::config::depgraph_dir_from_cache_dir(&cache_dir);
     let metadata_path = crate::core::config::metadata_path_from_cache_dir(&cache_dir);
     let compiler_hash_path =
         crate::core::config::compiler_hash_cache_path_from_cache_dir(&cache_dir);
     let system_includes_path =
         crate::core::config::system_includes_cache_path_from_cache_dir(&cache_dir);
-    let old_depgraph = std::fs::read(&depgraph_path).expect("old depgraph");
+    let old_depgraph = snapshot_tree(depgraph_dir.as_path());
+    assert!(
+        !old_depgraph.is_empty(),
+        "old depgraph snapshot should exist under {}",
+        depgraph_dir.display()
+    );
     let old_metadata = std::fs::read(&metadata_path).expect("old metadata");
     let old_compiler_hash = std::fs::read(&compiler_hash_path).ok();
     let old_system_includes = std::fs::read(&system_includes_path).ok();
@@ -211,10 +252,10 @@ async fn partial_flush_with_new_index_and_old_graph_serves_current_inputs() {
         .await
         .expect("second shutdown");
 
-    // Model the interruption boundary: index.bin and artifact payloads are
-    // from the second compile, while the other snapshots are from the first.
+    // Model the interruption boundary: artifact index and payloads are from
+    // the second compile, while the other snapshots are from the first.
     // A partial flush leaves exactly these generations on disk.
-    std::fs::write(&depgraph_path, old_depgraph).expect("restore old depgraph");
+    restore_tree(depgraph_dir.as_path(), &old_depgraph);
     std::fs::write(&metadata_path, old_metadata).expect("restore old metadata");
     for (path, prior) in [
         (&compiler_hash_path, old_compiler_hash),
