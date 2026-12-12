@@ -59,7 +59,7 @@ def test_native_python_job_builds_every_extension_separately() -> None:
     build = _step(native, "Build native Python test artifacts")
 
     assert "fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-latest'" in native
-    assert "forge-ci/setup-soldr@383e5e87026bad632af3b74fae78157397480292" in native
+    assert "forge-ci/setup-soldr@301830f80e2e1868eb6e70f5dcdffdce861c9144" in native
     assert "toolchain: 1.95.0" in native
     expected_builds = (
         "soldr cargo build --release -p zccache --features zccache-bin --bin zccache",
