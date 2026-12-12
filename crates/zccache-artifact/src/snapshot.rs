@@ -7,13 +7,16 @@ use std::{fs, io, path::Path};
 
 use crate::{ArtifactStore, StagedReadGuard};
 
+// Thread-local so concurrent `cargo test` threads exporting snapshots cannot
+// inflate the count observed by the durability test (flake: 14 != 2).
 #[cfg(test)]
-static SNAPSHOT_FLUSH_BARRIER_CALLS: std::sync::atomic::AtomicUsize =
-    std::sync::atomic::AtomicUsize::new(0);
+thread_local! {
+    static SNAPSHOT_FLUSH_BARRIER_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 fn flush_snapshot_barrier(handle: &zccache_core::durability::AsyncFlushHandle) -> io::Result<()> {
     #[cfg(test)]
-    SNAPSHOT_FLUSH_BARRIER_CALLS.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    SNAPSHOT_FLUSH_BARRIER_CALLS.with(|calls| calls.set(calls.get() + 1));
     handle.flush_blocking(zccache_core::wait::HELPER_JOIN)?;
     Ok(())
 }
@@ -696,16 +699,16 @@ mod tests {
         let prior = std::env::var(zccache_core::durability::DURABILITY_ENV).ok();
 
         std::env::set_var(zccache_core::durability::DURABILITY_ENV, "none");
-        SNAPSHOT_FLUSH_BARRIER_CALLS.store(0, std::sync::atomic::Ordering::Release);
+        SNAPSHOT_FLUSH_BARRIER_CALLS.with(|calls| calls.set(0));
         let snap_none = temp.path().join("snapshot-none");
         let receipt = export_snapshot(&store, &artifacts, &compatibility, &snap_none).unwrap();
-        let calls_none = SNAPSHOT_FLUSH_BARRIER_CALLS.load(std::sync::atomic::Ordering::Acquire);
+        let calls_none = SNAPSHOT_FLUSH_BARRIER_CALLS.with(std::cell::Cell::get);
 
         std::env::set_var(zccache_core::durability::DURABILITY_ENV, "checkpoint");
-        SNAPSHOT_FLUSH_BARRIER_CALLS.store(0, std::sync::atomic::Ordering::Release);
+        SNAPSHOT_FLUSH_BARRIER_CALLS.with(|calls| calls.set(0));
         let snap_sync = temp.path().join("snapshot-sync");
         export_snapshot(&store, &artifacts, &compatibility, &snap_sync).unwrap();
-        let calls_sync = SNAPSHOT_FLUSH_BARRIER_CALLS.load(std::sync::atomic::Ordering::Acquire);
+        let calls_sync = SNAPSHOT_FLUSH_BARRIER_CALLS.with(std::cell::Cell::get);
 
         match prior {
             Some(val) => std::env::set_var(zccache_core::durability::DURABILITY_ENV, val),
