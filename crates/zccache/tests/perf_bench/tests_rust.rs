@@ -10,6 +10,7 @@
 
 use std::time::Duration;
 use zccache::protocol::{Request, Response};
+use zccache_core::config::CommandEnvExt as _;
 
 use super::common::{
     dir_size_bytes, find_sccache, fmt_bytes, fmt_dur, fmt_ratio, median, print_trials,
@@ -72,7 +73,7 @@ async fn perf_rustc_zccache_vs_sccache() {
         generate_rust_project(sd.path());
         let scd = zccache::test_support::temp_cache_dir().unwrap();
         let scd_s = scd.path().to_string_lossy().into_owned();
-        std::env::set_var("SCCACHE_DIR", &scd_s);
+        zccache_core::config::EnvKey::SccacheDir.set_var(&scd_s);
         eprintln!("  [2/3] sccache");
         let _ = std::process::Command::new(scc_bin)
             .arg("--stop-server")
@@ -85,7 +86,7 @@ async fn perf_rustc_zccache_vs_sccache() {
         }
         let _ = std::process::Command::new(scc_bin)
             .arg("--start-server")
-            .env("SCCACHE_DIR", &scd_s)
+            .env_key(zccache_core::config::EnvKey::SccacheDir, &scd_s)
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .status();
@@ -122,7 +123,7 @@ async fn perf_rustc_zccache_vs_sccache() {
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .status();
-        std::env::remove_var("SCCACHE_DIR");
+        zccache_core::config::EnvKey::SccacheDir.remove_var();
         eprintln!();
     } else {
         eprintln!("  [2/3] sccache: not found, skipping\n");
@@ -191,7 +192,7 @@ async fn perf_rustc_zccache_vs_sccache() {
         generate_rust_project(sd.path());
         let scd = zccache::test_support::temp_cache_dir().unwrap();
         let scd_s = scd.path().to_string_lossy().into_owned();
-        std::env::set_var("SCCACHE_DIR", &scd_s);
+        zccache_core::config::EnvKey::SccacheDir.set_var(&scd_s);
         eprintln!("  [2/3] sccache");
         let _ = std::process::Command::new(scc_bin)
             .arg("--stop-server")
@@ -204,7 +205,7 @@ async fn perf_rustc_zccache_vs_sccache() {
         }
         let _ = std::process::Command::new(scc_bin)
             .arg("--start-server")
-            .env("SCCACHE_DIR", &scd_s)
+            .env_key(zccache_core::config::EnvKey::SccacheDir, &scd_s)
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .status();
@@ -241,7 +242,7 @@ async fn perf_rustc_zccache_vs_sccache() {
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .status();
-        std::env::remove_var("SCCACHE_DIR");
+        zccache_core::config::EnvKey::SccacheDir.remove_var();
         eprintln!();
     } else {
         eprintln!("  [2/3] sccache: not found, skipping\n");

@@ -54,15 +54,10 @@ use super::compile_output::RawOutputChunk;
 /// output; it only bounds the orphan-pipe wedge.
 const DEFAULT_POST_EXIT_GRACE: Duration = Duration::from_secs(2);
 
-/// Env override for [`DEFAULT_POST_EXIT_GRACE`], in milliseconds. Exposed for
-/// slow hosts / debugging; `0` disables the watchdog (restores the historical
-/// unbounded `wait_with_output` behavior).
-const POST_EXIT_GRACE_ENV: &str = "ZCCACHE_POST_EXIT_DRAIN_MS";
-
 /// Resolve the post-exit drain grace from the environment, falling back to
 /// [`DEFAULT_POST_EXIT_GRACE`]. `Some(Duration::ZERO)` means "disabled".
 pub(crate) fn post_exit_grace() -> Duration {
-    match std::env::var(POST_EXIT_GRACE_ENV) {
+    match zccache_core::config::EnvKey::ZccachePostExitDrainMs.var() {
         Ok(v) => match v.trim().parse::<u64>() {
             Ok(ms) => Duration::from_millis(ms),
             Err(_) => DEFAULT_POST_EXIT_GRACE,
@@ -131,14 +126,9 @@ impl Drop for ChildMemorySample {
     }
 }
 
-/// Env override for [`DEFAULT_STALL_WINDOW`], in milliseconds. `0` disables the
-/// alive-hung (Mode B) watchdog, leaving only the post-exit orphan-pipe (Mode A)
-/// watchdog active.
-const STALL_WINDOW_ENV: &str = "ZCCACHE_STALL_WINDOW_MS";
-
 /// Resolve the alive-hung stall window from the environment.
 pub(crate) fn stall_window() -> Duration {
-    match std::env::var(STALL_WINDOW_ENV) {
+    match zccache_core::config::EnvKey::ZccacheStallWindowMs.var() {
         Ok(v) => match v.trim().parse::<u64>() {
             Ok(ms) => Duration::from_millis(ms),
             Err(_) => DEFAULT_STALL_WINDOW,

@@ -114,8 +114,14 @@ impl Default for MaintenancePolicy {
 impl MaintenancePolicy {
     pub(crate) fn from_env() -> Result<Self, String> {
         Self::from_values(
-            std::env::var(CACHE_BYTES_ENV).ok().as_deref(),
-            std::env::var(CACHE_PERCENT_ENV).ok().as_deref(),
+            zccache_core::config::EnvKey::ZccacheCacheSizeBytes
+                .var()
+                .ok()
+                .as_deref(),
+            zccache_core::config::EnvKey::ZccacheCacheSizePercent
+                .var()
+                .ok()
+                .as_deref(),
         )
     }
 

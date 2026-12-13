@@ -129,7 +129,9 @@ impl CompilePriority {
     }
 
     pub(crate) fn from_client_env(env: Option<&[(String, String)]>) -> Self {
-        let daemon_value = std::env::var(COMPILE_PRIORITY_ENV).ok();
+        let daemon_value = zccache_core::config::EnvKey::ZccacheCompilePriority
+            .var()
+            .ok();
         Self::from_client_env_with_daemon_env(env, daemon_value.as_deref())
     }
 
@@ -151,8 +153,12 @@ impl CompilePriority {
         env: Option<&[(String, String)]>,
         is_link_like: bool,
     ) -> Self {
-        let daemon_link_value = std::env::var(ZCCACHE_COMPILE_PRIORITY_LINK).ok();
-        let daemon_compile_value = std::env::var(COMPILE_PRIORITY_ENV).ok();
+        let daemon_link_value = zccache_core::config::EnvKey::ZccacheCompilePriorityLink
+            .var()
+            .ok();
+        let daemon_compile_value = zccache_core::config::EnvKey::ZccacheCompilePriority
+            .var()
+            .ok();
         Self::from_client_env_for_link_like_with_daemon_env(
             env,
             is_link_like,

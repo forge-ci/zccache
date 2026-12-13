@@ -37,8 +37,8 @@ impl CacheDirGuard {
     fn new() -> Self {
         let lock = ENV_SERIAL.lock().unwrap_or_else(|p| p.into_inner());
         let tmp = tempfile::TempDir::new().unwrap();
-        let prev = std::env::var_os(zccache::core::config::CACHE_DIR_ENV);
-        std::env::set_var(zccache::core::config::CACHE_DIR_ENV, tmp.path());
+        let prev = zccache_core::config::EnvKey::ZccacheCacheDir.get_os();
+        zccache_core::config::EnvKey::ZccacheCacheDir.set_var(tmp.path());
         Self {
             _tmp: tmp,
             prev,
@@ -50,8 +50,8 @@ impl CacheDirGuard {
 impl Drop for CacheDirGuard {
     fn drop(&mut self) {
         match self.prev.take() {
-            Some(v) => std::env::set_var(zccache::core::config::CACHE_DIR_ENV, v),
-            None => std::env::remove_var(zccache::core::config::CACHE_DIR_ENV),
+            Some(v) => zccache_core::config::EnvKey::ZccacheCacheDir.set_var(v),
+            None => zccache_core::config::EnvKey::ZccacheCacheDir.remove_var(),
         }
     }
 }

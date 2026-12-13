@@ -62,13 +62,11 @@ struct CacheEnvGuard {
 impl CacheEnvGuard {
     fn new(home: &Path) -> Self {
         let lock = env_lock().lock().unwrap_or_else(|e| e.into_inner());
-        let old_home = std::env::var("HOME").ok();
-        let old_userprofile = std::env::var("USERPROFILE").ok();
+        let old_home = zccache_core::config::EnvKey::Home.var().ok();
+        let old_userprofile = zccache_core::config::EnvKey::Userprofile.var().ok();
         let home = home.to_string_lossy().into_owned();
-        unsafe {
-            std::env::set_var("HOME", &home);
-            std::env::set_var("USERPROFILE", &home);
-        }
+        zccache_core::config::EnvKey::Home.set_var(&home);
+        zccache_core::config::EnvKey::Userprofile.set_var(&home);
         Self {
             _lock: lock,
             old_home,
@@ -79,15 +77,13 @@ impl CacheEnvGuard {
 
 impl Drop for CacheEnvGuard {
     fn drop(&mut self) {
-        unsafe {
-            match &self.old_home {
-                Some(value) => std::env::set_var("HOME", value),
-                None => std::env::remove_var("HOME"),
-            }
-            match &self.old_userprofile {
-                Some(value) => std::env::set_var("USERPROFILE", value),
-                None => std::env::remove_var("USERPROFILE"),
-            }
+        match &self.old_home {
+            Some(value) => zccache_core::config::EnvKey::Home.set_var(value),
+            None => zccache_core::config::EnvKey::Home.remove_var(),
+        }
+        match &self.old_userprofile {
+            Some(value) => zccache_core::config::EnvKey::Userprofile.set_var(value),
+            None => zccache_core::config::EnvKey::Userprofile.remove_var(),
         }
     }
 }

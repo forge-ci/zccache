@@ -201,7 +201,9 @@ fn cache_copies_of(cache_root: &Path, bytes: &[u8]) -> Vec<PathBuf> {
 fn reflink_e2e_parent_child_worktrees_per_mode() {
     let Some(root) = e2e_root("ZCCACHE_REFLINK_E2E_ROOT") else {
         assert!(
-            std::env::var_os("ZCCACHE_REQUIRE_REFLINK_E2E").is_none(),
+            zccache_core::config::EnvKey::ZccacheRequireReflinkE2e
+                .get_os()
+                .is_none(),
             "ZCCACHE_REFLINK_E2E_ROOT must name a reflink-capable directory"
         );
         eprintln!("SKIP reflink e2e: ZCCACHE_REFLINK_E2E_ROOT is unset");
@@ -294,7 +296,9 @@ fn reflink_e2e_cross_device_falls_back_to_copy() {
         e2e_root("ZCCACHE_REFLINK_E2E_OTHER_ROOT"),
     ) else {
         assert!(
-            std::env::var_os("ZCCACHE_REQUIRE_REFLINK_E2E").is_none(),
+            zccache_core::config::EnvKey::ZccacheRequireReflinkE2e
+                .get_os()
+                .is_none(),
             "both e2e roots are required"
         );
         eprintln!("SKIP cross-device e2e: roots unset");

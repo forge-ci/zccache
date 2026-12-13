@@ -5,18 +5,20 @@
 )]
 use super::*;
 use std::time::{Duration, Instant};
+use zccache_core::config::SpawnSpecEnvExt as _;
 
-const CASE: &str = "ZCCACHE_TEST_GENERIC_LIVENESS";
-const PID_FILE: &str = "ZCCACHE_TEST_GENERIC_LIVENESS_PID";
 const FIXTURE: &str = "daemon::process::liveness_tests::generic_tool_liveness_fixture";
 
 fn assert_controller(case: &str) {
     let output = zccache_core::wait::output_for(
         kernal_api::SpawnSpec::new(std::env::current_exe().unwrap())
             .args(["--exact", FIXTURE, "--nocapture"])
-            .env(CASE, case)
-            .env("ZCCACHE_STALL_WINDOW_MS", "2000")
-            .env("ZCCACHE_POST_EXIT_DRAIN_MS", "100"),
+            .env_key(
+                zccache_core::config::EnvKey::ZccacheTestGenericLiveness,
+                case,
+            )
+            .env_key(zccache_core::config::EnvKey::ZccacheStallWindowMs, "2000")
+            .env_key(zccache_core::config::EnvKey::ZccachePostExitDrainMs, "100"),
         Duration::from_secs(30),
     )
     .expect("generic liveness controller must terminate");
@@ -102,12 +104,14 @@ async fn wait_for_pid(path: &std::path::Path) -> u32 {
 
 #[test]
 fn generic_tool_liveness_fixture() {
-    let Ok(case) = std::env::var(CASE) else {
+    let Ok(case) = zccache_core::config::EnvKey::ZccacheTestGenericLiveness.var() else {
         return;
     };
     if matches!(case.as_str(), "silent-child" | "output-child" | "cpu-child") {
         std::fs::write(
-            std::env::var_os(PID_FILE).unwrap(),
+            zccache_core::config::EnvKey::ZccacheTestGenericLivenessPid
+                .get_os()
+                .unwrap(),
             std::process::id().to_string(),
         )
         .unwrap();
@@ -158,8 +162,14 @@ fn generic_tool_liveness_fixture() {
     };
     let builder = kernal_api::SpawnSpec::new(std::env::current_exe().unwrap())
         .args(["--exact", FIXTURE, "--nocapture"])
-        .env(CASE, child_case)
-        .env(PID_FILE, pid_file.as_os_str());
+        .env_key(
+            zccache_core::config::EnvKey::ZccacheTestGenericLiveness,
+            child_case,
+        )
+        .env_key(
+            zccache_core::config::EnvKey::ZccacheTestGenericLivenessPid,
+            pid_file.as_os_str(),
+        );
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -290,8 +300,14 @@ fn admission_timeout_controller() {
         .unwrap();
         let builder = kernal_api::SpawnSpec::new(std::env::current_exe().unwrap())
             .args(["--exact", FIXTURE, "--nocapture"])
-            .env(CASE, "silent-child")
-            .env(PID_FILE, pid_file.as_os_str());
+            .env_key(
+                zccache_core::config::EnvKey::ZccacheTestGenericLiveness,
+                "silent-child",
+            )
+            .env_key(
+                zccache_core::config::EnvKey::ZccacheTestGenericLivenessPid,
+                pid_file.as_os_str(),
+            );
         let result = tokio::time::timeout(
             Duration::from_secs(2),
             async_builder_output_with_priority(builder, CompilePriority::Normal, policy),
@@ -324,7 +340,11 @@ pub(super) fn inject_ready_pipe_fault(
     use kernal_api::{
         ProcessOutputChunk, ProcessOutputCompletion, ProcessOutputEvent, ProcessOutputFault,
     };
-    if std::env::var(CASE).as_deref() == Ok("pipe-error-controller") {
+    if zccache_core::config::EnvKey::ZccacheTestGenericLiveness
+        .var()
+        .as_deref()
+        == Ok("pipe-error-controller")
+    {
         if let ProcessOutputEvent::Chunk(ProcessOutputChunk::Stdout(bytes)) = &event {
             if bytes
                 .windows(b"zccache-liveness-ready".len())

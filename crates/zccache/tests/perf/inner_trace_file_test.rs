@@ -18,7 +18,7 @@ fn inner_trace_writes_jsonl_line_per_subphase() {
 
     // Must be set before the first `record` call so the module's OnceLock
     // picks it up. This is the only test in this binary.
-    std::env::set_var("ZCCACHE_INNER_TRACE", &trace_path);
+    zccache_core::config::EnvKey::ZccacheInnerTrace.set_var(&trace_path);
 
     // Emit one record per sub-phase #940 enumerates, mirroring what the
     // pipeline seams forward.

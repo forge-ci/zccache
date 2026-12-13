@@ -30,7 +30,7 @@ const ANSI_YELLOW: &[u8] = b"\x1b[33m";
 const ANSI_RESET: &[u8] = b"\x1b[0m";
 
 fn wrapper_stderr_color_enabled() -> bool {
-    std::io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none()
+    std::io::stderr().is_terminal() && zccache_core::config::EnvKey::NoColor.get_os().is_none()
 }
 
 fn write_wrapper_warning_line(
@@ -184,7 +184,7 @@ fn run_compile_route(
         return ExitCode::FAILURE;
     }
 
-    match std::env::var("ZCCACHE_SESSION_ID") {
+    match zccache_core::config::EnvKey::ZccacheSessionId.var() {
         Ok(session_id) => {
             if session_id.is_empty() {
                 eprintln!("ZCCACHE_SESSION_ID is empty");

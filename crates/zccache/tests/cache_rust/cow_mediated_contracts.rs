@@ -3,6 +3,7 @@
 #![allow(clippy::expect_used)]
 
 use std::process::Command;
+use zccache_core::config::CommandEnvExt as _;
 
 #[test]
 #[ignore = "integration: requires cc and c++ on PATH and starts a daemon"]
@@ -17,13 +18,13 @@ fn cc_and_cxx_preserve_argv_exit_and_streams() {
         let wrapped = if compiler == "cc" {
             Command::new(zccache)
                 .args(["cc", "--version"])
-                .env("ZCCACHE_CACHE_DIR", cache.path())
+                .env_key(zccache_core::config::EnvKey::ZccacheCacheDir, cache.path())
                 .output()
                 .expect("run zccache cc")
         } else {
             Command::new(zccache)
                 .args(["c++", "--version"])
-                .env("ZCCACHE_CACHE_DIR", cache.path())
+                .env_key(zccache_core::config::EnvKey::ZccacheCacheDir, cache.path())
                 .output()
                 .expect("run zccache c++")
         };
@@ -37,6 +38,6 @@ fn cc_and_cxx_preserve_argv_exit_and_streams() {
     }
     let _ = Command::new(zccache)
         .arg("stop")
-        .env("ZCCACHE_CACHE_DIR", cache.path())
+        .env_key(zccache_core::config::EnvKey::ZccacheCacheDir, cache.path())
         .output();
 }

@@ -329,7 +329,8 @@ impl DepGraph {
 pub(crate) fn max_equivalent_contexts() -> usize {
     static LIMIT: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *LIMIT.get_or_init(|| {
-        std::env::var("ZCCACHE_MAX_EQUIVALENT_CONTEXTS")
+        zccache_core::config::EnvKey::ZccacheMaxEquivalentContexts
+            .var()
             .ok()
             .and_then(|value| value.trim().parse::<usize>().ok())
             .filter(|value| *value >= 1)

@@ -181,7 +181,12 @@ pub fn full_family_wire_format_from_env() -> Result<WireFormat, String> {
 /// `Auto` stays distinct for callers that need to retain the user's explicit
 /// selection intent.
 pub fn full_family_wire_selection_from_env() -> Result<ClientWireSelection, String> {
-    full_family_wire_selection_from_env_value(std::env::var(WIRE_FORMAT_ENV).ok().as_deref())
+    full_family_wire_selection_from_env_value(
+        zccache_core::config::EnvKey::ZccacheDaemonWire
+            .var()
+            .ok()
+            .as_deref(),
+    )
 }
 
 /// Value-based form of [`full_family_wire_selection_from_env`] for tests and

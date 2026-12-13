@@ -5,9 +5,14 @@ pub(super) const DEFAULT_RUST_PLAN_TAR_THREADS_CAP: usize = 8;
 /// per-thread buffer blowup if someone passes a huge value.
 pub(super) const MAX_RUST_PLAN_TAR_THREADS: usize = 64;
 pub fn resolve_rust_plan_tar_threads() -> usize {
-    let raw = std::env::var("ZCCACHE_RUST_PLAN_TAR_THREADS")
+    let raw = zccache_core::config::EnvKey::ZccacheRustPlanTarThreads
+        .var()
         .ok()
-        .or_else(|| std::env::var("SOLDR_TARGET_CACHE_TAR_THREADS").ok());
+        .or_else(|| {
+            zccache_core::config::EnvKey::SoldrTargetCacheTarThreads
+                .var()
+                .ok()
+        });
     parse_rust_plan_tar_threads(raw.as_deref())
 }
 

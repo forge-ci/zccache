@@ -97,7 +97,7 @@ fn persist_artifact_payloads_staged_layout_creates_no_flat_files() {
 
 #[test]
 fn persist_artifact_paths_preserves_compiler_output_writability() {
-    std::env::remove_var("ZCCACHE_PACK_ARTIFACTS");
+    zccache_core::config::EnvKey::ZccachePackArtifacts.remove_var();
     let dir = tempfile::tempdir().unwrap();
     let key = "deadc0de";
     // Source files that simulate "compiler just wrote these".
@@ -199,7 +199,7 @@ fn mixed_v1_pack_v2_lookup_and_downgrade_policy_are_explicit() {
 
 #[test]
 fn persist_artifact_paths_falls_back_to_copy_when_source_missing() {
-    std::env::remove_var("ZCCACHE_PACK_ARTIFACTS");
+    zccache_core::config::EnvKey::ZccachePackArtifacts.remove_var();
     let dir = tempfile::tempdir().unwrap();
     let key = "nopath";
     let missing = dir.path().join("does-not-exist.rlib");
@@ -218,7 +218,7 @@ fn persist_artifact_paths_err_includes_diagnostics_for_missing_source() {
     // file. The error returned from `persist_artifact_paths` now embeds the
     // full diagnostic so callers (the daemon WARN sites) surface it without
     // any extra plumbing.
-    std::env::remove_var("ZCCACHE_PACK_ARTIFACTS");
+    zccache_core::config::EnvKey::ZccachePackArtifacts.remove_var();
     let dir = tempfile::tempdir().unwrap();
     let key = "diagkey";
     let missing = dir.path().join("does-not-exist.rlib");
@@ -244,7 +244,7 @@ fn persist_artifact_output_err_includes_dst_diagnostics() {
     // Counterpart for `persist_artifact_output` (payload writes): payloads
     // come from RAM so there's no source-path question, but `dst=` and
     // `errno=` must still be embedded so a write-failure WARN is debuggable.
-    std::env::remove_var("ZCCACHE_PACK_ARTIFACTS");
+    zccache_core::config::EnvKey::ZccachePackArtifacts.remove_var();
     // Cache path under a *file* (not a dir) so create_dir_all fails:
     // mkdir-ing a path whose parent is a regular file yields NotADirectory
     // on Linux and InvalidInput on Windows — either way an error path we

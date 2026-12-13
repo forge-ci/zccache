@@ -35,7 +35,12 @@ const HASH_WORKERS_ENV: &str = "ZCCACHE_HASH_WORKERS";
 fn hash_semaphore() -> &'static Arc<Semaphore> {
     static HASH_SEMAPHORE: OnceLock<Arc<Semaphore>> = OnceLock::new();
     HASH_SEMAPHORE.get_or_init(|| {
-        let permits = resolve_hash_workers(std::env::var(HASH_WORKERS_ENV).ok().as_deref());
+        let permits = resolve_hash_workers(
+            zccache_core::config::EnvKey::ZccacheHashWorkers
+                .var()
+                .ok()
+                .as_deref(),
+        );
         Arc::new(Semaphore::new(permits))
     })
 }

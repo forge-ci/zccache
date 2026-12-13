@@ -18,6 +18,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
+use zccache_core::config::CommandEnvExt as _;
 
 const NAMESPACE: &str = "exit-window";
 const HARD_CAP: Duration = Duration::from_secs(60);
@@ -44,10 +45,16 @@ impl Fixture {
     fn command(&self, program: &str) -> Command {
         let mut command = Command::new(program);
         command
-            .env("ZCCACHE_CACHE_DIR", &self.cache)
-            .env("ZCCACHE_DAEMON_NAMESPACE", NAMESPACE)
-            .env("ZCCACHE_ENDPOINT", &self.endpoint)
-            .env_remove("ZCCACHE_SESSION_ID")
+            .env_key(zccache_core::config::EnvKey::ZccacheCacheDir, &self.cache)
+            .env_key(
+                zccache_core::config::EnvKey::ZccacheDaemonNamespace,
+                NAMESPACE,
+            )
+            .env_key(
+                zccache_core::config::EnvKey::ZccacheEndpoint,
+                &self.endpoint,
+            )
+            .env_remove_key(zccache_core::config::EnvKey::ZccacheSessionId)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());

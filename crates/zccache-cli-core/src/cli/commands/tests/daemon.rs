@@ -62,15 +62,15 @@ async fn ensure_daemon_auto_recovers_on_comm_error() {
 
 #[test]
 fn tokio_console_bind_prefers_cli_over_env_over_default() {
-    let old = std::env::var("TOKIO_CONSOLE_BIND").ok();
-    std::env::set_var("TOKIO_CONSOLE_BIND", "localhost:5555");
+    let old = zccache_core::config::EnvKey::TokioConsoleBind.var().ok();
+    zccache_core::config::EnvKey::TokioConsoleBind.set_var("localhost:5555");
 
     assert_eq!(tokio_console_bind(Some("localhost:1234")), "localhost:1234");
     assert_eq!(tokio_console_bind(None), "localhost:5555");
 
     match old {
-        Some(value) => std::env::set_var("TOKIO_CONSOLE_BIND", value),
-        None => std::env::remove_var("TOKIO_CONSOLE_BIND"),
+        Some(value) => zccache_core::config::EnvKey::TokioConsoleBind.set_var(value),
+        None => zccache_core::config::EnvKey::TokioConsoleBind.remove_var(),
     }
     assert_eq!(tokio_console_bind(None), "127.0.0.1:6669");
 }
@@ -95,7 +95,7 @@ fn profile_env_overrides_enable_tokio_console_profile() {
 #[test]
 fn wait_for_daemon_teardown_returns_when_endpoint_unreachable() {
     let tmp = tempfile::tempdir().expect("tempdir");
-    std::env::set_var("ZCCACHE_STOP_TIMEOUT_SECS", "2");
+    zccache_core::config::EnvKey::ZccacheStopTimeoutSecs.set_var("2");
 
     let unreachable_endpoint = if cfg!(windows) {
         r"\\.\pipe\zccache-test-does-not-exist-182".to_string()
@@ -113,7 +113,7 @@ fn wait_for_daemon_teardown_returns_when_endpoint_unreachable() {
     let started = std::time::Instant::now();
     rt.block_on(wait_for_daemon_teardown(&unreachable_endpoint));
     let elapsed = started.elapsed();
-    std::env::remove_var("ZCCACHE_STOP_TIMEOUT_SECS");
+    zccache_core::config::EnvKey::ZccacheStopTimeoutSecs.remove_var();
 
     assert!(
         elapsed < std::time::Duration::from_secs(2),
@@ -133,7 +133,7 @@ fn wait_for_daemon_teardown_returns_when_endpoint_unreachable() {
 #[tokio::test]
 async fn check_daemon_version_is_bounded_when_daemon_never_answers() {
     // Force a 1-second probe so the test stays fast.
-    std::env::set_var("ZCCACHE_STATUS_PROBE_TIMEOUT_SECS", "1");
+    zccache_core::config::EnvKey::ZccacheStatusProbeTimeoutSecs.set_var("1");
 
     let endpoint = crate::ipc::unique_test_endpoint();
     let ep = endpoint.clone();
@@ -154,7 +154,7 @@ async fn check_daemon_version_is_bounded_when_daemon_never_answers() {
     let elapsed = started.elapsed();
 
     server.abort();
-    std::env::remove_var("ZCCACHE_STATUS_PROBE_TIMEOUT_SECS");
+    zccache_core::config::EnvKey::ZccacheStatusProbeTimeoutSecs.remove_var();
 
     assert!(
         matches!(verdict, VersionCheck::CommError),
@@ -173,7 +173,7 @@ async fn check_daemon_version_is_bounded_when_daemon_never_answers() {
 #[tokio::test]
 #[ignore] // Integration test — may spawn the daemon binary. Run with `test --full`.
 async fn ensure_daemon_is_bounded_when_status_probe_never_answers() {
-    std::env::set_var("ZCCACHE_STATUS_PROBE_TIMEOUT_SECS", "1");
+    zccache_core::config::EnvKey::ZccacheStatusProbeTimeoutSecs.set_var("1");
 
     let endpoint = crate::ipc::unique_test_endpoint();
     let ep = endpoint.clone();
@@ -191,7 +191,7 @@ async fn ensure_daemon_is_bounded_when_status_probe_never_answers() {
     let elapsed = started.elapsed();
 
     server.abort();
-    std::env::remove_var("ZCCACHE_STATUS_PROBE_TIMEOUT_SECS");
+    zccache_core::config::EnvKey::ZccacheStatusProbeTimeoutSecs.remove_var();
 
     // #2129: a replacement cannot bind this endpoint and nothing answers, so this
     // is a failure after the 10 s spawn grace, bounded by the 30 s recovery budget.
@@ -243,10 +243,12 @@ impl IsolatedCacheRoot {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let tmp = tempfile::tempdir().expect("tempdir");
-        let previous_cache_dir = std::env::var("ZCCACHE_CACHE_DIR").ok();
-        let previous_namespace = std::env::var("ZCCACHE_DAEMON_NAMESPACE").ok();
-        std::env::set_var("ZCCACHE_CACHE_DIR", tmp.path());
-        std::env::set_var("ZCCACHE_DAEMON_NAMESPACE", Self::NAMESPACE);
+        let previous_cache_dir = zccache_core::config::EnvKey::ZccacheCacheDir.var().ok();
+        let previous_namespace = zccache_core::config::EnvKey::ZccacheDaemonNamespace
+            .var()
+            .ok();
+        zccache_core::config::EnvKey::ZccacheCacheDir.set_var(tmp.path());
+        zccache_core::config::EnvKey::ZccacheDaemonNamespace.set_var(Self::NAMESPACE);
         Self {
             _tmp: tmp,
             _serialized: serialized,
@@ -387,7 +389,7 @@ async fn stop_ignores_a_live_default_endpoint_daemon() {
 /// so the wait has to say so instead of letting `stop` report success.
 #[tokio::test]
 async fn wait_for_daemon_teardown_reports_a_daemon_that_never_left() {
-    std::env::set_var("ZCCACHE_STOP_TIMEOUT_SECS", "1");
+    zccache_core::config::EnvKey::ZccacheStopTimeoutSecs.set_var("1");
     let endpoint = crate::ipc::unique_test_endpoint();
     let mut listener = crate::ipc::IpcListener::bind(&endpoint).expect("bind");
     let accept = tokio::spawn(async move {
@@ -398,7 +400,7 @@ async fn wait_for_daemon_teardown_reports_a_daemon_that_never_left() {
     });
     let torn_down = wait_for_daemon_teardown(&endpoint).await;
     accept.abort();
-    std::env::remove_var("ZCCACHE_STOP_TIMEOUT_SECS");
+    zccache_core::config::EnvKey::ZccacheStopTimeoutSecs.remove_var();
     assert!(!torn_down, "an endpoint still serving is not a clean stop");
 }
 

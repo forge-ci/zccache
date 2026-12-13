@@ -182,7 +182,7 @@ fn park_forever() -> ! {
 
 #[test]
 fn watchdog_child() {
-    let Ok(case) = std::env::var("ZCCACHE_WATCHDOG_TEST_CASE") else {
+    let Ok(case) = crate::config::EnvKey::ZccacheWatchdogTestCase.var() else {
         return;
     };
     if matches!(

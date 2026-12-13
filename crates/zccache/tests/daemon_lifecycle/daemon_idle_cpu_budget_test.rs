@@ -19,6 +19,7 @@
 use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
+use zccache_core::config::CommandEnvExt as _;
 use zccache_test_support::test_child::TestChild;
 
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
@@ -71,12 +72,15 @@ fn idle_daemon_stays_within_cpu_budget() {
         .arg("--log-file")
         .arg(&log_file)
         .args(["--idle-timeout", "60"])
-        .env("ZCCACHE_CACHE_DIR", &cache_dir)
-        .env("ZCCACHE_DAEMON_NAMESPACE", "idle-cpu-budget")
-        .env("ZCCACHE_QUIET", "1")
-        .env("ZCCACHE_NO_UNLOCK", "1")
-        .env("ZCCACHE_NATIVE_CRASH_CAPTURE", "1")
-        .env_remove("KERNAL_API_NO_CRASH_HANDLER");
+        .env_key(zccache_core::config::EnvKey::ZccacheCacheDir, &cache_dir)
+        .env_key(
+            zccache_core::config::EnvKey::ZccacheDaemonNamespace,
+            "idle-cpu-budget",
+        )
+        .env_key(zccache_core::config::EnvKey::ZccacheQuiet, "1")
+        .env_key(zccache_core::config::EnvKey::ZccacheNoUnlock, "1")
+        .env_key(zccache_core::config::EnvKey::ZccacheNativeCrashCapture, "1")
+        .env_remove_key(zccache_core::config::EnvKey::KernalApiNoCrashHandler);
     let daemon = TestChild::spawn(command).expect("spawn zccache-daemon");
     let pid = daemon.id();
 
@@ -137,12 +141,15 @@ fn native_fault_writes_dump_by_default() {
         .arg("--log-file")
         .arg(&log_file)
         .args(["--idle-timeout", "60"])
-        .env("ZCCACHE_CACHE_DIR", &cache_dir)
-        .env("ZCCACHE_DAEMON_NAMESPACE", "native-fault-default")
-        .env("ZCCACHE_QUIET", "1")
+        .env_key(zccache_core::config::EnvKey::ZccacheCacheDir, &cache_dir)
+        .env_key(
+            zccache_core::config::EnvKey::ZccacheDaemonNamespace,
+            "native-fault-default",
+        )
+        .env_key(zccache_core::config::EnvKey::ZccacheQuiet, "1")
         .current_dir(tmp.path())
-        .env_remove("ZCCACHE_NATIVE_CRASH_CAPTURE")
-        .env_remove("KERNAL_API_NO_CRASH_HANDLER");
+        .env_remove_key(zccache_core::config::EnvKey::ZccacheNativeCrashCapture)
+        .env_remove_key(zccache_core::config::EnvKey::KernalApiNoCrashHandler);
     let mut daemon = TestChild::spawn(command).expect("spawn zccache-daemon");
     wait_for_listening(&log_file);
     let pid = i32::try_from(daemon.id()).expect("pid fits i32");
@@ -154,8 +161,11 @@ fn native_fault_writes_dump_by_default() {
     let mut drain = Command::new(env!("CARGO_BIN_EXE_crash-trigger"));
     drain
         .arg("drain")
-        .env("ZCCACHE_CACHE_DIR", &cache_dir)
-        .env("ZCCACHE_DAEMON_NAMESPACE", "native-fault-default");
+        .env_key(zccache_core::config::EnvKey::ZccacheCacheDir, &cache_dir)
+        .env_key(
+            zccache_core::config::EnvKey::ZccacheDaemonNamespace,
+            "native-fault-default",
+        );
     let drained = TestChild::spawn(drain)
         .expect("spawn native spool drain")
         .finish(REAP_BOUND)

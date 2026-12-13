@@ -28,6 +28,7 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
+use zccache_core::config::CommandEnvExt as _;
 
 #[test]
 fn daemon_releases_inherited_stdout_and_stderr_pipes() {
@@ -40,10 +41,10 @@ fn daemon_releases_inherited_stdout_and_stderr_pipes() {
 
     let mut child = Command::new(daemon_bin)
         .args(["--foreground", "--endpoint", &endpoint])
-        .env("ZCCACHE_CACHE_DIR", &cache_dir)
+        .env_key(zccache_core::config::EnvKey::ZccacheCacheDir, &cache_dir)
         // Skip the Windows exe rename dance; irrelevant to this regression
         // and avoids touching the cargo target dir from inside the test.
-        .env("ZCCACHE_NO_UNLOCK", "1")
+        .env_key(zccache_core::config::EnvKey::ZccacheNoUnlock, "1")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

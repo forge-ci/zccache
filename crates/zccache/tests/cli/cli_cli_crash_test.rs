@@ -17,6 +17,7 @@
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+use zccache_core::config::CommandEnvExt as _;
 
 const MIN_DUMP_BYTES: u64 = 200;
 
@@ -32,8 +33,8 @@ fn run(mode: &str, expected_label: &str) -> (PathBuf, tempfile::TempDir) {
     let bin = env!("CARGO_BIN_EXE_cli-crash-trigger");
     let _ = std::process::Command::new(bin)
         .arg(mode)
-        .env("ZCCACHE_CACHE_DIR", &cache_dir)
-        .env("RUST_BACKTRACE", "1")
+        .env_key(zccache_core::config::EnvKey::ZccacheCacheDir, &cache_dir)
+        .env_key(zccache_core::config::EnvKey::RustBacktrace, "1")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -45,7 +46,7 @@ fn run(mode: &str, expected_label: &str) -> (PathBuf, tempfile::TempDir) {
     // panic path writes in-process and does not need it.
     let drain = std::process::Command::new(bin)
         .arg("drain")
-        .env("ZCCACHE_CACHE_DIR", &cache_dir)
+        .env_key(zccache_core::config::EnvKey::ZccacheCacheDir, &cache_dir)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())

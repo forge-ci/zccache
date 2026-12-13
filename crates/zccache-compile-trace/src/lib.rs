@@ -64,7 +64,7 @@ static TRACE_FILE: OnceLock<Option<Mutex<std::fs::File>>> = OnceLock::new();
 pub const ENV_VAR: &str = "ZCCACHE_INNER_TRACE";
 
 fn init() -> Option<Mutex<std::fs::File>> {
-    let path = std::env::var_os(ENV_VAR)?;
+    let path = zccache_core::config::EnvKey::ZccacheInnerTrace.get_os()?;
     let path = PathBuf::from(path);
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);

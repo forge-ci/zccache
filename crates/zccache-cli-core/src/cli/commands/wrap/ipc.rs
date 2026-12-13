@@ -518,7 +518,8 @@ pub(crate) const WEDGE_PROBE_DEFAULT_MS: u64 = 3_000;
 
 /// A probe is either skipped entirely or run within a mandatory budget.
 pub(crate) fn wedge_probe_budget() -> crate::cli::WedgeProbePolicy {
-    let ms = std::env::var("ZCCACHE_WEDGE_PROBE_BUDGET_MS")
+    let ms = zccache_core::config::EnvKey::ZccacheWedgeProbeBudgetMs
+        .var()
         .ok()
         .and_then(|s| s.trim().parse::<u64>().ok())
         .unwrap_or(WEDGE_PROBE_DEFAULT_MS);
@@ -846,7 +847,7 @@ fn relay_compile_response<W: Write, E: Write>(
 fn relay_compile_response_to_stdio(recv_result: Option<crate::protocol::Response>) -> RelayOutcome {
     let mut stdout = std::io::stdout();
     let mut stderr = std::io::stderr();
-    let color = stderr.is_terminal() && std::env::var_os("NO_COLOR").is_none();
+    let color = stderr.is_terminal() && zccache_core::config::EnvKey::NoColor.get_os().is_none();
     relay_compile_response_with_color(recv_result, &mut stdout, &mut stderr, color)
 }
 
@@ -908,7 +909,7 @@ fn relay_link_response<W: Write, E: Write>(
 fn relay_link_response_to_stdio(recv_result: Option<crate::protocol::Response>) -> RelayOutcome {
     let mut stdout = std::io::stdout();
     let mut stderr = std::io::stderr();
-    let color = stderr.is_terminal() && std::env::var_os("NO_COLOR").is_none();
+    let color = stderr.is_terminal() && zccache_core::config::EnvKey::NoColor.get_os().is_none();
     relay_link_response_with_color(recv_result, &mut stdout, &mut stderr, color)
 }
 

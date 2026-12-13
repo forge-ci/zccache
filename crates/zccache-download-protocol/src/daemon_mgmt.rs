@@ -106,8 +106,8 @@ mod tests {
     impl EnvGuard {
         fn set_cache_dir(value: &std::path::Path) -> Self {
             let lock = ENV_LOCK.lock().unwrap();
-            let previous = std::env::var_os(zccache_core::config::CACHE_DIR_ENV);
-            std::env::set_var(zccache_core::config::CACHE_DIR_ENV, value);
+            let previous = zccache_core::config::EnvKey::ZccacheCacheDir.get_os();
+            zccache_core::config::EnvKey::ZccacheCacheDir.set_var(value);
             Self {
                 _lock: lock,
                 previous,
@@ -118,8 +118,8 @@ mod tests {
     impl Drop for EnvGuard {
         fn drop(&mut self) {
             match &self.previous {
-                Some(value) => std::env::set_var(zccache_core::config::CACHE_DIR_ENV, value),
-                None => std::env::remove_var(zccache_core::config::CACHE_DIR_ENV),
+                Some(value) => zccache_core::config::EnvKey::ZccacheCacheDir.set_var(value),
+                None => zccache_core::config::EnvKey::ZccacheCacheDir.remove_var(),
             }
         }
     }

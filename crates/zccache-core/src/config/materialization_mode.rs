@@ -227,7 +227,7 @@ pub fn parse_materialization_mode(
 /// A value that is not valid Unicode is reported as invalid.
 pub fn materialization_mode_from_env(
 ) -> Result<Option<MaterializationMode>, InvalidMaterializationMode> {
-    match std::env::var(MATERIALIZATION_MODE_ENV) {
+    match crate::config::EnvKey::ZccacheMode.var() {
         Ok(value) => MaterializationMode::parse(&value),
         Err(std::env::VarError::NotPresent) => Ok(None),
         Err(std::env::VarError::NotUnicode(value)) => Err(InvalidMaterializationMode {

@@ -11,6 +11,7 @@
 use crate::core::NormalizedPath;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
+use zccache_core::config::CommandEnvExt as _;
 
 pub mod miss_overhead;
 
@@ -29,11 +30,13 @@ pub fn ensure_clang_tool_chain_on_path() {
         if let Some(bin_dir) = clang_tool_chain_bin_dir() {
             if bin_dir.is_dir() {
                 // Prepend to PATH
-                let path_var = std::env::var_os("PATH").unwrap_or_default();
+                let path_var = zccache_core::config::EnvKey::Path
+                    .get_os()
+                    .unwrap_or_default();
                 let mut paths = vec![bin_dir];
                 paths.extend(std::env::split_paths(&path_var).map(Into::into));
                 let new_path = std::env::join_paths(paths).unwrap();
-                std::env::set_var("PATH", &new_path);
+                zccache_core::config::EnvKey::Path.set_var(&new_path);
             }
         }
     });
@@ -41,8 +44,9 @@ pub fn ensure_clang_tool_chain_on_path() {
 
 /// Returns the clang-tool-chain bin directory for the current platform, if it exists.
 fn clang_tool_chain_bin_dir() -> Option<NormalizedPath> {
-    let home = std::env::var("USERPROFILE")
-        .or_else(|_| std::env::var("HOME"))
+    let home = zccache_core::config::EnvKey::Userprofile
+        .var()
+        .or_else(|_| zccache_core::config::EnvKey::Home.var())
         .ok()?;
 
     let (platform, arch) = if cfg!(target_os = "windows") {
@@ -93,7 +97,7 @@ fn clang_tool_chain_bin_dir() -> Option<NormalizedPath> {
 /// Call [`ensure_clang_tool_chain_on_path`] first to make clang-tool-chain
 /// binaries discoverable.
 pub fn find_on_path(name: &str) -> Option<NormalizedPath> {
-    let path_var = std::env::var_os("PATH")?;
+    let path_var = zccache_core::config::EnvKey::Path.get_os()?;
     for dir in std::env::split_paths(&path_var) {
         let candidate = dir.join(name);
         if candidate.is_file() {
@@ -643,7 +647,7 @@ pub struct MesonBuildResult {
 /// Compute a PATH value that includes the ninja binary's directory.
 fn path_with_ninja(ninja_bin: &Path) -> String {
     let ninja_dir = ninja_bin.parent().unwrap_or(Path::new("."));
-    let path_var = std::env::var("PATH").unwrap_or_default();
+    let path_var = zccache_core::config::EnvKey::Path.var().unwrap_or_default();
     format!(
         "{}{}{}",
         ninja_dir.to_string_lossy(),
@@ -654,7 +658,7 @@ fn path_with_ninja(ninja_bin: &Path) -> String {
 
 /// Apply extra environment variables + PATH to a command.
 fn apply_env(cmd: &mut std::process::Command, path: &str, extra_env: &[(&str, &str)]) {
-    cmd.env("PATH", path);
+    cmd.env_key(zccache_core::config::EnvKey::Path, path);
     for (k, v) in extra_env {
         cmd.env(k, v);
     }

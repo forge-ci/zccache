@@ -4,7 +4,7 @@
 //! IPC endpoint and path naming, and a small FNV-1a hasher used for stable
 //! short identifiers (also reused by `resolve.rs` for colocation paths).
 
-use super::{DAEMON_NAMESPACE_ENV, DEFAULT_DAEMON_NAMESPACE};
+use super::DEFAULT_DAEMON_NAMESPACE;
 use std::ffi::OsString;
 use std::path::Path;
 
@@ -17,7 +17,7 @@ use std::path::Path;
 #[must_use]
 pub fn daemon_namespace() -> Option<String> {
     // #2267: a scoped store gets its own daemon unless a namespace is explicit.
-    daemon_namespace_from_env_value(std::env::var_os(DAEMON_NAMESPACE_ENV))
+    daemon_namespace_from_env_value(crate::config::EnvKey::ZccacheDaemonNamespace.get_os())
         .or_else(super::scope::scope)
 }
 

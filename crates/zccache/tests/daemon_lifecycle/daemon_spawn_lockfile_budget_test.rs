@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
+use zccache_core::config::CommandEnvExt as _;
 
 use zccache::artifact::{ArtifactIndex, ArtifactStore};
 use zccache::core::{config, NormalizedPath};
@@ -122,14 +123,14 @@ fn measure_lockfile_latency(fixture: StateFixture) -> Duration {
     let mut command = Command::new(daemon_bin);
     command
         .args(["--foreground", "--endpoint", &endpoint])
-        .env("ZCCACHE_CACHE_DIR", cache_dir.as_path())
-        .env("ZCCACHE_DAEMON_STATE_DIR", daemon_state_dir.as_path())
+        .env_key(zccache_core::config::EnvKey::ZccacheCacheDir, cache_dir.as_path())
+        .env_key(zccache_core::config::EnvKey::ZccacheDaemonStateDir, daemon_state_dir.as_path())
         // Development binaries synthesize a hash namespace when this is
         // absent. Supply an explicit isolated identity so the parent and
         // daemon agree on the readiness lockfile (#1404).
-        .env("ZCCACHE_DAEMON_NAMESPACE", namespace)
-        .env_remove("ZCCACHE_COLOCATE")
-        .env("ZCCACHE_NO_UNLOCK", "1");
+        .env_key(zccache_core::config::EnvKey::ZccacheDaemonNamespace, namespace)
+        .env_remove_key(zccache_core::config::EnvKey::ZccacheColocate)
+        .env_key(zccache_core::config::EnvKey::ZccacheNoUnlock, "1");
     let mut child = TestChild::spawn(command).expect("spawn daemon");
 
     let mut observed_at: Option<Duration> = None;
@@ -334,14 +335,12 @@ fn lock_file_path_for_cache_dir(cache_dir: &Path, namespace: &str, endpoint: &st
     let _lock = crate::LOCKFILE_ENV_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let prev_cache_dir = std::env::var_os("ZCCACHE_CACHE_DIR");
-    let prev_namespace = std::env::var_os("ZCCACHE_DAEMON_NAMESPACE");
-    let prev_colocate = std::env::var_os("ZCCACHE_COLOCATE");
-    unsafe {
-        std::env::set_var("ZCCACHE_CACHE_DIR", cache_dir);
-        std::env::set_var("ZCCACHE_DAEMON_NAMESPACE", namespace);
-        std::env::remove_var("ZCCACHE_COLOCATE");
-    }
+    let prev_cache_dir = zccache_core::config::EnvKey::ZccacheCacheDir.get_os();
+    let prev_namespace = zccache_core::config::EnvKey::ZccacheDaemonNamespace.get_os();
+    let prev_colocate = zccache_core::config::EnvKey::ZccacheColocate.get_os();
+    zccache_core::config::EnvKey::ZccacheCacheDir.set_var(cache_dir);
+    zccache_core::config::EnvKey::ZccacheDaemonNamespace.set_var(namespace);
+    zccache_core::config::EnvKey::ZccacheColocate.remove_var();
     // Endpoint-scoped since #1904: the daemon spawned below writes its
     // readiness lockfile under *its* endpoint's scope tag, so waiting on the
     // default endpoint's historical name would never observe it.

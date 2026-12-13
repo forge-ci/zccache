@@ -17,6 +17,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
+use zccache_core::config::CommandEnvExt as _;
 
 const SHUTDOWN_POLL_INTERVAL: Duration = Duration::from_millis(25);
 const TEST_DAEMON_NAMESPACE: &str = "wrapper-failure-boundaries";
@@ -41,8 +42,11 @@ fn binary_path(stem: &str) -> PathBuf {
 fn stop_daemon(zccache: &Path, cache_dir: &Path) -> Output {
     Command::new(zccache)
         .arg("stop")
-        .env("ZCCACHE_CACHE_DIR", cache_dir)
-        .env("ZCCACHE_DAEMON_NAMESPACE", TEST_DAEMON_NAMESPACE)
+        .env_key(zccache_core::config::EnvKey::ZccacheCacheDir, cache_dir)
+        .env_key(
+            zccache_core::config::EnvKey::ZccacheDaemonNamespace,
+            TEST_DAEMON_NAMESPACE,
+        )
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .output()
@@ -60,9 +64,9 @@ fn run_wrapper(
     command
         .arg(echo_shim)
         .arg("7")
-        .env("ZCCACHE_CACHE_DIR", cache_dir)
-        .env("ZCCACHE_DAEMON_NAMESPACE", TEST_DAEMON_NAMESPACE)
-        .env("ZCCACHE_NO_SPAWN", "1")
+        .env_key(zccache_core::config::EnvKey::ZccacheCacheDir, cache_dir)
+        .env_key(zccache_core::config::EnvKey::ZccacheDaemonNamespace, TEST_DAEMON_NAMESPACE)
+        .env_key(zccache_core::config::EnvKey::ZccacheNoSpawn, "1")
         // These tests assert that the refusal contract holds. They must not
         // inherit the sanctioned bypasses they exist to contrast against:
         // `ZCCACHE_DISABLE` and `ZCCACHE_PROBE_BYPASS` both passthrough-exec
@@ -78,16 +82,16 @@ fn run_wrapper(
         // `ZCCACHE_ENDPOINT` is removed too: `resolve_endpoint` honours it
         // *ahead of* the cache dir, so an inherited value would silently point
         // these tests at a real daemon and defeat the tempdir isolation.
-        .env_remove("ZCCACHE_DISABLE")
-        .env_remove("ZCCACHE_PROBE_BYPASS")
-        .env_remove("ZCCACHE_ENDPOINT")
+        .env_remove_key(zccache_core::config::EnvKey::ZccacheDisable)
+        .env_remove_key(zccache_core::config::EnvKey::ZccacheProbeBypass)
+        .env_remove_key(zccache_core::config::EnvKey::ZccacheEndpoint)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     if let Some(session_id) = session_id {
-        command.env("ZCCACHE_SESSION_ID", session_id);
+        command.env_key(zccache_core::config::EnvKey::ZccacheSessionId, session_id);
     } else {
-        command.env_remove("ZCCACHE_SESSION_ID");
+        command.env_remove_key(zccache_core::config::EnvKey::ZccacheSessionId);
     }
 
     let mut child = command.spawn().expect("spawn wrapper");
@@ -176,9 +180,12 @@ fn wait_for_daemon_shutdown(zccache: &Path, cache_dir: &Path, daemon_pid: u32) {
 fn daemon_answers(zccache: &Path, cache_dir: &Path) -> bool {
     Command::new(zccache)
         .arg("status")
-        .env("ZCCACHE_CACHE_DIR", cache_dir)
-        .env("ZCCACHE_DAEMON_NAMESPACE", TEST_DAEMON_NAMESPACE)
-        .env("ZCCACHE_NO_SPAWN", "1")
+        .env_key(zccache_core::config::EnvKey::ZccacheCacheDir, cache_dir)
+        .env_key(
+            zccache_core::config::EnvKey::ZccacheDaemonNamespace,
+            TEST_DAEMON_NAMESPACE,
+        )
+        .env_key(zccache_core::config::EnvKey::ZccacheNoSpawn, "1")
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
@@ -302,8 +309,14 @@ fn session_pre_dispatch_failure_refuses_without_double_reading_stdin() {
     let cache_dir = tempfile::tempdir().expect("cache tempdir");
     let session = Command::new(&zccache)
         .arg("session-start")
-        .env("ZCCACHE_CACHE_DIR", cache_dir.path())
-        .env("ZCCACHE_DAEMON_NAMESPACE", TEST_DAEMON_NAMESPACE)
+        .env_key(
+            zccache_core::config::EnvKey::ZccacheCacheDir,
+            cache_dir.path(),
+        )
+        .env_key(
+            zccache_core::config::EnvKey::ZccacheDaemonNamespace,
+            TEST_DAEMON_NAMESPACE,
+        )
         .output()
         .expect("start session");
     assert!(
@@ -389,10 +402,16 @@ fn a_fresh_cache_root_never_needs_its_deploy_dir_tightened() {
     // dir will do; `status` is the cheapest and starts no daemon.
     let output = Command::new(&zccache)
         .arg("status")
-        .env("ZCCACHE_CACHE_DIR", cache_dir.path())
-        .env("ZCCACHE_DAEMON_NAMESPACE", TEST_DAEMON_NAMESPACE)
-        .env("ZCCACHE_NO_SPAWN", "1")
-        .env_remove("ZCCACHE_DISABLE")
+        .env_key(
+            zccache_core::config::EnvKey::ZccacheCacheDir,
+            cache_dir.path(),
+        )
+        .env_key(
+            zccache_core::config::EnvKey::ZccacheDaemonNamespace,
+            TEST_DAEMON_NAMESPACE,
+        )
+        .env_key(zccache_core::config::EnvKey::ZccacheNoSpawn, "1")
+        .env_remove_key(zccache_core::config::EnvKey::ZccacheDisable)
         .output()
         .expect("run zccache status");
 

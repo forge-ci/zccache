@@ -5,8 +5,6 @@ use super::super::*;
 use super::{sample_plan, synthetic_target};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
-const THREADS_ENV: &str = "ZCCACHE_RUST_PLAN_TAR_THREADS";
-
 static ENV_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
 struct ThreadsEnvGuard {
@@ -20,8 +18,8 @@ impl ThreadsEnvGuard {
             .get_or_init(|| Mutex::new(()))
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let previous = std::env::var_os(THREADS_ENV);
-        std::env::set_var(THREADS_ENV, threads);
+        let previous = zccache_core::config::EnvKey::ZccacheRustPlanTarThreads.get_os();
+        zccache_core::config::EnvKey::ZccacheRustPlanTarThreads.set_var(threads);
         Self {
             _lock: lock,
             previous,
@@ -32,8 +30,8 @@ impl ThreadsEnvGuard {
 impl Drop for ThreadsEnvGuard {
     fn drop(&mut self) {
         match &self.previous {
-            Some(value) => std::env::set_var(THREADS_ENV, value),
-            None => std::env::remove_var(THREADS_ENV),
+            Some(value) => zccache_core::config::EnvKey::ZccacheRustPlanTarThreads.set_var(value),
+            None => zccache_core::config::EnvKey::ZccacheRustPlanTarThreads.remove_var(),
         }
     }
 }

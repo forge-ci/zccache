@@ -84,8 +84,6 @@ pub(in crate::daemon::server) use hook::{
     pause as staged_hook_pause, StagedHookGuard, StagedHookPoint,
 };
 
-pub(in crate::daemon::server) const STAGED_ARTIFACTS_ENV: &str = "ZCCACHE_STAGED_ARTIFACTS";
-
 // The staged root and store-lock names are owned by `zccache-artifact` and
 // imported rather than redeclared: `zccache warm` runs in the CLI process and
 // locks the same file to exclude this daemon's GC. Two independent string
@@ -202,13 +200,24 @@ struct StagedOutput {
 }
 
 pub(in crate::daemon::server) fn staged_artifacts_enabled() -> bool {
-    staged_artifacts_enabled_for(std::env::var(STAGED_ARTIFACTS_ENV).ok().as_deref())
+    staged_artifacts_enabled_for(
+        zccache_core::config::EnvKey::ZccacheStagedArtifacts
+            .var()
+            .ok()
+            .as_deref(),
+    )
 }
 
 pub(in crate::daemon::server) fn staged_lane_enabled(
     family: crate::compiler::CompilerFamily,
 ) -> bool {
-    staged_lane_enabled_for(std::env::var(STAGED_ARTIFACTS_ENV).ok().as_deref(), family)
+    staged_lane_enabled_for(
+        zccache_core::config::EnvKey::ZccacheStagedArtifacts
+            .var()
+            .ok()
+            .as_deref(),
+        family,
+    )
 }
 
 fn staged_artifacts_enabled_for(value: Option<&str>) -> bool {
@@ -238,11 +247,21 @@ fn staged_lane_enabled_for(value: Option<&str>, family: crate::compiler::Compile
 }
 
 pub(in crate::daemon::server) fn staged_link_lane_enabled() -> bool {
-    staged_link_lane_enabled_for(std::env::var(STAGED_ARTIFACTS_ENV).ok().as_deref())
+    staged_link_lane_enabled_for(
+        zccache_core::config::EnvKey::ZccacheStagedArtifacts
+            .var()
+            .ok()
+            .as_deref(),
+    )
 }
 
 pub(in crate::daemon::server) fn staged_archive_lane_enabled() -> bool {
-    staged_archive_lane_enabled_for(std::env::var(STAGED_ARTIFACTS_ENV).ok().as_deref())
+    staged_archive_lane_enabled_for(
+        zccache_core::config::EnvKey::ZccacheStagedArtifacts
+            .var()
+            .ok()
+            .as_deref(),
+    )
 }
 
 fn staged_archive_lane_enabled_for(value: Option<&str>) -> bool {
@@ -265,7 +284,12 @@ fn staged_link_lane_enabled_for(value: Option<&str>) -> bool {
 }
 
 pub(in crate::daemon::server) fn staged_exec_lane_enabled() -> bool {
-    staged_exec_lane_enabled_for(std::env::var(STAGED_ARTIFACTS_ENV).ok().as_deref())
+    staged_exec_lane_enabled_for(
+        zccache_core::config::EnvKey::ZccacheStagedArtifacts
+            .var()
+            .ok()
+            .as_deref(),
+    )
 }
 
 fn staged_exec_lane_enabled_for(value: Option<&str>) -> bool {

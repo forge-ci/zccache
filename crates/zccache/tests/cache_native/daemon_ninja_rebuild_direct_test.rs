@@ -36,6 +36,7 @@ use zccache::core::NormalizedPath;
 use zccache::daemon::DaemonServer;
 use zccache::protocol::{Request, Response};
 use zccache::test_support::TestProject;
+use zccache_core::config::CommandEnvExt as _;
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -46,8 +47,8 @@ fn find_cli_binary() -> NormalizedPath {
     BUILD_DEBUG_CLI.call_once(|| {
         let status = std::process::Command::new("cargo")
             .args(["build", "-p", "zccache-cli"])
-            .env_remove("RUSTC_WRAPPER")
-            .env_remove("RUSTC_WORKSPACE_WRAPPER")
+            .env_remove_key(zccache_core::config::EnvKey::RustcWrapper)
+            .env_remove_key(zccache_core::config::EnvKey::RustcWorkspaceWrapper)
             .status()
             .expect("failed to run cargo build");
         assert!(status.success(), "cargo build -p zccache-cli failed");
@@ -129,8 +130,8 @@ fn build_all_cli(
 
         let output = std::process::Command::new(cli)
             .args(&args)
-            .env("ZCCACHE_ENDPOINT", endpoint)
-            .env_remove("ZCCACHE_SESSION_ID")
+            .env_key(zccache_core::config::EnvKey::ZccacheEndpoint, endpoint)
+            .env_remove_key(zccache_core::config::EnvKey::ZccacheSessionId)
             .current_dir(&cwd)
             .output()
             .unwrap();

@@ -138,7 +138,8 @@ pub fn record_legacy_artifact_access(
 }
 
 fn legacy_path_validation_enabled() -> bool {
-    std::env::var(LEGACY_PATH_VALIDATE_ENV)
+    zccache_core::config::EnvKey::ZccacheLegacyPathValidate
+        .var()
         .ok()
         .is_some_and(|value| {
             matches!(

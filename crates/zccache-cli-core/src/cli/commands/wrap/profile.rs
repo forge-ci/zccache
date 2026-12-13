@@ -27,10 +27,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 use std::time::Instant;
 
-/// Shared with the daemon's cc-miss profile so one switch turns on both
-/// halves of a single invocation's timing.
-const PROFILE_ENV: &str = "ZCCACHE_PROFILE_CC_MISS";
-
 /// The one route that must stay silent on stderr; see [`emit`].
 pub(crate) const ROUTE_PROBE_BYPASS: &str = "probe_bypass";
 
@@ -49,7 +45,11 @@ static RESPONSE_NS: AtomicU64 = AtomicU64::new(UNSET);
 /// already uses for this variable (`graph/mod.rs`).
 fn enabled() -> bool {
     static FLAG: OnceLock<bool> = OnceLock::new();
-    *FLAG.get_or_init(|| std::env::var_os(PROFILE_ENV).is_some())
+    *FLAG.get_or_init(|| {
+        zccache_core::config::EnvKey::ZccacheProfileCcMiss
+            .get_os()
+            .is_some()
+    })
 }
 
 fn started_at() -> Option<Instant> {

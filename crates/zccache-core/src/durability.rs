@@ -21,7 +21,12 @@ pub const DURABILITY_ENV: &str = "ZCCACHE_DURABILITY";
 /// `checkpoint` keep the barriers; any other value keeps them and warns.
 #[must_use]
 pub fn checkpoint_sync_from_env() -> bool {
-    checkpoint_sync_for(std::env::var(DURABILITY_ENV).ok().as_deref())
+    checkpoint_sync_for(
+        crate::config::EnvKey::ZccacheDurability
+            .var()
+            .ok()
+            .as_deref(),
+    )
 }
 
 #[must_use]

@@ -274,7 +274,11 @@ pub struct ContextRegistration {
 pub(super) fn depgraph_update_profile_enabled() -> bool {
     use std::sync::OnceLock;
     static FLAG: OnceLock<bool> = OnceLock::new();
-    *FLAG.get_or_init(|| std::env::var_os("ZCCACHE_PROFILE_CC_MISS").is_some())
+    *FLAG.get_or_init(|| {
+        zccache_core::config::EnvKey::ZccacheProfileCcMiss
+            .get_os()
+            .is_some()
+    })
 }
 
 pub(super) fn rebase_project_path(

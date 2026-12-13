@@ -29,6 +29,7 @@
 
 use std::io::Write;
 use std::process::{Command, Stdio};
+use zccache_core::config::CommandEnvExt as _;
 
 const STDOUT_MARKER: &[u8] = b"ZCCACHE_PASSTHROUGH_STDOUT_MARKER\n";
 const STDERR_MARKER: &[u8] = b"ZCCACHE_PASSTHROUGH_STDERR_MARKER\n";
@@ -75,7 +76,7 @@ fn random_payload(len: usize, seed: u64) -> Vec<u8> {
 fn stop_daemon(zccache: &std::path::Path, endpoint: &std::path::Path) {
     let _ = Command::new(zccache)
         .arg("stop")
-        .env("ZCCACHE_CACHE_DIR", endpoint)
+        .env_key(zccache_core::config::EnvKey::ZccacheCacheDir, endpoint)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();
@@ -92,14 +93,14 @@ fn run_wrapper(
     let mut cmd = Command::new(zccache);
     cmd.arg(echo_shim)
         .arg(exit_code.to_string())
-        .env("ZCCACHE_CACHE_DIR", cache_dir)
+        .env_key(zccache_core::config::EnvKey::ZccacheCacheDir, cache_dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     if let Some(sid) = session_id {
-        cmd.env("ZCCACHE_SESSION_ID", sid);
+        cmd.env_key(zccache_core::config::EnvKey::ZccacheSessionId, sid);
     } else {
-        cmd.env_remove("ZCCACHE_SESSION_ID");
+        cmd.env_remove_key(zccache_core::config::EnvKey::ZccacheSessionId);
     }
 
     let mut child = cmd.spawn().expect("spawn zccache wrapper");

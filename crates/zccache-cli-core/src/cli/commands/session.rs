@@ -48,15 +48,15 @@ struct ScopedDaemonEnv {
 impl ScopedDaemonEnv {
     fn apply(options: &SessionStartPrivateOptions) -> Self {
         let previous = Self {
-            cache_dir: std::env::var_os(crate::core::config::CACHE_DIR_ENV),
-            daemon_namespace: std::env::var_os(crate::core::config::DAEMON_NAMESPACE_ENV),
+            cache_dir: zccache_core::config::EnvKey::ZccacheCacheDir.get_os(),
+            daemon_namespace: zccache_core::config::EnvKey::ZccacheDaemonNamespace.get_os(),
         };
         if let Some(cache_dir) = options.cache_dir.as_ref() {
-            std::env::set_var(crate::core::config::CACHE_DIR_ENV, cache_dir.as_os_str());
+            zccache_core::config::EnvKey::ZccacheCacheDir.set_var(cache_dir.as_os_str());
         }
         if let Some(name) = options.daemon_name.as_deref() {
             if let Some(namespace) = crate::core::config::sanitize_daemon_namespace(name) {
-                std::env::set_var(crate::core::config::DAEMON_NAMESPACE_ENV, namespace);
+                zccache_core::config::EnvKey::ZccacheDaemonNamespace.set_var(namespace);
             }
         }
         previous
@@ -66,12 +66,12 @@ impl ScopedDaemonEnv {
 impl Drop for ScopedDaemonEnv {
     fn drop(&mut self) {
         match &self.cache_dir {
-            Some(value) => std::env::set_var(crate::core::config::CACHE_DIR_ENV, value),
-            None => std::env::remove_var(crate::core::config::CACHE_DIR_ENV),
+            Some(value) => zccache_core::config::EnvKey::ZccacheCacheDir.set_var(value),
+            None => zccache_core::config::EnvKey::ZccacheCacheDir.remove_var(),
         }
         match &self.daemon_namespace {
-            Some(value) => std::env::set_var(crate::core::config::DAEMON_NAMESPACE_ENV, value),
-            None => std::env::remove_var(crate::core::config::DAEMON_NAMESPACE_ENV),
+            Some(value) => zccache_core::config::EnvKey::ZccacheDaemonNamespace.set_var(value),
+            None => zccache_core::config::EnvKey::ZccacheDaemonNamespace.remove_var(),
         }
     }
 }

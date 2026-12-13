@@ -49,15 +49,15 @@ pub(crate) use unix_transport_tests;
 pub(crate) mod host {
     pub(crate) fn runtime_dir() -> Option<String> {
         (!kernal_api::platform::host::target_is_windows())
-            .then(|| std::env::var("XDG_RUNTIME_DIR").ok())
+            .then(|| zccache_core::config::EnvKey::XdgRuntimeDir.var().ok())
             .flatten()
     }
 
     pub(crate) fn current_user() -> Option<String> {
         if kernal_api::platform::host::target_is_windows() {
-            std::env::var("USERNAME").ok()
+            zccache_core::config::EnvKey::Username.var().ok()
         } else {
-            std::env::var("USER").ok()
+            zccache_core::config::EnvKey::User.var().ok()
         }
     }
 
@@ -467,7 +467,8 @@ pub(crate) mod ipc {
             }
             #[cfg(windows)]
             {
-                let pool_size = std::env::var("ZCCACHE_PIPE_POOL_SIZE")
+                let pool_size = zccache_core::config::EnvKey::ZccachePipePoolSize
+                    .var()
                     .ok()
                     .and_then(|value| value.parse::<usize>().ok())
                     .unwrap_or_else(|| {

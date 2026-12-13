@@ -102,7 +102,7 @@ fn report_expired_holder<T>(owner: &T) {
 
 #[test]
 fn holder_report_child() {
-    let Ok(case) = std::env::var("ZCCACHE_WATCHDOG_TEST_CASE") else {
+    let Ok(case) = crate::config::EnvKey::ZccacheWatchdogTestCase.var() else {
         return;
     };
     if case == "native" {

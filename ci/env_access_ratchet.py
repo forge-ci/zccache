@@ -36,6 +36,7 @@ from pathlib import Path, PurePosixPath
 ADAPTERS = frozenset(
     {
         # The registered-switch owner: one lookup and parser per setting.
+        "crates/zccache-core/src/config/env_key.rs",
         "crates/zccache-core/src/config/env_policy.rs",
         # The request-scoped child environment sink.
         "crates/zccache-daemon-core/src/daemon/server/client_env.rs",

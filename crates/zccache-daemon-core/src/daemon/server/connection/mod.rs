@@ -129,7 +129,12 @@ where
 
 /// Resolve the heartbeat interval, or `None` when heartbeats are disabled.
 fn compile_progress_interval() -> Option<std::time::Duration> {
-    compile_progress_interval_from(std::env::var(COMPILE_PROGRESS_INTERVAL_ENV).ok().as_deref())
+    compile_progress_interval_from(
+        zccache_core::config::EnvKey::ZccacheCompileProgressIntervalMs
+            .var()
+            .ok()
+            .as_deref(),
+    )
 }
 
 /// The env-var parse, taking the raw value rather than reading the process

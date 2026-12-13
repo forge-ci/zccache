@@ -91,14 +91,19 @@ fn client_env_lookup_ignores_other_variables_and_empty_values() {
 /// This module is the single owner of the `ZCCACHE_MODE` name: every other
 /// crate goes through its typed accessors, so one grammar applies everywhere.
 /// Documentation and tests may mention the name; production code may not
-/// spell it.
+/// spell it. The typed registry (`env_key.rs`) declares every name and is the
+/// other legitimate spelling (zccache#2401).
 #[test]
 fn no_raw_zccache_mode_reads_outside_owner() {
+    const OWNERS: &[&str] = &[
+        "zccache-core/src/config/materialization_mode.rs",
+        "zccache-core/src/config/env_key.rs",
+    ];
     let needle = concat!("\"ZCCACHE_", "MODE\"");
     let offenders: Vec<String> = production_sources()
         .into_iter()
         .filter(|(relative, source)| {
-            source.contains(needle) && relative != "zccache-core/src/config/materialization_mode.rs"
+            source.contains(needle) && !OWNERS.contains(&relative.as_str())
         })
         .map(|(relative, _)| relative)
         .collect();

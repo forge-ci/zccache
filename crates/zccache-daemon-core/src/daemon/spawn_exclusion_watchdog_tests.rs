@@ -4,6 +4,7 @@
 )]
 use super::*;
 use std::time::Duration;
+use zccache_core::config::SpawnSpecEnvExt as _;
 
 fn assert_reports_without_abort(case: &str, budget: Duration, kind: &str) {
     let output = zccache_core::wait::output_for(
@@ -12,7 +13,10 @@ fn assert_reports_without_abort(case: &str, budget: Duration, kind: &str) {
                 "--exact",
                 "daemon::spawn_exclusion::watchdog_tests::watchdog_child",
             ])
-            .env("ZCCACHE_SPAWN_WATCHDOG_TEST_CASE", case),
+            .env_key(
+                zccache_core::config::EnvKey::ZccacheSpawnWatchdogTestCase,
+                case,
+            ),
         budget + Duration::from_secs(20),
     )
     .expect("an overdue spawn/materialization holder must be allowed to finish");
@@ -61,7 +65,10 @@ fn legitimate_copy_can_outlive_short_budget_with_real_admission_waiters() {
                 "--exact",
                 "daemon::spawn_exclusion::watchdog_tests::watchdog_child",
             ])
-            .env("ZCCACHE_SPAWN_WATCHDOG_TEST_CASE", "legitimate-copy"),
+            .env_key(
+                zccache_core::config::EnvKey::ZccacheSpawnWatchdogTestCase,
+                "legitimate-copy",
+            ),
         zccache_core::sync::STATE_TIMEOUT + Duration::from_secs(5),
     )
     .unwrap();
@@ -91,7 +98,7 @@ fn overrun_then_release<G>(holder: G, budget: Duration) {
 
 #[test]
 fn watchdog_child() {
-    let Ok(case) = std::env::var("ZCCACHE_SPAWN_WATCHDOG_TEST_CASE") else {
+    let Ok(case) = zccache_core::config::EnvKey::ZccacheSpawnWatchdogTestCase.var() else {
         return;
     };
     match case.as_str() {

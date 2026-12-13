@@ -40,6 +40,7 @@
 
 use std::io::Write;
 use std::process::{Command, Stdio};
+use zccache_core::config::CommandEnvExt as _;
 
 const TEST_DAEMON_NAMESPACE: &str = "single-daemon-per-session";
 
@@ -63,8 +64,11 @@ fn binary_path(stem: &str) -> std::path::PathBuf {
 fn stop_daemon(zccache: &std::path::Path, cache_dir: &std::path::Path) {
     let _ = Command::new(zccache)
         .arg("stop")
-        .env("ZCCACHE_CACHE_DIR", cache_dir)
-        .env("ZCCACHE_DAEMON_NAMESPACE", TEST_DAEMON_NAMESPACE)
+        .env_key(zccache_core::config::EnvKey::ZccacheCacheDir, cache_dir)
+        .env_key(
+            zccache_core::config::EnvKey::ZccacheDaemonNamespace,
+            TEST_DAEMON_NAMESPACE,
+        )
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();
@@ -82,9 +86,12 @@ fn run_one_wrapper(
     let mut cmd = Command::new(zccache);
     cmd.arg(echo_shim)
         .arg("0")
-        .env("ZCCACHE_CACHE_DIR", cache_dir)
-        .env("ZCCACHE_DAEMON_NAMESPACE", TEST_DAEMON_NAMESPACE)
-        .env_remove("ZCCACHE_SESSION_ID")
+        .env_key(zccache_core::config::EnvKey::ZccacheCacheDir, cache_dir)
+        .env_key(
+            zccache_core::config::EnvKey::ZccacheDaemonNamespace,
+            TEST_DAEMON_NAMESPACE,
+        )
+        .env_remove_key(zccache_core::config::EnvKey::ZccacheSessionId)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());

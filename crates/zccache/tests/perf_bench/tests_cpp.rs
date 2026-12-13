@@ -10,6 +10,7 @@
 
 use std::path::Path;
 use zccache::protocol::{Request, Response};
+use zccache_core::config::CommandEnvExt as _;
 
 use super::common::{
     dir_size_bytes, find_sccache, fmt_bytes, fmt_dur, fmt_ratio, median, print_trials,
@@ -92,7 +93,7 @@ async fn perf_warm_cache_zccache_vs_sccache() {
         let sc_cache_str = sc_cache_dir.path().to_string_lossy().into_owned();
 
         // Set SCCACHE_DIR for this process so both server and client see it.
-        std::env::set_var("SCCACHE_DIR", &sc_cache_str);
+        zccache_core::config::EnvKey::SccacheDir.set_var(&sc_cache_str);
 
         eprintln!("  [2/3] sccache ({})", sccache_bin.display());
 
@@ -111,7 +112,7 @@ async fn perf_warm_cache_zccache_vs_sccache() {
             }
             let _ = std::process::Command::new(sccache)
                 .arg("--start-server")
-                .env("SCCACHE_DIR", cache_dir)
+                .env_key(zccache_core::config::EnvKey::SccacheDir, cache_dir)
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null())
                 .status();
@@ -183,7 +184,7 @@ async fn perf_warm_cache_zccache_vs_sccache() {
             .stderr(std::process::Stdio::null())
             .status();
 
-        std::env::remove_var("SCCACHE_DIR");
+        zccache_core::config::EnvKey::SccacheDir.remove_var();
         drop(sc_dir);
         drop(sc_cache_dir);
         eprintln!();

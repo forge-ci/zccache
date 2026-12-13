@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 use zccache::core::NormalizedPath;
 use zccache::daemon::DaemonServer;
 use zccache::protocol::{Request, Response};
+use zccache_core::config::CommandEnvExt as _;
 
 #[cfg(unix)]
 pub type ClientConn = zccache::ipc::IpcConnection;
@@ -108,7 +109,7 @@ pub async fn start_daemon() -> (
     std::sync::Arc<kernal_api::async_engine::Notify>,
 ) {
     let cache_dir = zccache::test_support::temp_cache_dir().unwrap();
-    let runtime_roots_sidecar = std::env::var_os("PERF_GUARD_RUNTIME_ROOTS_FILE");
+    let runtime_roots_sidecar = zccache_core::config::EnvKey::PerfGuardRuntimeRootsFile.get_os();
     if let Some(sidecar) = runtime_roots_sidecar.as_ref() {
         use std::io::Write;
         let sidecar = std::path::PathBuf::from(sidecar);
@@ -323,17 +324,17 @@ pub fn try_run_sccache_tool_timed(
 
 pub fn start_fresh_sccache(sccache: &Path, cache_dir: &Path) -> String {
     let cache_dir_str = cache_dir.to_string_lossy().into_owned();
-    std::env::set_var("SCCACHE_DIR", &cache_dir_str);
+    zccache_core::config::EnvKey::SccacheDir.set_var(&cache_dir_str);
     let _ = std::process::Command::new(sccache)
         .arg("--stop-server")
-        .env("SCCACHE_DIR", &cache_dir_str)
+        .env_key(zccache_core::config::EnvKey::SccacheDir, &cache_dir_str)
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status();
     clear_dir_contents(cache_dir);
     let _ = std::process::Command::new(sccache)
         .arg("--start-server")
-        .env("SCCACHE_DIR", &cache_dir_str)
+        .env_key(zccache_core::config::EnvKey::SccacheDir, &cache_dir_str)
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status();
@@ -346,7 +347,7 @@ pub fn stop_sccache(sccache: &Path) {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status();
-    std::env::remove_var("SCCACHE_DIR");
+    zccache_core::config::EnvKey::SccacheDir.remove_var();
 }
 
 /// Receive the terminal response for a compile request, ignoring heartbeats.

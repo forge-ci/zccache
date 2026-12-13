@@ -768,7 +768,9 @@ async fn compile_relocated_linker(
     let env = vec![
         (
             "PATH".into(),
-            std::env::var("PATH").expect("host linker PATH"),
+            zccache_core::config::EnvKey::Path
+                .var()
+                .expect("host linker PATH"),
         ),
         ("SOLDR_CACHE_DIR".into(), runtime.display().to_string()),
         ("ZCCACHE_PATH_REMAP".into(), "auto".into()),

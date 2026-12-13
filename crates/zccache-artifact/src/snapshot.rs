@@ -696,23 +696,23 @@ mod tests {
         let (temp, store, key) = fixture();
         let artifacts = temp.path().join("source/artifacts");
         let compatibility = "b".repeat(64);
-        let prior = std::env::var(zccache_core::durability::DURABILITY_ENV).ok();
+        let prior = zccache_core::config::EnvKey::ZccacheDurability.var().ok();
 
-        std::env::set_var(zccache_core::durability::DURABILITY_ENV, "none");
+        zccache_core::config::EnvKey::ZccacheDurability.set_var("none");
         SNAPSHOT_FLUSH_BARRIER_CALLS.with(|calls| calls.set(0));
         let snap_none = temp.path().join("snapshot-none");
         let receipt = export_snapshot(&store, &artifacts, &compatibility, &snap_none).unwrap();
         let calls_none = SNAPSHOT_FLUSH_BARRIER_CALLS.with(std::cell::Cell::get);
 
-        std::env::set_var(zccache_core::durability::DURABILITY_ENV, "checkpoint");
+        zccache_core::config::EnvKey::ZccacheDurability.set_var("checkpoint");
         SNAPSHOT_FLUSH_BARRIER_CALLS.with(|calls| calls.set(0));
         let snap_sync = temp.path().join("snapshot-sync");
         export_snapshot(&store, &artifacts, &compatibility, &snap_sync).unwrap();
         let calls_sync = SNAPSHOT_FLUSH_BARRIER_CALLS.with(std::cell::Cell::get);
 
         match prior {
-            Some(val) => std::env::set_var(zccache_core::durability::DURABILITY_ENV, val),
-            None => std::env::remove_var(zccache_core::durability::DURABILITY_ENV),
+            Some(val) => zccache_core::config::EnvKey::ZccacheDurability.set_var(val),
+            None => zccache_core::config::EnvKey::ZccacheDurability.remove_var(),
         }
 
         assert_eq!(

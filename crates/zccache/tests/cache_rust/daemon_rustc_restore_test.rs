@@ -41,8 +41,8 @@ struct CacheEnvGuard {
 impl CacheEnvGuard {
     fn new(cache_dir: &Path) -> Self {
         let lock = env_lock().lock().unwrap_or_else(|err| err.into_inner());
-        let previous_cache_dir = std::env::var_os(zccache::core::config::CACHE_DIR_ENV);
-        std::env::set_var(zccache::core::config::CACHE_DIR_ENV, cache_dir);
+        let previous_cache_dir = zccache_core::config::EnvKey::ZccacheCacheDir.get_os();
+        zccache_core::config::EnvKey::ZccacheCacheDir.set_var(cache_dir);
         Self {
             _lock: lock,
             previous_cache_dir,
@@ -53,8 +53,8 @@ impl CacheEnvGuard {
 impl Drop for CacheEnvGuard {
     fn drop(&mut self) {
         match self.previous_cache_dir.take() {
-            Some(value) => std::env::set_var(zccache::core::config::CACHE_DIR_ENV, value),
-            None => std::env::remove_var(zccache::core::config::CACHE_DIR_ENV),
+            Some(value) => zccache_core::config::EnvKey::ZccacheCacheDir.set_var(value),
+            None => zccache_core::config::EnvKey::ZccacheCacheDir.remove_var(),
         }
     }
 }

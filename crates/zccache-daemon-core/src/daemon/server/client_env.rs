@@ -6,6 +6,9 @@
 //! layered on top so orphan trackers attribute the compiler to zccache.
 
 use super::*;
+#[cfg(test)]
+use zccache_core::config::CommandEnvExt as _;
+use zccache_core::config::SpawnSpecEnvExt as _;
 
 /// Apply client environment variables to a compiler command, then overlay
 /// spawn-lineage markers so orphan trackers can attribute the child to
@@ -31,7 +34,7 @@ pub(super) fn apply_client_env_builder(
     if let Some(ld_library_path) =
         dylint_nix_ld_library_path(client_env.as_deref(), is_dylint_driver)
     {
-        builder = builder.env("LD_LIBRARY_PATH", ld_library_path);
+        builder = builder.env_key(zccache_core::config::EnvKey::LdLibraryPath, ld_library_path);
     }
     lineage.apply_to_async_builder(builder, client_env.as_deref())
 }
@@ -47,7 +50,7 @@ fn dylint_nix_ld_library_path(
     if !crate::platform::host::is_linux() || !is_dylint_driver {
         return None;
     }
-    let nix_ld_library_path = std::env::var_os("NIX_LD_LIBRARY_PATH")?;
+    let nix_ld_library_path = zccache_core::config::EnvKey::NixLdLibraryPath.get_os()?;
     if nix_ld_library_path.is_empty() {
         return None;
     }
@@ -62,7 +65,7 @@ fn dylint_nix_ld_library_path(
         .or_else(|| {
             client_env
                 .is_none()
-                .then(|| std::env::var_os("LD_LIBRARY_PATH"))
+                .then(|| zccache_core::config::EnvKey::LdLibraryPath.get_os())
                 .flatten()
         });
     Some(match ld_library_path {
@@ -103,7 +106,7 @@ pub(super) fn apply_client_env_sync(
         }
     }
     if let Some(ld_library_path) = dylint_nix_ld_library_path(client_env, is_dylint_driver) {
-        cmd.env("LD_LIBRARY_PATH", ld_library_path);
+        cmd.env_key(zccache_core::config::EnvKey::LdLibraryPath, ld_library_path);
     }
     lineage.apply_to_sync(cmd, client_env);
 }

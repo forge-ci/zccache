@@ -6,6 +6,7 @@
 
 use super::{output_within, output_within_async, ProbeOutcome};
 use std::time::{Duration, Instant};
+use zccache_core::config::SpawnSpecEnvExt as _;
 
 fn check_probe_releases_admission(async_probe: bool) {
     let dir = tempfile::tempdir().unwrap();
@@ -18,9 +19,15 @@ fn check_probe_releases_admission(async_probe: bool) {
     // milliseconds on every host and keeps the test about admission.
     let spec = kernal_api::SpawnSpec::new(std::env::current_exe().unwrap())
         .args(["--exact", PROBE_CHILD_FIXTURE, "--nocapture"])
-        .env(PROBE_CHILD, "1")
-        .env("ZCCACHE_TEST_PROBE_READY", ready.as_os_str())
-        .env("ZCCACHE_TEST_PROBE_RELEASE", release.as_os_str());
+        .env_key(zccache_core::config::EnvKey::ZccacheTestProbeChild, "1")
+        .env_key(
+            zccache_core::config::EnvKey::ZccacheTestProbeReady,
+            ready.as_os_str(),
+        )
+        .env_key(
+            zccache_core::config::EnvKey::ZccacheTestProbeRelease,
+            release.as_os_str(),
+        );
 
     let probe = std::thread::spawn(move || {
         if async_probe {
@@ -76,7 +83,6 @@ fn check_probe_releases_admission(async_probe: bool) {
     }
 }
 
-const PROBE_CHILD: &str = "ZCCACHE_TEST_PROBE_CHILD";
 const PROBE_CHILD_FIXTURE: &str =
     "daemon::server::compiler_hash::probe_spawn_guard_tests::probe_child_fixture";
 
@@ -84,11 +90,20 @@ const PROBE_CHILD_FIXTURE: &str =
 /// (bounded) for the parent's release file. A no-op in a normal test run.
 #[test]
 fn probe_child_fixture() {
-    if std::env::var_os(PROBE_CHILD).is_none() {
+    if zccache_core::config::EnvKey::ZccacheTestProbeChild
+        .get_os()
+        .is_none()
+    {
         return;
     }
-    let ready = std::env::var_os("ZCCACHE_TEST_PROBE_READY").unwrap();
-    let release = std::path::PathBuf::from(std::env::var_os("ZCCACHE_TEST_PROBE_RELEASE").unwrap());
+    let ready = zccache_core::config::EnvKey::ZccacheTestProbeReady
+        .get_os()
+        .unwrap();
+    let release = std::path::PathBuf::from(
+        zccache_core::config::EnvKey::ZccacheTestProbeRelease
+            .get_os()
+            .unwrap(),
+    );
     std::fs::write(ready, b"ready").unwrap();
     let started = Instant::now();
     while !release.exists() {

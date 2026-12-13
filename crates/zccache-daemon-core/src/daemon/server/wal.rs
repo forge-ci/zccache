@@ -20,7 +20,8 @@ pub(super) enum IndexWriterCommand {
 /// remain asynchronous and can lose work that has yet to commit.
 /// Override with `ZCCACHE_WAL_FLUSH_MS`.
 pub(super) fn wal_flush_interval() -> std::time::Duration {
-    let ms: u64 = std::env::var("ZCCACHE_WAL_FLUSH_MS")
+    let ms: u64 = zccache_core::config::EnvKey::ZccacheWalFlushMs
+        .var()
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(100);
@@ -29,7 +30,8 @@ pub(super) fn wal_flush_interval() -> std::time::Duration {
 
 /// Maximum queued entries before committing early, independent of total store size.
 pub(super) fn wal_max_pending() -> usize {
-    std::env::var("ZCCACHE_WAL_MAX_PENDING")
+    zccache_core::config::EnvKey::ZccacheWalMaxPending
+        .var()
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(2048)

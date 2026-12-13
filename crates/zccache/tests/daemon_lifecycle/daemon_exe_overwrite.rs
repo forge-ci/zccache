@@ -27,6 +27,7 @@
 
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
+use zccache_core::config::CommandEnvExt as _;
 
 #[test]
 fn daemon_exe_path_is_overwritable_while_running() {
@@ -41,7 +42,7 @@ fn daemon_exe_path_is_overwritable_while_running() {
 
     let mut child = Command::new(&dest)
         .args(["--foreground", "--endpoint", &endpoint])
-        .env("ZCCACHE_CACHE_DIR", &cache_dir)
+        .env_key(zccache_core::config::EnvKey::ZccacheCacheDir, &cache_dir)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

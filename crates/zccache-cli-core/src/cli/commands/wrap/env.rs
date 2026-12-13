@@ -98,7 +98,7 @@ pub(super) fn effective_strict_paths_mode(
         return Ok(mode);
     }
 
-    match std::env::var("ZCCACHE_STRICT_PATHS") {
+    match zccache_core::config::EnvKey::ZccacheStrictPaths.var() {
         Ok(value) => StrictPathsMode::parse(&value).map_err(|err| err.to_string()),
         Err(std::env::VarError::NotPresent) => Ok(windows_pch_guard_default()),
         Err(std::env::VarError::NotUnicode(_)) => {
@@ -115,7 +115,9 @@ pub(super) fn effective_strict_paths_mode(
 /// the env var is the safe opt-in path until consistent-on-Windows
 /// proves out in the field.
 fn windows_pch_guard_default() -> StrictPathsMode {
-    let guard_value = std::env::var("ZCCACHE_WINDOWS_PCH_GUARD").ok();
+    let guard_value = zccache_core::config::EnvKey::ZccacheWindowsPchGuard
+        .var()
+        .ok();
     windows_pch_guard_default_for(crate::platform::host::is_windows(), guard_value.as_deref())
 }
 

@@ -247,7 +247,7 @@ fn resolve_tool_path(tool: &str) -> Option<NormalizedPath> {
         // paths against cwd so the daemon doesn't re-interpret them.
         return Some(absolute_path(tool));
     }
-    let path_env = std::env::var_os("PATH")?;
+    let path_env = zccache_core::config::EnvKey::Path.get_os()?;
     for dir in std::env::split_paths(&path_env) {
         let candidate = dir.join(tool);
         if candidate.is_file() {

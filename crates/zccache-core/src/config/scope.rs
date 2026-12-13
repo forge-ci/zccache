@@ -19,7 +19,7 @@ pub const SCOPES_DIR: &str = "scopes";
 /// The active scope id, sanitized to one safe path component.
 #[must_use]
 pub fn scope() -> Option<String> {
-    scope_from_env_value(std::env::var_os(SCOPE_ENV))
+    scope_from_env_value(crate::config::EnvKey::ZccacheScope.get_os())
 }
 
 /// Process-wide scope used for key salting, read once.

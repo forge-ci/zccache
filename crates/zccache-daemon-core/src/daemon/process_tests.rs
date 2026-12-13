@@ -3,6 +3,7 @@
     reason = "#2027: test fixtures spawn helper processes, not compilers"
 )]
 use super::*;
+use zccache_core::config::CommandEnvExt as _;
 
 use super::session::{
     forward_compiler_session_event, kernel_process_priority, kernel_session_kill_when_owner_dies,
@@ -32,10 +33,12 @@ impl Drop for KillAndWaitGuard {
 
 #[test]
 fn daemon_owned_child_dies_when_helper_owner_is_killed() {
-    const HELPER_ENV: &str = "ZCCACHE_OWNER_DEATH_TEST_HELPER";
     const PID_FILE_ENV: &str = "ZCCACHE_OWNER_DEATH_TEST_PID_FILE";
 
-    if std::env::var_os(HELPER_ENV).is_some() {
+    if zccache_core::config::EnvKey::ZccacheOwnerDeathTestHelper
+        .get_os()
+        .is_some()
+    {
         let builder = owner_death_test_child_builder(PID_FILE_ENV);
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -57,7 +60,10 @@ fn daemon_owned_child_dies_when_helper_owner_is_killed() {
         .arg(test_name)
         .arg("--exact")
         .arg("--nocapture")
-        .env(HELPER_ENV, "1")
+        .env_key(
+            zccache_core::config::EnvKey::ZccacheOwnerDeathTestHelper,
+            "1",
+        )
         .env(PID_FILE_ENV, &pid_file)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
@@ -614,9 +620,13 @@ async fn semantic_best_effort_priority_does_not_prevent_child_start() {
     let builder = kernal_api::SpawnSpec::new("sh").args(["-c", "exit 0"]);
     #[cfg(windows)]
     let builder = kernal_api::SpawnSpec::new(
-        std::path::PathBuf::from(std::env::var_os("SystemRoot").expect("Windows system root"))
-            .join("System32")
-            .join("cmd.exe"),
+        std::path::PathBuf::from(
+            zccache_core::config::EnvKey::SystemRoot
+                .get_os()
+                .expect("Windows system root"),
+        )
+        .join("System32")
+        .join("cmd.exe"),
     )
     .args(["/D", "/C", "exit 0"]);
 
@@ -660,9 +670,13 @@ fn stdout_stderr_success_fixture() -> kernal_api::SpawnSpec {
     let builder = kernal_api::SpawnSpec::new("sh").args(["-c", "printf stdout; printf stderr >&2"]);
     #[cfg(windows)]
     let builder = kernal_api::SpawnSpec::new(
-        std::path::PathBuf::from(std::env::var_os("SystemRoot").expect("Windows system root"))
-            .join("System32")
-            .join("cmd.exe"),
+        std::path::PathBuf::from(
+            zccache_core::config::EnvKey::SystemRoot
+                .get_os()
+                .expect("Windows system root"),
+        )
+        .join("System32")
+        .join("cmd.exe"),
     )
     .args([
         "/D",
@@ -815,9 +829,13 @@ async fn semantic_session_admission_holds_materialization_lock_through_native_sp
     let builder = kernal_api::SpawnSpec::new("sh").args(["-c", "exit 0"]);
     #[cfg(windows)]
     let builder = kernal_api::SpawnSpec::new(
-        std::path::PathBuf::from(std::env::var_os("SystemRoot").expect("Windows system root"))
-            .join("System32")
-            .join("cmd.exe"),
+        std::path::PathBuf::from(
+            zccache_core::config::EnvKey::SystemRoot
+                .get_os()
+                .expect("Windows system root"),
+        )
+        .join("System32")
+        .join("cmd.exe"),
     )
     .args(["/D", "/C", "exit 0"]);
 

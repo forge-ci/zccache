@@ -41,7 +41,10 @@ fn clang_compiler() -> Option<&'static NormalizedPath> {
         Err(reason) => {
             unavailable_compiler(
                 reason,
-                std::env::var("ZCCACHE_PCH_TESTS_REQUIRED").as_deref() == Ok("1"),
+                zccache_core::config::EnvKey::ZccachePchTestsRequired
+                    .var()
+                    .as_deref()
+                    == Ok("1"),
             );
             None
         }

@@ -396,7 +396,8 @@ impl BoundedCapture {
 }
 
 fn capture_limit() -> usize {
-    std::env::var(CAPTURE_LIMIT_ENV)
+    zccache_core::config::EnvKey::ZccacheStreamCaptureLimitBytes
+        .var()
         .ok()
         .and_then(|value| value.trim().parse::<usize>().ok())
         .filter(|limit| *limit > 0)

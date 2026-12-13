@@ -25,7 +25,9 @@ pub(super) fn begin_prepared_request(
     );
     // Miss profiling alone needs the early phase clock reads. Decide once to
     // avoid paying them on every warm request.
-    let want_rust_miss_profile = std::env::var_os(RUST_MISS_PROFILE_ENV).is_some();
+    let want_rust_miss_profile = zccache_core::config::EnvKey::ZccacheProfileRustMiss
+        .get_os()
+        .is_some();
     (compiler, lineage, want_rust_miss_profile)
 }
 

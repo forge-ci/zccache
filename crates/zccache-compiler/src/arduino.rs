@@ -196,7 +196,7 @@ fn discover_libclang_path() -> Option<NormalizedPath> {
     static DISCOVERED: OnceLock<Option<NormalizedPath>> = OnceLock::new();
     DISCOVERED
         .get_or_init(|| {
-            if let Ok(path) = std::env::var("LIBCLANG_PATH") {
+            if let Ok(path) = zccache_core::config::EnvKey::LibclangPath.var() {
                 let path = NormalizedPath::from(path);
                 if path.is_file() {
                     return Some(path);
@@ -217,10 +217,15 @@ fn discover_libclang_path() -> Option<NormalizedPath> {
 fn ensure_libclang_env() -> Result<(), ArduinoError> {
     let path = libclang_path().ok_or(ArduinoError::MissingLibClang)?;
     if let Some(parent) = path.parent() {
-        if std::env::var_os("LIBCLANG_PATH").is_none() {
-            std::env::set_var("LIBCLANG_PATH", parent);
+        if zccache_core::config::EnvKey::LibclangPath
+            .get_os()
+            .is_none()
+        {
+            zccache_core::config::EnvKey::LibclangPath.set_var(parent);
         }
-        let current_path = std::env::var_os("PATH").unwrap_or_default();
+        let current_path = zccache_core::config::EnvKey::Path
+            .get_os()
+            .unwrap_or_default();
         let parent_os = parent.as_os_str();
         let needs_path = !std::env::split_paths(&current_path).any(|entry| entry == parent);
         if needs_path {
@@ -229,7 +234,7 @@ fn ensure_libclang_env() -> Result<(), ArduinoError> {
                     .chain(std::env::split_paths(&current_path).map(|p| p.into_os_string())),
             )
             .map_err(|_| ArduinoError::MissingLibClang)?;
-            std::env::set_var("PATH", joined);
+            zccache_core::config::EnvKey::Path.set_var(joined);
         }
     }
     Ok(())

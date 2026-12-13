@@ -41,7 +41,8 @@ pub const MTIME_TOLERANCE_ENV: &str = "ZCCACHE_MTIME_TOLERANCE_NS";
 fn mtime_tolerance_ns() -> u64 {
     static CACHED: OnceLock<u64> = OnceLock::new();
     *CACHED.get_or_init(|| {
-        std::env::var(MTIME_TOLERANCE_ENV)
+        zccache_core::config::EnvKey::ZccacheMtimeToleranceNs
+            .var()
             .ok()
             .and_then(|s| s.parse::<u64>().ok())
             .unwrap_or(DEFAULT_MTIME_TOLERANCE_NS)

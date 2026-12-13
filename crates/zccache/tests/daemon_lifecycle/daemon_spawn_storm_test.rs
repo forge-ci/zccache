@@ -69,6 +69,7 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Barrier};
 use std::thread;
 use std::time::{Duration, Instant};
+use zccache_core::config::CommandEnvExt as _;
 
 const DEFAULT_N: usize = 16;
 const DEFAULT_BUDGET_SECS: u64 = 90;
@@ -101,8 +102,11 @@ fn binary_path(stem: &str) -> PathBuf {
 fn stop_daemon(zccache: &Path, cache_dir: &Path) {
     let _ = Command::new(zccache)
         .arg("stop")
-        .env("ZCCACHE_CACHE_DIR", cache_dir)
-        .env("ZCCACHE_DAEMON_NAMESPACE", TEST_DAEMON_NAMESPACE)
+        .env_key(zccache_core::config::EnvKey::ZccacheCacheDir, cache_dir)
+        .env_key(
+            zccache_core::config::EnvKey::ZccacheDaemonNamespace,
+            TEST_DAEMON_NAMESPACE,
+        )
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();
@@ -123,9 +127,12 @@ fn run_one_wrapper(
     let mut cmd = Command::new(zccache);
     cmd.arg(echo_shim)
         .arg("0")
-        .env("ZCCACHE_CACHE_DIR", cache_dir)
-        .env("ZCCACHE_DAEMON_NAMESPACE", TEST_DAEMON_NAMESPACE)
-        .env_remove("ZCCACHE_SESSION_ID")
+        .env_key(zccache_core::config::EnvKey::ZccacheCacheDir, cache_dir)
+        .env_key(
+            zccache_core::config::EnvKey::ZccacheDaemonNamespace,
+            TEST_DAEMON_NAMESPACE,
+        )
+        .env_remove_key(zccache_core::config::EnvKey::ZccacheSessionId)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());

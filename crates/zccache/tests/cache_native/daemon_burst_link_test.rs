@@ -128,7 +128,8 @@ async fn compile_one(
 }
 
 fn burst_width() -> usize {
-    std::env::var("ZCCACHE_BURST_N")
+    zccache_core::config::EnvKey::ZccacheBurstN
+        .var()
         .ok()
         .and_then(|s| s.trim().parse::<usize>().ok())
         .filter(|n| *n >= 8)
@@ -238,14 +239,17 @@ fn wedge_budget_default_survives_burst_window() {
     //
     // We probe the env-var contract (the same surface CI uses to tune
     // it) rather than the private constant.
-    let prior = std::env::var("ZCCACHE_WEDGE_RECV_TIMEOUT_SECS").ok();
-    std::env::remove_var("ZCCACHE_WEDGE_RECV_TIMEOUT_SECS");
+    let prior = zccache_core::config::EnvKey::ZccacheWedgeRecvTimeoutSecs
+        .var()
+        .ok();
+    zccache_core::config::EnvKey::ZccacheWedgeRecvTimeoutSecs.remove_var();
 
     // Re-resolution path: zccache itself reads this in
     // `cli::wedge_recv_timeout`. We replicate the same parse here to
     // keep the test self-contained; if the resolution rule changes,
     // update both.
-    let secs = std::env::var("ZCCACHE_WEDGE_RECV_TIMEOUT_SECS")
+    let secs = zccache_core::config::EnvKey::ZccacheWedgeRecvTimeoutSecs
+        .var()
         .ok()
         .and_then(|s| s.trim().parse::<u64>().ok())
         .unwrap_or(180);
@@ -255,6 +259,6 @@ fn wedge_budget_default_survives_burst_window() {
     );
 
     if let Some(v) = prior {
-        std::env::set_var("ZCCACHE_WEDGE_RECV_TIMEOUT_SECS", v);
+        zccache_core::config::EnvKey::ZccacheWedgeRecvTimeoutSecs.set_var(v);
     }
 }

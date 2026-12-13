@@ -88,7 +88,7 @@ fn namespace_retirement_survives_process_exit_and_preserves_replacement() {
 #[test]
 #[ignore = "bounded subprocess fixture, invoked by namespace_retirement_survives_process_exit"]
 fn namespace_retirement_exit_child() {
-    let Some(root) = std::env::var_os("ZCCACHE_KV_RETIREMENT_EXIT_CHILD") else {
+    let Some(root) = zccache_core::config::EnvKey::ZccacheKvRetirementExitChild.get_os() else {
         return;
     };
     let store = KvStore::open(Path::new(&root)).unwrap();

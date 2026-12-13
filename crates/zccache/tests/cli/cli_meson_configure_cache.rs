@@ -23,6 +23,7 @@
 use std::path::Path;
 use std::process::Command;
 use std::time::Instant;
+use zccache_core::config::CommandEnvExt as _;
 
 use zccache::core::NormalizedPath;
 
@@ -70,12 +71,12 @@ fn run_zccache_meson_configure(
 ) -> std::process::Output {
     let bin = zccache_bin();
     let mut cmd = Command::new(bin.as_path());
-    cmd.env("ZCCACHE_CACHE_DIR", cache_dir);
+    cmd.env_key(zccache_core::config::EnvKey::ZccacheCacheDir, cache_dir);
     // Soldr sets ZCCACHE_SESSION_ID on the parent test process; the
     // child would otherwise inherit and try to talk to a daemon at the
     // session's endpoint instead of running the self-contained meson
     // configure cache.
-    cmd.env_remove("ZCCACHE_SESSION_ID");
+    cmd.env_remove_key(zccache_core::config::EnvKey::ZccacheSessionId);
     cmd.arg("meson").arg("configure");
     cmd.arg("--source-dir").arg(source_dir);
     cmd.arg("--build-dir").arg(build_dir);
@@ -220,8 +221,8 @@ fn run_zccache_meson_configure_with_extra_inputs(
 ) -> std::process::Output {
     let bin = zccache_bin();
     let mut cmd = Command::new(bin.as_path());
-    cmd.env("ZCCACHE_CACHE_DIR", cache_dir);
-    cmd.env_remove("ZCCACHE_SESSION_ID");
+    cmd.env_key(zccache_core::config::EnvKey::ZccacheCacheDir, cache_dir);
+    cmd.env_remove_key(zccache_core::config::EnvKey::ZccacheSessionId);
     cmd.arg("meson").arg("configure");
     cmd.arg("--source-dir").arg(source_dir);
     cmd.arg("--build-dir").arg(build_dir);
@@ -376,8 +377,8 @@ fn run_zccache_meson_configure_no_walk(
 ) -> std::process::Output {
     let bin = zccache_bin();
     let mut cmd = Command::new(bin.as_path());
-    cmd.env("ZCCACHE_CACHE_DIR", cache_dir);
-    cmd.env_remove("ZCCACHE_SESSION_ID");
+    cmd.env_key(zccache_core::config::EnvKey::ZccacheCacheDir, cache_dir);
+    cmd.env_remove_key(zccache_core::config::EnvKey::ZccacheSessionId);
     cmd.arg("meson").arg("configure");
     cmd.arg("--source-dir").arg(source_dir);
     cmd.arg("--build-dir").arg(build_dir);

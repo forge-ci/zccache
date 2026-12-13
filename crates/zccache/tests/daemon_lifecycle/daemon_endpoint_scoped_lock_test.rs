@@ -39,6 +39,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
+use zccache_core::config::CommandEnvExt as _;
 
 /// Daemon namespace pinned by this module. A development build otherwise
 /// derives a `<version>-<exe hash>` namespace (#1362 / #1394) that this test
@@ -152,11 +153,17 @@ impl TwoEndpoints {
     fn run(&self, subcommand: &str, endpoint: Option<&str>) -> Output {
         let mut cmd = Command::new(&self.bin);
         cmd.arg(subcommand)
-            .env("ZCCACHE_CACHE_DIR", self.cache_dir.path())
-            .env("ZCCACHE_DAEMON_NAMESPACE", ENDPOINT_SCOPE_NAMESPACE)
-            .env_remove("ZCCACHE_ENDPOINT");
+            .env_key(
+                zccache_core::config::EnvKey::ZccacheCacheDir,
+                self.cache_dir.path(),
+            )
+            .env_key(
+                zccache_core::config::EnvKey::ZccacheDaemonNamespace,
+                ENDPOINT_SCOPE_NAMESPACE,
+            )
+            .env_remove_key(zccache_core::config::EnvKey::ZccacheEndpoint);
         if let Some(endpoint) = endpoint {
-            cmd.env("ZCCACHE_ENDPOINT", endpoint);
+            cmd.env_key(zccache_core::config::EnvKey::ZccacheEndpoint, endpoint);
         }
         cmd.stdout(Stdio::null())
             .stderr(Stdio::piped())

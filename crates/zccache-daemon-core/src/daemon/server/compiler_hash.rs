@@ -26,10 +26,6 @@ use std::io::Write as _;
 /// rejects older / newer snapshots instead of mis-decoding them.
 pub(super) const FORMAT_VERSION: u32 = 3;
 
-/// Env override (milliseconds) for the `<compiler> -vV` identity probe
-/// timeout. See [`rustc_probe_timeout`].
-const RUSTC_PROBE_TIMEOUT_ENV: &str = "ZCCACHE_RUSTC_PROBE_TIMEOUT_MS";
-
 /// Default `<compiler> -vV` probe timeout (ms). The probe is a ~10 ms cold-path
 /// optimization; no legitimate `-vV` runs anywhere near this. A generous bound
 /// is fine here (unlike a compile/link, `-vV` is tiny and fixed-cost) and stops
@@ -39,7 +35,8 @@ const RUSTC_PROBE_TIMEOUT_DEFAULT_MS: u64 = 30_000;
 
 /// Resolve the `-vV` probe timeout from the environment.
 fn rustc_probe_timeout() -> std::time::Duration {
-    std::env::var(RUSTC_PROBE_TIMEOUT_ENV)
+    zccache_core::config::EnvKey::ZccacheRustcProbeTimeoutMs
+        .var()
         .ok()
         .and_then(|v| v.trim().parse::<u64>().ok())
         .map(std::time::Duration::from_millis)

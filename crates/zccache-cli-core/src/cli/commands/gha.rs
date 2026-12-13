@@ -9,7 +9,9 @@ use super::targz::{tar_gz_decode_async, tar_gz_encode_async};
 
 pub(crate) fn cmd_gha_status() -> ExitCode {
     if GhaCache::is_available() {
-        let url = std::env::var("ACTIONS_CACHE_URL").unwrap_or_default();
+        let url = zccache_core::config::EnvKey::ActionsCacheUrl
+            .var()
+            .unwrap_or_default();
         println!("GHA cache: available");
         println!("  ACTIONS_CACHE_URL = {url}");
         ExitCode::SUCCESS

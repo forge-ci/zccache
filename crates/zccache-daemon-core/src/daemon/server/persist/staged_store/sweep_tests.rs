@@ -2,6 +2,7 @@
 
 use super::*;
 use std::time::Duration;
+use zccache_core::config::SpawnSpecEnvExt as _;
 
 #[test]
 fn perf_maintenance_sweep_allows_unrelated_publication_after_detach() {
@@ -281,7 +282,7 @@ fn process_exit_after_retirement_is_recovered_without_erasing_a_replacement() {
     let output = crate::core::wait::output_for(
         kernal_api::SpawnSpec::new(std::env::current_exe().unwrap())
             .args(["--exact", "daemon::server::persist::staged_store::maintenance::sweep_tests::retirement_exit_child", "--ignored", "--nocapture"])
-            .env("ZCCACHE_RETIREMENT_EXIT_CHILD", artifact_dir.as_os_str()),
+            .env_key(zccache_core::config::EnvKey::ZccacheRetirementExitChild, artifact_dir.as_os_str()),
         Duration::from_secs(10),
     ).unwrap();
     assert_eq!(
@@ -313,7 +314,7 @@ fn process_exit_after_retirement_is_recovered_without_erasing_a_replacement() {
 #[ignore = "bounded subprocess fixture, invoked by process_exit_after_retirement test"]
 fn retirement_exit_child() {
     use super::super::{detach_staged_artifacts_for_clear, persist_staged_artifact_paths};
-    let Some(root) = std::env::var_os("ZCCACHE_RETIREMENT_EXIT_CHILD") else {
+    let Some(root) = zccache_core::config::EnvKey::ZccacheRetirementExitChild.get_os() else {
         return;
     };
     let artifact_dir = Path::new(&root);

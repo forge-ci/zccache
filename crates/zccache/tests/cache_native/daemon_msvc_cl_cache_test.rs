@@ -140,7 +140,7 @@ async fn msvc_cl_second_identical_compile_is_a_cache_hit() {
         eprintln!("skipping: cl.exe not found (run from a vcvars shell)");
         return;
     };
-    if std::env::var_os("INCLUDE").is_none() {
+    if zccache_core::config::EnvKey::Include.get_os().is_none() {
         eprintln!("skipping: INCLUDE unset (run from a vcvars shell)");
         return;
     }
@@ -217,7 +217,7 @@ async fn msvc_cl_header_edit_invalidates_the_cached_object() {
         eprintln!("skipping: cl.exe not found (run from a vcvars shell)");
         return;
     };
-    if std::env::var_os("INCLUDE").is_none() {
+    if zccache_core::config::EnvKey::Include.get_os().is_none() {
         eprintln!("skipping: INCLUDE unset (run from a vcvars shell)");
         return;
     }
@@ -310,7 +310,7 @@ async fn msvc_cl_caller_supplied_show_includes_survives_a_cache_hit() {
         eprintln!("skipping: cl.exe not found (run from a vcvars shell)");
         return;
     };
-    if std::env::var_os("INCLUDE").is_none() {
+    if zccache_core::config::EnvKey::Include.get_os().is_none() {
         eprintln!("skipping: INCLUDE unset (run from a vcvars shell)");
         return;
     }
@@ -405,7 +405,7 @@ async fn msvc_cl_cmake_fd_flag_compile_is_cacheable() {
         eprintln!("skipping: cl.exe not found (run from a vcvars shell)");
         return;
     };
-    if std::env::var_os("INCLUDE").is_none() {
+    if zccache_core::config::EnvKey::Include.get_os().is_none() {
         eprintln!("skipping: INCLUDE unset (run from a vcvars shell)");
         return;
     }

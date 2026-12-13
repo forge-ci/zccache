@@ -99,7 +99,8 @@ fn contains(haystack: &[u8], needle: &str) -> bool {
 }
 
 fn toolchain_rustc() -> PathBuf {
-    std::env::var_os("CARGO")
+    zccache_core::config::EnvKey::Cargo
+        .get_os()
         .map(|cargo| Path::new(&cargo).with_file_name("rustc"))
         .filter(|rustc| rustc.is_file())
         .or_else(|| crate::test_support::find_rustc().map(|rustc| rustc.into_path_buf()))

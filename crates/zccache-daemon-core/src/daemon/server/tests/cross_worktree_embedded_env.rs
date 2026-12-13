@@ -102,7 +102,8 @@ fn embeds(artifact: &Path, root: &Path) -> bool {
 #[allow(clippy::await_holding_lock)]
 async fn a_sibling_worktree_never_receives_a_crate_embedding_the_first_manifest_dir() {
     // The toolchain running this test; a PATH `rustc` may be a version shim.
-    let rustc = std::env::var_os("CARGO")
+    let rustc = zccache_core::config::EnvKey::Cargo
+        .get_os()
         .map(|cargo| Path::new(&cargo).with_file_name("rustc"))
         .filter(|rustc| rustc.is_file())
         .or_else(|| crate::test_support::find_rustc().map(|rustc| rustc.into_path_buf()))
@@ -190,7 +191,8 @@ fn include_str_worktree(parent: &Path, name: &str, data: &str) -> Worktree {
 #[tokio::test]
 #[allow(clippy::await_holding_lock)]
 async fn a_sibling_worktree_hits_when_manifest_dir_is_used_only_for_include_str() {
-    let rustc = std::env::var_os("CARGO")
+    let rustc = zccache_core::config::EnvKey::Cargo
+        .get_os()
         .map(|cargo| Path::new(&cargo).with_file_name("rustc"))
         .filter(|rustc| rustc.is_file())
         .or_else(|| crate::test_support::find_rustc().map(|rustc| rustc.into_path_buf()))
