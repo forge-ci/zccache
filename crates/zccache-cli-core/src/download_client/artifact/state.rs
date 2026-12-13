@@ -207,7 +207,7 @@ mod tests {
 
         let error = validate_artifact(&resolved).expect_err("must refuse");
         assert!(
-            error.contains(REQUIRE_CHECKSUM_ENV),
+            error.contains(REQUIRE_CHECKSUM_ENV.name()),
             "the refusal must name the policy knob: {error}"
         );
     }

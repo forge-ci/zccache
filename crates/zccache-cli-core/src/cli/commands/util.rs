@@ -2,6 +2,7 @@
 //!
 //! Anything here is `pub(crate)` and called from multiple `cli::*` modules.
 
+use zccache_core::config::EnvKey;
 use crate::core::NormalizedPath;
 use std::path::Path;
 use std::process::ExitCode;
@@ -54,8 +55,8 @@ pub(crate) fn flag_truthy(value: Option<&str>) -> bool {
         || trimmed.eq_ignore_ascii_case("on")
 }
 
-pub(crate) fn env_flag_truthy(name: &str) -> bool {
-    flag_truthy(std::env::var(name).ok().as_deref())
+pub(crate) fn env_flag_truthy(key: EnvKey) -> bool {
+    flag_truthy(key.var().ok().as_deref())
 }
 
 pub(crate) fn resolve_endpoint(explicit: Option<&str>) -> String {

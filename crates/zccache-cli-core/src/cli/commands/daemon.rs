@@ -1,5 +1,6 @@
 //! Daemon lifecycle: start, stop, version probing, ensure-running, binary discovery.
 
+use zccache_core::config::EnvKey;
 use crate::core::NormalizedPath;
 use std::process::ExitCode;
 
@@ -8,7 +9,7 @@ use super::util::{connect, resolve_endpoint, run_async, LOST_CONNECTION_MSG};
 const DAEMON_PROFILE_ENV: &str = "ZCCACHE_DAEMON_PROFILE";
 const TOKIO_CONSOLE_PROFILE: &str = "tokio-console";
 const TOKIO_CONSOLE_BIND_ENV: &str = "TOKIO_CONSOLE_BIND";
-const TOKIO_CONSOLE_OPEN_ENV: &str = "ZCCACHE_TOKIO_CONSOLE_OPEN";
+const TOKIO_CONSOLE_OPEN_ENV: EnvKey = EnvKey::ZccacheTokioConsoleOpen;
 const TOKIO_CONSOLE_DEFAULT_BIND: &str = "127.0.0.1:6669";
 const PROFILE_START_REASON: &str = "tokio-console-profile-start";
 
@@ -111,8 +112,8 @@ fn launch_tokio_console(bind: &str) -> Result<(), String> {
         })
 }
 
-fn env_truthy(name: &str) -> bool {
-    std::env::var(name).is_ok_and(|value| {
+fn env_truthy(key: EnvKey) -> bool {
+    key.var().is_ok_and(|value| {
         let value = value.trim();
         !value.is_empty()
             && !matches!(

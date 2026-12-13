@@ -17,11 +17,12 @@
 //!   cool-down skip the ladder and hard-error immediately. Any successful
 //!   connect clears it.
 
+use zccache_core::config::EnvKey;
 use std::path::PathBuf;
 use std::time::Duration;
 
 /// Total budget for one client's recovery ladder.
-pub(crate) const RECOVERY_BUDGET_ENV: &str = "ZCCACHE_RECOVERY_BUDGET_MS";
+pub(crate) const RECOVERY_BUDGET_ENV: EnvKey = EnvKey::ZccacheRecoveryBudgetMs;
 
 /// Default total deadline. Comfortably above a healthy cold spawn (~1-5 s)
 /// including a 30 s drain of a retiring predecessor is *not* affordable here:
@@ -45,12 +46,12 @@ const BREAKER_MARKER_SUFFIX: &str = ".spawn-failed";
 /// Zero and malformed overrides retain the finite default; recovery may not
 /// opt out of its total deadline.
 pub(crate) fn recovery_budget() -> Duration {
-    recovery_budget_from(|name| std::env::var(name).ok())
+    recovery_budget_from(|key| key.var().ok())
 }
 
 fn recovery_budget_from<F>(lookup: F) -> Duration
 where
-    F: Fn(&str) -> Option<String>,
+    F: Fn(EnvKey) -> Option<String>,
 {
     let Some(raw) = lookup(RECOVERY_BUDGET_ENV) else {
         return DEFAULT_RECOVERY_BUDGET;

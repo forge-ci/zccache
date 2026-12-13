@@ -1,11 +1,12 @@
 //! Capability probing and per-volume-pair materialization policy (#1039).
 
+use zccache_core::config::EnvKey;
 use super::*;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 use zccache_core::blocking_sync::Mutex;
 
-pub(in crate::daemon::server) const COW_READONLY_ENV: &str = "ZCCACHE_COW_READONLY";
+pub(in crate::daemon::server) const COW_READONLY_ENV: EnvKey = EnvKey::ZccacheCowReadonly;
 const CAPS_CACHE_LIMIT: usize = 4096;
 /// zccache's conservative cache-materialization policy. This is not a claim
 /// about every filesystem's native maximum: at this threshold zccache copies
@@ -82,8 +83,8 @@ pub(in crate::daemon::server) fn hardlink_below_limit(caps: VolumeCaps, link_cou
     caps.hardlink && link_count < caps.hardlink_limit
 }
 
-fn env_flag(name: &str, default: bool) -> bool {
-    std::env::var(name)
+fn env_flag(key: EnvKey, default: bool) -> bool {
+    key.var()
         .ok()
         .map(|value| {
             !matches!(

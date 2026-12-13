@@ -760,7 +760,7 @@ pub async fn ensure_daemon(endpoint: &str) -> Result<(), String> {
         Err(_) => Err(format!(
             "daemon recovery exceeded its {}ms budget ({})",
             budget.as_millis(),
-            super::recovery::RECOVERY_BUDGET_ENV
+            super::recovery::RECOVERY_BUDGET_ENV.name()
         )),
     };
     match outcome {

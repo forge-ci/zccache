@@ -47,11 +47,12 @@
 //! no two `compile_start`/`compile_end` intervals overlap when
 //! capacity is 1.
 
+use zccache_core::config::EnvKey;
 use std::sync::Arc;
 
 use kernal_api::async_engine::Semaphore;
 
-const MAX_PARALLEL_ENV: &str = "ZCCACHE_MAX_PARALLEL_COMPILES";
+const MAX_PARALLEL_ENV: EnvKey = EnvKey::ZccacheMaxParallelCompiles;
 
 /// Resolve the compile-concurrency cap for this daemon instance.
 ///
@@ -59,7 +60,7 @@ const MAX_PARALLEL_ENV: &str = "ZCCACHE_MAX_PARALLEL_COMPILES";
 /// Returns `None` when the user explicitly opted out via
 /// `ZCCACHE_MAX_PARALLEL_COMPILES=0` (or `=unlimited`).
 pub(super) fn resolve_pool(is_ci: bool) -> Option<Arc<Semaphore>> {
-    resolve_pool_with_env(is_ci, |name| std::env::var(name).ok(), num_cpus_default())
+    resolve_pool_with_env(is_ci, |key| key.var().ok(), num_cpus_default())
 }
 
 /// Testable variant of [`resolve_pool`] — caller supplies the env
@@ -70,7 +71,7 @@ pub(super) fn resolve_pool_with_env<F>(
     num_cpus: usize,
 ) -> Option<Arc<Semaphore>>
 where
-    F: Fn(&str) -> Option<String>,
+    F: Fn(EnvKey) -> Option<String>,
 {
     let cap = match env_lookup(MAX_PARALLEL_ENV) {
         Some(raw) => match parse_override(&raw) {
@@ -78,7 +79,7 @@ where
             CapOverride::Explicit(n) => n,
             CapOverride::Invalid => {
                 tracing::warn!(
-                    env = MAX_PARALLEL_ENV,
+                    env = MAX_PARALLEL_ENV.name(),
                     value = raw,
                     "invalid {MAX_PARALLEL_ENV}; falling back to default"
                 );
@@ -124,12 +125,12 @@ fn num_cpus_default() -> usize {
 mod tests {
     use super::*;
 
-    fn no_env(_: &str) -> Option<String> {
+    fn no_env(_: EnvKey) -> Option<String> {
         None
     }
 
-    fn fixed_env(val: &'static str) -> impl Fn(&str) -> Option<String> {
-        move |name: &str| {
+    fn fixed_env(val: &'static str) -> impl Fn(EnvKey) -> Option<String> {
+        move |name: EnvKey| {
             if name == MAX_PARALLEL_ENV {
                 Some(val.to_string())
             } else {
