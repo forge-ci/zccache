@@ -56,7 +56,8 @@ struct Job {
 /// (rlib + rmeta + .d), and that's what stresses Defender's per-file scan
 /// cost. Override via `PERSIST_BENCH_PAYLOADS_PER_JOB`.
 fn payloads_per_job() -> usize {
-    std::env::var("PERSIST_BENCH_PAYLOADS_PER_JOB")
+    zccache_core::config::EnvKey::PersistBenchPayloadsPerJob
+        .var()
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(3)
@@ -159,7 +160,7 @@ fn make_workload(num_files: usize, total_bytes: usize, seed: u64) -> Vec<Job> {
 fn fresh_artifact_dir() -> TempDir {
     let mut b = tempfile::Builder::new();
     b.prefix("zccache-persist-bench-");
-    if let Ok(root) = std::env::var("ZCCACHE_BENCH_ROOT") {
+    if let Ok(root) = zccache_core::config::EnvKey::ZccacheBenchRoot.var() {
         let root = PathBuf::from(root);
         std::fs::create_dir_all(&root).expect("create bench root");
         b.tempdir_in(&root).expect("tempdir in root")
@@ -169,7 +170,10 @@ fn fresh_artifact_dir() -> TempDir {
 }
 
 fn artifact_filename(key_hex: &str, idx: usize) -> String {
-    if std::env::var("ZCCACHE_BENCH_REAL_EXTS").is_ok() {
+    if zccache_core::config::EnvKey::ZccacheBenchRealExts
+        .var()
+        .is_ok()
+    {
         // Mimic the rmeta/rlib/o mix that triggers Defender's PE/COFF scanning.
         let ext = match idx % 3 {
             0 => "rlib",
@@ -545,15 +549,18 @@ fn summarize(samples: &[u64]) -> (u64, u64, u64) {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "manual: requires a quiet host; excluded from scheduled timings; soldr cargo test -p zccache --features zccache-bin,daemon-bin,test-support --test perf persist_pool_bench -- --ignored --nocapture"]
 async fn persist_pool_bench() {
-    let num_files: usize = std::env::var("PERSIST_BENCH_FILES")
+    let num_files: usize = zccache_core::config::EnvKey::PersistBenchFiles
+        .var()
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(191);
-    let total_mb: usize = std::env::var("PERSIST_BENCH_TOTAL_MB")
+    let total_mb: usize = zccache_core::config::EnvKey::PersistBenchTotalMb
+        .var()
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(327);
-    let trials: usize = std::env::var("PERSIST_BENCH_TRIALS")
+    let trials: usize = zccache_core::config::EnvKey::PersistBenchTrials
+        .var()
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(1);
@@ -687,7 +694,7 @@ async fn persist_pool_bench() {
 
     print_table(&rows);
 
-    if let Ok(path) = std::env::var("PERSIST_BENCH_JSON") {
+    if let Ok(path) = zccache_core::config::EnvKey::PersistBenchJson.var() {
         let json = serde_json::to_string_pretty(&rows).unwrap();
         std::fs::write(&path, json).unwrap();
         println!("wrote results to {path}");

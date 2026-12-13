@@ -19,6 +19,7 @@
 
 use std::path::Path;
 use std::time::Duration;
+use zccache_core::config::CommandEnvExt as _;
 
 use super::common::{
     dir_size_bytes, end_zccache_session, find_sccache, print_trials_per, start_daemon,
@@ -108,7 +109,7 @@ pub async fn measure_cpp_sibling_remap_mode(
     let sccache_warm = if let Some(sccache_bin) = find_sccache() {
         let sc_cache_dir = zccache::test_support::temp_cache_dir().unwrap();
         let sc_cache_str = sc_cache_dir.path().to_string_lossy().into_owned();
-        std::env::set_var("SCCACHE_DIR", &sc_cache_str);
+        zccache_core::config::EnvKey::SccacheDir.set_var(&sc_cache_str);
         eprintln!("  [2/3] sccache (prime: workspace A, warm: workspace B)");
         let mut warm = Vec::with_capacity(WARM_TRIALS);
         let mut stats_before = None;
@@ -116,7 +117,7 @@ pub async fn measure_cpp_sibling_remap_mode(
             if with_file_tags || trial == 0 {
                 let _ = std::process::Command::new(&sccache_bin)
                     .arg("--stop-server")
-                    .env("SCCACHE_DIR", &sc_cache_str)
+                    .env_key(zccache_core::config::EnvKey::SccacheDir, &sc_cache_str)
                     .stdout(std::process::Stdio::null())
                     .stderr(std::process::Stdio::null())
                     .status();
@@ -125,7 +126,7 @@ pub async fn measure_cpp_sibling_remap_mode(
                 }
                 let _ = std::process::Command::new(&sccache_bin)
                     .arg("--start-server")
-                    .env("SCCACHE_DIR", &sc_cache_str)
+                    .env_key(zccache_core::config::EnvKey::SccacheDir, &sc_cache_str)
                     .stdout(std::process::Stdio::null())
                     .stderr(std::process::Stdio::null())
                     .status();
@@ -153,7 +154,7 @@ pub async fn measure_cpp_sibling_remap_mode(
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .status();
-        std::env::remove_var("SCCACHE_DIR");
+        zccache_core::config::EnvKey::SccacheDir.remove_var();
         eprintln!();
         Some(warm)
     } else {

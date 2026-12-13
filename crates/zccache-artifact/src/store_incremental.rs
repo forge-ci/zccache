@@ -198,6 +198,7 @@ fn overlay_incremental_view(
 mod tests {
     use super::*;
     use crate::ArtifactIndex;
+    use zccache_core::config::CommandEnvExt as _;
 
     fn meta() -> ArtifactIndex {
         ArtifactIndex::new(vec!["result.o".into()], vec![4], vec![], vec![], 0)
@@ -308,7 +309,7 @@ mod tests {
 
     #[test]
     fn incremental_writer_child() {
-        let Ok(encoded) = std::env::var("ZCCACHE_TEST_ENTRY_WRITER") else {
+        let Ok(encoded) = zccache_core::config::EnvKey::ZccacheTestEntryWriter.var() else {
             return;
         };
         let (path, prefix): (std::path::PathBuf, String) = serde_json::from_str(&encoded).unwrap();
@@ -333,8 +334,8 @@ mod tests {
                         "--exact",
                         "store::incremental::tests::incremental_writer_child",
                     ])
-                    .env(
-                        "ZCCACHE_TEST_ENTRY_WRITER",
+                    .env_key(
+                        zccache_core::config::EnvKey::ZccacheTestEntryWriter,
                         serde_json::to_string(&(&path, prefix)).unwrap(),
                     );
                 TestChild::spawn(command).unwrap()

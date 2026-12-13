@@ -28,8 +28,8 @@ impl StagedArtifactsEnvGuard {
     }
 
     fn install(lock: Option<std::sync::MutexGuard<'static, ()>>, value: &str) -> Self {
-        let previous = std::env::var_os(super::super::persist::STAGED_ARTIFACTS_ENV);
-        std::env::set_var(super::super::persist::STAGED_ARTIFACTS_ENV, value);
+        let previous = zccache_core::config::EnvKey::ZccacheStagedArtifacts.get_os();
+        zccache_core::config::EnvKey::ZccacheStagedArtifacts.set_var(value);
         Self {
             _lock: lock,
             previous,
@@ -41,9 +41,9 @@ impl Drop for StagedArtifactsEnvGuard {
     fn drop(&mut self) {
         match &self.previous {
             Some(previous) => {
-                std::env::set_var(super::super::persist::STAGED_ARTIFACTS_ENV, previous);
+                zccache_core::config::EnvKey::ZccacheStagedArtifacts.set_var(previous);
             }
-            None => std::env::remove_var(super::super::persist::STAGED_ARTIFACTS_ENV),
+            None => zccache_core::config::EnvKey::ZccacheStagedArtifacts.remove_var(),
         }
     }
 }

@@ -276,7 +276,8 @@ fn collect_files(root: &Path, files: &mut Vec<PathBuf>) {
 }
 
 fn find_tool(name: &str) -> Option<PathBuf> {
-    std::env::var_os("PATH")
+    zccache_core::config::EnvKey::Path
+        .get_os()
         .into_iter()
         .flat_map(|path| std::env::split_paths(&path).collect::<Vec<_>>())
         .map(|dir| dir.join(name))
@@ -610,7 +611,7 @@ async fn strict_layout_validation_aggregates_all_runtime_flows() {
     let temp = tempfile::tempdir().unwrap();
     let _env = EnvGuard::capture(&[STAGED_ENV, PACK_ENV, CACHE_ENV, LEGACY_PATH_VALIDATE_ENV]);
 
-    std::env::remove_var(LEGACY_PATH_VALIDATE_ENV);
+    zccache_core::config::EnvKey::ZccacheLegacyPathValidate.remove_var();
     exercise_compatibility_resolver(&temp.path().join("compatibility-cache"));
 
     let cache_root = temp.path().join("strict-cache");
@@ -618,10 +619,10 @@ async fn strict_layout_validation_aggregates_all_runtime_flows() {
     let work = temp.path().join("work");
     std::fs::create_dir_all(&artifact_dir).unwrap();
     std::fs::create_dir_all(&work).unwrap();
-    std::env::set_var(CACHE_ENV, &cache_root);
-    std::env::set_var(STAGED_ENV, "all");
-    std::env::remove_var(PACK_ENV);
-    std::env::set_var(LEGACY_PATH_VALIDATE_ENV, "1");
+    zccache_core::config::EnvKey::ZccacheCacheDir.set_var(&cache_root);
+    zccache_core::config::EnvKey::ZccacheStagedArtifacts.set_var("all");
+    zccache_core::config::EnvKey::ZccachePackArtifacts.remove_var();
+    zccache_core::config::EnvKey::ZccacheLegacyPathValidate.set_var("1");
     let validation = LegacyValidation::new(&cache_root);
 
     let migration_key = "3".repeat(64);
@@ -836,10 +837,10 @@ async fn legacy_multi_source_hits_warm_after_restart() {
     let cache_root = temp.path().join("legacy-multi-cache");
     let work = temp.path().join("work");
     std::fs::create_dir_all(&work).unwrap();
-    std::env::set_var(CACHE_ENV, &cache_root);
-    std::env::set_var(STAGED_ENV, "off");
-    std::env::remove_var(PACK_ENV);
-    std::env::remove_var(LEGACY_PATH_VALIDATE_ENV);
+    zccache_core::config::EnvKey::ZccacheCacheDir.set_var(&cache_root);
+    zccache_core::config::EnvKey::ZccacheStagedArtifacts.set_var("off");
+    zccache_core::config::EnvKey::ZccachePackArtifacts.remove_var();
+    zccache_core::config::EnvKey::ZccacheLegacyPathValidate.remove_var();
 
     let compile_count = temp.path().join("compile-count.txt");
     let compiler = write_counting_clang(temp.path(), &clang, &compile_count);

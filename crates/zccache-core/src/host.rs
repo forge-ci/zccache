@@ -25,10 +25,11 @@ pub fn arch() -> &'static str {
 
 /// Preserve zccache's environment-first home namespace selection.
 pub fn home_dir() -> Option<NormalizedPath> {
-    std::env::var_os("HOME")
+    crate::config::EnvKey::Home
+        .get_os()
         .or_else(|| {
             is_windows()
-                .then(|| std::env::var_os("USERPROFILE"))
+                .then(|| crate::config::EnvKey::Userprofile.get_os())
                 .flatten()
         })
         .map(NormalizedPath::new)
@@ -48,11 +49,15 @@ pub fn cpu_identity_material() -> String {
                 .filter(|value| !value.trim().is_empty())
                 .map(|value| value.trim().to_owned()),
             "HOSTNAME",
-            std::env::var_os("HOSTNAME"),
+            crate::config::EnvKey::Hostname.get_os(),
         ),
-        "macos" => (None, "HOSTNAME", std::env::var_os("HOSTNAME")),
-        "windows" => (None, "COMPUTERNAME", std::env::var_os("COMPUTERNAME")),
-        _ => (None, "HOSTNAME", std::env::var_os("HOSTNAME")),
+        "macos" => (None, "HOSTNAME", crate::config::EnvKey::Hostname.get_os()),
+        "windows" => (
+            None,
+            "COMPUTERNAME",
+            crate::config::EnvKey::Computername.get_os(),
+        ),
+        _ => (None, "HOSTNAME", crate::config::EnvKey::Hostname.get_os()),
     };
     let features = kernal_api::platform::host::cpu_compatibility_features();
     cpu_identity_material_from_parts(

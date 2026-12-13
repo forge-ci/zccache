@@ -92,7 +92,7 @@ impl SharedTier {
 
     /// Read [`SHARED_DIR_ENV`]; unset or blank disables the tier.
     pub fn from_env() -> Option<Self> {
-        let value = std::env::var_os(SHARED_DIR_ENV)?;
+        let value = zccache_core::config::EnvKey::ZccacheSharedDir.get_os()?;
         if value.to_string_lossy().trim().is_empty() {
             return None;
         }

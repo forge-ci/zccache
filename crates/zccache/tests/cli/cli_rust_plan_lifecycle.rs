@@ -9,6 +9,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use zccache_core::config::CommandEnvExt as _;
 
 use serde_json::Value;
 use zccache::artifact::{
@@ -21,7 +22,8 @@ fn zccache_bin() -> PathBuf {
 }
 
 fn cargo_bin() -> PathBuf {
-    std::env::var_os("CARGO")
+    zccache_core::config::EnvKey::Cargo
+        .get_os()
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("cargo"))
 }
@@ -108,9 +110,9 @@ fn run_rust_plan_failure(args: &[&str]) -> Output {
 fn run_cargo_build(root: &Path, target_dir: &Path, verbose: bool) -> Output {
     let mut cmd = Command::new(cargo_bin());
     cmd.current_dir(root);
-    cmd.env("CARGO_TERM_COLOR", "never");
-    cmd.env_remove("RUSTC_WRAPPER");
-    cmd.env_remove("RUSTC_WORKSPACE_WRAPPER");
+    cmd.env_key(zccache_core::config::EnvKey::CargoTermColor, "never");
+    cmd.env_remove_key(zccache_core::config::EnvKey::RustcWrapper);
+    cmd.env_remove_key(zccache_core::config::EnvKey::RustcWorkspaceWrapper);
     let target_dir = target_dir.to_string_lossy().to_string();
     cmd.args(["build", "--target-dir"]);
     cmd.arg(target_dir);
@@ -123,8 +125,8 @@ fn run_cargo_build(root: &Path, target_dir: &Path, verbose: bool) -> Output {
 fn run_cargo_clean(root: &Path, target_dir: &Path) -> Output {
     let mut cmd = Command::new(cargo_bin());
     cmd.current_dir(root);
-    cmd.env("CARGO_TERM_COLOR", "never");
-    cmd.env("ZCCACHE_COW_READONLY", "1");
+    cmd.env_key(zccache_core::config::EnvKey::CargoTermColor, "never");
+    cmd.env_key(zccache_core::config::EnvKey::ZccacheCowReadonly, "1");
     cmd.args(["clean", "--target-dir"]);
     cmd.arg(target_dir);
     run_command(cmd, "cargo clean")
@@ -158,7 +160,9 @@ fn toolchain_identity() -> RustToolchainIdentity {
     RustToolchainIdentity {
         rustc: rustc_text.lines().next().unwrap_or("rustc").to_string(),
         cargo: String::from_utf8_lossy(&cargo.stdout).trim().to_string(),
-        channel: std::env::var("RUSTUP_TOOLCHAIN").unwrap_or_else(|_| "unknown".to_string()),
+        channel: zccache_core::config::EnvKey::RustupToolchain
+            .var()
+            .unwrap_or_else(|_| "unknown".to_string()),
         host,
     }
 }
@@ -488,8 +492,8 @@ fn rust_plan_auto_backend_without_gha_env_uses_local_backend() {
             &cache_dir_str,
         ],
         |cmd| {
-            cmd.env_remove("ACTIONS_CACHE_URL");
-            cmd.env_remove("ACTIONS_RUNTIME_TOKEN");
+            cmd.env_remove_key(zccache_core::config::EnvKey::ActionsCacheUrl);
+            cmd.env_remove_key(zccache_core::config::EnvKey::ActionsRuntimeToken);
         },
     );
     assert!(output.status.success(), "auto backend save should succeed");
@@ -529,8 +533,8 @@ fn rust_plan_explicit_gha_backend_without_env_reports_backend_unavailable() {
             &cache_dir_str,
         ],
         |cmd| {
-            cmd.env_remove("ACTIONS_CACHE_URL");
-            cmd.env_remove("ACTIONS_RUNTIME_TOKEN");
+            cmd.env_remove_key(zccache_core::config::EnvKey::ActionsCacheUrl);
+            cmd.env_remove_key(zccache_core::config::EnvKey::ActionsRuntimeToken);
         },
     );
     assert!(

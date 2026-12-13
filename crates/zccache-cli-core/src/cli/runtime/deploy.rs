@@ -85,7 +85,7 @@ fn cli_spawn_lineage_env() -> Vec<(String, String)> {
     }
 
     // Extend or initialize the chain with our PID.
-    let chain = match std::env::var(ENV_LINEAGE) {
+    let chain = match zccache_core::config::EnvKey::ZccacheLineage.var() {
         Ok(existing)
             if existing
                 .rsplit_once('>')

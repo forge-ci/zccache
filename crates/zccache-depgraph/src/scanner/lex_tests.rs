@@ -355,7 +355,9 @@ fn single_pass_lexer_is_faster_than_legacy() {
 #[test]
 #[ignore = "needs ZCCACHE_SCAN_CORPUS_DIR pointing at a C/C++ header tree"]
 fn matches_legacy_on_corpus_dir() {
-    let roots = std::env::var_os("ZCCACHE_SCAN_CORPUS_DIR").expect("ZCCACHE_SCAN_CORPUS_DIR");
+    let roots = zccache_core::config::EnvKey::ZccacheScanCorpusDir
+        .get_os()
+        .expect("ZCCACHE_SCAN_CORPUS_DIR");
     let mut stack: Vec<_> = std::env::split_paths(&roots).collect();
     let mut sources = Vec::new();
     while let Some(dir) = stack.pop() {

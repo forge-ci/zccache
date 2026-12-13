@@ -2,6 +2,7 @@
 //! both daemon entry points under exact argv[0] names.
 
 use std::process::Command;
+use zccache_core::config::CommandEnvExt as _;
 
 #[test]
 fn zccache_copy_dispatches_as_download_daemon() {
@@ -81,8 +82,8 @@ fn an_unreachable_download_daemon_on_a_custom_endpoint_is_replaced() {
     let mut daemon = Command::new(&deployed)
         .args(["--foreground", "--endpoint"])
         .arg(&endpoint)
-        .env("ZCCACHE_CACHE_DIR", &cache)
-        .env_remove("ZCCACHE_DAEMON_NAMESPACE")
+        .env_key(zccache_core::config::EnvKey::ZccacheCacheDir, &cache)
+        .env_remove_key(zccache_core::config::EnvKey::ZccacheDaemonNamespace)
         .spawn()
         .expect("spawn daemon");
     let deadline = Instant::now() + BUDGET;
@@ -96,9 +97,12 @@ fn an_unreachable_download_daemon_on_a_custom_endpoint_is_replaced() {
     let client = Command::new(env!("CARGO_BIN_EXE_zccache"))
         .args(["download", "--url", "http://127.0.0.1:1/absent"])
         .arg(temp.path().join("out"))
-        .env("ZCCACHE_CACHE_DIR", &cache)
-        .env("ZCCACHE_DOWNLOAD_ENDPOINT", &endpoint)
-        .env_remove("ZCCACHE_DAEMON_NAMESPACE")
+        .env_key(zccache_core::config::EnvKey::ZccacheCacheDir, &cache)
+        .env_key(
+            zccache_core::config::EnvKey::ZccacheDownloadEndpoint,
+            &endpoint,
+        )
+        .env_remove_key(zccache_core::config::EnvKey::ZccacheDaemonNamespace)
         .output()
         .expect("run client");
     let stderr = String::from_utf8_lossy(&client.stderr);
@@ -142,7 +146,7 @@ fn a_second_download_daemon_cannot_orphan_a_live_one_and_a_crash_is_reclaimed() 
         let output = Command::new(deployed)
             .arg("--endpoint")
             .arg(endpoint)
-            .env("ZCCACHE_CACHE_DIR", cache)
+            .env_key(zccache_core::config::EnvKey::ZccacheCacheDir, cache)
             .output()
             .expect("query status");
         String::from_utf8_lossy(&output.stdout).contains("status:     running")
@@ -166,7 +170,7 @@ fn a_second_download_daemon_cannot_orphan_a_live_one_and_a_crash_is_reclaimed() 
             Command::new(&deployed)
                 .args(["--foreground", "--endpoint"])
                 .arg(&endpoint)
-                .env("ZCCACHE_CACHE_DIR", &cache)
+                .env_key(zccache_core::config::EnvKey::ZccacheCacheDir, &cache)
                 .spawn()
                 .expect("spawn daemon"),
         )

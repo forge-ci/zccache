@@ -8,6 +8,7 @@
 
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use zccache_core::config::CommandEnvExt as _;
 
 fn binary_path(stem: &str) -> PathBuf {
     let mut path = std::env::current_exe().expect("current executable");
@@ -34,13 +35,19 @@ fn invalid_zccache_mode_fails_before_dispatch() {
     let output = Command::new(&zccache)
         .arg(&echo_shim)
         .arg("7")
-        .env("ZCCACHE_CACHE_DIR", cache_dir.path())
-        .env("ZCCACHE_DAEMON_NAMESPACE", "invalid-materialization-mode")
-        .env("ZCCACHE_NO_SPAWN", "1")
-        .env("ZCCACHE_MODE", "hardlink")
-        .env_remove("ZCCACHE_DISABLE")
-        .env_remove("ZCCACHE_PROBE_BYPASS")
-        .env_remove("ZCCACHE_ENDPOINT")
+        .env_key(
+            zccache_core::config::EnvKey::ZccacheCacheDir,
+            cache_dir.path(),
+        )
+        .env_key(
+            zccache_core::config::EnvKey::ZccacheDaemonNamespace,
+            "invalid-materialization-mode",
+        )
+        .env_key(zccache_core::config::EnvKey::ZccacheNoSpawn, "1")
+        .env_key(zccache_core::config::EnvKey::ZccacheMode, "hardlink")
+        .env_remove_key(zccache_core::config::EnvKey::ZccacheDisable)
+        .env_remove_key(zccache_core::config::EnvKey::ZccacheProbeBypass)
+        .env_remove_key(zccache_core::config::EnvKey::ZccacheEndpoint)
         .stdin(Stdio::null())
         .output()
         .expect("run wrapper");

@@ -660,7 +660,11 @@ pub(super) async fn try_handle_staged_misses(
             stats.record_miss(source, artifact_bytes);
         });
     }
-    if published_unit_count > 0 && std::env::var_os(CC_MISS_PROFILE_ENV).is_some() {
+    if published_unit_count > 0
+        && zccache_core::config::EnvKey::ZccacheProfileCcMiss
+            .get_os()
+            .is_some()
+    {
         let family = match compilations[0].family {
             crate::compiler::CompilerFamily::Gcc => "gcc",
             crate::compiler::CompilerFamily::Clang => "clang",

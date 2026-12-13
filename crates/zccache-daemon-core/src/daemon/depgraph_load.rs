@@ -499,7 +499,9 @@ mod tests {
              of acquiring a private cache-dir lock"
         );
         assert_eq!(
-            std::env::var_os(crate::core::config::CACHE_DIR_ENV).as_deref(),
+            zccache_core::config::EnvKey::ZccacheCacheDir
+                .get_os()
+                .as_deref(),
             Some(held_root.as_os_str()),
             "a contended fixture must not mutate the canonical guard owner's \
              cache root"
@@ -508,7 +510,9 @@ mod tests {
         drop(held);
         let fixture_guard = fixture_cache_dir_guard(&fixture.cache_root);
         assert_eq!(
-            std::env::var_os(crate::core::config::CACHE_DIR_ENV).as_deref(),
+            zccache_core::config::EnvKey::ZccacheCacheDir
+                .get_os()
+                .as_deref(),
             Some(fixture.cache_root.as_os_str()),
             "the fixture guard must install its own cache root after contention ends"
         );

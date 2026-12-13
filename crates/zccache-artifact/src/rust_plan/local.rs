@@ -329,10 +329,9 @@ fn restore_manifest_artifacts(
     Ok(())
 }
 
-const RESTORE_VERIFY_BLAKE3_ENV: &str = "ZCCACHE_RUST_PLAN_RESTORE_VERIFY_BLAKE3";
-
 fn restore_verify_blake3_enabled() -> bool {
-    std::env::var(RESTORE_VERIFY_BLAKE3_ENV)
+    zccache_core::config::EnvKey::ZccacheRustPlanRestoreVerifyBlake3
+        .var()
         .ok()
         .is_some_and(|value| {
             matches!(

@@ -775,7 +775,11 @@ pub(super) async fn handle_compile_multi(
     // Previously the multi-source miss path never called an
     // `emit_cc_miss_profile`-style hook, so `ZCCACHE_PROFILE_CC_MISS`
     // couldn't see the 7-9 fsyncs/source this batch just paid.
-    if miss_unit_count > 0 && std::env::var_os(CC_MISS_PROFILE_ENV).is_some() {
+    if miss_unit_count > 0
+        && zccache_core::config::EnvKey::ZccacheProfileCcMiss
+            .get_os()
+            .is_some()
+    {
         let family = match compilations[0].family {
             crate::compiler::CompilerFamily::Gcc => "gcc",
             crate::compiler::CompilerFamily::Clang => "clang",

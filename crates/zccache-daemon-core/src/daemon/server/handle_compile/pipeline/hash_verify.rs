@@ -84,7 +84,9 @@ pub(super) fn hash_and_verify(input: HashVerifyInput<'_>) -> HashSourceOutcome {
     // daemon dumps per-compile sub-phase counts to stderr so the perf
     // harness can break down the dominant "metadata cache (source+hdrs)"
     // phase into source vs headers vs metadata-hit-rate components.
-    let hit_trace = std::env::var_os("ZCCACHE_HIT_TRACE").is_some();
+    let hit_trace = zccache_core::config::EnvKey::ZccacheHitTrace
+        .get_os()
+        .is_some();
     let t2 = std::time::Instant::now();
     let mut hash_map: HashMap<NormalizedPath, ContentHash> = HashMap::new();
     if !context_is_cold {

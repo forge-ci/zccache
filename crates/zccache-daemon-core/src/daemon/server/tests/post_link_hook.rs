@@ -113,7 +113,7 @@ async fn post_link_deploy_hook_propagates_env() {
     let env = vec![
         (
             "PATH".to_string(),
-            std::env::var("PATH").unwrap_or_default(),
+            zccache_core::config::EnvKey::Path.var().unwrap_or_default(),
         ),
         ("ZCCACHE_TEST_MARKER".to_string(), "hello-hook".to_string()),
     ];

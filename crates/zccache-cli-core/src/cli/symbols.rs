@@ -667,7 +667,10 @@ fn is_debug_sidecar(leaf: &Path) -> bool {
 /// immediately. Once the winner finishes, the next invocation takes the
 /// silent fast path.
 pub fn maybe_auto_install() {
-    if env::var_os(AUTO_INSTALL_ENV).is_none_or(|v| v.is_empty()) {
+    if zccache_core::config::EnvKey::ZccacheAutoInstallSymbols
+        .get_os()
+        .is_none_or(|v| v.is_empty())
+    {
         return;
     }
     // Fast-path sidecar-presence check before reporting any activity, so a
@@ -711,6 +714,7 @@ pub fn maybe_auto_install() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use zccache_core::config::CommandEnvExt as _;
 
     #[test]
     fn archive_kind_for_target() {
@@ -974,9 +978,10 @@ mod tests {
     /// dylint enforces from the other direction.
     #[test]
     fn archive_cache_path_is_under_zccache_cache_dir() {
-        const CHILD_MARKER: &str = "ZCCACHE_TEST_SYMBOLS_NAMESPACE_CHILD";
-
-        if std::env::var_os(CHILD_MARKER).is_some() {
+        if zccache_core::config::EnvKey::ZccacheTestSymbolsNamespaceChild
+            .get_os()
+            .is_some()
+        {
             let path = archive_cache_path(&legacy_asset_name(
                 "1.6.0",
                 "x86_64-pc-windows-msvc",
@@ -1005,10 +1010,16 @@ mod tests {
             .arg("cli::symbols::tests::archive_cache_path_is_under_zccache_cache_dir")
             .arg("--exact")
             .arg("--nocapture")
-            .env(CHILD_MARKER, "1")
-            .env("ZCCACHE_CACHE_DIR", temp.path())
-            .env("ZCCACHE_DAEMON_NAMESPACE", "dev-binary-hash")
-            .env_remove("ZCCACHE_COLOCATE")
+            .env_key(
+                zccache_core::config::EnvKey::ZccacheTestSymbolsNamespaceChild,
+                "1",
+            )
+            .env_key(zccache_core::config::EnvKey::ZccacheCacheDir, temp.path())
+            .env_key(
+                zccache_core::config::EnvKey::ZccacheDaemonNamespace,
+                "dev-binary-hash",
+            )
+            .env_remove_key(zccache_core::config::EnvKey::ZccacheColocate)
             .output()
             .expect("spawn isolated symbols cache path test");
         assert!(

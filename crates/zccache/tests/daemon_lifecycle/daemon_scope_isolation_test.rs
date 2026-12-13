@@ -15,6 +15,7 @@ use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
+use zccache_core::config::CommandEnvExt as _;
 
 use zccache::core::{config, NormalizedPath};
 use zccache::protocol::{ExecCachePolicy, ExecOutputStreams, Request, Response};
@@ -35,13 +36,13 @@ fn spawn_scoped_daemon(cache_dir: &Path, scope: &str) -> (TestChild, String) {
         ])
         .arg("--log-file")
         .arg(daemon_log(cache_dir, scope))
-        .env("ZCCACHE_CACHE_DIR", cache_dir)
-        .env("ZCCACHE_SCOPE", scope)
-        .env_remove("ZCCACHE_DAEMON_NAMESPACE")
-        .env_remove("ZCCACHE_DAEMON_STATE_DIR")
-        .env_remove("ZCCACHE_SHARED_DIR")
-        .env_remove("ZCCACHE_COLOCATE")
-        .env("ZCCACHE_NO_UNLOCK", "1");
+        .env_key(zccache_core::config::EnvKey::ZccacheCacheDir, cache_dir)
+        .env_key(zccache_core::config::EnvKey::ZccacheScope, scope)
+        .env_remove_key(zccache_core::config::EnvKey::ZccacheDaemonNamespace)
+        .env_remove_key(zccache_core::config::EnvKey::ZccacheDaemonStateDir)
+        .env_remove_key(zccache_core::config::EnvKey::ZccacheSharedDir)
+        .env_remove_key(zccache_core::config::EnvKey::ZccacheColocate)
+        .env_key(zccache_core::config::EnvKey::ZccacheNoUnlock, "1");
     let mut child = TestChild::spawn(command).expect("spawn scoped daemon");
     let socket = endpoint.clone();
     let readiness = child

@@ -21,6 +21,7 @@ use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
+use zccache_core::config::CommandEnvExt as _;
 
 const DAEMON_STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -162,16 +163,19 @@ fn spawn_daemon(
         "--idle-timeout",
         "30",
     ])
-    .env("ZCCACHE_CACHE_DIR", &cache_dir)
-    .env("ZCCACHE_QUIET", "1")
-    .env("ZCCACHE_NO_UNLOCK", "1")
+    .env_key(zccache_core::config::EnvKey::ZccacheCacheDir, &cache_dir)
+    .env_key(zccache_core::config::EnvKey::ZccacheQuiet, "1")
+    .env_key(zccache_core::config::EnvKey::ZccacheNoUnlock, "1")
     .stdin(Stdio::null())
     .stdout(Stdio::null())
     .stderr(Stdio::null());
 
     if let Some(bind) = tokio_console_bind {
-        cmd.env("ZCCACHE_DAEMON_PROFILE", "tokio-console")
-            .env("TOKIO_CONSOLE_BIND", bind);
+        cmd.env_key(
+            zccache_core::config::EnvKey::ZccacheDaemonProfile,
+            "tokio-console",
+        )
+        .env_key(zccache_core::config::EnvKey::TokioConsoleBind, bind);
     }
 
     let child = cmd.spawn().expect("spawn zccache-daemon");

@@ -33,7 +33,8 @@ pub(super) async fn handle_compile_ephemeral(
             // DIAG seam: when ZCCACHE_EPHEMERAL_LOG is set, route this
             // ephemeral session's log (incl. [DIAG] depgraph_check lines)
             // to that file so save/load warm-miss verdicts are observable.
-            log_file: std::env::var("ZCCACHE_EPHEMERAL_LOG")
+            log_file: zccache_core::config::EnvKey::ZccacheEphemeralLog
+                .var()
                 .ok()
                 .map(crate::core::NormalizedPath::from),
             track_stats: false,

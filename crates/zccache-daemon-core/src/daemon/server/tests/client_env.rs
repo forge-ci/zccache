@@ -71,12 +71,14 @@ impl NixLdLibraryPathEnvGuard {
 
     fn set_with_daemon_ld_library_path(value: &str, ld_library_path: Option<&str>) -> Self {
         let lock = super::CacheDirEnvGuard::lock();
-        let previous_nix_ld_library_path = std::env::var_os("NIX_LD_LIBRARY_PATH");
-        let previous_ld_library_path = std::env::var_os("LD_LIBRARY_PATH");
-        std::env::set_var("NIX_LD_LIBRARY_PATH", value);
+        let previous_nix_ld_library_path = zccache_core::config::EnvKey::NixLdLibraryPath.get_os();
+        let previous_ld_library_path = zccache_core::config::EnvKey::LdLibraryPath.get_os();
+        zccache_core::config::EnvKey::NixLdLibraryPath.set_var(value);
         match ld_library_path {
-            Some(ld_library_path) => std::env::set_var("LD_LIBRARY_PATH", ld_library_path),
-            None => std::env::remove_var("LD_LIBRARY_PATH"),
+            Some(ld_library_path) => {
+                zccache_core::config::EnvKey::LdLibraryPath.set_var(ld_library_path)
+            }
+            None => zccache_core::config::EnvKey::LdLibraryPath.remove_var(),
         }
         Self {
             _lock: lock,
@@ -90,12 +92,12 @@ impl NixLdLibraryPathEnvGuard {
 impl Drop for NixLdLibraryPathEnvGuard {
     fn drop(&mut self) {
         match &self.previous_nix_ld_library_path {
-            Some(previous) => std::env::set_var("NIX_LD_LIBRARY_PATH", previous),
-            None => std::env::remove_var("NIX_LD_LIBRARY_PATH"),
+            Some(previous) => zccache_core::config::EnvKey::NixLdLibraryPath.set_var(previous),
+            None => zccache_core::config::EnvKey::NixLdLibraryPath.remove_var(),
         }
         match &self.previous_ld_library_path {
-            Some(previous) => std::env::set_var("LD_LIBRARY_PATH", previous),
-            None => std::env::remove_var("LD_LIBRARY_PATH"),
+            Some(previous) => zccache_core::config::EnvKey::LdLibraryPath.set_var(previous),
+            None => zccache_core::config::EnvKey::LdLibraryPath.remove_var(),
         }
     }
 }
@@ -107,9 +109,13 @@ async fn apply_client_env_filters_stale_jobserver_vars_for_compiler_spawns() {
     let builder = kernal_api::SpawnSpec::new("/usr/bin/env");
     #[cfg(windows)]
     let builder = kernal_api::SpawnSpec::new(
-        std::path::PathBuf::from(std::env::var_os("SystemRoot").expect("Windows system root"))
-            .join("System32")
-            .join("cmd.exe"),
+        std::path::PathBuf::from(
+            zccache_core::config::EnvKey::SystemRoot
+                .get_os()
+                .expect("Windows system root"),
+        )
+        .join("System32")
+        .join("cmd.exe"),
     )
     .args(["/D", "/C", "set"]);
     let builder = apply_client_env_builder(builder, &Some(env), &test_lineage(), false);

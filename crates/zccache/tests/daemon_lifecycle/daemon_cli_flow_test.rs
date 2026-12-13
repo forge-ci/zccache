@@ -14,6 +14,7 @@
 )]
 
 use std::sync::Once;
+use zccache_core::config::CommandEnvExt as _;
 
 use zccache::core::NormalizedPath;
 use zccache::daemon::DaemonServer;
@@ -26,8 +27,8 @@ fn ensure_cli_built() {
         let mut cmd = std::process::Command::new("cargo");
         let status = cmd
             .args(["build", "-p", "zccache-cli"])
-            .env_remove("RUSTC_WRAPPER")
-            .env_remove("RUSTC_WORKSPACE_WRAPPER")
+            .env_remove_key(zccache_core::config::EnvKey::RustcWrapper)
+            .env_remove_key(zccache_core::config::EnvKey::RustcWorkspaceWrapper)
             .status()
             .expect("failed to run cargo build");
         assert!(status.success(), "cargo build -p zccache-cli failed");
@@ -144,8 +145,11 @@ async fn cli_binary_session_round_trip() {
         // Compile via CLI binary (wrap mode, auto-detected)
         let output = std::process::Command::new(&cli_binary)
             .args([&clang_str, "-c", &src_str, "-o", &obj_str])
-            .env("ZCCACHE_SESSION_ID", &session_id_str)
-            .env("ZCCACHE_ENDPOINT", &endpoint)
+            .env_key(
+                zccache_core::config::EnvKey::ZccacheSessionId,
+                &session_id_str,
+            )
+            .env_key(zccache_core::config::EnvKey::ZccacheEndpoint, &endpoint)
             .current_dir(&cwd)
             .output()
             .unwrap();
@@ -161,8 +165,11 @@ async fn cli_binary_session_round_trip() {
         std::fs::remove_file(&obj).unwrap();
         let output = std::process::Command::new(&cli_binary)
             .args([&clang_str, "-c", &src_str, "-o", &obj_str])
-            .env("ZCCACHE_SESSION_ID", &session_id_str)
-            .env("ZCCACHE_ENDPOINT", &endpoint)
+            .env_key(
+                zccache_core::config::EnvKey::ZccacheSessionId,
+                &session_id_str,
+            )
+            .env_key(zccache_core::config::EnvKey::ZccacheEndpoint, &endpoint)
             .current_dir(&cwd)
             .output()
             .unwrap();
@@ -224,8 +231,8 @@ async fn cli_binary_ephemeral_session() {
         // Compile WITHOUT ZCCACHE_SESSION_ID — ephemeral mode
         let output = std::process::Command::new(&cli_binary)
             .args([&clang_str, "-c", &src_str, "-o", &obj_str])
-            .env("ZCCACHE_ENDPOINT", &endpoint)
-            .env_remove("ZCCACHE_SESSION_ID")
+            .env_key(zccache_core::config::EnvKey::ZccacheEndpoint, &endpoint)
+            .env_remove_key(zccache_core::config::EnvKey::ZccacheSessionId)
             .current_dir(&cwd)
             .output()
             .unwrap();
@@ -241,8 +248,8 @@ async fn cli_binary_ephemeral_session() {
         std::fs::remove_file(&obj).unwrap();
         let output = std::process::Command::new(&cli_binary)
             .args([&clang_str, "-c", &src_str, "-o", &obj_str])
-            .env("ZCCACHE_ENDPOINT", &endpoint)
-            .env_remove("ZCCACHE_SESSION_ID")
+            .env_key(zccache_core::config::EnvKey::ZccacheEndpoint, &endpoint)
+            .env_remove_key(zccache_core::config::EnvKey::ZccacheSessionId)
             .current_dir(&cwd)
             .output()
             .unwrap();
@@ -324,8 +331,11 @@ async fn cli_binary_compiler_override_cpp_session_c_file() {
 
         let output = std::process::Command::new(&cli_binary)
             .args([&clang_str, "-std=c11", "-c", &src_str, "-o", &obj_str])
-            .env("ZCCACHE_SESSION_ID", &session_id_str)
-            .env("ZCCACHE_ENDPOINT", &endpoint)
+            .env_key(
+                zccache_core::config::EnvKey::ZccacheSessionId,
+                &session_id_str,
+            )
+            .env_key(zccache_core::config::EnvKey::ZccacheEndpoint, &endpoint)
             .current_dir(&cwd)
             .output()
             .unwrap();

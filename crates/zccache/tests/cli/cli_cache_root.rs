@@ -13,6 +13,7 @@
 
 use std::path::Path;
 use std::process::{Command, Stdio};
+use zccache_core::config::CommandEnvExt as _;
 
 use zccache::core::config::versioned_subdir;
 use zccache::core::NormalizedPath;
@@ -52,14 +53,14 @@ fn run_cache_root(cache_dir: Option<&Path>, json: bool) -> std::process::Output 
     let mut cmd = Command::new(bin.as_path());
     match cache_dir {
         Some(p) => {
-            cmd.env("ZCCACHE_CACHE_DIR", p);
+            cmd.env_key(zccache_core::config::EnvKey::ZccacheCacheDir, p);
         }
         None => {
-            cmd.env_remove("ZCCACHE_CACHE_DIR");
+            cmd.env_remove_key(zccache_core::config::EnvKey::ZccacheCacheDir);
         }
     }
-    cmd.env_remove("ZCCACHE_COLOCATE");
-    cmd.env_remove("ZCCACHE_DAEMON_NAMESPACE");
+    cmd.env_remove_key(zccache_core::config::EnvKey::ZccacheColocate);
+    cmd.env_remove_key(zccache_core::config::EnvKey::ZccacheDaemonNamespace);
     cmd.arg("cache-root");
     if json {
         cmd.arg("--json");
@@ -142,9 +143,12 @@ fn cache_root_json_reports_daemon_namespace_and_derived_endpoint() {
     let want = temp.path().join("zc");
     let bin = zccache_bin();
     let out = Command::new(bin.as_path())
-        .env("ZCCACHE_CACHE_DIR", &want)
-        .env("ZCCACHE_DAEMON_NAMESPACE", "soldr-dev")
-        .env_remove("ZCCACHE_COLOCATE")
+        .env_key(zccache_core::config::EnvKey::ZccacheCacheDir, &want)
+        .env_key(
+            zccache_core::config::EnvKey::ZccacheDaemonNamespace,
+            "soldr-dev",
+        )
+        .env_remove_key(zccache_core::config::EnvKey::ZccacheColocate)
         .arg("cache-root")
         .arg("--json")
         .stdin(Stdio::null())
@@ -182,10 +186,13 @@ fn daemon_namespace_does_not_move_cargo_registry_archives() {
 
     let bin = zccache_bin();
     let output = Command::new(bin.as_path())
-        .env("ZCCACHE_CACHE_DIR", &cache_root)
-        .env("ZCCACHE_DAEMON_NAMESPACE", "dev-binary-hash")
-        .env_remove("ZCCACHE_COLOCATE")
-        .env_remove("SOLDR_SKIP_CARGO_REGISTRY_SAVE")
+        .env_key(zccache_core::config::EnvKey::ZccacheCacheDir, &cache_root)
+        .env_key(
+            zccache_core::config::EnvKey::ZccacheDaemonNamespace,
+            "dev-binary-hash",
+        )
+        .env_remove_key(zccache_core::config::EnvKey::ZccacheColocate)
+        .env_remove_key(zccache_core::config::EnvKey::SoldrSkipCargoRegistrySave)
         .args([
             "cargo-registry",
             "save",
@@ -223,9 +230,9 @@ fn cache_root_relative_env_path_is_absolute_in_output() {
     let temp = tempfile::tempdir().expect("tempdir");
     let bin = zccache_bin();
     let out = Command::new(bin.as_path())
-        .env("ZCCACHE_CACHE_DIR", "relative-zc")
-        .env_remove("ZCCACHE_COLOCATE")
-        .env_remove("ZCCACHE_DAEMON_NAMESPACE")
+        .env_key(zccache_core::config::EnvKey::ZccacheCacheDir, "relative-zc")
+        .env_remove_key(zccache_core::config::EnvKey::ZccacheColocate)
+        .env_remove_key(zccache_core::config::EnvKey::ZccacheDaemonNamespace)
         .current_dir(temp.path())
         .arg("cache-root")
         .stdin(Stdio::null())

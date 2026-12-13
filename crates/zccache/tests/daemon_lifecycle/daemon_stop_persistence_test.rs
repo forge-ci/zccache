@@ -8,6 +8,7 @@ use std::time::Duration;
 use zccache::core::NormalizedPath;
 use zccache::daemon::DaemonServer;
 use zccache::protocol::{Request, Response};
+use zccache_core::config::CommandEnvExt as _;
 use zccache_test_support::test_child::TestChild;
 
 struct Daemon {
@@ -99,8 +100,11 @@ async fn stop_cli_after_endpoint_retirement(
     let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_zccache"));
     command
         .arg("stop")
-        .env("ZCCACHE_ENDPOINT", &daemon.endpoint)
-        .env("ZCCACHE_CACHE_DIR", cache);
+        .env_key(
+            zccache_core::config::EnvKey::ZccacheEndpoint,
+            &daemon.endpoint,
+        )
+        .env_key(zccache_core::config::EnvKey::ZccacheCacheDir, cache);
     let child = TestChild::spawn(command).unwrap();
     if tokio::time::timeout(zccache::core::wait::PROBE, requested)
         .await
@@ -210,8 +214,8 @@ async fn stop_cli_budget_error_exits_nonzero() {
     let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_zccache"));
     command
         .arg("stop")
-        .env("ZCCACHE_ENDPOINT", &endpoint)
-        .env("ZCCACHE_CACHE_DIR", cache.path());
+        .env_key(zccache_core::config::EnvKey::ZccacheEndpoint, &endpoint)
+        .env_key(zccache_core::config::EnvKey::ZccacheCacheDir, cache.path());
     let child = TestChild::spawn(command).unwrap();
     let output = tokio::task::spawn_blocking(move || child.finish(zccache::core::wait::PROBE))
         .await

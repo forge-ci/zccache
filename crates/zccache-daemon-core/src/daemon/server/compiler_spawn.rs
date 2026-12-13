@@ -18,6 +18,7 @@
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
+use zccache_core::config::SpawnSpecEnvExt as _;
 
 use crate::compiler::response_file::TempResponseFile;
 use crate::compiler::CompilerFamily;
@@ -97,7 +98,7 @@ pub(in crate::daemon) fn rustc_library_metadata_probe_spawn(
     apply_rustup_probe_env(
         compiler_identity_probe_spawn(compiler, "-Zls=root")
             .arg(library)
-            .env("RUSTC_BOOTSTRAP", "1")
+            .env_key(zccache_core::config::EnvKey::RustcBootstrap, "1")
             .current_dir(probe_cwd),
         client_env,
     )

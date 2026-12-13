@@ -695,10 +695,10 @@ mod tests {
             let lock = ENV_LOCK
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let previous_cache_dir = std::env::var_os(crate::config::CACHE_DIR_ENV);
-            let previous_namespace = std::env::var_os(crate::config::DAEMON_NAMESPACE_ENV);
-            std::env::set_var("ZCCACHE_CACHE_DIR", value);
-            std::env::remove_var(crate::config::DAEMON_NAMESPACE_ENV);
+            let previous_cache_dir = crate::config::EnvKey::ZccacheCacheDir.get_os();
+            let previous_namespace = crate::config::EnvKey::ZccacheDaemonNamespace.get_os();
+            crate::config::EnvKey::ZccacheCacheDir.set_var(value);
+            crate::config::EnvKey::ZccacheDaemonNamespace.remove_var();
             Self {
                 _lock: lock,
                 previous_cache_dir,
@@ -710,10 +710,10 @@ mod tests {
             let lock = ENV_LOCK
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let previous_cache_dir = std::env::var_os(crate::config::CACHE_DIR_ENV);
-            let previous_namespace = std::env::var_os(crate::config::DAEMON_NAMESPACE_ENV);
-            std::env::set_var(crate::config::CACHE_DIR_ENV, value);
-            std::env::set_var(crate::config::DAEMON_NAMESPACE_ENV, namespace);
+            let previous_cache_dir = crate::config::EnvKey::ZccacheCacheDir.get_os();
+            let previous_namespace = crate::config::EnvKey::ZccacheDaemonNamespace.get_os();
+            crate::config::EnvKey::ZccacheCacheDir.set_var(value);
+            crate::config::EnvKey::ZccacheDaemonNamespace.set_var(namespace);
             Self {
                 _lock: lock,
                 previous_cache_dir,
@@ -725,12 +725,12 @@ mod tests {
     impl Drop for EnvGuard {
         fn drop(&mut self) {
             match &self.previous_cache_dir {
-                Some(value) => std::env::set_var(crate::config::CACHE_DIR_ENV, value),
-                None => std::env::remove_var(crate::config::CACHE_DIR_ENV),
+                Some(value) => crate::config::EnvKey::ZccacheCacheDir.set_var(value),
+                None => crate::config::EnvKey::ZccacheCacheDir.remove_var(),
             }
             match &self.previous_namespace {
-                Some(value) => std::env::set_var(crate::config::DAEMON_NAMESPACE_ENV, value),
-                None => std::env::remove_var(crate::config::DAEMON_NAMESPACE_ENV),
+                Some(value) => crate::config::EnvKey::ZccacheDaemonNamespace.set_var(value),
+                None => crate::config::EnvKey::ZccacheDaemonNamespace.remove_var(),
             }
         }
     }

@@ -213,7 +213,10 @@ async fn cold_archive_overlap_skips_warm_hits_and_discards_artifact_hits() {
         input.to_string_lossy().into_owned(),
     ];
     let env = Some(vec![
-        ("PATH".to_string(), std::env::var("PATH").unwrap()),
+        (
+            "PATH".to_string(),
+            zccache_core::config::EnvKey::Path.var().unwrap(),
+        ),
         (
             "ARCHIVE_COUNT_FILE".to_string(),
             count_file.to_string_lossy().into_owned(),
@@ -289,7 +292,10 @@ async fn archive_fast_path_preserves_client_env_and_lineage() {
     let temp = tempfile::tempdir().unwrap();
     let lineage = crate::daemon::lineage::Lineage::current(Some(4242), None);
     let env = vec![
-        ("PATH".to_string(), std::env::var("PATH").unwrap()),
+        (
+            "PATH".to_string(),
+            zccache_core::config::EnvKey::Path.var().unwrap(),
+        ),
         (
             "ARCHIVE_FAST_PATH_SENTINEL".to_string(),
             "present".to_string(),

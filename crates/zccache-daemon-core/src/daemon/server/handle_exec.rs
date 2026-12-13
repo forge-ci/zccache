@@ -190,10 +190,6 @@ const EXEC_KEY_DOMAIN: &[u8] = b"zccache-exec-key-v2";
 /// in `protocol::mod`).
 const EXEC_STREAM_CAP_BYTES: usize = 16 * 1024 * 1024;
 
-/// Env override (milliseconds) for the [`acquire_in_flight`] coalesce wait
-/// budget. See [`in_flight_wait_budget`].
-const EXEC_COALESCE_WAIT_ENV: &str = "ZCCACHE_EXEC_COALESCE_WAIT_MS";
-
 /// Default coalesce wait budget (ms). Generous because exec tools can
 /// legitimately run a while; a wedged owner still can't hang waiters past this
 /// (issue #971 mode 3 — they fall back to running their own copy).

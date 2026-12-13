@@ -353,8 +353,8 @@ fn a_changed_binary_does_not_authorise_a_kill() {
 #[test]
 fn the_no_spawn_guard_refuses_before_any_kill() {
     let _root = IsolatedCacheRoot::set();
-    let previous = std::env::var_os(crate::core::config::NO_SPAWN_ENV);
-    std::env::set_var(crate::core::config::NO_SPAWN_ENV, "1");
+    let previous = zccache_core::config::EnvKey::ZccacheNoSpawn.get_os();
+    zccache_core::config::EnvKey::ZccacheNoSpawn.set_var("1");
     let endpoint = unique_test_endpoint();
     let mut holder = own_exe_holder();
     holder.seed_record(&endpoint);
@@ -362,8 +362,8 @@ fn the_no_spawn_guard_refuses_before_any_kill() {
     let error = block_on(ensure_daemon_with(&endpoint, || Ok(())));
 
     match previous {
-        Some(value) => std::env::set_var(crate::core::config::NO_SPAWN_ENV, value),
-        None => std::env::remove_var(crate::core::config::NO_SPAWN_ENV),
+        Some(value) => zccache_core::config::EnvKey::ZccacheNoSpawn.set_var(value),
+        None => zccache_core::config::EnvKey::ZccacheNoSpawn.remove_var(),
     }
     assert!(matches!(error, Err(EnsureDaemonError::Other(_))));
     assert!(holder.is_running());

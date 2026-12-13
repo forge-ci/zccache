@@ -24,6 +24,7 @@
 
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
+use zccache_core::config::CommandEnvExt as _;
 
 /// About 3x the unoptimized post-fix wrapper cost on a quiet host, and well
 /// under the ~350 ms a single joined sampler capture adds.
@@ -51,14 +52,19 @@ fn run_passthrough(zccache: &str, cache_dir: &std::path::Path, namespace: Namesp
     let mut cmd = Command::new(zccache);
     cmd.arg(zccache)
         .arg("--version")
-        .env("ZCCACHE_DISABLE", "1")
-        .env("ZCCACHE_CACHE_DIR", cache_dir)
-        .env_remove("ZCCACHE_SESSION_ID")
+        .env_key(zccache_core::config::EnvKey::ZccacheDisable, "1")
+        .env_key(zccache_core::config::EnvKey::ZccacheCacheDir, cache_dir)
+        .env_remove_key(zccache_core::config::EnvKey::ZccacheSessionId)
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     match namespace {
-        Namespace::Inherited => cmd.env("ZCCACHE_DAEMON_NAMESPACE", "startup-budget"),
-        Namespace::Derived => cmd.env_remove("ZCCACHE_DAEMON_NAMESPACE"),
+        Namespace::Inherited => cmd.env_key(
+            zccache_core::config::EnvKey::ZccacheDaemonNamespace,
+            "startup-budget",
+        ),
+        Namespace::Derived => {
+            cmd.env_remove_key(zccache_core::config::EnvKey::ZccacheDaemonNamespace)
+        }
     };
     let started = Instant::now();
     let status = cmd.status().expect("spawn zccache wrapper");

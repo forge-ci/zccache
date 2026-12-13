@@ -23,7 +23,7 @@ use super::resolve::{
     resolve_cache_root_top_level_from_env_value, same_volume_root, sanitize_path_component,
     versioned_subdir, CacheRootSource,
 };
-use super::{Config, COLOCATE_ENV};
+use super::Config;
 use crate::NormalizedPath;
 use std::ffi::OsString;
 use std::path::Path;
@@ -69,7 +69,7 @@ fn resolve_cache_root_env_branch_still_versioned() {
 
 #[test]
 fn resolve_cache_root_default_branch_when_env_unset() {
-    std::env::remove_var(COLOCATE_ENV);
+    crate::config::EnvKey::ZccacheColocate.remove_var();
     let (dir, src) = resolve_cache_root_from_env_value(None);
     // Default path now ends with `v<VERSION>` (see #761 Phase 0); the
     // `.zccache` segment is now the SECOND-from-last component.
@@ -86,7 +86,7 @@ fn resolve_cache_root_default_branch_when_env_unset() {
 
 #[test]
 fn resolve_cache_root_default_branch_when_env_empty() {
-    std::env::remove_var(COLOCATE_ENV);
+    crate::config::EnvKey::ZccacheColocate.remove_var();
     let (_dir, src) = resolve_cache_root_from_env_value(Some(OsString::new()));
     assert_eq!(src, CacheRootSource::Default);
 }
@@ -789,7 +789,7 @@ fn colocate_disabled_returns_home_path() {
     // No env var set in this test (we can't reliably toggle env in
     // unit tests on Windows without races, so just verify the gating
     // function in isolation).
-    std::env::remove_var(COLOCATE_ENV);
+    crate::config::EnvKey::ZccacheColocate.remove_var();
     assert!(!colocate_enabled());
     let result = default_cache_dir_from_env_value(None);
     // Issue #761 / #762 Phase 0: the active cache_dir is one segment

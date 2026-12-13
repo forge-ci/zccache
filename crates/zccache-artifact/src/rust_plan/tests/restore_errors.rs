@@ -7,8 +7,6 @@ use super::{load_manifest, sample_plan, synthetic_target, write_manifest};
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
-const FULL_VERIFY_ENV: &str = "ZCCACHE_RUST_PLAN_RESTORE_VERIFY_BLAKE3";
-
 #[allow(clippy::permissions_set_readonly_false)]
 fn make_writable_for_test(path: &Path) {
     let mut permissions = std::fs::metadata(path).unwrap().permissions();
@@ -29,8 +27,8 @@ impl FullVerifyEnvGuard {
             .get_or_init(|| Mutex::new(()))
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let previous = std::env::var_os(FULL_VERIFY_ENV);
-        std::env::set_var(FULL_VERIFY_ENV, "1");
+        let previous = zccache_core::config::EnvKey::ZccacheRustPlanRestoreVerifyBlake3.get_os();
+        zccache_core::config::EnvKey::ZccacheRustPlanRestoreVerifyBlake3.set_var("1");
         Self {
             _lock: lock,
             previous,
@@ -41,8 +39,10 @@ impl FullVerifyEnvGuard {
 impl Drop for FullVerifyEnvGuard {
     fn drop(&mut self) {
         match &self.previous {
-            Some(value) => std::env::set_var(FULL_VERIFY_ENV, value),
-            None => std::env::remove_var(FULL_VERIFY_ENV),
+            Some(value) => {
+                zccache_core::config::EnvKey::ZccacheRustPlanRestoreVerifyBlake3.set_var(value)
+            }
+            None => zccache_core::config::EnvKey::ZccacheRustPlanRestoreVerifyBlake3.remove_var(),
         }
     }
 }

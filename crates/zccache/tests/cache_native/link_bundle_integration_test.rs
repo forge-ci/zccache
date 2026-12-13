@@ -19,11 +19,11 @@ struct EnvGuard {
 impl EnvGuard {
     fn set(cache_dir: &Path) -> Self {
         let guard = Self {
-            cache_dir: std::env::var_os("ZCCACHE_CACHE_DIR"),
-            staged: std::env::var_os("ZCCACHE_STAGED_ARTIFACTS"),
+            cache_dir: zccache_core::config::EnvKey::ZccacheCacheDir.get_os(),
+            staged: zccache_core::config::EnvKey::ZccacheStagedArtifacts.get_os(),
         };
-        std::env::set_var("ZCCACHE_CACHE_DIR", cache_dir);
-        std::env::set_var("ZCCACHE_STAGED_ARTIFACTS", "all");
+        zccache_core::config::EnvKey::ZccacheCacheDir.set_var(cache_dir);
+        zccache_core::config::EnvKey::ZccacheStagedArtifacts.set_var("all");
         guard
     }
 }

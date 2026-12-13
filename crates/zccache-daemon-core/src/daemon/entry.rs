@@ -53,9 +53,7 @@ fn daemon_max_blocking_threads() -> usize {
     parallelism.saturating_mul(8).clamp(128, 512)
 }
 
-const DAEMON_PROFILE_ENV: &str = "ZCCACHE_DAEMON_PROFILE";
 const TOKIO_CONSOLE_PROFILE: &str = "tokio-console";
-const TOKIO_CONSOLE_BIND_ENV: &str = "TOKIO_CONSOLE_BIND";
 const TOKIO_CONSOLE_DEFAULT_BIND: &str = "127.0.0.1:6669";
 
 /// zccache daemon -- local compiler cache service.
@@ -731,11 +729,14 @@ fn init_tracing(level: &str) {
             filter = filter.add_directive(d);
         }
     }
-    let profile = std::env::var(DAEMON_PROFILE_ENV).ok();
+    let profile = zccache_core::config::EnvKey::ZccacheDaemonProfile
+        .var()
+        .ok();
     let tokio_console_enabled = profile.as_deref() == Some(TOKIO_CONSOLE_PROFILE);
 
     if tokio_console_enabled {
-        let bind = std::env::var(TOKIO_CONSOLE_BIND_ENV)
+        let bind = zccache_core::config::EnvKey::TokioConsoleBind
+            .var()
             .unwrap_or_else(|_| TOKIO_CONSOLE_DEFAULT_BIND.to_string());
         init_tokio_console_tracing(filter, &bind);
         return;

@@ -139,7 +139,7 @@ where
 
 /// Establish the daemon namespace before CLI or daemon configuration is read.
 pub fn initialize() -> io::Result<()> {
-    let inherited = std::env::var_os(crate::core::config::DAEMON_NAMESPACE_ENV);
+    let inherited = zccache_core::config::EnvKey::ZccacheDaemonNamespace.get_os();
     // #2267: a scoped process uses its scope id as the namespace unless one
     // is explicit, so dev builds do not synthesize a hash namespace instead.
     let explicit = inherited.as_deref().and_then(|value| {
@@ -147,7 +147,7 @@ pub fn initialize() -> io::Result<()> {
     });
     if explicit.is_none() {
         if let Some(scope) = crate::core::config::scope() {
-            std::env::set_var(crate::core::config::DAEMON_NAMESPACE_ENV, scope);
+            zccache_core::config::EnvKey::ZccacheDaemonNamespace.set_var(scope);
             return Ok(());
         }
     }
@@ -187,7 +187,7 @@ pub fn initialize() -> io::Result<()> {
     if let Some(namespace) = namespace {
         // The binary entrypoints call this before CLI/daemon initialization.
         // The value then flows to compiler children and the spawned daemon.
-        std::env::set_var(crate::core::config::DAEMON_NAMESPACE_ENV, namespace);
+        zccache_core::config::EnvKey::ZccacheDaemonNamespace.set_var(namespace);
     }
     Ok(())
 }

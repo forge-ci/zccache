@@ -71,7 +71,7 @@ async fn clear_cache(endpoint: &str) {
 
 /// Simple PATH lookup (mirrors the CLI's which_on_path).
 fn which_on_path(name: &str) -> Option<NormalizedPath> {
-    let path_var = std::env::var_os("PATH")?;
+    let path_var = zccache_core::config::EnvKey::Path.get_os()?;
     for dir in std::env::split_paths(&path_var) {
         let candidate = dir.join(name);
         if candidate.is_file() {
@@ -90,7 +90,7 @@ fn which_on_path(name: &str) -> Option<NormalizedPath> {
 
 /// Find meson: `MESON` env var, then PATH.
 fn find_meson() -> Option<NormalizedPath> {
-    if let Ok(p) = std::env::var("MESON") {
+    if let Ok(p) = zccache_core::config::EnvKey::Meson.var() {
         let path = NormalizedPath::new(p);
         if path.is_file() {
             return Some(path);
@@ -101,7 +101,7 @@ fn find_meson() -> Option<NormalizedPath> {
 
 /// Find ninja: `NINJA` env var, then PATH.
 fn find_ninja() -> Option<NormalizedPath> {
-    if let Ok(p) = std::env::var("NINJA") {
+    if let Ok(p) = zccache_core::config::EnvKey::Ninja.var() {
         let path = NormalizedPath::new(p);
         if path.is_file() {
             return Some(path);

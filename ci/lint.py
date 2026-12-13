@@ -208,21 +208,24 @@ def _prebuilt_workspace_dylint_dir(env: dict[str, str]) -> Path | None:
     if not libraries_root.is_dir():
         return None
     ensure_dylint_aliases()
-    expected = len(dylint_manifests())
+    expected = set(dylint_library_names())
     for toolchain_dir in sorted(libraries_root.iterdir()):
         if not toolchain_dir.is_dir() or not toolchain_dir.name.startswith(f"{DYLINT_TOOLCHAIN}-"):
             continue
         release_dir = toolchain_dir / "release"
         if not release_dir.is_dir():
             continue
-        libs = [
-            p
+        suffix = f"@{toolchain_dir.name}"
+        built = {
+            p.stem.removesuffix(suffix).removeprefix("lib")
             for p in release_dir.iterdir()
             if p.is_file()
             and p.suffix in {".dll", ".dylib", ".so"}
-            and f"@{toolchain_dir.name}" in p.stem
-        ]
-        if len(libs) >= expected:
+            and p.stem.endswith(suffix)
+        }
+        # The store entry is shared (soldr#4030) and may hold libraries some
+        # other checkout built there; only the declared names count.
+        if expected <= built:
             return release_dir
     return None
 
@@ -309,8 +312,11 @@ def _dylint_product_prefix(
             "DYLINT_RUSTFLAGS": "--cap-lints=warn",
             "DYLINT_LIBRARY_PATH": str(prebuilt_dir),
         }
+        # Name the declared libraries: `--all` would load every library in
+        # the shared store dir, including stale foreign ones (soldr#4030).
+        libs = [arg for name in dylint_library_names() for arg in ("--lib", name)]
         prefix = [
-            "soldr", "dylint", "--all", "--no-metadata", "--fail-on-no-libraries", "--",
+            "soldr", "dylint", *libs, "--no-metadata", "--fail-on-no-libraries", "--",
         ]
         return capped, prefix
     return {**env, "DYLINT_RUSTFLAGS": "--cap-lints=warn"}, ["soldr", "dylint", "--all", "--"]
@@ -444,6 +450,15 @@ def dylint_manifests() -> list[str]:
         path.relative_to(SCRIPT_DIR).as_posix()
         for path in sorted((SCRIPT_DIR / "dylints").glob("*/Cargo.toml"))
     ]
+
+
+def dylint_library_names() -> list[str]:
+    """Return the package name of every declared Dylint library, sorted."""
+    names = []
+    for manifest in dylint_manifests():
+        with open(SCRIPT_DIR / manifest, "rb") as handle:
+            names.append(tomllib.load(handle)["package"]["name"])
+    return sorted(names)
 
 
 def is_soldr_cargo_command(cmd):

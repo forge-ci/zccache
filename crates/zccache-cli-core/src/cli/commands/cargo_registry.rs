@@ -11,7 +11,7 @@ pub(crate) fn resolve_cargo_home(explicit: Option<&str>) -> Result<NormalizedPat
     if let Some(p) = explicit {
         return Ok(NormalizedPath::from(p));
     }
-    if let Ok(ch) = std::env::var("CARGO_HOME") {
+    if let Ok(ch) = zccache_core::config::EnvKey::CargoHome.var() {
         if !ch.is_empty() {
             return Ok(NormalizedPath::from(ch));
         }

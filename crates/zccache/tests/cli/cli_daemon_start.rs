@@ -24,6 +24,7 @@
 use std::process::Command;
 use std::time::{Duration, Instant};
 use zccache::core::NormalizedPath;
+use zccache_core::config::CommandEnvExt as _;
 
 /// Find the zccache binary in the target directory.
 fn zccache_bin() -> NormalizedPath {
@@ -217,9 +218,15 @@ impl IsolatedDaemon {
     fn command(&self, subcommand: &str) -> Command {
         let mut cmd = Command::new(&self.bin);
         cmd.arg(subcommand)
-            .env("ZCCACHE_CACHE_DIR", self.cache_dir.path())
-            .env("ZCCACHE_DAEMON_NAMESPACE", FORCED_STOP_NAMESPACE)
-            .env_remove("ZCCACHE_ENDPOINT");
+            .env_key(
+                zccache_core::config::EnvKey::ZccacheCacheDir,
+                self.cache_dir.path(),
+            )
+            .env_key(
+                zccache_core::config::EnvKey::ZccacheDaemonNamespace,
+                FORCED_STOP_NAMESPACE,
+            )
+            .env_remove_key(zccache_core::config::EnvKey::ZccacheEndpoint);
         cmd
     }
 

@@ -75,7 +75,7 @@ pub(crate) async fn cmd_profile_start(endpoint: &str, bind: Option<&str>, open: 
 
 pub(crate) fn tokio_console_bind(bind: Option<&str>) -> String {
     bind.map(str::to_string)
-        .or_else(|| std::env::var(TOKIO_CONSOLE_BIND_ENV).ok())
+        .or_else(|| zccache_core::config::EnvKey::TokioConsoleBind.var().ok())
         .unwrap_or_else(|| TOKIO_CONSOLE_DEFAULT_BIND.to_string())
 }
 
@@ -299,7 +299,8 @@ const STOP_WAIT_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_m
 /// Returns the bounded total wait duration for `zccache stop`, honoring
 /// `ZCCACHE_STOP_TIMEOUT_SECS` if it parses as a non-negative `u64`.
 fn stop_wait_timeout() -> std::time::Duration {
-    let secs = std::env::var("ZCCACHE_STOP_TIMEOUT_SECS")
+    let secs = zccache_core::config::EnvKey::ZccacheStopTimeoutSecs
+        .var()
         .ok()
         .and_then(|s| s.trim().parse::<u64>().ok())
         .unwrap_or(STOP_WAIT_DEFAULT_SECS);

@@ -4,6 +4,7 @@
 
 use super::false_green_check::{cargo, Daemon};
 use std::path::{Path, PathBuf};
+use zccache_core::config::CommandEnvExt as _;
 
 fn write(project: &Path, name: &str, contents: &str) {
     let path = project.join(name);
@@ -91,10 +92,10 @@ fn main() {{
         ])
         .arg(&wrapper)
         .current_dir(project)
-        .env("SOLDR_RUSTC_WRAPPER", "none")
-        .env("SOLDR_PORCELAIN", "0")
-        .env_remove("IN_SOLDR_PID")
-        .env_remove("IN_SOLDR_ROLE")
+        .env_key(zccache_core::config::EnvKey::SoldrRustcWrapper, "none")
+        .env_key(zccache_core::config::EnvKey::SoldrPorcelain, "0")
+        .env_remove_key(zccache_core::config::EnvKey::InSoldrPid)
+        .env_remove_key(zccache_core::config::EnvKey::InSoldrRole)
         .output()
         .expect("build native argv wrapper");
     assert!(compiled.status.success(), "wrapper build: {compiled:?}");

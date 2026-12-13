@@ -26,6 +26,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use zccache_core::config::CommandEnvExt as _;
 
 /// Path to the zccache binary built by cargo for this integration test.
 ///
@@ -57,9 +58,15 @@ impl GuardEnv {
     fn run_guarded(&self, args: &[&str], no_spawn_value: &str) -> Output {
         Command::new(&self.bin)
             .args(args)
-            .env("ZCCACHE_CACHE_DIR", self.cache_dir.path())
-            .env("ZCCACHE_DAEMON_NAMESPACE", &self.namespace)
-            .env("ZCCACHE_NO_SPAWN", no_spawn_value)
+            .env_key(
+                zccache_core::config::EnvKey::ZccacheCacheDir,
+                self.cache_dir.path(),
+            )
+            .env_key(
+                zccache_core::config::EnvKey::ZccacheDaemonNamespace,
+                &self.namespace,
+            )
+            .env_key(zccache_core::config::EnvKey::ZccacheNoSpawn, no_spawn_value)
             .output()
             .expect("run zccache subcommand")
     }
@@ -91,8 +98,14 @@ impl Drop for GuardEnv {
     fn drop(&mut self) {
         let _ = Command::new(&self.bin)
             .arg("stop")
-            .env("ZCCACHE_CACHE_DIR", self.cache_dir.path())
-            .env("ZCCACHE_DAEMON_NAMESPACE", &self.namespace)
+            .env_key(
+                zccache_core::config::EnvKey::ZccacheCacheDir,
+                self.cache_dir.path(),
+            )
+            .env_key(
+                zccache_core::config::EnvKey::ZccacheDaemonNamespace,
+                &self.namespace,
+            )
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .status();

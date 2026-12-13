@@ -14,6 +14,7 @@
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use zccache_core::config::CommandEnvExt as _;
 
 use zccache::core::NormalizedPath;
 
@@ -42,7 +43,7 @@ fn zccache_bin() -> NormalizedPath {
 fn run_kv(cache_dir: &Path, args: &[&str], stdin: Option<&[u8]>) -> std::process::Output {
     let bin = zccache_bin();
     let mut cmd = Command::new(bin.as_path());
-    cmd.env("ZCCACHE_CACHE_DIR", cache_dir);
+    cmd.env_key(zccache_core::config::EnvKey::ZccacheCacheDir, cache_dir);
     cmd.arg("kv");
     for a in args {
         cmd.arg(a);

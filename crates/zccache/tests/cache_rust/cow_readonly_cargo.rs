@@ -3,6 +3,7 @@
 #![allow(clippy::expect_used, clippy::panic)]
 
 use std::process::Command;
+use zccache_core::config::CommandEnvExt as _;
 
 #[test]
 #[ignore = "integration: builds a real crate twice through RUSTC_WRAPPER"]
@@ -23,7 +24,9 @@ fn readonly_cache_hit_survives_cargo_clean() {
     // already runs beneath a Soldr front door; re-entering one from a child
     // is rejected by Soldr's default-on re-entrancy guard (soldr#2739), and
     // the fixture only needs Cargo + RUSTC_WRAPPER to exercise #1039.
-    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let cargo = zccache_core::config::EnvKey::Cargo
+        .get_os()
+        .unwrap_or_else(|| "cargo".into());
     let target_dir = project.join("target");
 
     let run = |verb: &str| {
@@ -31,11 +34,11 @@ fn readonly_cache_hit_survives_cargo_clean() {
             .arg(verb)
             .current_dir(&project)
             // `cargo clean` must only ever touch the fixture's own target.
-            .env("CARGO_TARGET_DIR", &target_dir)
-            .env("RUSTC_WRAPPER", zccache)
-            .env("ZCCACHE_CACHE_DIR", &cache)
-            .env("ZCCACHE_COW_READONLY", "1")
-            .env("CARGO_TERM_COLOR", "never")
+            .env_key(zccache_core::config::EnvKey::CargoTargetDir, &target_dir)
+            .env_key(zccache_core::config::EnvKey::RustcWrapper, zccache)
+            .env_key(zccache_core::config::EnvKey::ZccacheCacheDir, &cache)
+            .env_key(zccache_core::config::EnvKey::ZccacheCowReadonly, "1")
+            .env_key(zccache_core::config::EnvKey::CargoTermColor, "never")
             .output()
             .unwrap_or_else(|error| panic!("cargo {verb} failed to start: {error}"))
     };
@@ -55,6 +58,6 @@ fn readonly_cache_hit_survives_cargo_clean() {
     }
     let _ = Command::new(zccache)
         .arg("stop")
-        .env("ZCCACHE_CACHE_DIR", cache)
+        .env_key(zccache_core::config::EnvKey::ZccacheCacheDir, cache)
         .output();
 }

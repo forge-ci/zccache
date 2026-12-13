@@ -124,7 +124,12 @@ pub fn wire_format_from_env_value(value: Option<&str>) -> Result<WireFormat, Str
 ///
 /// Returns a message suitable for diagnostics when the value is not recognized.
 pub fn wire_format_from_env() -> Result<WireFormat, String> {
-    wire_format_from_env_value(std::env::var(WIRE_FORMAT_ENV).ok().as_deref())
+    wire_format_from_env_value(
+        zccache_core::config::EnvKey::ZccacheDaemonWire
+            .var()
+            .ok()
+            .as_deref(),
+    )
 }
 
 /// Parse `ZCCACHE_DAEMON_WIRE` while preserving unset/auto as a distinct
@@ -156,5 +161,10 @@ pub fn client_wire_selection_from_env_value(
 ///
 /// Returns a message suitable for diagnostics when the value is not recognized.
 pub fn client_wire_selection_from_env() -> Result<ClientWireSelection, String> {
-    client_wire_selection_from_env_value(std::env::var(WIRE_FORMAT_ENV).ok().as_deref())
+    client_wire_selection_from_env_value(
+        zccache_core::config::EnvKey::ZccacheDaemonWire
+            .var()
+            .ok()
+            .as_deref(),
+    )
 }

@@ -17,12 +17,11 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
+use zccache_core::config::CommandEnvExt as _;
 use zccache_core::wait::child_for;
 use zccache_test_support::test_child::{Readiness, TestChild};
 
-const ROLE_ENV: &str = "ZCCACHE_TEST_CHILD_ROLE";
 const PID_FILE_ENV: &str = "ZCCACHE_TEST_CHILD_PID_FILE";
-const PLANT_DIR_ENV: &str = "ZCCACHE_TEST_PLANT_DIR";
 /// Well beyond the Linux 64 KiB, macOS and Windows default pipe buffers.
 const FLOOD_BYTES: usize = 2 * 1024 * 1024;
 const BOUND: Duration = Duration::from_secs(60);
@@ -37,7 +36,7 @@ fn role_command(role: &str) -> Command {
             "--nocapture",
             "--test-threads=1",
         ])
-        .env(ROLE_ENV, role);
+        .env_key(zccache_core::config::EnvKey::ZccacheTestChildRole, role);
     command
 }
 
@@ -52,7 +51,7 @@ fn flood(mut sink: impl Write, byte: u8) {
 /// Not a test of its own: the entry point of every re-executed child.
 #[test]
 fn child_role_entry() {
-    let Ok(role) = std::env::var(ROLE_ENV) else {
+    let Ok(role) = zccache_core::config::EnvKey::ZccacheTestChildRole.var() else {
         return;
     };
     match role.as_str() {
@@ -223,7 +222,9 @@ fn descendant_retained_pipes_do_not_outlive_collect() {
 }
 
 fn plant_dir() -> Option<PathBuf> {
-    std::env::var_os(PLANT_DIR_ENV).map(PathBuf::from)
+    zccache_core::config::EnvKey::ZccacheTestPlantDir
+        .get_os()
+        .map(PathBuf::from)
 }
 
 /// Hangs on purpose: nextest must terminate it by name, keep this diagnostic,

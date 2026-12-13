@@ -25,6 +25,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
+use zccache_core::config::CommandEnvExt as _;
 use zccache_test_support::test_child::{Readiness, TestChild};
 
 /// Per-spawn hang detector, deliberately far above any real latency. The
@@ -66,13 +67,13 @@ fn daemon_with_unwritable_lock_file_exits_instead_of_serving() {
         // path unless it is handed a `--log-file`; without this the piped
         // stderr below is closed and the refusal message is lost.
         .args(["--log-file", log_path.to_str().expect("utf-8 log path")])
-        .env("ZCCACHE_CACHE_DIR", &cache_dir)
+        .env_key(zccache_core::config::EnvKey::ZccacheCacheDir, &cache_dir)
         // Development binaries synthesize a hash namespace when this is
         // absent. Supply an explicit isolated identity so the parent and the
         // daemon agree on the ownership lockfile (#1404).
-        .env("ZCCACHE_DAEMON_NAMESPACE", TEST_DAEMON_NAMESPACE)
-        .env_remove("ZCCACHE_COLOCATE")
-        .env("ZCCACHE_NO_UNLOCK", "1");
+        .env_key(zccache_core::config::EnvKey::ZccacheDaemonNamespace, TEST_DAEMON_NAMESPACE)
+        .env_remove_key(zccache_core::config::EnvKey::ZccacheColocate)
+        .env_key(zccache_core::config::EnvKey::ZccacheNoUnlock, "1");
     let mut child = TestChild::spawn(command).expect("spawn daemon");
 
     let readiness = child.wait_until(HARD_CAP, || false).expect("poll child");
@@ -139,14 +140,12 @@ fn lock_file_path_for_cache_dir(cache_dir: &Path, namespace: &str, endpoint: &st
     let _lock = crate::LOCKFILE_ENV_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let prev_cache_dir = std::env::var_os("ZCCACHE_CACHE_DIR");
-    let prev_namespace = std::env::var_os("ZCCACHE_DAEMON_NAMESPACE");
-    let prev_colocate = std::env::var_os("ZCCACHE_COLOCATE");
-    unsafe {
-        std::env::set_var("ZCCACHE_CACHE_DIR", cache_dir);
-        std::env::set_var("ZCCACHE_DAEMON_NAMESPACE", namespace);
-        std::env::remove_var("ZCCACHE_COLOCATE");
-    }
+    let prev_cache_dir = zccache_core::config::EnvKey::ZccacheCacheDir.get_os();
+    let prev_namespace = zccache_core::config::EnvKey::ZccacheDaemonNamespace.get_os();
+    let prev_colocate = zccache_core::config::EnvKey::ZccacheColocate.get_os();
+    zccache_core::config::EnvKey::ZccacheCacheDir.set_var(cache_dir);
+    zccache_core::config::EnvKey::ZccacheDaemonNamespace.set_var(namespace);
+    zccache_core::config::EnvKey::ZccacheColocate.remove_var();
     let lockfile = zccache::ipc::lock_file_path_for(endpoint)
         .as_path()
         .to_path_buf();

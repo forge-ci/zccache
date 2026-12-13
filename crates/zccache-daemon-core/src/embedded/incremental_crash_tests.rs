@@ -2,13 +2,12 @@
 
 use super::*;
 use std::time::Duration;
+use zccache_core::config::CommandEnvExt as _;
 use zccache_test_support::test_child::{Readiness, TestChild};
-
-const CHILD_REQUEST: &str = "ZCCACHE_TEST_INCREMENTAL_CRASH_REQUEST";
 
 #[tokio::test]
 async fn crash_persistence_child() {
-    let Ok(encoded) = std::env::var(CHILD_REQUEST) else {
+    let Ok(encoded) = zccache_core::config::EnvKey::ZccacheTestIncrementalCrashRequest.var() else {
         return;
     };
     let (root, compiler, args, work, marker): (PathBuf, PathBuf, Vec<String>, PathBuf, PathBuf) =
@@ -68,8 +67,11 @@ async fn committed_compile_hits_after_host_sigkill_without_a_checkpoint() {
                 "embedded::metadata_persist_tests::incremental_crash::crash_persistence_child",
                 "--nocapture",
             ])
-            .env(CHILD_REQUEST, encoded)
-            .env_remove("ZCCACHE_WAL_FLUSH_MS");
+            .env_key(
+                zccache_core::config::EnvKey::ZccacheTestIncrementalCrashRequest,
+                encoded,
+            )
+            .env_remove_key(zccache_core::config::EnvKey::ZccacheWalFlushMs);
         let mut child = TestChild::spawn(command).unwrap();
         let readiness = child
             .wait_until(Duration::from_secs(60), || marker.exists())

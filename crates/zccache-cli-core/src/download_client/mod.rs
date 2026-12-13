@@ -105,7 +105,11 @@ async fn connect_client(endpoint: &str) -> Result<ClientConn, crate::ipc::IpcErr
 fn resolve_endpoint(explicit: Option<&str>) -> String {
     explicit
         .map(ToOwned::to_owned)
-        .or_else(|| std::env::var("ZCCACHE_DOWNLOAD_ENDPOINT").ok())
+        .or_else(|| {
+            zccache_core::config::EnvKey::ZccacheDownloadEndpoint
+                .var()
+                .ok()
+        })
         .unwrap_or_else(default_endpoint)
 }
 

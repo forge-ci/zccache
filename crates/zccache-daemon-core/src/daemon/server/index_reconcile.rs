@@ -21,18 +21,12 @@ use std::time::Duration;
 use crate::artifact::{reconcile_index_from_disk, ArtifactStore, DEFAULT_RECONCILE_BUDGET};
 use crate::core::lifecycle::{write_event_in_cache_root, EVENT_INDEX_RECONCILED};
 
-/// Overrides the wall-clock cap on the startup rebuild scan, in milliseconds.
-///
-/// `0` disables reconciliation outright (the scan reports itself truncated
-/// and recovers nothing), which is the escape hatch if a pathological cache
-/// makes even the capped scan unwelcome on the startup path.
-pub(crate) const RECONCILE_BUDGET_ENV: &str = "ZCCACHE_INDEX_RECONCILE_BUDGET_MS";
-
 /// Resolve the rebuild budget from the environment, falling back to
 /// [`DEFAULT_RECONCILE_BUDGET`]. An unparseable value is ignored rather than
 /// fatal — this runs during startup and must never stop the daemon coming up.
 pub(crate) fn reconcile_budget() -> Duration {
-    std::env::var(RECONCILE_BUDGET_ENV)
+    zccache_core::config::EnvKey::ZccacheIndexReconcileBudgetMs
+        .var()
         .ok()
         .and_then(|raw| raw.trim().parse::<u64>().ok())
         .map_or(DEFAULT_RECONCILE_BUDGET, Duration::from_millis)
@@ -296,7 +290,10 @@ mod tests {
     /// the operator-facing override that resolves the default.
     #[test]
     fn an_absent_budget_override_resolves_to_the_default() {
-        if std::env::var(RECONCILE_BUDGET_ENV).is_ok() {
+        if zccache_core::config::EnvKey::ZccacheIndexReconcileBudgetMs
+            .var()
+            .is_ok()
+        {
             return;
         }
         assert_eq!(reconcile_budget(), DEFAULT_RECONCILE_BUDGET);

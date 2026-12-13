@@ -28,7 +28,8 @@ const STATUS_PROBE_DEFAULT_SECS: u64 = 2;
 /// Returns the per-call timeout for daemon version-probe Status recv calls,
 /// honoring `ZCCACHE_STATUS_PROBE_TIMEOUT_SECS` when it parses as `u64`.
 pub(crate) fn status_probe_timeout() -> std::time::Duration {
-    let secs = std::env::var("ZCCACHE_STATUS_PROBE_TIMEOUT_SECS")
+    let secs = zccache_core::config::EnvKey::ZccacheStatusProbeTimeoutSecs
+        .var()
         .ok()
         .and_then(|s| s.trim().parse::<u64>().ok())
         .unwrap_or(STATUS_PROBE_DEFAULT_SECS);
@@ -75,7 +76,8 @@ pub(crate) enum WedgeProbePolicy {
 
 /// Zero disables wedge recovery, while retaining the ordinary finite IPC budget.
 pub(crate) fn wedge_recv_timeout() -> CompileReceivePolicy {
-    let secs = std::env::var("ZCCACHE_WEDGE_RECV_TIMEOUT_SECS")
+    let secs = zccache_core::config::EnvKey::ZccacheWedgeRecvTimeoutSecs
+        .var()
         .ok()
         .and_then(|s| s.trim().parse::<u64>().ok())
         .unwrap_or(WEDGE_RECV_DEFAULT_SECS);
@@ -281,7 +283,7 @@ pub fn resolve_endpoint(explicit: Option<&str>) -> String {
     if let Some(ep) = explicit {
         return ep.to_string();
     }
-    if let Ok(ep) = std::env::var("ZCCACHE_ENDPOINT") {
+    if let Ok(ep) = zccache_core::config::EnvKey::ZccacheEndpoint.var() {
         return ep;
     }
     crate::ipc::default_endpoint()

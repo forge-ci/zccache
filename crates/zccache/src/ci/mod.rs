@@ -43,7 +43,8 @@ pub const DEFAULT_TIMEOUT_SECS: u64 = 300;
 /// Resolve the wall-clock timeout from the environment, falling back to
 /// [`DEFAULT_TIMEOUT_SECS`].
 pub fn resolve_timeout() -> Duration {
-    let secs = env::var("ZCCACHE_CI_TIMEOUT_SECS")
+    let secs = zccache_core::config::EnvKey::ZccacheCiTimeoutSecs
+        .var()
         .ok()
         .and_then(|v| v.parse::<u64>().ok())
         .filter(|s| *s > 0)

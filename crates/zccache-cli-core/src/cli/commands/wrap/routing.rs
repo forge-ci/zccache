@@ -193,23 +193,23 @@ mod tests {
 
     fn with_bypass_enabled<R>(f: impl FnOnce() -> R) -> R {
         let _guard = BYPASS_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let prev = std::env::var("ZCCACHE_PROBE_BYPASS").ok();
-        std::env::set_var("ZCCACHE_PROBE_BYPASS", "1");
+        let prev = zccache_core::config::EnvKey::ZccacheProbeBypass.var().ok();
+        zccache_core::config::EnvKey::ZccacheProbeBypass.set_var("1");
         let result = f();
         match prev {
-            Some(v) => std::env::set_var("ZCCACHE_PROBE_BYPASS", v),
-            None => std::env::remove_var("ZCCACHE_PROBE_BYPASS"),
+            Some(v) => zccache_core::config::EnvKey::ZccacheProbeBypass.set_var(v),
+            None => zccache_core::config::EnvKey::ZccacheProbeBypass.remove_var(),
         }
         result
     }
 
     fn with_bypass_unset<R>(f: impl FnOnce() -> R) -> R {
         let _guard = BYPASS_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let prev = std::env::var("ZCCACHE_PROBE_BYPASS").ok();
-        std::env::remove_var("ZCCACHE_PROBE_BYPASS");
+        let prev = zccache_core::config::EnvKey::ZccacheProbeBypass.var().ok();
+        zccache_core::config::EnvKey::ZccacheProbeBypass.remove_var();
         let result = f();
         if let Some(v) = prev {
-            std::env::set_var("ZCCACHE_PROBE_BYPASS", v);
+            zccache_core::config::EnvKey::ZccacheProbeBypass.set_var(v);
         }
         result
     }

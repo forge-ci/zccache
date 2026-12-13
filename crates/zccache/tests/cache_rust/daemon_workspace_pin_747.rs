@@ -22,6 +22,7 @@
 
 use std::process::{Command, Stdio};
 use std::time::Duration;
+use zccache_core::config::CommandEnvExt as _;
 
 #[test]
 #[cfg_attr(
@@ -54,8 +55,8 @@ fn spawned_daemon_does_not_pin_its_launch_cwd() {
 
     let mut cmd = Command::new(daemon_bin);
     cmd.current_dir(&workspace_path)
-        .env("ZCCACHE_CACHE_DIR", &cache_dir)
-        .env("ZCCACHE_QUIET", "1")
+        .env_key(zccache_core::config::EnvKey::ZccacheCacheDir, &cache_dir)
+        .env_key(zccache_core::config::EnvKey::ZccacheQuiet, "1")
         .args([
             "--foreground",
             "--endpoint",

@@ -31,8 +31,8 @@ impl CacheDirEnvGuard {
         let lock = crate::cache_env_lock()
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let previous = std::env::var_os("ZCCACHE_CACHE_DIR");
-        std::env::set_var("ZCCACHE_CACHE_DIR", cache_dir);
+        let previous = zccache_core::config::EnvKey::ZccacheCacheDir.get_os();
+        zccache_core::config::EnvKey::ZccacheCacheDir.set_var(cache_dir);
         Self {
             previous,
             _lock: lock,
@@ -43,8 +43,8 @@ impl CacheDirEnvGuard {
 impl Drop for CacheDirEnvGuard {
     fn drop(&mut self) {
         match self.previous.take() {
-            Some(value) => std::env::set_var("ZCCACHE_CACHE_DIR", value),
-            None => std::env::remove_var("ZCCACHE_CACHE_DIR"),
+            Some(value) => zccache_core::config::EnvKey::ZccacheCacheDir.set_var(value),
+            None => zccache_core::config::EnvKey::ZccacheCacheDir.remove_var(),
         }
     }
 }

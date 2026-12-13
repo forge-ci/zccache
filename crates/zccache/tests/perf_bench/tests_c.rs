@@ -9,6 +9,7 @@
 )]
 
 use zccache::protocol::{Request, Response};
+use zccache_core::config::CommandEnvExt as _;
 
 use super::c_project::{
     baseline_c_single, c_source_names, generate_c_project, nuke_and_regenerate_c,
@@ -68,7 +69,7 @@ async fn perf_c_zccache_vs_bare() {
 
         let sc_cache_dir = zccache::test_support::temp_cache_dir().unwrap();
         let sc_cache_str = sc_cache_dir.path().to_string_lossy().into_owned();
-        std::env::set_var("SCCACHE_DIR", &sc_cache_str);
+        zccache_core::config::EnvKey::SccacheDir.set_var(&sc_cache_str);
 
         eprintln!("  [2/3] sccache ({})", sccache_bin.display());
         let _ = std::process::Command::new(&sccache_bin)
@@ -82,7 +83,7 @@ async fn perf_c_zccache_vs_bare() {
         }
         let _ = std::process::Command::new(&sccache_bin)
             .arg("--start-server")
-            .env("SCCACHE_DIR", &sc_cache_str)
+            .env_key(zccache_core::config::EnvKey::SccacheDir, &sc_cache_str)
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .status();
@@ -122,7 +123,7 @@ async fn perf_c_zccache_vs_bare() {
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .status();
-        std::env::remove_var("SCCACHE_DIR");
+        zccache_core::config::EnvKey::SccacheDir.remove_var();
         eprintln!();
     } else {
         eprintln!("  [2/3] sccache: not found, skipping");

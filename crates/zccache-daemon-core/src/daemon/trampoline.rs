@@ -44,7 +44,10 @@ pub fn unlock_exe() {
     // real time and (under investigation in clud's #37) appears to keep
     // stdout/stderr pipe handles open on Windows GHA runners so Python's
     // subprocess.run never sees EOF. Set `ZCCACHE_NO_UNLOCK=1` to disable.
-    if std::env::var_os("ZCCACHE_NO_UNLOCK").is_some() {
+    if zccache_core::config::EnvKey::ZccacheNoUnlock
+        .get_os()
+        .is_some()
+    {
         return;
     }
 
@@ -252,8 +255,9 @@ mod tests {
     fn zccache_home_dir_resolves_to_dot_zccache_under_home_or_userprofile() {
         // Ignores `ZCCACHE_CACHE_DIR` deliberately — see the doc comment
         // on `zccache_home_dir`. Reads `HOME` / `USERPROFILE` directly.
-        let home = std::env::var_os("HOME")
-            .or_else(|| std::env::var_os("USERPROFILE"))
+        let home = zccache_core::config::EnvKey::Home
+            .get_os()
+            .or_else(|| zccache_core::config::EnvKey::Userprofile.get_os())
             .expect("test host must have HOME or USERPROFILE set");
         let resolved = zccache_home_dir().expect("home discoverable");
         assert_eq!(resolved, Path::new(&home).join(".zccache"));

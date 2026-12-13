@@ -5,6 +5,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use zccache_core::config::CommandEnvExt as _;
 
 const GOOD: &str = "#[test] fn ok() {}\n";
 const BROKEN: &str = "pub fn broken() { missing_agent_fixture_symbol(); }\n";
@@ -27,20 +28,20 @@ pub(super) fn cargo(project: &Path, verb: &str, target: &Path, envs: &[(&str, Pa
     Command::new("soldr")
         // The cache root below is fixture-owned, not stale workspace state.
         .args(["--trust-inherited-soldr-env", "cargo", verb])
-        .env("SOLDR_ALLOW_UNPINNED", "0")
-        .env("SOLDR_PORCELAIN", "0")
-        .env_remove("RUSTC_WORKSPACE_WRAPPER")
+        .env_key(zccache_core::config::EnvKey::SoldrAllowUnpinned, "0")
+        .env_key(zccache_core::config::EnvKey::SoldrPorcelain, "0")
+        .env_remove_key(zccache_core::config::EnvKey::RustcWorkspaceWrapper)
         // Each fixture command models a new user invocation, not a recursive
         // Soldr front door inherited from the outer `soldr cargo test`.
-        .env_remove("IN_SOLDR_PID")
-        .env_remove("IN_SOLDR_ROLE")
+        .env_remove_key(zccache_core::config::EnvKey::InSoldrPid)
+        .env_remove_key(zccache_core::config::EnvKey::InSoldrRole)
         // The outer harness may build its experimental binary uncached;
         // that policy must not disable the cache exercised by this fixture.
-        .env_remove("SOLDR_CACHE_ENABLED")
-        .env_remove("ZCCACHE_DISABLE")
+        .env_remove_key(zccache_core::config::EnvKey::SoldrCacheEnabled)
+        .env_remove_key(zccache_core::config::EnvKey::ZccacheDisable)
         .current_dir(project)
-        .env("CARGO_TARGET_DIR", target)
-        .env("CARGO_TERM_COLOR", "never")
+        .env_key(zccache_core::config::EnvKey::CargoTargetDir, target)
+        .env_key(zccache_core::config::EnvKey::CargoTermColor, "never")
         .envs(envs.iter().map(|(name, value)| (*name, value)))
         .output()
         .unwrap_or_else(|error| panic!("cargo {verb} failed to start: {error}"))

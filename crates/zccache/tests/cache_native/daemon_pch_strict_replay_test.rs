@@ -29,7 +29,10 @@ use zccache::daemon::DaemonServer;
 use zccache::protocol::{Request, Response};
 
 fn pch_tests_required() -> bool {
-    std::env::var("ZCCACHE_PCH_TESTS_REQUIRED").as_deref() == Ok("1")
+    zccache_core::config::EnvKey::ZccachePchTestsRequired
+        .var()
+        .as_deref()
+        == Ok("1")
 }
 
 fn find_pch_test_clang() -> Option<zccache::core::NormalizedPath> {

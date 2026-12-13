@@ -461,6 +461,59 @@ def test_dylint_product_pass_isolates_target_dirs_and_reuses_prebuilt(monkeypatc
     assert all("--no-metadata" in cmd for cmd, _ in calls)
 
 
+def test_dylint_product_pass_loads_only_declared_libraries_from_shared_store(monkeypatch, tmp_path):
+    """The prebuilt dir is soldr's shared store entry (soldr#4030), which can
+    hold stale libraries another checkout built there. `--all` with
+    `DYLINT_LIBRARY_PATH` would load every one of them, so a foreign lint
+    (clud's ban_manual_slash_normalize) failed zccache's product baseline."""
+    baseline = tmp_path / "baseline.txt"
+    baseline.write_text("", encoding="utf-8")
+    prebuilt = tmp_path / "libs"
+    prebuilt.mkdir()
+    monkeypatch.setattr(lint, "DYLINT_FEATURE_BASELINE", baseline)
+    monkeypatch.setattr(lint, "_prebuilt_workspace_dylint_dir", lambda _env: prebuilt)
+    monkeypatch.setattr(lint, "dylint_library_names", lambda: ["ban_one", "ban_two"])
+
+    calls = []
+
+    def fake_run(command, **kwargs):
+        calls.append(command)
+        return SimpleNamespace(returncode=0, stdout="")
+
+    monkeypatch.setattr(lint.subprocess, "run", fake_run)
+    assert lint.dylint_product_pass({"CARGO_TARGET_DIR": str(tmp_path / "target")}, [None]) == 0
+    assert calls
+    for cmd in calls:
+        assert "--all" not in cmd
+        head = cmd[: cmd.index("--")]
+        assert [head[i + 1] for i, arg in enumerate(head) if arg == "--lib"] == [
+            "ban_one",
+            "ban_two",
+        ]
+
+
+def test_dylint_library_names_reads_declared_package_names():
+    names = lint.dylint_library_names()
+    assert names == sorted(names)
+    assert "ban_std_pathbuf" in names
+    assert "ban_manual_slash_normalize" not in names
+
+
+def test_prebuilt_dir_requires_every_declared_library_not_a_count(monkeypatch, tmp_path):
+    toolchain = f"{lint.DYLINT_TOOLCHAIN}-x86_64-unknown-linux-gnu"
+    release = tmp_path / "target" / "dylint" / "libraries" / toolchain / "release"
+    release.mkdir(parents=True)
+    monkeypatch.setattr(lint, "ensure_dylint_aliases", lambda: None)
+    monkeypatch.setattr(lint, "dylint_library_names", lambda: ["ban_one", "ban_two"])
+    # Two foreign libraries reach the declared count but not the declared names.
+    for name in ("ban_foreign_a", "ban_foreign_b", "ban_one"):
+        (release / f"lib{name}@{toolchain}.so").write_bytes(b"")
+    env = {"CARGO_TARGET_DIR": str(tmp_path / "target")}
+    assert lint._prebuilt_workspace_dylint_dir(env) is None
+    (release / f"libban_two@{toolchain}.so").write_bytes(b"")
+    assert lint._prebuilt_workspace_dylint_dir(env) == release
+
+
 def test_ci_extras_runs_all_waves_and_honors_skip_env(monkeypatch):
     real_lint_ci_extras = lint.lint_ci_extras
     monkeypatch.setattr(lint, "validate_release_metadata", lambda: None)

@@ -62,7 +62,7 @@ pub(crate) fn resolve_endpoint(explicit: Option<&str>) -> String {
     if let Some(ep) = explicit {
         return ep.to_string();
     }
-    if let Ok(ep) = std::env::var("ZCCACHE_ENDPOINT") {
+    if let Ok(ep) = zccache_core::config::EnvKey::ZccacheEndpoint.var() {
         return ep;
     }
     crate::ipc::default_endpoint()

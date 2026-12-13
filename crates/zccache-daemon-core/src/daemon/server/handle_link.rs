@@ -26,7 +26,9 @@ pub(super) async fn handle_link_ephemeral(
     // Resolved before `env` moves into the spawned tool (#1683).
     let link_mode = state.non_rustc_materialization_mode(env.as_deref());
     // Emit hosted cold link/archive phase profiles when requested (#535).
-    let profile_enabled = std::env::var_os(CC_MISS_PROFILE_ENV).is_some();
+    let profile_enabled = zccache_core::config::EnvKey::ZccacheProfileCcMiss
+        .get_os()
+        .is_some();
     let link_start = std::time::Instant::now();
     let mut output_read_ns = 0;
     let mut artifact_store_ns = 0;

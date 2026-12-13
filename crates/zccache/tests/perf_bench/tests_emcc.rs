@@ -14,6 +14,7 @@
 )]
 
 use std::path::Path;
+use zccache_core::config::CommandEnvExt as _;
 
 use zccache::protocol::{Request, Response};
 
@@ -94,7 +95,7 @@ async fn perf_emcc_warm_cache_zccache_vs_sccache() {
 
         let sc_cache_dir = zccache::test_support::temp_cache_dir().unwrap();
         let sc_cache_str = sc_cache_dir.path().to_string_lossy().into_owned();
-        std::env::set_var("SCCACHE_DIR", &sc_cache_str);
+        zccache_core::config::EnvKey::SccacheDir.set_var(&sc_cache_str);
 
         eprintln!("  [2/3] sccache em++ ({})", sccache_bin.display());
 
@@ -110,7 +111,7 @@ async fn perf_emcc_warm_cache_zccache_vs_sccache() {
             }
             let _ = std::process::Command::new(sccache)
                 .arg("--start-server")
-                .env("SCCACHE_DIR", cache_dir)
+                .env_key(zccache_core::config::EnvKey::SccacheDir, cache_dir)
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null())
                 .status();
@@ -171,7 +172,7 @@ async fn perf_emcc_warm_cache_zccache_vs_sccache() {
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .status();
-        std::env::remove_var("SCCACHE_DIR");
+        zccache_core::config::EnvKey::SccacheDir.remove_var();
         eprintln!();
     } else {
         eprintln!("  [2/3] sccache: not found, skipping\n");
@@ -472,7 +473,7 @@ async fn perf_emcc_sibling_remap_warm() {
     let sccache_warm = if let Some(sccache_bin) = find_sccache() {
         let sc_cache_dir = zccache::test_support::temp_cache_dir().unwrap();
         let sc_cache_str = sc_cache_dir.path().to_string_lossy().into_owned();
-        std::env::set_var("SCCACHE_DIR", &sc_cache_str);
+        zccache_core::config::EnvKey::SccacheDir.set_var(&sc_cache_str);
         eprintln!("  [2/3] sccache em++ (workspace B, warm)");
         let _ = std::process::Command::new(&sccache_bin)
             .arg("--stop-server")
@@ -481,7 +482,7 @@ async fn perf_emcc_sibling_remap_warm() {
             .status();
         let _ = std::process::Command::new(&sccache_bin)
             .arg("--start-server")
-            .env("SCCACHE_DIR", &sc_cache_str)
+            .env_key(zccache_core::config::EnvKey::SccacheDir, &sc_cache_str)
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .status();
@@ -507,7 +508,7 @@ async fn perf_emcc_sibling_remap_warm() {
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .status();
-        std::env::remove_var("SCCACHE_DIR");
+        zccache_core::config::EnvKey::SccacheDir.remove_var();
         eprintln!();
         Some(warm)
     } else {

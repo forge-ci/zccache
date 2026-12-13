@@ -37,7 +37,10 @@ fn filesystem_materialization_matrix_prints_loud_summary() {
         }
     );
     assert!(!executed.is_empty(), "at least the native row must execute");
-    if std::env::var_os("ZCCACHE_REQUIRE_FS_MATRIX").is_some() {
+    if zccache_core::config::EnvKey::ZccacheRequireFsMatrix
+        .get_os()
+        .is_some()
+    {
         assert_required_ci_rows(&executed_names);
     }
 }
@@ -294,7 +297,11 @@ fn exercise_modes(fixture: &FsFixture, cross_volume: bool) -> String {
 fn refs_non_cluster_multiple_round_trips() {
     let fixture = match FsFixture::refs_vhdx() {
         Ok(fixture) => fixture,
-        Err(skip) if std::env::var_os("ZCCACHE_REQUIRE_REFS").is_none() => {
+        Err(skip)
+            if zccache_core::config::EnvKey::ZccacheRequireRefs
+                .get_os()
+                .is_none() =>
+        {
             println!("ReFS acceptance: skipped ({})", skip.reason);
             return;
         }
@@ -329,7 +336,10 @@ fn refs_non_cluster_multiple_round_trips() {
 /// >4 GiB clone chunking executes only in the bounded scheduled/manual gate.
 #[test]
 fn reflink_larger_than_four_gib_uses_chunked_clone() {
-    if std::env::var_os("ZCCACHE_REQUIRE_LARGE_COW").is_none() {
+    if zccache_core::config::EnvKey::ZccacheRequireLargeCow
+        .get_os()
+        .is_none()
+    {
         println!("large COW acceptance: skipped (ZCCACHE_REQUIRE_LARGE_COW is unset)");
         return;
     }

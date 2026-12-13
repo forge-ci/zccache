@@ -101,15 +101,15 @@ enum CheckLevel {
 fn activate_rustup_toolchain(root: &Path) {
     let project_cargo_home = root.join(".cargo");
     let project_rustup_home = root.join(".rustup");
-    env::set_var("CARGO_HOME", &project_cargo_home);
-    env::set_var("RUSTUP_HOME", &project_rustup_home);
+    zccache_core::config::EnvKey::CargoHome.set_var(&project_cargo_home);
+    zccache_core::config::EnvKey::RustupHome.set_var(&project_rustup_home);
 
     let mut candidates: Vec<NormalizedPath> =
         vec![NormalizedPath::new(project_cargo_home.join("bin"))];
     if let Some(home) = if kernal_api::platform::host::target_is_windows() {
-        env::var("USERPROFILE").ok()
+        zccache_core::config::EnvKey::Userprofile.var().ok()
     } else {
-        env::var("HOME").ok()
+        zccache_core::config::EnvKey::Home.var().ok()
     } {
         candidates.push(NormalizedPath::new(
             Path::new(&home).join(".cargo").join("bin"),
@@ -123,8 +123,9 @@ fn activate_rustup_toolchain(root: &Path) {
             } else {
                 ":"
             };
-            let current = env::var("PATH").unwrap_or_default();
-            env::set_var("PATH", format!("{}{sep}{current}", cargo_bin.display()));
+            let current = zccache_core::config::EnvKey::Path.var().unwrap_or_default();
+            zccache_core::config::EnvKey::Path
+                .set_var(format!("{}{sep}{current}", cargo_bin.display()));
             break;
         }
     }

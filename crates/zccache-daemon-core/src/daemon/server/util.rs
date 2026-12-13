@@ -54,7 +54,7 @@ pub(super) fn begin_artifact_publication_blocking(
 ///
 /// Override with `ZCCACHE_STORE_WORKERS=<N>` (must be ≥ 1, clamped to 1024).
 pub(super) fn persist_workers_default() -> usize {
-    let env_override = std::env::var("ZCCACHE_STORE_WORKERS").ok();
+    let env_override = zccache_core::config::EnvKey::ZccacheStoreWorkers.var().ok();
     let parallelism = crate::platform::host::available_parallelism().unwrap_or(8);
     persist_workers_for_parallelism(env_override.as_deref(), parallelism)
 }
@@ -403,7 +403,10 @@ mod tests {
             );
             assert_eq!(workers, cpus.clamp(4, 8));
         }
-        if std::env::var_os("ZCCACHE_STORE_WORKERS").is_none() {
+        if zccache_core::config::EnvKey::ZccacheStoreWorkers
+            .get_os()
+            .is_none()
+        {
             let workers = persist_workers_default();
             assert!(
                 (4..=8).contains(&workers),

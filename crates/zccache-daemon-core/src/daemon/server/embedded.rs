@@ -23,7 +23,6 @@ const EMBEDDED_PUBLICATION_BARRIER_TIMEOUT: std::time::Duration =
     std::time::Duration::from_secs(30);
 const EMBEDDED_FLUSH_MAINTENANCE_TIMEOUT: std::time::Duration =
     std::time::Duration::from_millis(250);
-const EMBEDDED_SHUTDOWN_DRAIN_DEADLINE_ENV: &str = "ZCCACHE_EMBEDDED_SHUTDOWN_DEADLINE_SECS";
 const DEFAULT_EMBEDDED_SHUTDOWN_DRAIN_DEADLINE: std::time::Duration =
     std::time::Duration::from_secs(15);
 
@@ -36,7 +35,8 @@ fn parse_shutdown_drain_deadline(raw: Option<&str>) -> std::time::Duration {
 
 fn embedded_shutdown_drain_deadline() -> std::time::Duration {
     parse_shutdown_drain_deadline(
-        std::env::var(EMBEDDED_SHUTDOWN_DRAIN_DEADLINE_ENV)
+        zccache_core::config::EnvKey::ZccacheEmbeddedShutdownDeadlineSecs
+            .var()
             .ok()
             .as_deref(),
     )

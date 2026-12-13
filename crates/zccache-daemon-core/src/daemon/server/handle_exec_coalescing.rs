@@ -134,7 +134,8 @@ pub(super) async fn coalesce_wait(
 /// default (exec tools can legitimately run a while); override with
 /// `ZCCACHE_EXEC_COALESCE_WAIT_MS`.
 fn in_flight_wait_budget() -> std::time::Duration {
-    std::env::var(EXEC_COALESCE_WAIT_ENV)
+    zccache_core::config::EnvKey::ZccacheExecCoalesceWaitMs
+        .var()
         .ok()
         .and_then(|v| v.trim().parse::<u64>().ok())
         .map(std::time::Duration::from_millis)

@@ -16,18 +16,19 @@
 use super::super::*;
 use std::process::{Command, Output};
 use std::time::{Duration, SystemTime};
+use zccache_core::config::CommandEnvExt as _;
 
 fn cargo_build(cargo: &std::ffi::OsStr, project: &Path) -> Output {
     Command::new(cargo)
         .args(["build", "--offline", "--quiet"])
         .current_dir(project)
-        .env("CARGO_TARGET_DIR", project.join("target"))
+        .env_key(zccache_core::config::EnvKey::CargoTargetDir, project.join("target"))
         // The rebuild under test is the wrapper-less one: no zccache/soldr
         // wrapper may sit between Cargo and rustc.
-        .env_remove("RUSTC_WRAPPER")
-        .env_remove("RUSTC_WORKSPACE_WRAPPER")
-        .env("CARGO_BUILD_RUSTC_WRAPPER", "")
-        .env("CARGO_TERM_COLOR", "never")
+        .env_remove_key(zccache_core::config::EnvKey::RustcWrapper)
+        .env_remove_key(zccache_core::config::EnvKey::RustcWorkspaceWrapper)
+        .env_key(zccache_core::config::EnvKey::CargoBuildRustcWrapper, "")
+        .env_key(zccache_core::config::EnvKey::CargoTermColor, "never")
         .output()
         .expect("toolchain cargo must start")
 }
@@ -206,7 +207,9 @@ fn hit_then_wrapperless_rebuild(
 fn wrapperless_rustc_rebuild_after_a_hit_in_every_mode() {
     // Cargo sets CARGO for the test binaries it runs; that is the resolved
     // toolchain cargo, so no nested Soldr front door is involved.
-    let cargo = std::env::var_os("CARGO").expect("cargo test sets CARGO");
+    let cargo = zccache_core::config::EnvKey::Cargo
+        .get_os()
+        .expect("cargo test sets CARGO");
     for mode in MaterializationMode::ALL {
         let dir = tempfile::tempdir().unwrap();
         let (shared, rebuild) = hit_then_wrapperless_rebuild(&cargo, dir.path(), mode);

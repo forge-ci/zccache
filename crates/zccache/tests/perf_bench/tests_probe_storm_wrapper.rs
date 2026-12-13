@@ -33,6 +33,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
+use zccache_core::config::CommandEnvExt as _;
 
 use super::common::{fmt_dur, fmt_ratio, median, WARM_TRIALS};
 
@@ -149,7 +150,7 @@ fn zccache_storm(
         // different endpoint, so the session would be stale; routing to
         // `cmd_compile_ephemeral` (which auto-starts a daemon) is what we
         // actually want for the bench.
-        cmd.env_remove("ZCCACHE_SESSION_ID");
+        cmd.env_remove_key(zccache_core::config::EnvKey::ZccacheSessionId);
         for (k, v) in env {
             cmd.env(k, v);
         }

@@ -26,11 +26,11 @@ impl EnvGuard {
         let lock = ENV_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let previous_cache_dir = std::env::var_os(zccache_core::config::CACHE_DIR_ENV);
-        let previous_namespace = std::env::var_os(zccache_core::config::DAEMON_NAMESPACE_ENV);
+        let previous_cache_dir = zccache_core::config::EnvKey::ZccacheCacheDir.get_os();
+        let previous_namespace = zccache_core::config::EnvKey::ZccacheDaemonNamespace.get_os();
         let previous_running_process_disable = std::env::var_os(RUNNING_PROCESS_DISABLE_ENV);
-        std::env::set_var(zccache_core::config::CACHE_DIR_ENV, value);
-        std::env::remove_var(zccache_core::config::DAEMON_NAMESPACE_ENV);
+        zccache_core::config::EnvKey::ZccacheCacheDir.set_var(value);
+        zccache_core::config::EnvKey::ZccacheDaemonNamespace.remove_var();
         Self {
             _lock: lock,
             previous_cache_dir,
@@ -43,11 +43,11 @@ impl EnvGuard {
         let lock = ENV_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let previous_cache_dir = std::env::var_os(zccache_core::config::CACHE_DIR_ENV);
-        let previous_namespace = std::env::var_os(zccache_core::config::DAEMON_NAMESPACE_ENV);
+        let previous_cache_dir = zccache_core::config::EnvKey::ZccacheCacheDir.get_os();
+        let previous_namespace = zccache_core::config::EnvKey::ZccacheDaemonNamespace.get_os();
         let previous_running_process_disable = std::env::var_os(RUNNING_PROCESS_DISABLE_ENV);
-        std::env::set_var(zccache_core::config::CACHE_DIR_ENV, value);
-        std::env::set_var(zccache_core::config::DAEMON_NAMESPACE_ENV, namespace);
+        zccache_core::config::EnvKey::ZccacheCacheDir.set_var(value);
+        zccache_core::config::EnvKey::ZccacheDaemonNamespace.set_var(namespace);
         Self {
             _lock: lock,
             previous_cache_dir,
@@ -60,8 +60,8 @@ impl EnvGuard {
         let lock = ENV_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let previous_cache_dir = std::env::var_os(zccache_core::config::CACHE_DIR_ENV);
-        let previous_namespace = std::env::var_os(zccache_core::config::DAEMON_NAMESPACE_ENV);
+        let previous_cache_dir = zccache_core::config::EnvKey::ZccacheCacheDir.get_os();
+        let previous_namespace = zccache_core::config::EnvKey::ZccacheDaemonNamespace.get_os();
         let previous_running_process_disable = std::env::var_os(RUNNING_PROCESS_DISABLE_ENV);
         std::env::remove_var(RUNNING_PROCESS_DISABLE_ENV);
         Self {
@@ -76,12 +76,12 @@ impl EnvGuard {
 impl Drop for EnvGuard {
     fn drop(&mut self) {
         match &self.previous_cache_dir {
-            Some(value) => std::env::set_var(zccache_core::config::CACHE_DIR_ENV, value),
-            None => std::env::remove_var(zccache_core::config::CACHE_DIR_ENV),
+            Some(value) => zccache_core::config::EnvKey::ZccacheCacheDir.set_var(value),
+            None => zccache_core::config::EnvKey::ZccacheCacheDir.remove_var(),
         }
         match &self.previous_namespace {
-            Some(value) => std::env::set_var(zccache_core::config::DAEMON_NAMESPACE_ENV, value),
-            None => std::env::remove_var(zccache_core::config::DAEMON_NAMESPACE_ENV),
+            Some(value) => zccache_core::config::EnvKey::ZccacheDaemonNamespace.set_var(value),
+            None => zccache_core::config::EnvKey::ZccacheDaemonNamespace.remove_var(),
         }
         match &self.previous_running_process_disable {
             Some(value) => std::env::set_var(RUNNING_PROCESS_DISABLE_ENV, value),

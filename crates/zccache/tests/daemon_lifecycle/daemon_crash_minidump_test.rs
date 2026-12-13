@@ -23,6 +23,7 @@
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+use zccache_core::config::CommandEnvExt as _;
 
 /// Spawn `crash-trigger <mode>` with a per-test cache dir, wait for it
 /// to exit, then assert that exactly one dump containing
@@ -52,11 +53,11 @@ fn run_crash_scenario_capturing_stderr(
     let bin = env!("CARGO_BIN_EXE_crash-trigger");
     let output = std::process::Command::new(bin)
         .arg(mode)
-        .env("ZCCACHE_CACHE_DIR", &cache_dir)
+        .env_key(zccache_core::config::EnvKey::ZccacheCacheDir, &cache_dir)
         // RUST_BACKTRACE is force_capture()d inside the handler regardless,
         // but be explicit so a developer running the test by hand with
         // RUST_BACKTRACE=0 doesn't get a surprising empty backtrace.
-        .env("RUST_BACKTRACE", "1")
+        .env_key(zccache_core::config::EnvKey::RustBacktrace, "1")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
@@ -77,7 +78,7 @@ fn run_crash_scenario_capturing_stderr(
     // unconditionally keeps the two paths on one code path here.
     let drain = std::process::Command::new(bin)
         .arg("drain")
-        .env("ZCCACHE_CACHE_DIR", &cache_dir)
+        .env_key(zccache_core::config::EnvKey::ZccacheCacheDir, &cache_dir)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())

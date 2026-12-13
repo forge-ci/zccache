@@ -8,6 +8,7 @@
 //! unchanged once the root crate re-exports `zccache_core` as `core`.
 
 pub mod cleanup;
+pub mod env_key;
 mod env_policy;
 mod materialization_mode;
 pub mod namespace;
@@ -72,6 +73,7 @@ pub const COLOCATE_ENV: &str = "ZCCACHE_COLOCATE";
 // ---------------------------------------------------------------------------
 
 pub use cleanup::{cleanup_legacy_temp_root_state, cleanup_stale_depfile_dirs};
+pub use env_key::{CommandEnvExt, EnvKey, SpawnSpecEnvExt};
 #[cfg(test)]
 pub(crate) use env_policy::lock_watchdog_disabled_by;
 #[allow(deprecated)]

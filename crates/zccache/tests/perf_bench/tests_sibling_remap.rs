@@ -21,6 +21,7 @@ use super::rust_project::{
 use super::sibling_remap::{
     make_git_workspace, measure_cpp_sibling_remap_mode, path_remap_auto_env,
 };
+use zccache_core::config::CommandEnvExt as _;
 
 /// C++ sibling-workspace remap benchmark. Warm-only. Compares zccache (with
 /// ZCCACHE_PATH_REMAP=auto, primed from sibling workspace A) against bare clang
@@ -180,7 +181,7 @@ async fn perf_rustc_sibling_remap_warm() {
     let sccache_warm = if let Some(scc_bin) = find_sccache() {
         let scd = zccache::test_support::temp_cache_dir().unwrap();
         let scd_s = scd.path().to_string_lossy().into_owned();
-        std::env::set_var("SCCACHE_DIR", &scd_s);
+        zccache_core::config::EnvKey::SccacheDir.set_var(&scd_s);
         eprintln!("  [2/3] sccache (workspace B, warm)");
         let _ = std::process::Command::new(&scc_bin)
             .arg("--stop-server")
@@ -189,7 +190,7 @@ async fn perf_rustc_sibling_remap_warm() {
             .status();
         let _ = std::process::Command::new(&scc_bin)
             .arg("--start-server")
-            .env("SCCACHE_DIR", &scd_s)
+            .env_key(zccache_core::config::EnvKey::SccacheDir, &scd_s)
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .status();
@@ -216,7 +217,7 @@ async fn perf_rustc_sibling_remap_warm() {
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .status();
-        std::env::remove_var("SCCACHE_DIR");
+        zccache_core::config::EnvKey::SccacheDir.remove_var();
         eprintln!();
         Some(warm)
     } else {

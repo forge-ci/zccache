@@ -21,6 +21,7 @@ use std::sync::{
     Arc, Mutex, OnceLock,
 };
 use std::thread::{self, JoinHandle};
+use zccache_core::config::CommandEnvExt as _;
 
 use tempfile::TempDir;
 use zccache::core::NormalizedPath;
@@ -329,13 +330,13 @@ fn install_sh_installs_release_archive() {
     let status = Command::new("sh")
         .arg(workspace_root().join("install.sh"))
         .args(["--bin-dir", install_dir.to_str().expect("install dir")])
-        .env("HOME", &home)
-        .env("SHELL", "/bin/bash")
-        .env(
-            "ZCCACHE_INSTALL_BASE_URL",
+        .env_key(zccache_core::config::EnvKey::Home, &home)
+        .env_key(zccache_core::config::EnvKey::Shell, "/bin/bash")
+        .env_key(
+            zccache_core::config::EnvKey::ZccacheInstallBaseUrl,
             format!("{}/download-placeholder", server.addr).replace("/download-placeholder", ""),
         )
-        .env("ZCCACHE_INSTALL_VERSION", VERSION)
+        .env_key(zccache_core::config::EnvKey::ZccacheInstallVersion, VERSION)
         .status()
         .expect("run install.sh");
     assert!(status.success(), "install.sh failed with {status}");
@@ -393,10 +394,13 @@ fn install_sh_supports_global_mode() {
             "--bin-dir",
             install_dir.to_str().expect("install dir"),
         ])
-        .env("HOME", &home)
-        .env("SHELL", "/bin/bash")
-        .env("ZCCACHE_INSTALL_BASE_URL", &server.addr)
-        .env("ZCCACHE_INSTALL_VERSION", VERSION)
+        .env_key(zccache_core::config::EnvKey::Home, &home)
+        .env_key(zccache_core::config::EnvKey::Shell, "/bin/bash")
+        .env_key(
+            zccache_core::config::EnvKey::ZccacheInstallBaseUrl,
+            &server.addr,
+        )
+        .env_key(zccache_core::config::EnvKey::ZccacheInstallVersion, VERSION)
         .status()
         .expect("run install.sh");
     assert!(status.success(), "install.sh failed with {status}");
@@ -438,10 +442,16 @@ fn install_sh_resolves_latest_release_tag() {
     let status = Command::new("sh")
         .arg(workspace_root().join("install.sh"))
         .args(["--bin-dir", install_dir.to_str().expect("install dir")])
-        .env("HOME", &home)
-        .env("SHELL", "/bin/bash")
-        .env("ZCCACHE_INSTALL_BASE_URL", &server.addr)
-        .env("ZCCACHE_INSTALL_VERSION", "latest")
+        .env_key(zccache_core::config::EnvKey::Home, &home)
+        .env_key(zccache_core::config::EnvKey::Shell, "/bin/bash")
+        .env_key(
+            zccache_core::config::EnvKey::ZccacheInstallBaseUrl,
+            &server.addr,
+        )
+        .env_key(
+            zccache_core::config::EnvKey::ZccacheInstallVersion,
+            "latest",
+        )
         .status()
         .expect("run install.sh");
     assert!(status.success(), "install.sh failed with {status}");
@@ -493,13 +503,13 @@ fn install_ps1_installs_release_archive() {
             "-Version",
             VERSION,
         ])
-        .env("HOME", &home)
-        .env("USERPROFILE", &home)
-        .env(
-            "ZCCACHE_INSTALL_BASE_URL",
+        .env_key(zccache_core::config::EnvKey::Home, &home)
+        .env_key(zccache_core::config::EnvKey::Userprofile, &home)
+        .env_key(
+            zccache_core::config::EnvKey::ZccacheInstallBaseUrl,
             format!("{}/download-placeholder", server.addr).replace("/download-placeholder", ""),
         )
-        .env("ZCCACHE_NO_MODIFY_PATH", "1")
+        .env_key(zccache_core::config::EnvKey::ZccacheNoModifyPath, "1")
         .status()
         .expect("run install.ps1");
     assert!(status.success(), "install.ps1 failed with {status}");
@@ -556,8 +566,11 @@ fn install_ps1_supports_global_mode() {
             "-Version",
             VERSION,
         ])
-        .env("ZCCACHE_INSTALL_BASE_URL", &server.addr)
-        .env("ZCCACHE_NO_MODIFY_PATH", "1")
+        .env_key(
+            zccache_core::config::EnvKey::ZccacheInstallBaseUrl,
+            &server.addr,
+        )
+        .env_key(zccache_core::config::EnvKey::ZccacheNoModifyPath, "1")
         .status()
         .expect("run install.ps1");
     assert!(status.success(), "install.ps1 failed with {status}");

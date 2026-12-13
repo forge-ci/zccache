@@ -800,7 +800,11 @@ pub(super) async fn store_successful_compile(req: StoreOutcomeRequest<'_>) -> Op
     // `ZCCACHE_PROFILE_CC_MISS` is set. Lets the benchmark-stats log
     // carry phase data for c-static-library-link / cpp-driver-link
     // cold rows, the next perf targets after #517 closed.
-    if !is_rustc && std::env::var_os(CC_MISS_PROFILE_ENV).is_some() {
+    if !is_rustc
+        && zccache_core::config::EnvKey::ZccacheProfileCcMiss
+            .get_os()
+            .is_some()
+    {
         emit_cc_miss_profile(CcMissProfile {
             family: match compilation.family {
                 crate::compiler::CompilerFamily::Gcc => "gcc",

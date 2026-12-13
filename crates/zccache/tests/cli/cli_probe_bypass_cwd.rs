@@ -36,6 +36,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use zccache_core::config::CommandEnvExt as _;
 
 const TEST_DAEMON_NAMESPACE: &str = "probe-bypass-cwd";
 
@@ -133,22 +134,22 @@ fn run_probe(zccache: &Path, tool: &Path, fixture: &Fixture, args: &[&str]) -> O
         .arg(tool)
         .args(args)
         .current_dir(&fixture.build_dir)
-        .env("ZCCACHE_CACHE_DIR", fixture.cache_dir.path())
-        .env("ZCCACHE_DAEMON_NAMESPACE", TEST_DAEMON_NAMESPACE)
-        .env("ZCCACHE_PROBE_BYPASS", "1")
+        .env_key(zccache_core::config::EnvKey::ZccacheCacheDir, fixture.cache_dir.path())
+        .env_key(zccache_core::config::EnvKey::ZccacheDaemonNamespace, TEST_DAEMON_NAMESPACE)
+        .env_key(zccache_core::config::EnvKey::ZccacheProbeBypass, "1")
         // Keep the non-probe routes from silently succeeding: a daemon the
         // wrapper spawns for itself would make the cached-compile fallback a
         // green run and hide both regressions. `ZCCACHE_NO_SPAWN=1` turns that
         // fallback into the daemon-unavailable refusal (125, #1170), which is
         // exactly the outcome the routing assertion distinguishes from 0.
-        .env("ZCCACHE_NO_SPAWN", "1")
+        .env_key(zccache_core::config::EnvKey::ZccacheNoSpawn, "1")
         // An inherited `ZCCACHE_DISABLE` bypasses routing entirely (it is
         // evaluated before the chdir), and an inherited `ZCCACHE_ENDPOINT` is
         // honoured ahead of the cache dir and would point this test at someone
         // else's daemon. Both would silently change which route runs.
-        .env_remove("ZCCACHE_DISABLE")
-        .env_remove("ZCCACHE_SESSION_ID")
-        .env_remove("ZCCACHE_ENDPOINT")
+        .env_remove_key(zccache_core::config::EnvKey::ZccacheDisable)
+        .env_remove_key(zccache_core::config::EnvKey::ZccacheSessionId)
+        .env_remove_key(zccache_core::config::EnvKey::ZccacheEndpoint)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

@@ -14,7 +14,8 @@ use super::super::*;
 use super::CacheDirEnvGuard;
 
 fn rustc_path() -> PathBuf {
-    std::env::var_os("CARGO")
+    zccache_core::config::EnvKey::Cargo
+        .get_os()
         .map(|cargo| Path::new(&cargo).with_file_name("rustc"))
         .filter(|rustc| rustc.is_file())
         .or_else(|| crate::test_support::find_rustc().map(|rustc| rustc.into_path_buf()))
@@ -116,7 +117,7 @@ fn env(src: &Path) -> Vec<(String, String)> {
         ("CARGO_PKG_NAME".to_string(), "demo".to_string()),
         (
             "PATH".to_string(),
-            std::env::var("PATH").unwrap_or_default(),
+            zccache_core::config::EnvKey::Path.var().unwrap_or_default(),
         ),
     ]
 }
