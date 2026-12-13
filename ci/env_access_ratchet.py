@@ -39,6 +39,8 @@ ADAPTERS = frozenset(
         "crates/zccache-core/src/config/env_policy.rs",
         # The request-scoped child environment sink.
         "crates/zccache-daemon-core/src/daemon/server/client_env.rs",
+        # This script: it reads the Actions base ref (GITHUB_BASE_REF).
+        "ci/env_access_ratchet.py",
     }
 )
 EXCLUDED_DIR_NAMES = {"target", ".venv", "__pycache__"}
