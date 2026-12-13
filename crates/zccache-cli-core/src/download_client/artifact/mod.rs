@@ -5,8 +5,8 @@
 //! orchestration that ties them together. All `pub` items are re-exported
 //! here so the public path remains `download_client::artifact::<Name>`.
 
-use zccache_core::config::EnvKey;
 use serde::{Deserialize, Serialize};
+use zccache_core::config::EnvKey;
 
 use crate::core::NormalizedPath;
 use crate::download::{DownloadOptions, DownloadPhase};

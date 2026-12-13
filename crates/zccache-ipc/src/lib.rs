@@ -570,7 +570,9 @@ use zccache_core::config::EnvKey;
 
 #[must_use]
 pub fn running_process_disabled() -> bool {
-    EnvKey::RunningProcessDisable.var().is_ok_and(|value| value == "1")
+    EnvKey::RunningProcessDisable
+        .var()
+        .is_ok_and(|value| value == "1")
 }
 
 /// Why a daemon process could not be force-killed.

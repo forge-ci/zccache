@@ -23,10 +23,10 @@
 //!   never blocks or crashes the daemon — diagnostics must not be able to
 //!   take down the process they are diagnosing.
 
-use zccache_core::config::EnvKey;
 use std::io::Write;
 use std::path::Path;
 use zccache_core::blocking_sync::Mutex;
+use zccache_core::config::EnvKey;
 use zccache_core::NormalizedPath;
 
 /// Path of the optional bounded file sink.

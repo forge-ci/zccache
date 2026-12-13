@@ -17,9 +17,9 @@
 //!   cool-down skip the ladder and hard-error immediately. Any successful
 //!   connect clears it.
 
-use zccache_core::config::EnvKey;
 use std::path::PathBuf;
 use std::time::Duration;
+use zccache_core::config::EnvKey;
 
 /// Total budget for one client's recovery ladder.
 pub(crate) const RECOVERY_BUDGET_ENV: EnvKey = EnvKey::ZccacheRecoveryBudgetMs;

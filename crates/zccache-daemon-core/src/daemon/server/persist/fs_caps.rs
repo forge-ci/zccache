@@ -1,10 +1,10 @@
 //! Capability probing and per-volume-pair materialization policy (#1039).
 
-use zccache_core::config::EnvKey;
 use super::*;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 use zccache_core::blocking_sync::Mutex;
+use zccache_core::config::EnvKey;
 
 pub(in crate::daemon::server) const COW_READONLY_ENV: EnvKey = EnvKey::ZccacheCowReadonly;
 const CAPS_CACHE_LIMIT: usize = 4096;

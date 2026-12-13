@@ -5,8 +5,8 @@ use std::sync::{
     Arc, OnceLock,
 };
 
-use zccache_core::config::EnvKey;
 use arc_swap::ArcSwap;
+use zccache_core::config::EnvKey;
 
 pub(crate) const COMPILE_PRIORITY_ENV: &str = "ZCCACHE_COMPILE_PRIORITY";
 pub const ZCCACHE_COMPILE_PRIORITY_LINK: &str = "ZCCACHE_COMPILE_PRIORITY_LINK";

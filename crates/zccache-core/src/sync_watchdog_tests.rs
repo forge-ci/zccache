@@ -135,7 +135,10 @@ fn watchdog_reports_slow_native_guard_holder_without_abort() {
 fn blocked_stderr_cannot_prevent_essential_acquisition_recovery() {
     let mut child = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "sync::watchdog_tests::watchdog_child"])
-        .env_key(EnvKey::ZccacheWatchdogTestCase, "blocked-acquisition-stderr")
+        .env_key(
+            EnvKey::ZccacheWatchdogTestCase,
+            "blocked-acquisition-stderr",
+        )
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
         .spawn()

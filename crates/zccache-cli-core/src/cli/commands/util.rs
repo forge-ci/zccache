@@ -2,10 +2,10 @@
 //!
 //! Anything here is `pub(crate)` and called from multiple `cli::*` modules.
 
-use zccache_core::config::EnvKey;
 use crate::core::NormalizedPath;
 use std::path::Path;
 use std::process::ExitCode;
+use zccache_core::config::EnvKey;
 
 pub(crate) fn absolute_path(path: &str) -> NormalizedPath {
     let path = Path::new(path);

@@ -47,8 +47,8 @@
 //! no two `compile_start`/`compile_end` intervals overlap when
 //! capacity is 1.
 
-use zccache_core::config::EnvKey;
 use std::sync::Arc;
+use zccache_core::config::EnvKey;
 
 use kernal_api::async_engine::Semaphore;
 

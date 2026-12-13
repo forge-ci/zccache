@@ -1,8 +1,8 @@
 //! Daemon lifecycle: start, stop, version probing, ensure-running, binary discovery.
 
-use zccache_core::config::EnvKey;
 use crate::core::NormalizedPath;
 use std::process::ExitCode;
+use zccache_core::config::EnvKey;
 
 use super::util::{connect, resolve_endpoint, run_async, LOST_CONNECTION_MSG};
 
