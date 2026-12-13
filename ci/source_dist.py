@@ -11,6 +11,7 @@ import tempfile
 from pathlib import Path
 
 import tomllib
+from ci import typed_env as _env
 
 MAX_SDIST_BYTES = 20 * 1024 * 1024
 ROOT = Path(__file__).resolve().parents[1]
@@ -82,7 +83,7 @@ def check_sdist(archive: Path) -> int:
 
 
 def verify_sdist(archive: Path) -> None:
-    env = dict(os.environ)
+    env = _env.snapshot()
     env.pop("PYTHONPATH", None)
     with tempfile.TemporaryDirectory(prefix="zccache-sdist-") as scratch:
         root = Path(scratch)

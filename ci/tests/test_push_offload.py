@@ -14,6 +14,8 @@ import sys
 from types import ModuleType
 
 import pytest
+from ci import typed_env as _env
+from ci.env_keys import EnvKey
 
 ROOT = Path(__file__).resolve().parents[2]
 PUSH_SCRIPT = ROOT / "push"
@@ -336,7 +338,7 @@ def test_subprocess_push_exec_contract(tmp_path: Path) -> None:
     ) -> tuple[subprocess.CompletedProcess[str], list[dict[str, object]]]:
         log_file = tmp_path / f"log-{len(list(tmp_path.glob('log-*')))}.jsonl"
         env = {
-            "PATH": f"{fake_bin}{os.pathsep}{os.environ.get('PATH', '')}",
+            "PATH": f"{fake_bin}{os.pathsep}{_env.get(EnvKey.PATH, '')}",
             "FAKE_LOG": str(log_file),
             **extra_env,
         }

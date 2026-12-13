@@ -46,7 +46,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import re
 import shutil
 import statistics
@@ -54,6 +53,7 @@ import subprocess
 import sys
 import tomllib
 from pathlib import Path
+from ci import typed_env as _env
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DOCKER_DIR = REPO_ROOT / "ci" / "docker"
@@ -750,7 +750,7 @@ def run_zccache_docker_cmd(cmd: list[str]) -> int:
         )
         return 2
     print(f"$ {' '.join(cmd)}", file=sys.stderr, flush=True)
-    env = os.environ.copy()
+    env = _env.snapshot()
     env.setdefault("MSYS_NO_PATHCONV", "1")
     return subprocess.run(cmd, check=False, env=env).returncode
 
@@ -838,7 +838,7 @@ def run_shell(args: list[str]) -> int:
     # Skip the image_exists check — the user gets a clean docker error
     # if the image isn't built yet, which is the right signal here.
     print(f"$ {' '.join(cmd)}", file=sys.stderr, flush=True)
-    env = os.environ.copy()
+    env = _env.snapshot()
     env.setdefault("MSYS_NO_PATHCONV", "1")
     return subprocess.run(cmd, check=False, env=env).returncode
 

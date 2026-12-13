@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from ci import perf_watchdog
+from ci import typed_env as _env
 
 # A wall-clock budget that must dominate interpreter startup, not merely
 # exceed it. Only the test that asserts on child output needs this; the
@@ -25,7 +26,7 @@ def _run(
         result = perf_watchdog.run_streamed_command(
             [sys.executable, "-c", code],
             cwd=tmp_path,
-            env=os.environ.copy(),
+            env=_env.snapshot(),
             log=log,
             output_dir=tmp_path / "output",
             cache_dir=cache_dir,
