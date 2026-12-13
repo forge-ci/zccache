@@ -491,7 +491,7 @@ pub fn spawn_daemon(endpoint: &str) -> Result<(), String> {
         spawned_as_daemon,
         endpoint,
         &log_arg,
-        std::env::vars(),
+        zccache_core::config::snapshot_vars(),
     );
     // Detached (no breakaway request), null stdio. The environment base is
     // inherited: the facade offers no user-baseline rebuild, and the

@@ -36,7 +36,7 @@ pub fn make_git_workspace(dir: &Path) {
 }
 
 pub fn path_remap_auto_env() -> Vec<(String, String)> {
-    let mut env: Vec<(String, String)> = std::env::vars_os()
+    let mut env: Vec<(String, String)> = zccache_core::config::snapshot_vars_os()
         .filter_map(|(key, value)| {
             let key = key.into_string().ok()?;
             let value = value.into_string().ok()?;

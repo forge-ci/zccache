@@ -17,10 +17,9 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
+use zccache_core::config::EnvKey;
 
-use zccache_daemon_core::artifact::{
-    resolve_artifact_payloads, ResolvedArtifactPayload, LEGACY_PATH_VALIDATE_ENV,
-};
+use zccache_daemon_core::artifact::{resolve_artifact_payloads, ResolvedArtifactPayload};
 use zccache_daemon_core::audit::{audit_cache_root, AuditOptions, LogAuditContext};
 use zccache_daemon_core::core::NormalizedPath;
 use zccache_daemon_core::daemon::{DaemonServer, DiskMaintenanceProgress};
@@ -30,9 +29,10 @@ use zccache_daemon_core::protocol::{
     Response,
 };
 
-const STAGED_ENV: &str = "ZCCACHE_STAGED_ARTIFACTS";
-const PACK_ENV: &str = "ZCCACHE_PACK_ARTIFACTS";
-const CACHE_ENV: &str = "ZCCACHE_CACHE_DIR";
+const STAGED_ENV: EnvKey = EnvKey::ZccacheStagedArtifacts;
+const PACK_ENV: EnvKey = EnvKey::ZccachePackArtifacts;
+const CACHE_ENV: EnvKey = EnvKey::ZccacheCacheDir;
+const LEGACY_PATH_VALIDATE_ENV: EnvKey = EnvKey::ZccacheLegacyPathValidate;
 
 // Both ignored integration tests below temporarily set process-global cache
 // policy variables. Hold this for each fixture's entire lifetime so Cargo's
@@ -41,19 +41,16 @@ static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 struct EnvGuard {
     _lock: std::sync::MutexGuard<'static, ()>,
-    values: Vec<(&'static str, Option<OsString>)>,
+    values: Vec<(EnvKey, Option<OsString>)>,
 }
 
 impl EnvGuard {
-    fn capture(names: &[&'static str]) -> Self {
+    fn capture(names: &[EnvKey]) -> Self {
         Self {
             _lock: ENV_LOCK
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner()),
-            values: names
-                .iter()
-                .map(|name| (*name, std::env::var_os(name)))
-                .collect(),
+            values: names.iter().map(|name| (*name, name.get_os())).collect(),
         }
     }
 }
@@ -62,8 +59,8 @@ impl Drop for EnvGuard {
     fn drop(&mut self) {
         for (name, value) in &self.values {
             match value {
-                Some(value) => std::env::set_var(name, value),
-                None => std::env::remove_var(name),
+                Some(value) => name.set_var(value),
+                None => name.remove_var(),
             }
         }
     }

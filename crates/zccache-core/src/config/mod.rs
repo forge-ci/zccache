@@ -73,7 +73,7 @@ pub const COLOCATE_ENV: &str = "ZCCACHE_COLOCATE";
 // ---------------------------------------------------------------------------
 
 pub use cleanup::{cleanup_legacy_temp_root_state, cleanup_stale_depfile_dirs};
-pub use env_key::{CommandEnvExt, EnvKey, SpawnSpecEnvExt};
+pub use env_key::{snapshot_vars, snapshot_vars_os, CommandEnvExt, EnvKey, SpawnSpecEnvExt};
 #[cfg(test)]
 pub(crate) use env_policy::lock_watchdog_disabled_by;
 #[allow(deprecated)]

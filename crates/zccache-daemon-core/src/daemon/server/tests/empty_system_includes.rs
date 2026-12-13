@@ -69,7 +69,7 @@ async fn compile(server: &DaemonServer, root: &Path, compiler: &Path, via_env: b
     ]
     .map(str::to_owned)
     .to_vec();
-    let mut env: Vec<_> = std::env::vars().collect();
+    let mut env: Vec<_> = zccache_core::config::snapshot_vars().collect();
     if via_env {
         env.push(("C_INCLUDE_PATH".into(), root.to_string_lossy().into_owned()));
     } else {

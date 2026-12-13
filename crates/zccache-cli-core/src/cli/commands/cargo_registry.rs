@@ -238,42 +238,38 @@ mod tests {
     use super::*;
     use std::ffi::{OsStr, OsString};
     use std::sync::Mutex;
+    use zccache_core::config::EnvKey;
 
     static ENV_LOCK: Mutex<()> = Mutex::new(());
 
-    struct EnvRestore(Vec<(&'static str, Option<OsString>)>);
+    // Every test in this module that reads or writes these process-global
+    // variables holds `ENV_LOCK` for the full scope; `EnvRestore` restores
+    // them on unwind.
+    struct EnvRestore(Vec<(EnvKey, Option<OsString>)>);
 
     impl Drop for EnvRestore {
         fn drop(&mut self) {
             for (var, previous) in self.0.drain(..).rev() {
-                // SAFETY: every test in this module that reads or writes these
-                // process-global variables holds `ENV_LOCK` for the full scope.
-                unsafe {
-                    match previous {
-                        Some(value) => std::env::set_var(var, value),
-                        None => std::env::remove_var(var),
-                    }
+                match previous {
+                    Some(value) => var.set_var(value),
+                    None => var.remove_var(),
                 }
             }
         }
     }
 
-    fn with_env_overrides<F: FnOnce()>(overrides: &[(&'static str, Option<&OsStr>)], f: F) {
+    fn with_env_overrides<F: FnOnce()>(overrides: &[(EnvKey, Option<&OsStr>)], f: F) {
         let _lock = ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner());
         let previous = overrides
             .iter()
-            .map(|(var, _)| (*var, std::env::var_os(var)))
+            .map(|(var, _)| (*var, var.get_os()))
             .collect();
         let _restore = EnvRestore(previous);
 
         for (var, value) in overrides {
-            // SAFETY: `ENV_LOCK` serializes every test-local access to these
-            // process-global variables, and `EnvRestore` restores them on unwind.
-            unsafe {
-                match value {
-                    Some(value) => std::env::set_var(var, value),
-                    None => std::env::remove_var(var),
-                }
+            match value {
+                Some(value) => var.set_var(value),
+                None => var.remove_var(),
             }
         }
         f();
@@ -293,7 +289,7 @@ mod tests {
     /// `SOLDR_SKIP_CARGO_REGISTRY_SAVE` from process env; the tests
     /// below toggle it and must not race each other.
     fn with_skip_env<F: FnOnce()>(set: bool, f: F) {
-        let var = "SOLDR_SKIP_CARGO_REGISTRY_SAVE";
+        let var = EnvKey::SoldrSkipCargoRegistrySave;
         let value = set.then_some(OsStr::new("1"));
         with_env_overrides(&[(var, value)], f);
     }
@@ -339,8 +335,8 @@ mod tests {
     fn default_path_still_respects_soldr_skip_env() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let overrides = [
-            ("ZCCACHE_CACHE_DIR", Some(tmp.path().as_os_str())),
-            ("SOLDR_SKIP_CARGO_REGISTRY_SAVE", Some(OsStr::new("1"))),
+            (EnvKey::ZccacheCacheDir, Some(tmp.path().as_os_str())),
+            (EnvKey::SoldrSkipCargoRegistrySave, Some(OsStr::new("1"))),
         ];
         with_env_overrides(&overrides, || {
             let _ = cmd_cargo_registry_save("noop-key", None, None);
@@ -357,8 +353,8 @@ mod tests {
 
     #[test]
     fn env_overrides_restore_after_panic() {
-        let var = "ZCCACHE_TEST_CARGO_REGISTRY_ENV_RESTORE";
-        let before = std::env::var_os(var);
+        let var = EnvKey::ZccacheTestCargoRegistryEnvRestore;
+        let before = var.get_os();
         let result = std::panic::catch_unwind(|| {
             with_env_overrides(&[(var, Some(OsStr::new("panic-sentinel")))], || {
                 panic!("exercise unwind restoration");
@@ -366,7 +362,7 @@ mod tests {
         });
 
         assert!(result.is_err());
-        assert_eq!(std::env::var_os(var), before);
+        assert_eq!(var.get_os(), before);
     }
 
     /// Shallow recursive walk for tests — avoid adding a `walkdir` dep

@@ -86,6 +86,7 @@ env_keys! {
     RawTag = "RAW_TAG",
     RunnerOs = "RUNNER_OS",
     RunningProcessDisable = "RUNNING_PROCESS_DISABLE",
+    RunningProcessFakeBackend = "RUNNING_PROCESS_FAKE_BACKEND",
     RustcBootstrap = "RUSTC_BOOTSTRAP",
     RustcWorkspaceWrapper = "RUSTC_WORKSPACE_WRAPPER",
     RustcWrapper = "RUSTC_WRAPPER",
@@ -212,6 +213,7 @@ env_keys! {
     ZccacheSummaryVerbose = "ZCCACHE_SUMMARY_VERBOSE",
     ZccacheTest1976HoldPid = "ZCCACHE_TEST_1976_HOLD_PID",
     ZccacheTest2090HoldPid = "ZCCACHE_TEST_2090_HOLD_PID",
+    ZccacheTestCargoRegistryEnvRestore = "ZCCACHE_TEST_CARGO_REGISTRY_ENV_RESTORE",
     ZccacheTestChildPidFile = "ZCCACHE_TEST_CHILD_PID_FILE",
     ZccacheTestChildRole = "ZCCACHE_TEST_CHILD_ROLE",
     ZccacheTestEntryWriter = "ZCCACHE_TEST_ENTRY_WRITER",
@@ -266,6 +268,23 @@ impl EnvKey {
     pub fn remove_var(self) {
         std::env::remove_var(self.name());
     }
+}
+
+/// The whole process environment, read in one pass (ENV-002 snapshot access).
+///
+/// Whole-environment enumeration has no key to type: forwarding, filtering
+/// or hashing the inherited environment goes through this snapshot instead
+/// of a scattered `std::env::vars_os()`.
+#[must_use]
+pub fn snapshot_vars_os() -> std::env::VarsOs {
+    std::env::vars_os()
+}
+
+/// [`snapshot_vars_os`] as UTF-8 pairs: like `std::env::vars()`, it panics
+/// on a non-Unicode name or value.
+#[must_use]
+pub fn snapshot_vars() -> std::env::Vars {
+    std::env::vars()
 }
 
 /// Messages name the variable exactly as a user would set it.
@@ -328,6 +347,14 @@ mod tests {
             assert_eq!(EnvKey::from_name(key.name()), Some(*key));
         }
         assert_eq!(EnvKey::ZccacheCacheDir.name(), "ZCCACHE_CACHE_DIR");
+    }
+
+    #[test]
+    fn snapshots_enumerate_the_same_environment_as_std() {
+        use std::collections::BTreeSet;
+        let ours: BTreeSet<_> = super::snapshot_vars_os().collect();
+        let std_view: BTreeSet<_> = std::env::vars_os().collect();
+        assert_eq!(ours, std_view);
     }
 
     #[test]
