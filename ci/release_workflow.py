@@ -6,6 +6,7 @@ import argparse
 import base64
 import csv
 import hashlib
+import importlib.util
 import io
 import json
 import os
@@ -426,6 +427,39 @@ def assert_wheel_script_metadata(wheel_path: Path) -> None:
         )
 
 
+def _wheel_target_install_command(target: Path, wheel_path: Path) -> list[str]:
+    """Build the `--target` install command for the running interpreter.
+
+    uv-managed environments ship without pip, so fall back to `uv pip` when the
+    interpreter has no pip module and uv is on PATH.
+    """
+
+    uv = shutil.which("uv")
+    if importlib.util.find_spec("pip") is None and uv is not None:
+        return [
+            uv,
+            "pip",
+            "install",
+            "--python",
+            sys.executable,
+            "--no-deps",
+            "--target",
+            str(target),
+            str(wheel_path),
+        ]
+    return [
+        sys.executable,
+        "-m",
+        "pip",
+        "install",
+        "--disable-pip-version-check",
+        "--no-deps",
+        "--target",
+        str(target),
+        str(wheel_path),
+    ]
+
+
 def assert_installed_wheel_scripts_executable(wheel_path: Path) -> None:
     """Install a built wheel into a scratch target and validate script modes."""
 
@@ -448,19 +482,7 @@ def assert_installed_wheel_scripts_executable(wheel_path: Path) -> None:
 
     with tempfile.TemporaryDirectory(prefix="zccache-wheel-install-") as tmp:
         target = Path(tmp) / "target"
-        run(
-            [
-                sys.executable,
-                "-m",
-                "pip",
-                "install",
-                "--disable-pip-version-check",
-                "--no-deps",
-                "--target",
-                str(target),
-                str(wheel_path),
-            ]
-        )
+        run(_wheel_target_install_command(target, wheel_path))
 
         scripts_dir = target / "bin"
         for script_name in script_names:
