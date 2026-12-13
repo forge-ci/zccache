@@ -25,6 +25,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from ci import typed_env as _env
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github" / "workflows" / "ci-check.yml"
@@ -136,7 +137,7 @@ needs_bash = pytest.mark.skipif(BASH is None, reason="needs a POSIX bash")
 
 
 def _run_publish(isolated: Path, build_cache_path: str) -> subprocess.CompletedProcess:
-    env = dict(os.environ)
+    env = _env.snapshot()
     env["ISOLATED_SOLDR_CACHE_DIR"] = str(isolated)
     env["BUILD_CACHE_PATH"] = build_cache_path
     return subprocess.run(

@@ -26,6 +26,8 @@ from pathlib import Path
 from typing import Any
 
 from ci import benchmark_metrics
+from ci import typed_env as _env
+from ci.env_keys import EnvKey
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -238,21 +240,19 @@ def _first_line(value: str | None) -> str | None:
 
 
 def _git_sha() -> str | None:
-    return os.environ.get("GITHUB_SHA") or _first_line(_run_quiet(["git", "rev-parse", "HEAD"]))
+    return _env.get(EnvKey.GITHUB_SHA) or _first_line(_run_quiet(["git", "rev-parse", "HEAD"]))
 
 
 def _git_ref() -> str | None:
-    return os.environ.get("GITHUB_REF_NAME") or _first_line(
+    return _env.get(EnvKey.GITHUB_REF_NAME) or _first_line(
         _run_quiet(["git", "rev-parse", "--abbrev-ref", "HEAD"])
     )
 
 
 def collect_metadata() -> dict[str, Any]:
-    run_id = os.environ.get("GITHUB_RUN_ID")
-    repository = os.environ.get("GITHUB_REPOSITORY", "zackees/zccache")
-    raw_image_base_url = os.environ.get(
-        "ZCCACHE_BENCHMARK_RAW_BASE_URL", DEFAULT_RAW_IMAGE_BASE_URL
-    ).rstrip("/")
+    run_id = _env.get(EnvKey.GITHUB_RUN_ID)
+    repository = _env.get(EnvKey.GITHUB_REPOSITORY, "zackees/zccache")
+    raw_image_base_url = _env.get(EnvKey.ZCCACHE_BENCHMARK_RAW_BASE_URL, DEFAULT_RAW_IMAGE_BASE_URL).rstrip("/")
     run_url = None
     if run_id:
         run_url = f"https://github.com/{repository}/actions/runs/{run_id}"
@@ -264,7 +264,7 @@ def collect_metadata() -> dict[str, Any]:
         "git_ref": _git_ref(),
         "run_url": run_url,
         "runner": {
-            "os": os.environ.get("RUNNER_OS") or platform.system(),
+            "os": _env.get(EnvKey.RUNNER_OS) or platform.system(),
             "arch": platform.machine(),
             "platform": platform.platform(),
             "cpu_count": os.cpu_count(),
@@ -278,7 +278,7 @@ def collect_metadata() -> dict[str, Any]:
         "benchmark_command": " ; ".join(
             " ".join(command) for command in benchmark_commands_for_all()
         ),
-        "pages_url": os.environ.get("ZCCACHE_BENCHMARK_PAGES_URL", DEFAULT_PAGES_URL),
+        "pages_url": _env.get(EnvKey.ZCCACHE_BENCHMARK_PAGES_URL, DEFAULT_PAGES_URL),
         "materialization_mode": BENCHMARK_MATERIALIZATION_MODE,
         "raw_image_base_url": raw_image_base_url,
         "raw_image_urls": {
@@ -297,7 +297,7 @@ def benchmark_env(cache_dir: Path) -> dict[str, str]:
     needs that breakdown in the published bench log to identify which phase
     of the rust-workspace-link Cold path owns the 91 ms of overhead.
     """
-    env = os.environ.copy()
+    env = _env.snapshot()
     env["ZCCACHE_CACHE_DIR"] = str(cache_dir)
     env["ZCCACHE_PROFILE_RUST_MISS"] = "1"
     # Issue #535: emit the non-rustc cold-miss profile too. The daemon

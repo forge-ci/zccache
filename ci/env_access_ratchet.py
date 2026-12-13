@@ -42,6 +42,8 @@ ADAPTERS = frozenset(
         "crates/zccache-daemon-core/src/daemon/server/client_env.rs",
         # This script: it reads the Actions base ref (GITHUB_BASE_REF).
         "ci/env_access_ratchet.py",
+        # The Python adapter: typed EnvKey access for CI scripts.
+        "ci/typed_env.py",
     }
 )
 EXCLUDED_DIR_NAMES = {"target", ".venv", "__pycache__"}

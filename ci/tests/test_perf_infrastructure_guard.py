@@ -9,6 +9,8 @@ from pathlib import Path
 import shutil
 import subprocess
 from functools import cache
+from ci import typed_env as _env
+from ci.env_keys import EnvKey
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -28,7 +30,7 @@ def perf_local_module():
 @cache
 def bash_executable() -> str:
     names = ("bash.exe", "bash") if os.name == "nt" else ("bash",)
-    candidates = [Path(directory) / name for directory in os.environ.get("PATH", "").split(os.pathsep) if directory for name in names]
+    candidates = [Path(directory) / name for directory in _env.get(EnvKey.PATH, "").split(os.pathsep) if directory for name in names]
     resolved = shutil.which("bash")
     if resolved:
         candidates.append(Path(resolved))
@@ -57,7 +59,7 @@ def run_guard(
     pre_guard: str = ":",
 ) -> dict:
     tmp_path.mkdir(parents=True, exist_ok=True)
-    env = os.environ.copy()
+    env = _env.snapshot()
     if record is not None:
         env["FAKE_ABORT_RECORD"] = record
     script = r"""
