@@ -220,6 +220,13 @@ def checks() -> list[Check]:
             ),
             "lint",
         ),
+        # forge-ci/ci.yml#647 (ENV-002 candidate, zccache#2401): raw env access
+        # may only shrink per file against the merge base.
+        Check(
+            "Raw env-access ratchet",
+            ("uv", "run", "--no-project", "python", "ci/env_access_ratchet.py"),
+            "lint",
+        ),
         Check(
             "kernal-api migration inventory",
             ("uv", "run", "--no-project", "python", "ci/check_kernal_api_baseline.py"),

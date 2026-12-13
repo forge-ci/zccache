@@ -191,6 +191,37 @@ impl OwnedBoolean {
     }
 }
 
+/// A zccache-owned path setting, read through one typed lookup point
+/// (forge-ci/ci.yml#647, zccache#2401) instead of a raw string key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PathSetting {
+    /// `ZCCACHE_CACHE_DIR`: the top-level cache root override.
+    CacheDir,
+    /// `ZCCACHE_DAEMON_STATE_DIR`: an embedding host's derived daemon state dir.
+    DaemonStateDir,
+    /// `ZCCACHE_STAGING_DIR`: the staging directory override.
+    StagingDir,
+}
+
+impl PathSetting {
+    /// The environment-variable name this setting is read from.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::CacheDir => super::CACHE_DIR_ENV,
+            Self::DaemonStateDir => super::DAEMON_STATE_DIR_ENV,
+            Self::StagingDir => super::STAGING_DIR_ENV,
+        }
+    }
+
+    /// The raw native value, unparsed; resolution and validation stay with
+    /// the caller that owns the setting's semantics.
+    #[must_use]
+    pub fn raw(self) -> Option<std::ffi::OsString> {
+        std::env::var_os(self.name())
+    }
+}
+
 /// True when a set value is neither an enabling spelling nor a plain off
 /// spelling, so the operator probably expected something else to happen.
 /// `yes` and `on` land here: they read as "on" but this grammar disables them.
@@ -347,6 +378,14 @@ pub fn no_spawn_error(daemon_name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn path_settings_read_their_registered_names() {
+        use super::PathSetting;
+        assert_eq!(PathSetting::CacheDir.name(), "ZCCACHE_CACHE_DIR");
+        assert_eq!(PathSetting::DaemonStateDir.name(), "ZCCACHE_DAEMON_STATE_DIR");
+        assert_eq!(PathSetting::StagingDir.name(), "ZCCACHE_STAGING_DIR");
+    }
     use super::*;
 
     #[test]
