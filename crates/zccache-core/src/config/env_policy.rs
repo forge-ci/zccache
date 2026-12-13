@@ -383,7 +383,10 @@ mod tests {
     fn path_settings_read_their_registered_names() {
         use super::PathSetting;
         assert_eq!(PathSetting::CacheDir.name(), "ZCCACHE_CACHE_DIR");
-        assert_eq!(PathSetting::DaemonStateDir.name(), "ZCCACHE_DAEMON_STATE_DIR");
+        assert_eq!(
+            PathSetting::DaemonStateDir.name(),
+            "ZCCACHE_DAEMON_STATE_DIR"
+        );
         assert_eq!(PathSetting::StagingDir.name(), "ZCCACHE_STAGING_DIR");
     }
     use super::*;

@@ -6,8 +6,8 @@
 //! the cross-volume colocation logic (`ZCCACHE_COLOCATE`, issue #296) and
 //! the per-daemon-version subdir layout (issues #761 / #762 Phase 0).
 
-use super::namespace::home_dir_short_hash;
 use super::env_policy::PathSetting;
+use super::namespace::home_dir_short_hash;
 use crate::NormalizedPath;
 use std::ffi::OsString;
 use std::path::Path;
@@ -32,7 +32,10 @@ pub fn default_cache_dir() -> NormalizedPath {
 #[must_use]
 pub fn daemon_state_dir() -> NormalizedPath {
     let cache_dir = default_cache_dir();
-    if let Some(value) = PathSetting::DaemonStateDir.raw().filter(|value| !value.is_empty()) {
+    if let Some(value) = PathSetting::DaemonStateDir
+        .raw()
+        .filter(|value| !value.is_empty())
+    {
         return normalize_cache_dir_override(std::path::Path::new(&value));
     }
     daemon_state_dir_from_cache_dir(&cache_dir)
@@ -41,7 +44,10 @@ pub fn daemon_state_dir() -> NormalizedPath {
 /// Resolve daemon-local state under an explicit top-level cache root.
 #[must_use]
 pub fn daemon_state_dir_from_cache_dir(cache_dir: &NormalizedPath) -> NormalizedPath {
-    if let Some(value) = PathSetting::DaemonStateDir.raw().filter(|value| !value.is_empty()) {
+    if let Some(value) = PathSetting::DaemonStateDir
+        .raw()
+        .filter(|value| !value.is_empty())
+    {
         return normalize_cache_dir_override(std::path::Path::new(&value));
     }
     daemon_state_dir_from_cache_dir_with_namespace(
