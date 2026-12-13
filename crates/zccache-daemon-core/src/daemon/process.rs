@@ -6,6 +6,7 @@ use std::sync::{
 };
 
 use arc_swap::ArcSwap;
+use zccache_core::config::EnvKey;
 
 pub(crate) const COMPILE_PRIORITY_ENV: &str = "ZCCACHE_COMPILE_PRIORITY";
 pub const ZCCACHE_COMPILE_PRIORITY_LINK: &str = "ZCCACHE_COMPILE_PRIORITY_LINK";
@@ -14,15 +15,15 @@ const AUTO_PRIORITY_SATURATED_CPU_PERCENT: f32 = 95.0;
 /// Env vars that, when set to a truthy value, indicate the daemon is
 /// running on a CI runner rather than an interactive developer host.
 /// First match wins. Documented in the issue #813 epic.
-const CI_DETECT_ENV_VARS: &[&str] = &[
-    "GITHUB_ACTIONS",
-    "CI",
-    "BUILDKITE",
-    "CIRCLECI",
-    "GITLAB_CI",
-    "TF_BUILD",
-    "TEAMCITY_VERSION",
-    "JENKINS_URL",
+const CI_DETECT_ENV_VARS: &[EnvKey] = &[
+    EnvKey::GithubActions,
+    EnvKey::Ci,
+    EnvKey::Buildkite,
+    EnvKey::Circleci,
+    EnvKey::GitlabCi,
+    EnvKey::TfBuild,
+    EnvKey::TeamcityVersion,
+    EnvKey::JenkinsUrl,
 ];
 
 /// True when the daemon appears to be running on a CI runner. Inspects
@@ -32,19 +33,19 @@ const CI_DETECT_ENV_VARS: &[&str] = &[
 /// Returns the name of the detected env var as the second tuple element
 /// when CI is detected, so startup logs can surface the source.
 pub(crate) fn is_ci_host() -> Option<&'static str> {
-    is_ci_host_with_env(|name| std::env::var(name).ok())
+    is_ci_host_with_env(|key| key.var().ok())
 }
 
 /// Testable variant of [`is_ci_host`] that takes an env lookup closure
 /// so tests do not need to mutate the global process env.
 pub(crate) fn is_ci_host_with_env<F>(lookup: F) -> Option<&'static str>
 where
-    F: Fn(&str) -> Option<String>,
+    F: Fn(EnvKey) -> Option<String>,
 {
     for &var in CI_DETECT_ENV_VARS {
         if let Some(value) = lookup(var) {
             if is_truthy(&value) {
-                return Some(var);
+                return Some(var.name());
             }
         }
     }

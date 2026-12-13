@@ -487,8 +487,8 @@ fn link_like_compile_priority_on_interactive_defaults_to_auto_without_link_overr
 
 #[test]
 fn is_ci_host_detects_known_env_vars() {
-    let make_lookup = |hit: &'static str| {
-        move |name: &str| {
+    let make_lookup = |hit: EnvKey| {
+        move |name: EnvKey| {
             if name == hit {
                 Some("true".to_string())
             } else {
@@ -497,10 +497,10 @@ fn is_ci_host_detects_known_env_vars() {
         }
     };
     for var in CI_DETECT_ENV_VARS {
-        let detected = is_ci_host_with_env(make_lookup(var));
+        let detected = is_ci_host_with_env(make_lookup(*var));
         assert_eq!(
             detected,
-            Some(*var),
+            Some(var.name()),
             "is_ci_host_with_env failed to detect {var}",
         );
     }
@@ -509,7 +509,7 @@ fn is_ci_host_detects_known_env_vars() {
 #[test]
 fn is_ci_host_treats_falsy_values_as_interactive() {
     for falsy in ["0", "false", "FALSE", "no", "off", "n", "", "   "] {
-        let lookup = |_name: &str| Some(falsy.to_string());
+        let lookup = |_name: EnvKey| Some(falsy.to_string());
         assert_eq!(
             is_ci_host_with_env(lookup),
             None,
@@ -520,7 +520,7 @@ fn is_ci_host_treats_falsy_values_as_interactive() {
 
 #[test]
 fn is_ci_host_returns_none_when_no_env_set() {
-    let lookup = |_name: &str| None;
+    let lookup = |_name: EnvKey| None;
     assert_eq!(is_ci_host_with_env(lookup), None);
 }
 

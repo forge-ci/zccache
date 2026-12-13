@@ -78,7 +78,7 @@ impl BenchHarness {
         let tool = find_test_tool()?;
         let cache = tempfile::tempdir().ok()?;
         let work = tempfile::tempdir().ok()?;
-        std::env::set_var("ZCCACHE_CACHE_DIR", cache.path());
+        zccache_core::config::EnvKey::ZccacheCacheDir.set_var(cache.path());
         let rt = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()

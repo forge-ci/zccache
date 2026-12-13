@@ -28,7 +28,7 @@ impl EnvGuard {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let previous_cache_dir = zccache_core::config::EnvKey::ZccacheCacheDir.get_os();
         let previous_namespace = zccache_core::config::EnvKey::ZccacheDaemonNamespace.get_os();
-        let previous_running_process_disable = std::env::var_os(RUNNING_PROCESS_DISABLE_ENV);
+        let previous_running_process_disable = EnvKey::RunningProcessDisable.get_os();
         zccache_core::config::EnvKey::ZccacheCacheDir.set_var(value);
         zccache_core::config::EnvKey::ZccacheDaemonNamespace.remove_var();
         Self {
@@ -45,7 +45,7 @@ impl EnvGuard {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let previous_cache_dir = zccache_core::config::EnvKey::ZccacheCacheDir.get_os();
         let previous_namespace = zccache_core::config::EnvKey::ZccacheDaemonNamespace.get_os();
-        let previous_running_process_disable = std::env::var_os(RUNNING_PROCESS_DISABLE_ENV);
+        let previous_running_process_disable = EnvKey::RunningProcessDisable.get_os();
         zccache_core::config::EnvKey::ZccacheCacheDir.set_var(value);
         zccache_core::config::EnvKey::ZccacheDaemonNamespace.set_var(namespace);
         Self {
@@ -62,8 +62,8 @@ impl EnvGuard {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let previous_cache_dir = zccache_core::config::EnvKey::ZccacheCacheDir.get_os();
         let previous_namespace = zccache_core::config::EnvKey::ZccacheDaemonNamespace.get_os();
-        let previous_running_process_disable = std::env::var_os(RUNNING_PROCESS_DISABLE_ENV);
-        std::env::remove_var(RUNNING_PROCESS_DISABLE_ENV);
+        let previous_running_process_disable = EnvKey::RunningProcessDisable.get_os();
+        EnvKey::RunningProcessDisable.remove_var();
         Self {
             _lock: lock,
             previous_cache_dir,
@@ -84,8 +84,8 @@ impl Drop for EnvGuard {
             None => zccache_core::config::EnvKey::ZccacheDaemonNamespace.remove_var(),
         }
         match &self.previous_running_process_disable {
-            Some(value) => std::env::set_var(RUNNING_PROCESS_DISABLE_ENV, value),
-            None => std::env::remove_var(RUNNING_PROCESS_DISABLE_ENV),
+            Some(value) => EnvKey::RunningProcessDisable.set_var(value),
+            None => EnvKey::RunningProcessDisable.remove_var(),
         }
     }
 }
@@ -504,10 +504,10 @@ fn running_process_disable_requires_exact_one() {
 
     assert!(!running_process_disabled());
 
-    std::env::set_var(RUNNING_PROCESS_DISABLE_ENV, "true");
+    EnvKey::RunningProcessDisable.set_var("true");
     assert!(!running_process_disabled());
 
-    std::env::set_var(RUNNING_PROCESS_DISABLE_ENV, "1");
+    EnvKey::RunningProcessDisable.set_var("1");
     assert!(running_process_disabled());
 }
 
@@ -895,5 +895,15 @@ fn unparseable_identity_never_matches() {
     assert!(
         !daemon_identity_matches(&fake_identity(1, 1, "boot-a")),
         "a corrupt identity file must not authorise a kill"
+    );
+}
+
+/// The registry spells the broker switch itself; it must stay equal to the
+/// upstream constant running-process (via kernal-api) actually reads.
+#[test]
+fn running_process_disable_key_matches_the_upstream_constant() {
+    assert_eq!(
+        EnvKey::RunningProcessDisable.name(),
+        RUNNING_PROCESS_DISABLE_ENV
     );
 }

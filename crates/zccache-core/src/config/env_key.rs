@@ -36,6 +36,7 @@ macro_rules! env_keys {
 env_keys! {
     ActionsCacheUrl = "ACTIONS_CACHE_URL",
     ActionsRuntimeToken = "ACTIONS_RUNTIME_TOKEN",
+    Buildkite = "BUILDKITE",
     Cargo = "CARGO",
     CargoBuildRustcWrapper = "CARGO_BUILD_RUSTC_WRAPPER",
     CargoCfgTargetEnv = "CARGO_CFG_TARGET_ENV",
@@ -43,14 +44,19 @@ env_keys! {
     CargoHome = "CARGO_HOME",
     CargoTargetDir = "CARGO_TARGET_DIR",
     CargoTermColor = "CARGO_TERM_COLOR",
+    Ci = "CI",
+    Circleci = "CIRCLECI",
     Computername = "COMPUTERNAME",
     DylintDriverPath = "DYLINT_DRIVER_PATH",
     DylintLibs = "DYLINT_LIBS",
+    GithubActions = "GITHUB_ACTIONS",
+    GitlabCi = "GITLAB_CI",
     Home = "HOME",
     Hostname = "HOSTNAME",
     Include = "INCLUDE",
     InSoldrPid = "IN_SOLDR_PID",
     InSoldrRole = "IN_SOLDR_ROLE",
+    JenkinsUrl = "JENKINS_URL",
     KernalApiNoCrashHandler = "KERNAL_API_NO_CRASH_HANDLER",
     LdLibraryPath = "LD_LIBRARY_PATH",
     Lib = "LIB",
@@ -68,6 +74,7 @@ env_keys! {
     PersistBenchTotalMb = "PERSIST_BENCH_TOTAL_MB",
     PersistBenchTrials = "PERSIST_BENCH_TRIALS",
     Protoc = "PROTOC",
+    RunningProcessDisable = "RUNNING_PROCESS_DISABLE",
     RustcBootstrap = "RUSTC_BOOTSTRAP",
     RustcWorkspaceWrapper = "RUSTC_WORKSPACE_WRAPPER",
     RustcWrapper = "RUSTC_WRAPPER",
@@ -85,6 +92,8 @@ env_keys! {
     SoldrTargetCacheTarThreads = "SOLDR_TARGET_CACHE_TAR_THREADS",
     SystemRoot = "SystemRoot",
     Target = "TARGET",
+    TeamcityVersion = "TEAMCITY_VERSION",
+    TfBuild = "TF_BUILD",
     TokioConsoleBind = "TOKIO_CONSOLE_BIND",
     User = "USER",
     Username = "USERNAME",
@@ -243,6 +252,13 @@ impl EnvKey {
     }
 }
 
+/// Messages name the variable exactly as a user would set it.
+impl std::fmt::Display for EnvKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
 /// Child-process environment mutation through typed [`EnvKey`] symbols.
 pub trait CommandEnvExt {
     /// `Command::env` with a typed key.
@@ -296,5 +312,14 @@ mod tests {
             assert_eq!(EnvKey::from_name(key.name()), Some(*key));
         }
         assert_eq!(EnvKey::ZccacheCacheDir.name(), "ZCCACHE_CACHE_DIR");
+    }
+
+    #[test]
+    fn display_prints_the_exact_variable_name() {
+        assert_eq!(
+            EnvKey::ZccacheMaxParallelCompiles.to_string(),
+            "ZCCACHE_MAX_PARALLEL_COMPILES"
+        );
+        assert_eq!(format!("{}", EnvKey::Ci), "CI");
     }
 }

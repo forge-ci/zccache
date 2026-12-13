@@ -566,9 +566,13 @@ pub fn backend_probe_responder(
 /// Broker escape hatch shared with the running-process rollout plan.
 pub const RUNNING_PROCESS_DISABLE_ENV: &str = kernal_api::broker_client::DISABLE_ENV;
 
+use zccache_core::config::EnvKey;
+
 #[must_use]
 pub fn running_process_disabled() -> bool {
-    std::env::var(RUNNING_PROCESS_DISABLE_ENV).is_ok_and(|value| value == "1")
+    EnvKey::RunningProcessDisable
+        .var()
+        .is_ok_and(|value| value == "1")
 }
 
 /// Why a daemon process could not be force-killed.

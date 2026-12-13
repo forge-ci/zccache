@@ -47,7 +47,8 @@ pub(crate) fn cmd_cargo_registry_save(
     // or any other explicit consumer that runs inside a setup-soldr
     // context would have to `unset` the env var to make `save` do
     // anything, which is brittle and easy to miss.)
-    if output.is_none() && env_flag_truthy("SOLDR_SKIP_CARGO_REGISTRY_SAVE") {
+    if output.is_none() && env_flag_truthy(zccache_core::config::EnvKey::SoldrSkipCargoRegistrySave)
+    {
         println!(
             "cargo-registry save: skipping (SOLDR_SKIP_CARGO_REGISTRY_SAVE=1) \
              — caller owns the cache layer (pass --output to override)"

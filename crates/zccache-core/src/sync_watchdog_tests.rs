@@ -1,5 +1,6 @@
 //! Real subprocess regressions: a wedged callback cannot drive its own timer.
 use super::*;
+use crate::config::{CommandEnvExt as _, EnvKey, SpawnSpecEnvExt as _};
 
 #[test]
 fn essential_wait_survives_slow_holder() {
@@ -21,11 +22,11 @@ fn assert_essential_watchdog(case: &str, setting: &str) {
     let output = crate::wait::output_for(
         kernal_api::SpawnSpec::new(std::env::current_exe().unwrap())
             .args(["--exact", "sync::watchdog_tests::watchdog_child"])
-            .env("ZCCACHE_CACHE_DIR", cache.path())
-            .env("ZCCACHE_DAEMON_STATE_DIR", cache.path())
-            .env("ZCCACHE_LOCK_WATCHDOG", "on")
-            .env("SOLDR_LOCK_WATCHDOG", setting)
-            .env("ZCCACHE_WATCHDOG_TEST_CASE", case),
+            .env_key(EnvKey::ZccacheCacheDir, cache.path())
+            .env_key(EnvKey::ZccacheDaemonStateDir, cache.path())
+            .env_key(EnvKey::ZccacheLockWatchdog, "on")
+            .env_key(EnvKey::SoldrLockWatchdog, setting)
+            .env_key(EnvKey::ZccacheWatchdogTestCase, case),
         Duration::from_secs(10),
     )
     .unwrap();
@@ -44,9 +45,9 @@ fn assert_holder_report(case: &str) {
     let cache = tempfile::tempdir().unwrap();
     let spec = kernal_api::SpawnSpec::new(std::env::current_exe().unwrap())
         .args(["--exact", "sync_watchdog::tests::holder_report_child"])
-        .env("ZCCACHE_CACHE_DIR", cache.path())
-        .env("ZCCACHE_DAEMON_STATE_DIR", cache.path())
-        .env("ZCCACHE_WATCHDOG_TEST_CASE", case);
+        .env_key(EnvKey::ZccacheCacheDir, cache.path())
+        .env_key(EnvKey::ZccacheDaemonStateDir, cache.path())
+        .env_key(EnvKey::ZccacheWatchdogTestCase, case);
     // Keep libtest capture enabled in the child: diagnostics must bypass it.
     let output = crate::wait::output_for(spec, Duration::from_secs(10))
         .expect("holder diagnostics must be acknowledged before the parent deadline");
@@ -99,9 +100,9 @@ fn assert_slow_holder_survives(case: &str) {
     let output = crate::wait::output_for(
         kernal_api::SpawnSpec::new(std::env::current_exe().unwrap())
             .args(["--exact", "sync::watchdog_tests::watchdog_child"])
-            .env("ZCCACHE_CACHE_DIR", cache.path())
-            .env("ZCCACHE_DAEMON_STATE_DIR", cache.path())
-            .env("ZCCACHE_WATCHDOG_TEST_CASE", case),
+            .env_key(EnvKey::ZccacheCacheDir, cache.path())
+            .env_key(EnvKey::ZccacheDaemonStateDir, cache.path())
+            .env_key(EnvKey::ZccacheWatchdogTestCase, case),
         STATE_TIMEOUT + Duration::from_secs(20),
     )
     .expect("a slow holder must finish before the parent deadline");
@@ -134,7 +135,10 @@ fn watchdog_reports_slow_native_guard_holder_without_abort() {
 fn blocked_stderr_cannot_prevent_essential_acquisition_recovery() {
     let mut child = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "sync::watchdog_tests::watchdog_child"])
-        .env("ZCCACHE_WATCHDOG_TEST_CASE", "blocked-acquisition-stderr")
+        .env_key(
+            EnvKey::ZccacheWatchdogTestCase,
+            "blocked-acquisition-stderr",
+        )
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
         .spawn()
@@ -162,7 +166,7 @@ fn long_operation_permit_is_not_a_short_data_hold() {
     let output = crate::wait::output_for(
         kernal_api::SpawnSpec::new(std::env::current_exe().unwrap())
             .args(["--exact", "sync::watchdog_tests::watchdog_child"])
-            .env("ZCCACHE_WATCHDOG_TEST_CASE", "operation"),
+            .env_key(EnvKey::ZccacheWatchdogTestCase, "operation"),
         STATE_TIMEOUT + Duration::from_secs(5),
     )
     .unwrap();

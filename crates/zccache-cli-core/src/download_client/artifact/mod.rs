@@ -6,6 +6,7 @@
 //! here so the public path remains `download_client::artifact::<Name>`.
 
 use serde::{Deserialize, Serialize};
+use zccache_core::config::EnvKey;
 
 use crate::core::NormalizedPath;
 use crate::download::{DownloadOptions, DownloadPhase};
@@ -135,16 +136,16 @@ pub struct FetchRequest {
 /// Fleet-level policy: an operator or CI job can turn integrity checking from
 /// per-call-site opt-in into a floor nobody can forget, without auditing every
 /// caller. Unset (the default) preserves today's behaviour.
-pub const REQUIRE_CHECKSUM_ENV: &str = "ZCCACHE_REQUIRE_CHECKSUM";
+pub const REQUIRE_CHECKSUM_ENV: EnvKey = EnvKey::ZccacheRequireChecksum;
 
 /// Does policy require every fetch to carry a checksum?
 fn checksum_required_by_policy() -> bool {
-    checksum_required_by_policy_with(|name| std::env::var(name).ok())
+    checksum_required_by_policy_with(|key| key.var().ok())
 }
 
 fn checksum_required_by_policy_with<F>(lookup: F) -> bool
 where
-    F: Fn(&str) -> Option<String>,
+    F: Fn(EnvKey) -> Option<String>,
 {
     lookup(REQUIRE_CHECKSUM_ENV).is_some_and(|value| {
         let value = value.trim();

@@ -26,13 +26,14 @@
 use std::io::Write;
 use std::path::Path;
 use zccache_core::blocking_sync::Mutex;
+use zccache_core::config::EnvKey;
 use zccache_core::NormalizedPath;
 
 /// Path of the optional bounded file sink.
-pub const LOG_FILE_ENV: &str = "ZCCACHE_LOG_FILE";
+pub const LOG_FILE_ENV: EnvKey = EnvKey::ZccacheLogFile;
 
 /// Override for the per-file cap, in bytes.
-pub const LOG_FILE_MAX_BYTES_ENV: &str = "ZCCACHE_LOG_FILE_MAX_BYTES";
+pub const LOG_FILE_MAX_BYTES_ENV: EnvKey = EnvKey::ZccacheLogFileMaxBytes;
 
 /// Default cap for the live file. With one archive kept, the sink's total
 /// footprint is bounded at twice this. Chosen an order of magnitude above the
@@ -61,12 +62,12 @@ impl BoundedFileSink {
     /// Build a sink from the environment, or `None` when `ZCCACHE_LOG_FILE`
     /// is unset or empty.
     pub fn from_env() -> Option<Self> {
-        Self::from_env_with(|name| std::env::var(name).ok())
+        Self::from_env_with(|key| key.var().ok())
     }
 
     fn from_env_with<F>(lookup: F) -> Option<Self>
     where
-        F: Fn(&str) -> Option<String>,
+        F: Fn(EnvKey) -> Option<String>,
     {
         let path = lookup(LOG_FILE_ENV)?;
         let path = path.trim();
