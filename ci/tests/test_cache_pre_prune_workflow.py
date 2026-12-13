@@ -504,7 +504,8 @@ def test_pre_prune_is_push_only_and_waiter_is_read_only_and_exact_sha() -> None:
     assert "maxAttempts" in scripts
     assert "actions: write" not in scripts
     pre_prune = workflow["jobs"]["pre-prune"]["steps"]
-    barrier = next(step for step in pre_prune if step.get("id") == "writer-barrier")
+    wait_steps = workflow["jobs"]["wait-older-writers"]["steps"]
+    barrier = next(step for step in wait_steps if step.get("id") == "writer-barrier")
     assert 'run.event === "push"' in barrier["with"]["script"]
     assert "MAIN_CACHE_WRITER_WORKFLOW_NAMES" in barrier["with"]["script"]
     assert "maxAttempts = 30" in barrier["with"]["script"]
@@ -513,7 +514,12 @@ def test_pre_prune_is_push_only_and_waiter_is_read_only_and_exact_sha() -> None:
     assert '"completed"' not in barrier["with"]["script"]
     assert "completed runs cannot race" in barrier["with"]["script"]
     assert "const active = olderWriters.filter" not in barrier["with"]["script"]
-    assert workflow["jobs"]["pre-prune"]["timeout-minutes"] == 60
+    # #2410: the bounded wait runs off the pool; the pool job only prunes.
+    assert workflow["jobs"]["pre-prune"]["timeout-minutes"] == 40
+    assert workflow["jobs"]["wait-older-writers"]["timeout-minutes"] == 20
+    assert "FORGE_QUICK_LABELS" in workflow["jobs"]["wait-older-writers"]["runs-on"]
+    assert "FORGE_POOL_LABELS" not in workflow["jobs"]["wait-older-writers"]["runs-on"]
+    assert all("timeout-minutes" in job for job in workflow["jobs"].values())
     assert "maxAttempts = 80" in scripts
     # 15m bounded barrier + 20m max convergence + 15m API/delete allowance
     # stays within the 60m job cap; the exact-SHA waiter exits by 20m.
@@ -716,14 +722,18 @@ def test_pre_prune_workflow_forecasts_before_the_barrier_and_gates_on_skip() -> 
     workflow = yaml.safe_load(
         (ROOT / ".github/workflows/cache-pre-prune.yml").read_text(encoding="utf-8")
     )
-    steps = workflow["jobs"]["pre-prune"]["steps"]
+    wait_job = workflow["jobs"]["wait-older-writers"]
+    steps = wait_job["steps"]
     ids = [step.get("id") for step in steps]
     assert ids.index("lock-hashes") < ids.index("early-forecast") < ids.index("writer-barrier")
-    gate = "steps.early-forecast.outputs.skip != 'true'"
     barrier = steps[ids.index("writer-barrier")]
-    assert barrier["if"] == gate
-    retire = next(s for s in steps if s.get("name") == "Forecast and retire old-lock cache generations")
-    assert gate in retire["if"] and "writer-barrier.outputs.ready == 'true'" in retire["if"]
+    assert barrier["if"] == "steps.early-forecast.outputs.skip != 'true'"
+    assert wait_job["outputs"]["skip_wait"] == "${{ steps.early-forecast.outputs.skip }}"
+    prune = workflow["jobs"]["pre-prune"]
+    assert "wait-older-writers" in prune["needs"]
+    assert "outputs.skip_wait != 'true'" in prune["if"]
+    assert "outputs.ready == 'true'" in prune["if"]
+    assert not any(s.get("id") in ("early-forecast", "writer-barrier") for s in prune["steps"])
     early = steps[ids.index("early-forecast")]["with"]["script"]
     assert "planWriterBarrierSkip" in early
     # The early step is read-only and never deletes.
