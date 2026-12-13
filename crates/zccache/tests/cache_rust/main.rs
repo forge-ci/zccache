@@ -26,6 +26,7 @@ mod daemon_rustc_restore_test;
 mod daemon_workspace_pin_747;
 mod false_green_check;
 mod native_archive;
+mod out_dir_external_target;
 mod reflink_worktree_e2e;
 
 /// The one lock serializing every test in this binary that points the

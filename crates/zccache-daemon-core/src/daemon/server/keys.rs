@@ -230,6 +230,9 @@ pub(super) fn normalize_rust_remap_path_prefix_value_for_key(
     value: &str,
     key_root: Option<&Path>,
 ) -> Option<String> {
+    if let Some(normalized) = out_dir_remap_key_value(value) {
+        return Some(normalized);
+    }
     let (old, new) = value.split_once('=')?;
     normalize_request_path_value(old, key_root)
         .map(|normalized_old| format!("{normalized_old}={new}"))
@@ -388,25 +391,7 @@ pub(super) fn effective_compile_args(
 
     let root_path = root.as_path();
     if compiler_is_rustc_like(compiler_path) {
-        if rust_args_have_remap_for_old(&expanded_args, root_path) {
-            return expanded_args;
-        }
-
-        let mut effective = Vec::with_capacity(expanded_args.len() + 2);
-        if crate::compiler::is_dylint_driver(&compiler_path.to_string_lossy()) {
-            if expanded_args.is_empty() {
-                return expanded_args;
-            };
-            effective.push(expanded_args.remove(0));
-            effective.push("--remap-path-prefix".to_string());
-            effective.push(format!("{}=.", root_path.to_string_lossy()));
-            effective.append(&mut expanded_args);
-            return effective;
-        }
-        effective.push("--remap-path-prefix".to_string());
-        effective.push(format!("{}=.", root_path.to_string_lossy()));
-        effective.append(&mut expanded_args);
-        return effective;
+        return effective_rustc_args(expanded_args, compiler_path, root_path, client_env);
     }
 
     if !compiler_supports_ffile_prefix_map(compiler_path) {
@@ -447,6 +432,43 @@ pub(super) fn effective_compile_args(
     auto_args.reserve(expanded_args.len());
     auto_args.append(&mut expanded_args);
     auto_args
+}
+
+/// Rustc arm of [`effective_compile_args`]: the worktree-root remap, plus a
+/// remap of an `OUT_DIR` outside that root onto a per-unit destination so
+/// generated sources `include!`d from another checkout's target dir leave no
+/// absolute path in the outputs (zccache#2359).
+fn effective_rustc_args(
+    mut expanded_args: Vec<String>,
+    compiler_path: &Path,
+    root_path: &Path,
+    client_env: Option<&[(String, String)]>,
+) -> Vec<String> {
+    let mut injected = Vec::with_capacity(4);
+    if !rust_args_have_remap_for_old(&expanded_args, root_path) {
+        injected.push("--remap-path-prefix".to_string());
+        injected.push(format!("{}=.", root_path.to_string_lossy()));
+    }
+    if let Some((out_dir, destination)) = external_out_dir_remap(client_env, root_path) {
+        if !rust_args_have_remap_overlapping(&expanded_args, Path::new(out_dir)) {
+            injected.push("--remap-path-prefix".to_string());
+            injected.push(format!("{out_dir}={destination}"));
+        }
+    }
+    if injected.is_empty() {
+        return expanded_args;
+    }
+
+    let mut effective = Vec::with_capacity(expanded_args.len() + injected.len());
+    if crate::compiler::is_dylint_driver(&compiler_path.to_string_lossy()) {
+        if expanded_args.is_empty() {
+            return expanded_args;
+        };
+        effective.push(expanded_args.remove(0));
+    }
+    effective.append(&mut injected);
+    effective.append(&mut expanded_args);
+    effective
 }
 
 pub(super) fn normalize_request_arg(arg: &str, key_root: Option<&Path>) -> String {

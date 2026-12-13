@@ -27,11 +27,18 @@ pub(crate) enum RawOutputChunk {
     Stderr(Vec<u8>),
 }
 
+/// Rewrites live compiler output before it leaves the daemon; `None` keeps
+/// the bytes. Applied to whole lines only.
+pub(crate) type OutputRewrite = Arc<dyn Fn(&[u8]) -> Option<Vec<u8>> + Send + Sync>;
+
 #[derive(Clone)]
 pub(crate) struct OutputContext {
     sender: Sender<OutputChunk>,
     capture_limit: usize,
     live_compiler: Arc<AtomicBool>,
+    /// Final-hop rewrite of live output only; the captured copy that is
+    /// cached stays verbatim (zccache#2359 `OUT_DIR` remap destination).
+    rewrite: Option<OutputRewrite>,
 }
 
 impl OutputContext {
@@ -40,6 +47,15 @@ impl OutputContext {
             sender,
             capture_limit: capture_limit(),
             live_compiler: Arc::new(AtomicBool::new(false)),
+            rewrite: None,
+        }
+    }
+
+    /// This context with `rewrite` applied to every live line it emits.
+    pub(crate) fn with_rewrite(&self, rewrite: OutputRewrite) -> Self {
+        Self {
+            rewrite: Some(rewrite),
+            ..self.clone()
         }
     }
 
@@ -56,11 +72,69 @@ impl OutputContext {
             sender,
             capture_limit: self.capture_limit,
             live_compiler: Arc::clone(&self.live_compiler),
+            // The redirect target relays to this context, which rewrites.
+            rewrite: None,
         }
     }
 
+    /// Send whole lines (or a final unterminated tail) to the consumer.
     pub(crate) async fn send(&self, chunk: OutputChunk) -> io::Result<()> {
-        send(&self.sender, chunk).await
+        send(&self.sender, self.rewritten(chunk)).await
+    }
+
+    fn rewritten(&self, chunk: OutputChunk) -> OutputChunk {
+        let Some(rewrite) = self.rewrite.as_ref() else {
+            return chunk;
+        };
+        match chunk {
+            OutputChunk::Stdout(bytes) => OutputChunk::Stdout(rewrite(&bytes).unwrap_or(bytes)),
+            OutputChunk::Stderr(bytes) => OutputChunk::Stderr(rewrite(&bytes).unwrap_or(bytes)),
+        }
+    }
+}
+
+/// Emits raw pipe chunks through [`OutputContext::send`], holding back a
+/// partial line while a rewrite is active so a match cannot straddle chunks.
+#[derive(Default)]
+struct LiveLines {
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+}
+
+impl LiveLines {
+    async fn emit(&mut self, context: &OutputContext, chunk: OutputChunk) -> io::Result<()> {
+        if context.rewrite.is_none() {
+            return send(&context.sender, chunk).await;
+        }
+        let (pending, bytes, stderr) = match chunk {
+            OutputChunk::Stdout(bytes) => (&mut self.stdout, bytes, false),
+            OutputChunk::Stderr(bytes) => (&mut self.stderr, bytes, true),
+        };
+        pending.extend_from_slice(&bytes);
+        let Some(end) = pending.iter().rposition(|byte| *byte == b'\n') else {
+            return Ok(());
+        };
+        let lines = pending.drain(..=end).collect::<Vec<_>>();
+        context.send(stream_chunk(stderr, lines)).await
+    }
+
+    async fn flush(&mut self, context: &OutputContext) -> io::Result<()> {
+        for (stderr, pending) in [(false, &mut self.stdout), (true, &mut self.stderr)] {
+            if !pending.is_empty() {
+                context
+                    .send(stream_chunk(stderr, std::mem::take(pending)))
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn stream_chunk(stderr: bool, bytes: Vec<u8>) -> OutputChunk {
+    if stderr {
+        OutputChunk::Stderr(bytes)
+    } else {
+        OutputChunk::Stdout(bytes)
     }
 }
 
@@ -168,6 +242,7 @@ async fn consume_inner(
     rustc: bool,
 ) -> io::Result<CapturedOutput> {
     context.mark_live();
+    let mut live = LiveLines::default();
     let mut stdout = rustc_capture::StreamCapture::new(context.capture_limit, "stdout", false);
     let mut stderr = rustc_capture::StreamCapture::new(context.capture_limit, "stderr", rustc);
     let parser_reads_stdout = output_filter.reads_stdout();
@@ -236,7 +311,7 @@ async fn consume_inner(
                     bytes
                 };
                 for bytes in stdout.push(&bytes)? {
-                    send(&context.sender, OutputChunk::Stdout(bytes)).await?;
+                    live.emit(&context, OutputChunk::Stdout(bytes)).await?;
                 }
             }
             RawOutputChunk::Stderr(bytes) => {
@@ -251,7 +326,7 @@ async fn consume_inner(
                     )
                 };
                 for bytes in stderr.push(&bytes)? {
-                    send(&context.sender, OutputChunk::Stderr(bytes)).await?;
+                    live.emit(&context, OutputChunk::Stderr(bytes)).await?;
                 }
             }
         }
@@ -275,7 +350,7 @@ async fn consume_inner(
                 } else {
                     OutputChunk::Stderr(bytes)
                 };
-                send(&context.sender, chunk).await?;
+                live.emit(&context, chunk).await?;
             }
         }
         Some(scan)
@@ -284,11 +359,12 @@ async fn consume_inner(
     };
 
     for bytes in stdout.finish() {
-        send(&context.sender, OutputChunk::Stdout(bytes)).await?;
+        live.emit(&context, OutputChunk::Stdout(bytes)).await?;
     }
     for bytes in stderr.finish() {
-        send(&context.sender, OutputChunk::Stderr(bytes)).await?;
+        live.emit(&context, OutputChunk::Stderr(bytes)).await?;
     }
+    live.flush(&context).await?;
 
     Ok(CapturedOutput {
         stdout: stdout.into_bytes(),
@@ -440,6 +516,7 @@ mod tests {
             sender,
             capture_limit: 1024,
             live_compiler: Arc::new(AtomicBool::new(false)),
+            rewrite: None,
         };
         let (raw_sender, raw_receiver) = async_engine::channel(8);
         raw_sender
@@ -465,6 +542,45 @@ mod tests {
         assert!(captured.stderr.len() < 2048);
         assert!(String::from_utf8_lossy(&captured.stderr).contains("truncated to 1024 bytes"));
         assert!(captured.stderr.ends_with(&vec![b'x'; 512]));
+    }
+
+    /// zccache#2359: the live rewrite sees whole lines even when the pipe
+    /// splits a match across reads, while the captured (cached) copy stays
+    /// verbatim so another checkout can map it to its own path.
+    #[tokio::test]
+    async fn live_rewrite_spans_split_chunks_and_leaves_capture_verbatim() {
+        let (sender, mut chunks) = async_engine::channel(64);
+        let rewrite: OutputRewrite = Arc::new(|bytes: &[u8]| {
+            let text = String::from_utf8_lossy(bytes);
+            text.contains("TOKEN")
+                .then(|| text.replace("TOKEN", "/real").into_bytes())
+        });
+        let context = OutputContext::new(sender).with_rewrite(rewrite);
+        let raw = b"a TOKEN/x.rs\nb TOKEN/y.rs";
+        let (raw_sender, raw_receiver) = async_engine::channel(64);
+        for bytes in raw.chunks(3) {
+            raw_sender
+                .send_within(
+                    RawOutputChunk::Stderr(bytes.to_vec()),
+                    std::time::Duration::from_secs(10),
+                )
+                .await
+                .expect("raw output receiver");
+        }
+        drop(raw_sender);
+
+        let captured = super::consume(raw_receiver, context, OutputFilter::None)
+            .await
+            .expect("capture");
+        let mut emitted = Vec::new();
+        while let Ok(chunk) = chunks.try_recv() {
+            let OutputChunk::Stderr(bytes) = chunk else {
+                panic!("expected stderr")
+            };
+            emitted.extend(bytes);
+        }
+        assert_eq!(emitted, b"a /real/x.rs\nb /real/y.rs");
+        assert_eq!(captured.stderr, raw);
     }
 
     #[tokio::test]
