@@ -443,9 +443,11 @@ async fn rustc_multi_output_hit_survives_cache_restore_without_target_dir() {
         shutdown_daemon(client1, handle1).await;
 
         let depgraph_path = depgraph_file_path();
+        // #2341: once the incremental store exists, shutdown checkpoints into
+        // `depgraph.entries` instead of rewriting `depgraph.bin`.
         assert!(
-            depgraph_path.is_file(),
-            "graceful shutdown should flush depgraph to {}",
+            depgraph_path.is_file() || depgraph_path.with_extension("entries").exists(),
+            "graceful shutdown should flush depgraph to {} (or its .entries store)",
             depgraph_path.display(),
         );
 
@@ -458,9 +460,11 @@ async fn rustc_multi_output_hit_survives_cache_restore_without_target_dir() {
         let index_len = std::fs::metadata(&index_path)
             .map(|meta| meta.len())
             .unwrap_or(0);
+        // #2341: the artifact index checkpoints into its `.entries` store once
+        // that store exists, instead of rewriting `index.bin`.
         assert!(
-            index_len > 0,
-            "graceful shutdown should flush non-empty artifact index at {}",
+            index_len > 0 || index_path.with_extension("entries").exists(),
+            "graceful shutdown should flush non-empty artifact index at {} (or its .entries store)",
             index_path.display(),
         );
 
@@ -793,9 +797,11 @@ async fn first_compile_waits_for_background_depgraph_load_before_cold_skip() {
         shutdown_daemon(client1, handle1).await;
 
         let depgraph_path = depgraph_file_path();
+        // #2341: once the incremental store exists, shutdown checkpoints into
+        // `depgraph.entries` instead of rewriting `depgraph.bin`.
         assert!(
-            depgraph_path.is_file(),
-            "graceful shutdown should flush depgraph to {}",
+            depgraph_path.is_file() || depgraph_path.with_extension("entries").exists(),
+            "graceful shutdown should flush depgraph to {} (or its .entries store)",
             depgraph_path.display(),
         );
         match classify_load(&depgraph_path) {

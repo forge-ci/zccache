@@ -125,9 +125,29 @@ pub fn find_clang_cl() -> Option<NormalizedPath> {
     find_on_path("clang-cl")
 }
 
-/// Find `rustc` on PATH.
+/// Find the real toolchain `rustc`.
+///
+/// The `rustc` on PATH is often a dispatcher -- a rustup proxy or a soldr
+/// toolchain shim -- that needs `HOME`/`RUSTUP_HOME` to pick a toolchain.
+/// The embedded executor runs compilers in a private environment without
+/// them, so a dispatcher fails there ("no home directory found"). Resolve
+/// `<sysroot>/bin/rustc` once through the dispatcher instead, falling back to
+/// the PATH entry when the sysroot cannot be read.
 pub fn find_rustc() -> Option<NormalizedPath> {
-    find_on_path("rustc")
+    let dispatcher = find_on_path("rustc")?;
+    let real = std::process::Command::new(dispatcher.as_path())
+        .args(["--print", "sysroot"])
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .and_then(|output| String::from_utf8(output.stdout).ok())
+        .map(|sysroot| {
+            std::path::Path::new(sysroot.trim())
+                .join("bin")
+                .join(format!("rustc{}", std::env::consts::EXE_SUFFIX))
+        })
+        .filter(|path| path.is_file());
+    Some(real.map_or(dispatcher, NormalizedPath::from))
 }
 
 // ─── Integration test timeout ───────────────────────────────────────────────
