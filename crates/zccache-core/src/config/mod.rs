@@ -81,7 +81,7 @@ pub use env_policy::{
     link_retry_disabled, lock_watchdog_enabled, mtime_floor_disable_requested,
     native_crash_capture_enabled, no_spawn_error, owned_flag_enabled, pack_artifacts_enabled,
     probe_bypass_enabled, quiet_enabled, summary_verbose_enabled, zccache_disabled,
-    EnvironmentVariableDeclaration, EnvironmentVariableKind, CACHE_TEST_BINS_ENV,
+    EnvironmentVariableDeclaration, EnvironmentVariableKind, PathSetting, CACHE_TEST_BINS_ENV,
     ENVIRONMENT_VARIABLES, LOCK_WATCHDOG_ENV, NATIVE_CRASH_CAPTURE_ENV, NO_SPAWN_ENV,
     SOLDR_LOCK_WATCHDOG_ENV,
 };

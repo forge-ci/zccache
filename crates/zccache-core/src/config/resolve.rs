@@ -6,8 +6,8 @@
 //! the cross-volume colocation logic (`ZCCACHE_COLOCATE`, issue #296) and
 //! the per-daemon-version subdir layout (issues #761 / #762 Phase 0).
 
+use super::env_policy::PathSetting;
 use super::namespace::home_dir_short_hash;
-use super::{CACHE_DIR_ENV, DAEMON_STATE_DIR_ENV, STAGING_DIR_ENV};
 use crate::NormalizedPath;
 use std::ffi::OsString;
 use std::path::Path;
@@ -20,7 +20,7 @@ use std::path::Path;
 /// together. If unset, this falls back to `~/.zccache` on all platforms.
 #[must_use]
 pub fn default_cache_dir() -> NormalizedPath {
-    default_cache_dir_from_env_value(std::env::var_os(CACHE_DIR_ENV))
+    default_cache_dir_from_env_value(PathSetting::CacheDir.raw())
 }
 
 /// Resolve the directory that owns daemon-local mutable snapshots.
@@ -32,7 +32,10 @@ pub fn default_cache_dir() -> NormalizedPath {
 #[must_use]
 pub fn daemon_state_dir() -> NormalizedPath {
     let cache_dir = default_cache_dir();
-    if let Some(value) = std::env::var_os(DAEMON_STATE_DIR_ENV).filter(|value| !value.is_empty()) {
+    if let Some(value) = PathSetting::DaemonStateDir
+        .raw()
+        .filter(|value| !value.is_empty())
+    {
         return normalize_cache_dir_override(std::path::Path::new(&value));
     }
     daemon_state_dir_from_cache_dir(&cache_dir)
@@ -41,7 +44,10 @@ pub fn daemon_state_dir() -> NormalizedPath {
 /// Resolve daemon-local state under an explicit top-level cache root.
 #[must_use]
 pub fn daemon_state_dir_from_cache_dir(cache_dir: &NormalizedPath) -> NormalizedPath {
-    if let Some(value) = std::env::var_os(DAEMON_STATE_DIR_ENV).filter(|value| !value.is_empty()) {
+    if let Some(value) = PathSetting::DaemonStateDir
+        .raw()
+        .filter(|value| !value.is_empty())
+    {
         return normalize_cache_dir_override(std::path::Path::new(&value));
     }
     daemon_state_dir_from_cache_dir_with_namespace(
@@ -127,7 +133,7 @@ impl std::fmt::Display for CacheRootSource {
 /// Used by `zccache cache-root --json` (issue #275).
 #[must_use]
 pub fn resolve_cache_root() -> (NormalizedPath, CacheRootSource) {
-    resolve_cache_root_from_env_value(std::env::var_os(CACHE_DIR_ENV))
+    resolve_cache_root_from_env_value(PathSetting::CacheDir.raw())
 }
 
 pub(super) fn resolve_cache_root_from_env_value(
@@ -148,7 +154,7 @@ pub(super) fn resolve_cache_root_from_env_value(
 /// `resolve_cache_root` which appends the version automatically.
 #[must_use]
 pub fn resolve_cache_root_top_level() -> (NormalizedPath, CacheRootSource) {
-    resolve_cache_root_top_level_from_env_value(std::env::var_os(CACHE_DIR_ENV))
+    resolve_cache_root_top_level_from_env_value(PathSetting::CacheDir.raw())
 }
 
 pub(super) fn resolve_cache_root_top_level_from_env_value(
@@ -407,7 +413,7 @@ pub(super) fn sanitize_path_component(s: &str) -> String {
 /// Returns the cache directory override from `ZCCACHE_CACHE_DIR`, if set.
 #[must_use]
 pub fn cache_dir_override() -> Option<NormalizedPath> {
-    cache_dir_from_env_value(std::env::var_os(CACHE_DIR_ENV))
+    cache_dir_from_env_value(PathSetting::CacheDir.raw())
 }
 
 /// Returns the base for zccache-owned private compiler staging from
@@ -419,7 +425,7 @@ pub fn cache_dir_override() -> Option<NormalizedPath> {
 /// as [`cache_dir_override`].
 #[must_use]
 pub fn staging_dir_override() -> Option<NormalizedPath> {
-    cache_dir_from_env_value(std::env::var_os(STAGING_DIR_ENV))
+    cache_dir_from_env_value(PathSetting::StagingDir.raw())
 }
 
 fn dirs_fallback() -> NormalizedPath {
