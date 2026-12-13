@@ -119,7 +119,7 @@ async fn compile_with_env(
 }
 
 fn client_env_with_path_remap_auto() -> Vec<(String, String)> {
-    let mut env: Vec<(String, String)> = std::env::vars_os()
+    let mut env: Vec<(String, String)> = zccache_core::config::snapshot_vars_os()
         .filter_map(|(key, value)| {
             let key = key.into_string().ok()?;
             let value = value.into_string().ok()?;

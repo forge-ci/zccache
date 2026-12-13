@@ -82,7 +82,7 @@ impl Workspace {
             cwd: self.temp.path().into(),
             // rustc's linker needs the host environment (PATH; LIB on
             // MSVC); the admission variable is the test's to set.
-            env: std::env::vars()
+            env: zccache_core::config::snapshot_vars()
                 .filter(|(key, _)| key != crate::core::config::CACHE_TEST_BINS_ENV)
                 .chain(
                     env.iter()

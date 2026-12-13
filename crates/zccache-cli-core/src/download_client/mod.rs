@@ -254,7 +254,7 @@ fn spawn_daemon(bin: &Path, endpoint: &str) -> Result<(), String> {
     // configuration the daemon records itself under another cache root, where this
     // client can never find it (#2090). Same rule as the compile daemon's
     // `zccache_config_env_from`, which is behind the `cli` feature.
-    for (key, value) in std::env::vars_os() {
+    for (key, value) in zccache_core::config::snapshot_vars_os() {
         if key.to_str().is_some_and(|key| key.starts_with("ZCCACHE_")) {
             cmd.env(key, value);
         }

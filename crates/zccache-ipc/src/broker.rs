@@ -128,7 +128,9 @@ pub(crate) fn broker_lane_active() -> bool {
 /// BackendHandle publication is unaffected — the daemon still publishes its
 /// identity for discovery tooling.
 fn broker_lane_requested() -> bool {
-    std::env::var_os(RUNNING_PROCESS_FAKE_BACKEND_ENV).is_some_and(|value| !value.is_empty())
+    zccache_core::config::EnvKey::RunningProcessFakeBackend
+        .get_os()
+        .is_some_and(|value| !value.is_empty())
 }
 
 /// Re-dial a broker-resolved endpoint with zccache's own transport, reporting
@@ -243,7 +245,7 @@ impl BrokerRefusal {
 
 /// Read the fake-backend seam, honoring the disable-hatch precedence.
 fn fake_backend_endpoint_from_env() -> Option<String> {
-    let value = std::env::var_os(RUNNING_PROCESS_FAKE_BACKEND_ENV)?;
+    let value = zccache_core::config::EnvKey::RunningProcessFakeBackend.get_os()?;
     let value = value.to_string_lossy();
     if value.is_empty() {
         return None;
@@ -274,7 +276,7 @@ pub fn to_running_process_endpoint(endpoint: &str) -> String {
 mod tests {
     use super::*;
     use crate::test_env::EnvVarGuard;
-    use crate::{unique_test_endpoint, IpcListener, RUNNING_PROCESS_DISABLE_ENV};
+    use crate::{unique_test_endpoint, IpcListener};
     use kernal_api::broker_client::RefusalCode;
     use zccache_protocol::{Request, Response};
 
@@ -298,8 +300,8 @@ mod tests {
     #[tokio::test]
     async fn default_route_is_direct() {
         let _env = EnvVarGuard::unset_all(&[
-            RUNNING_PROCESS_DISABLE_ENV,
-            RUNNING_PROCESS_FAKE_BACKEND_ENV,
+            zccache_core::config::EnvKey::RunningProcessDisable,
+            zccache_core::config::EnvKey::RunningProcessFakeBackend,
         ]);
 
         let endpoint = unique_test_endpoint();
@@ -317,9 +319,9 @@ mod tests {
     async fn fake_backend_seam_routes_through_connect_to_backend() {
         let endpoint = unique_test_endpoint();
         let _env = EnvVarGuard::set_all(&[
-            (RUNNING_PROCESS_DISABLE_ENV, None),
+            (zccache_core::config::EnvKey::RunningProcessDisable, None),
             (
-                RUNNING_PROCESS_FAKE_BACKEND_ENV,
+                zccache_core::config::EnvKey::RunningProcessFakeBackend,
                 Some(to_running_process_endpoint(&endpoint)),
             ),
         ]);
@@ -349,9 +351,12 @@ mod tests {
         // with the hatch honored, the direct connect must succeed.
         let endpoint = unique_test_endpoint();
         let _env = EnvVarGuard::set_all(&[
-            (RUNNING_PROCESS_DISABLE_ENV, Some("1".to_string())),
             (
-                RUNNING_PROCESS_FAKE_BACKEND_ENV,
+                zccache_core::config::EnvKey::RunningProcessDisable,
+                Some("1".to_string()),
+            ),
+            (
+                zccache_core::config::EnvKey::RunningProcessFakeBackend,
                 Some(to_running_process_endpoint(&unique_test_endpoint())),
             ),
         ]);
@@ -372,9 +377,9 @@ mod tests {
         // the wrapper must fall back to the direct connect.
         let endpoint = unique_test_endpoint();
         let _env = EnvVarGuard::set_all(&[
-            (RUNNING_PROCESS_DISABLE_ENV, None),
+            (zccache_core::config::EnvKey::RunningProcessDisable, None),
             (
-                RUNNING_PROCESS_FAKE_BACKEND_ENV,
+                zccache_core::config::EnvKey::RunningProcessFakeBackend,
                 Some(to_running_process_endpoint(&unique_test_endpoint())),
             ),
         ]);
@@ -430,10 +435,8 @@ mod tests {
         if expect_broker {
             // Re-point the seam at this run's endpoint (the caller holds
             // the env lock for the whole measurement).
-            std::env::set_var(
-                RUNNING_PROCESS_FAKE_BACKEND_ENV,
-                to_running_process_endpoint(&endpoint),
-            );
+            zccache_core::config::EnvKey::RunningProcessFakeBackend
+                .set_var(to_running_process_endpoint(&endpoint));
         }
         let listener = IpcListener::bind(&endpoint).unwrap();
         let server = spawn_counting_ping_server(listener, samples);
@@ -470,8 +473,11 @@ mod tests {
         const SAMPLES: usize = 100;
 
         let _env = EnvVarGuard::set_all(&[
-            (RUNNING_PROCESS_DISABLE_ENV, None),
-            (RUNNING_PROCESS_FAKE_BACKEND_ENV, None),
+            (zccache_core::config::EnvKey::RunningProcessDisable, None),
+            (
+                zccache_core::config::EnvKey::RunningProcessFakeBackend,
+                None,
+            ),
         ]);
 
         // Warmup both lanes (first-connect costs: pipe namespace setup,
@@ -481,7 +487,7 @@ mod tests {
 
         measure_connect_roundtrip_ms(WARMUP, true).await;
         let mut broker = measure_connect_roundtrip_ms(SAMPLES, true).await;
-        std::env::remove_var(RUNNING_PROCESS_FAKE_BACKEND_ENV);
+        zccache_core::config::EnvKey::RunningProcessFakeBackend.remove_var();
 
         direct.sort_by(|a, b| a.partial_cmp(b).unwrap());
         broker.sort_by(|a, b| a.partial_cmp(b).unwrap());

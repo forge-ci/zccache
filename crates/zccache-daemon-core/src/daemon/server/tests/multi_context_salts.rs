@@ -389,7 +389,7 @@ async fn compile_multi_with_cpath(
     compile_args: &[String],
     cpath: &str,
 ) -> bool {
-    let mut client_env: Vec<(String, String)> = std::env::vars().collect();
+    let mut client_env: Vec<(String, String)> = zccache_core::config::snapshot_vars().collect();
     client_env.push(("CPATH".to_string(), cpath.to_string()));
     match handle_compile_ephemeral(
         &server.state,

@@ -787,6 +787,7 @@ pub fn check_running_daemon_for(endpoint: &str) -> Option<u32> {
 pub(crate) mod test_env {
     use std::ffi::OsString;
     use std::sync::{Mutex, MutexGuard};
+    use zccache_core::config::EnvKey;
 
     pub(crate) static ENV_LOCK: Mutex<()> = Mutex::new(());
 
@@ -794,30 +795,26 @@ pub(crate) mod test_env {
     /// restores the previous values on drop.
     pub(crate) struct EnvVarGuard {
         _lock: MutexGuard<'static, ()>,
-        saved: Vec<(&'static str, Option<OsString>)>,
+        saved: Vec<(EnvKey, Option<OsString>)>,
     }
 
     impl EnvVarGuard {
-        pub(crate) fn set_all(vars: &[(&'static str, Option<String>)]) -> Self {
+        pub(crate) fn set_all(vars: &[(EnvKey, Option<String>)]) -> Self {
             let lock = ENV_LOCK
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let saved = vars
-                .iter()
-                .map(|(key, _)| (*key, std::env::var_os(key)))
-                .collect();
+            let saved = vars.iter().map(|(key, _)| (*key, key.get_os())).collect();
             for (key, value) in vars {
                 match value {
-                    Some(value) => std::env::set_var(key, value),
-                    None => std::env::remove_var(key),
+                    Some(value) => key.set_var(value),
+                    None => key.remove_var(),
                 }
             }
             Self { _lock: lock, saved }
         }
 
-        pub(crate) fn unset_all(keys: &[&'static str]) -> Self {
-            let vars: Vec<(&'static str, Option<String>)> =
-                keys.iter().map(|key| (*key, None)).collect();
+        pub(crate) fn unset_all(keys: &[EnvKey]) -> Self {
+            let vars: Vec<(EnvKey, Option<String>)> = keys.iter().map(|key| (*key, None)).collect();
             Self::set_all(&vars)
         }
     }
@@ -826,8 +823,8 @@ pub(crate) mod test_env {
         fn drop(&mut self) {
             for (key, value) in &self.saved {
                 match value {
-                    Some(value) => std::env::set_var(key, value),
-                    None => std::env::remove_var(key),
+                    Some(value) => key.set_var(value),
+                    None => key.remove_var(),
                 }
             }
         }
