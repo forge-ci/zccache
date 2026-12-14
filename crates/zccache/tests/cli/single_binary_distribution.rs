@@ -2,7 +2,6 @@
 //! both daemon entry points under exact argv[0] names.
 
 use std::process::Command;
-use zccache_core::config::CommandEnvExt as _;
 
 #[test]
 fn zccache_copy_dispatches_as_download_daemon() {
@@ -39,6 +38,7 @@ fn zccache_copy_dispatches_as_download_daemon() {
 fn an_unreachable_download_daemon_on_a_custom_endpoint_is_replaced() {
     use std::path::{Path, PathBuf};
     use std::time::{Duration, Instant};
+    use zccache_core::config::CommandEnvExt as _;
 
     const BUDGET: Duration = Duration::from_secs(30);
 

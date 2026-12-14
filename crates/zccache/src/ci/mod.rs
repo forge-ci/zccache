@@ -26,12 +26,12 @@
 //!    its daemon could be reaped.
 
 use crate::core::NormalizedPath;
+use crate::core::config::EnvKey;
 use std::fs;
 use std::io::Write;
 use std::path::Path;
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
-use zccache_core::config::EnvKey;
 
 use wait_timeout::ChildExt;
 
@@ -43,7 +43,7 @@ pub const DEFAULT_TIMEOUT_SECS: u64 = 300;
 /// Resolve the wall-clock timeout from the environment, falling back to
 /// [`DEFAULT_TIMEOUT_SECS`].
 pub fn resolve_timeout() -> Duration {
-    let secs = zccache_core::config::EnvKey::ZccacheCiTimeoutSecs
+    let secs = EnvKey::ZccacheCiTimeoutSecs
         .var()
         .ok()
         .and_then(|v| v.parse::<u64>().ok())
