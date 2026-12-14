@@ -33,28 +33,33 @@ env:
 jobs:
   linux:
     name: Linux
-    needs: ci-mode
+    needs: [select-pool, ci-mode]
     permissions:
       actions: read
       contents: read
       pull-requests: read
     uses: ./.github/workflows/ci-linux.yml
+    with:
+      priority-runner: ${{ needs.select-pool.outputs.priority }}
     secrets: inherit
 
   python-tests:
     name: Python Tests
-    needs: ci-mode
+    needs: [select-pool, ci-mode]
     uses: ./.github/workflows/python-tests.yml
+    with:
+      priority-runner: ${{ needs.select-pool.outputs.priority }}
     secrets: inherit
 
   # GEN-022 / forge-ci/ci.yml#409: a queue ref carries the base commit
   # (gh-readonly-queue/main/pr-<N>-<sha>), so the concurrency group above never
   # pairs a PR's rebuilt queue run with the one main's movement replaced; this
-  # cancels the older one. This control job starts independently of Dell capacity.
+  # cancels the older one. The priority selector runs before this control job.
   cancel-superseded:
+    needs: select-pool
     name: Cancel superseded queue runs
     if: ${{ !cancelled() && github.event_name == 'merge_group' }}
-    runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-24.04' }}
+    runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(needs.select-pool.outputs.priority || vars.FORGE_POOL_LABELS) || 'ubuntu-24.04' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -69,24 +74,22 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 -m ci.cancel_superseded
 
-  # GEN-034: Dell-first Signal pool routing for the unified `lint` job,
-  # falling back cleanly to hosted ubuntu-24.04 on forks or pool outage.
+  # GEN-034: Select the merge-queue priority lane for shared Dell jobs.
   select-pool:
     name: Select runner pool
     runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-24.04' }}
     timeout-minutes: 2
     permissions: {}
     outputs:
-      runs-on: ${{ steps.pool.outputs.runs-on }}
-      pool: ${{ steps.pool.outputs.pool }}
+      priority: ${{ steps.pool.outputs.pool == 'true' && steps.pool.outputs.runs-on || '' }}
     steps:
       - id: pool
-        uses: forge-ci/ci.yml/actions/pool-select@f8fc3b6771d6fb9ca5444d86e7a88ef04a3057b7
+        if: vars.FORGE_POOL_MODE != 'hosted'
+        uses: forge-ci/ci.yml/actions/pool-select@53d9879869d6d02e5fd7f921c40a5f9c1cda747d
         with:
           labels: ${{ vars.FORGE_POOL_LABELS }}
           fallback: ubuntu-24.04
-          source: signal
-          mode: prefer
+          source: merge-queue
 
   # forge-ci/ci.yml GATE-002/003/008/010/020 (#594/#622): reads the PR base's
   # ci-attestations.yml / local-gate.toml and decides whether this PR or queue
@@ -95,9 +98,9 @@ jobs:
   # push/dispatch/schedule. Client-optional: unattested heads exit 0 with
   # skip_lint=false and run the single `lint` job on warm Dell runners.
   ci-mode:
-    needs: cache-pre-prune
+    needs: [select-pool, cache-pre-prune]
     name: CI mode
-    runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && needs.cache-pre-prune.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-24.04' }}
+    runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && needs.cache-pre-prune.outputs.pool-unavailable != 'true' && fromJSON(needs.select-pool.outputs.priority || vars.FORGE_POOL_LABELS) || 'ubuntu-24.04' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -148,7 +151,7 @@ jobs:
   # Reserve a leased runner, which carries the trust class and the snapshot.
   pool-lint:
     name: Select Lint runner
-    needs: [cache-pre-prune, ci-mode]
+    needs: [select-pool, cache-pre-prune, ci-mode]
     if: ${{ !cancelled() }}
     runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-24.04' }}
     timeout-minutes: 2
@@ -161,7 +164,7 @@ jobs:
         id: select
         if: ${{ vars.FORGE_POOL_LABELS != '' && vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LEASE_CLASS != '' && needs.cache-pre-prune.outputs.pool-unavailable != 'true' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
         continue-on-error: true
-        uses: forge-ci/ci.yml/actions/pool-select@52f6ada3ed0cb8622e31f1a16d506fb853b731b0
+        uses: forge-ci/ci.yml/actions/pool-select@53d9879869d6d02e5fd7f921c40a5f9c1cda747d
         with:
           labels: ${{ vars.FORGE_POOL_LABELS }}
           source: lease
@@ -170,7 +173,7 @@ jobs:
           # Forge-ci first: a declined lease falls back to the Dell pool
           # (legacy JIT, still a Dell), not hosted. Forks and an unavailable
           # pool skip this step; the job output default keeps them hosted.
-          fallback: ${{ vars.FORGE_POOL_LABELS }}
+          fallback: ${{ needs.select-pool.outputs.priority || vars.FORGE_POOL_LABELS }}
 
   lint:
     name: Lint (soldr lint)
@@ -257,7 +260,7 @@ jobs:
   # Reserve a leased runner, which carries the trust class and the snapshot.
   pool-dylint-libraries:
     name: Select Dylint library tests runner
-    needs: [cache-pre-prune, ci-mode]
+    needs: [select-pool, cache-pre-prune, ci-mode]
     if: ${{ !cancelled() }}
     runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-24.04' }}
     timeout-minutes: 2
@@ -270,7 +273,7 @@ jobs:
         id: select
         if: ${{ vars.FORGE_POOL_LABELS != '' && vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LEASE_CLASS != '' && needs.cache-pre-prune.outputs.pool-unavailable != 'true' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
         continue-on-error: true
-        uses: forge-ci/ci.yml/actions/pool-select@52f6ada3ed0cb8622e31f1a16d506fb853b731b0
+        uses: forge-ci/ci.yml/actions/pool-select@53d9879869d6d02e5fd7f921c40a5f9c1cda747d
         with:
           labels: ${{ vars.FORGE_POOL_LABELS }}
           source: lease
@@ -279,7 +282,7 @@ jobs:
           # Forge-ci first: a declined lease falls back to the Dell pool
           # (legacy JIT, still a Dell), not hosted. Forks and an unavailable
           # pool skip this step; the job output default keeps them hosted.
-          fallback: ${{ vars.FORGE_POOL_LABELS }}
+          fallback: ${{ needs.select-pool.outputs.priority || vars.FORGE_POOL_LABELS }}
 
   dylint-libraries:
     name: Dylint library tests
@@ -352,8 +355,8 @@ jobs:
       SOLDR_S3_CACHE_ACCESS_KEY: ${{ secrets.SOLDR_S3_CACHE_ACCESS_KEY }}
       SOLDR_S3_CACHE_SECRET_KEY: ${{ secrets.SOLDR_S3_CACHE_SECRET_KEY }}
     name: MSRV (1.95.0)
-    needs: [cache-pre-prune, ci-mode]
-    runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && needs.cache-pre-prune.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-latest' }}
+    needs: [select-pool, cache-pre-prune, ci-mode]
+    runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && needs.cache-pre-prune.outputs.pool-unavailable != 'true' && fromJSON(needs.select-pool.outputs.priority || vars.FORGE_POOL_LABELS) || 'ubuntu-latest' }}
     timeout-minutes: 55
     # setup-soldr#347: opt this job into post-step cache eviction.
     # actions: write is required for cache.deleteActionsCacheById.
@@ -433,11 +436,11 @@ jobs:
       SOLDR_S3_CACHE_ACCESS_KEY: ${{ secrets.SOLDR_S3_CACHE_ACCESS_KEY }}
       SOLDR_S3_CACHE_SECRET_KEY: ${{ secrets.SOLDR_S3_CACHE_SECRET_KEY }}
     name: Miss overhead budget
-    needs: [cache-pre-prune, ci-mode]
+    needs: [select-pool, cache-pre-prune, ci-mode]
     # zccache#1670: gate per-TU cache-miss overhead (request wall time minus
     # the compiler child's run time). Routes Dell-first via FORGE_POOL_LABELS,
     # falling back to hosted ubuntu-24.04 on forks or pool outage.
-    runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && needs.cache-pre-prune.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-24.04' }}
+    runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && needs.cache-pre-prune.outputs.pool-unavailable != 'true' && fromJSON(needs.select-pool.outputs.priority || vars.FORGE_POOL_LABELS) || 'ubuntu-24.04' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6
@@ -556,7 +559,7 @@ jobs:
     name: Cache janitor
     needs: [cancel-superseded, select-pool, linux, python-tests, ci-mode, cache-pre-prune, lint, dylint-libraries, msrv, reflink-e2e, miss-overhead, msvc-cl-cache]
     if: always() && github.event_name != 'pull_request'
-    runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && needs.cache-pre-prune.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-24.04' }}
+    runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && needs.cache-pre-prune.outputs.pool-unavailable != 'true' && fromJSON(needs.select-pool.outputs.priority || vars.FORGE_POOL_LABELS) || 'ubuntu-24.04' }}
     timeout-minutes: 5
     concurrency:
       group: cache-janitor
@@ -590,7 +593,7 @@ jobs:
     name: CI summary
     needs: [cancel-superseded, select-pool, pool-lint, pool-dylint-libraries, cache-janitor, linux, python-tests, ci-mode, cache-pre-prune, lint, dylint-libraries, msrv, reflink-e2e, miss-overhead, msvc-cl-cache]
     if: ${{ always() }}
-    runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && needs.cache-pre-prune.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-24.04' }}
+    runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && needs.cache-pre-prune.outputs.pool-unavailable != 'true' && fromJSON(needs.select-pool.outputs.priority || vars.FORGE_POOL_LABELS) || 'ubuntu-24.04' }}
     timeout-minutes: 10
     permissions:
       contents: read

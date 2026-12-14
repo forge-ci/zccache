@@ -58,7 +58,7 @@ def test_native_python_job_builds_every_extension_separately() -> None:
     native = _job(WORKFLOW.read_text(encoding="utf-8"), "native-pytest")
     build = _step(native, "Build native Python test artifacts")
 
-    assert "fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-latest'" in native
+    assert "fromJSON(inputs.priority-runner || vars.FORGE_POOL_LABELS) || 'ubuntu-latest'" in native
     assert "forge-ci/setup-soldr@301830f80e2e1868eb6e70f5dcdffdce861c9144" in native
     assert "toolchain: 1.95.0" in native
     expected_builds = (
