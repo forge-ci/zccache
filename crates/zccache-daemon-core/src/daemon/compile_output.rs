@@ -646,26 +646,18 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
     #[tokio::test]
     async fn first_chunk_arrives_while_child_is_still_running() {
-        use tokio::io::AsyncWriteExt;
-        use tokio::net::unix::pipe::OpenOptions;
-        use zccache_core::wait::{output_for, PROBE};
+        use zccache_core::wait::PROBE;
 
+        if crate::platform::host::is_windows() {
+            return;
+        }
+
+        // The child holds its second line until the test creates this file, so
+        // the first chunk can only arrive while the child is still running.
         let temp = tempfile::tempdir().expect("tempdir");
         let gate_path = temp.path().join("release");
-        let fifo = output_for(kernal_api::SpawnSpec::new("mkfifo").arg(&gate_path), PROBE)
-            .expect("create release FIFO");
-        assert!(fifo.exit.is_success(), "mkfifo failed: {:?}", fifo.stderr);
-        // Keep a read end open so opening the writer does not depend on spawn
-        // order. Only the child reads the release byte.
-        let _gate_reader = OpenOptions::new()
-            .open_receiver(&gate_path)
-            .expect("gate reader");
-        let mut gate = OpenOptions::new()
-            .open_sender(&gate_path)
-            .expect("gate writer");
 
         let (sender, mut chunks) = async_engine::channel(8);
         let context = OutputContext::new(sender);
@@ -673,7 +665,7 @@ mod tests {
         let command = kernal_api::SpawnSpec::new("sh")
             .args([
                 "-c",
-                r#"printf 'first\n' >&2 && IFS= read -r release < "$1" && printf 'second\n' >&2"#,
+                r#"printf 'first\n' >&2; while [ ! -e "$1" ]; do sleep 0.01; done; printf 'second\n' >&2"#,
                 "streaming-fixture",
             ])
             .arg(&gate_path);
@@ -702,10 +694,7 @@ mod tests {
         };
         assert!(matches!(first, OutputChunk::Stderr(bytes) if bytes == b"first\n"));
 
-        tokio::time::timeout(PROBE, gate.write_all(b"\n"))
-            .await
-            .expect("release write timed out")
-            .expect("release child");
+        std::fs::write(&gate_path, b"release").expect("release child");
         let (process, capture) = tokio::time::timeout(PROBE, operation)
             .await
             .expect("child did not finish after release");
