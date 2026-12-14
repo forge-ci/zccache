@@ -646,18 +646,37 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn first_chunk_arrives_while_child_is_still_running() {
-        if crate::platform::host::is_windows() {
-            return;
-        }
+        use tokio::io::AsyncWriteExt;
+        use tokio::net::unix::pipe::OpenOptions;
+        use zccache_core::wait::{output_for, PROBE};
+
+        let temp = tempfile::tempdir().expect("tempdir");
+        let gate_path = temp.path().join("release");
+        let fifo = output_for(kernal_api::SpawnSpec::new("mkfifo").arg(&gate_path), PROBE)
+            .expect("create release FIFO");
+        assert!(fifo.exit.is_success(), "mkfifo failed: {:?}", fifo.stderr);
+        // Keep a read end open so opening the writer does not depend on spawn
+        // order. Only the child reads the release byte.
+        let _gate_reader = OpenOptions::new()
+            .open_receiver(&gate_path)
+            .expect("gate reader");
+        let mut gate = OpenOptions::new()
+            .open_sender(&gate_path)
+            .expect("gate writer");
+
         let (sender, mut chunks) = async_engine::channel(8);
         let context = OutputContext::new(sender);
         let (raw_sender, raw_receiver) = async_engine::channel(8);
-        let command = kernal_api::SpawnSpec::new("sh").args([
-            "-c",
-            "printf 'first\\n' >&2; sleep 1; printf 'second\\n' >&2",
-        ]);
+        let command = kernal_api::SpawnSpec::new("sh")
+            .args([
+                "-c",
+                r#"printf 'first\n' >&2 && IFS= read -r release < "$1" && printf 'second\n' >&2"#,
+                "streaming-fixture",
+            ])
+            .arg(&gate_path);
 
         let process = crate::daemon::process::async_builder_output_with_priority_stdin(
             command,
@@ -677,17 +696,20 @@ mod tests {
         };
         tokio::pin!(operation);
 
-        let started = std::time::Instant::now();
         let first = tokio::select! {
-            chunk = chunks.recv_within(std::time::Duration::from_secs(10)) => chunk.expect("first output chunk"),
+            chunk = chunks.recv_within(PROBE) => chunk.expect("first output chunk"),
             _ = &mut operation => panic!("child exited before first output callback"),
         };
-        assert!(started.elapsed() < std::time::Duration::from_millis(800));
         assert!(matches!(first, OutputChunk::Stderr(bytes) if bytes == b"first\n"));
 
-        let (process, capture) = operation.await;
+        tokio::time::timeout(PROBE, gate.write_all(b"\n"))
+            .await
+            .expect("release write timed out")
+            .expect("release child");
+        let (process, capture) = tokio::time::timeout(PROBE, operation)
+            .await
+            .expect("child did not finish after release");
         assert!(process.status.success());
-        assert!(started.elapsed() >= std::time::Duration::from_millis(800));
         assert_eq!(capture.stderr, b"first\nsecond\n");
     }
 
