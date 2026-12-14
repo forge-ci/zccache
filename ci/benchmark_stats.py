@@ -328,7 +328,7 @@ def run_benchmarks(log_path: Path) -> str:
             result = subprocess.run(
                 command,
                 cwd=REPO_ROOT,
-                env=env,
+                env=_env.child_env(env),
                 text=True,
                 encoding="utf-8",
                 errors="replace",

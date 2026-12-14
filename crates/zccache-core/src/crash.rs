@@ -74,19 +74,18 @@ fn native_spool_dir() -> PathBuf {
 ///
 /// Must run before `install`, which resolves the directory when it arms.
 fn point_native_spool_at_this_cache_dir() {
-    if std::env::var_os(kernal_api::crash::spool::SPOOL_DIR_ENV).is_some() {
+    if crate::config::EnvKey::KernalApiCrashSpoolDir
+        .get_os()
+        .is_some()
+    {
         return;
     }
     let spool = native_spool_dir();
     if super::config::create_dir_all_private(&spool).is_err() {
         return;
     }
-    // Safe here in practice: `install` is called once from `main` before this
-    // process starts any threads, which is the only ordering that makes a
-    // `set_var` race possible.
-    unsafe {
-        std::env::set_var(kernal_api::crash::spool::SPOOL_DIR_ENV, &spool);
-    }
+    // Install runs before worker threads start.
+    crate::config::EnvKey::KernalApiCrashSpoolDir.set_var(&spool);
 }
 
 /// Name a fault the way an operator reading a filename expects.

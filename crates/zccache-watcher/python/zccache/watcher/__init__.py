@@ -11,15 +11,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
+from zccache.watcher._env import EnvKey
 from zccache.watcher._native import NativeWatcher
 
 
 def file_watcher_enabled() -> bool:
-    return os.getenv("NO_FILE_WATCHING", "0") != "1"
+    return EnvKey.NO_FILE_WATCHING.get("0") != "1"
 
 
 def file_watcher_set(enabled: bool) -> None:
-    os.environ["NO_FILE_WATCHING"] = "0" if enabled else "1"
+    EnvKey.NO_FILE_WATCHING.set_value("0" if enabled else "1")
 
 
 def _log_keyboard_interrupt_stop() -> None:

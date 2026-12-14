@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import re
 import shutil
 import statistics
@@ -14,6 +13,8 @@ from pathlib import Path
 from typing import Any
 
 from ci import perf_local, perf_standalone
+
+from ci import typed_env as _env
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -356,7 +357,7 @@ def _docker_command(
         "-e",
         "SOLDR_DAEMON_REQUIRED=1",
     ]
-    for name, value in os.environ.items():
+    for name, value in _env.snapshot().items():
         if name.startswith("ZCCACHE_"):
             command.extend(["-e", f"{name}={value}"])
     command.append(IMAGE)

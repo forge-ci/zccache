@@ -145,6 +145,7 @@ def test_authenticode_status_drops_inherited_psmodulepath(monkeypatch) -> None:
     PSModulePath and cannot autoload Microsoft.PowerShell.Security
     (CouldNotAutoloadMatchingModule), which failed release run 41536370526.
     The child must get the environment without PSModulePath."""
+    monkeypatch.setenv("PATH", "inherited-search-path")
     monkeypatch.setenv("PSModulePath", r"C:\Program Files\PowerShell\7\Modules")
     seen: dict = {}
 
@@ -162,4 +163,4 @@ def test_authenticode_status_drops_inherited_psmodulepath(monkeypatch) -> None:
     assert seen["argv"][0] == "powershell"
     assert seen["env"] is not None
     assert not any(k.upper() == "PSMODULEPATH" for k in seen["env"])
-    assert seen["env"].get("PATH") == sign.os.environ.get("PATH")
+    assert seen["env"].get("PATH") == "inherited-search-path"

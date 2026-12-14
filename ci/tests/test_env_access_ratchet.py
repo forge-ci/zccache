@@ -112,3 +112,45 @@ def test_rename_carries_its_baseline(tmp_path):
     growth, checked = _evaluate(repo)
     assert checked == 1
     assert growth == []
+
+
+def test_child_env_requires_direct_ci_adapter_call():
+    prefix = "from ci import typed_env as _env\n"
+    call = "run(env=_env.child_env(base))"
+    assert ratchet.python_count(prefix + call) == 0
+    assert ratchet.python_count(prefix + "run(env=_env.snapshot())") == 0
+    assert ratchet.python_count(call) == 1
+    assert ratchet.python_count(prefix + "run(env=other.child_env(base))") == 1
+    assert ratchet.python_count(prefix + "run(env=_env.child_env(os.environ))") == 1
+    assert ratchet.python_count(prefix + "run(env={**_env.snapshot(), 'X': '1'})") == 1
+    assert ratchet.python_count(prefix + "run(env=env)") == 1
+
+
+def test_child_env_local_must_be_unmodified_and_unambiguous():
+    prefix = "from ci import typed_env as _env\ndef f():\n    child = _env.child_env(base)\n"
+    call = "    run(env=child)\n"
+    assert ratchet.python_count(prefix + call) == 0
+    for change in ("child['X'] = '1'", "child.update(extra)", "child = other", "child |= extra"):
+        assert ratchet.python_count(prefix + "    " + change + "\n" + call) == 1
+    assert ratchet.python_count(prefix + "    def g(child):\n    " + call) == 1
+
+
+def test_only_exact_fixture_sources_are_separate():
+    for path in ratchet.FIXTURE_SHA256:
+        source = (Path(__file__).resolve().parents[2] / path).read_text(encoding="utf-8")
+        raw = ratchet.rust_count(source)
+        assert raw > 0
+        assert ratchet.count(path, source) == 0
+        assert ratchet.count(path, source.replace("\n", "\r\n")) == 0
+        assert ratchet.count("other.rs", source) == raw
+        assert ratchet.count(path, source + "// edited") == raw
+        assert ratchet.count(path, source + RAW) == raw + 1
+
+
+def test_zero_gate_rejects_existing_raw_access_without_merge_base(tmp_path, monkeypatch):
+    repo = _repo(tmp_path)
+    _commit(repo, {"src/lib.rs": RAW}, "existing raw access")
+    monkeypatch.chdir(repo)
+    assert ratchet.main([]) == 1
+    (repo / "src/lib.rs").write_text(TYPED, encoding="utf-8")
+    assert ratchet.main([]) == 0

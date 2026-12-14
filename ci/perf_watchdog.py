@@ -17,6 +17,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Callable
 
+import sys
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from ci import typed_env as _env
+from ci.env_keys import EnvKey
+
 
 TIMEOUT_EXIT_CODE = 124
 
@@ -39,7 +47,7 @@ class CommandResult:
 
 
 def config_from_env(env: dict[str, str] | None = None) -> WatchdogConfig:
-    values = os.environ if env is None else env
+    values = _env.snapshot() if env is None else env
 
     def number(name: str, default: float) -> float:
         value = float(values.get(name, default))
@@ -80,13 +88,11 @@ def run_streamed_command(
     runtime_roots_file = _runtime_roots_file(output_dir, label)
     runtime_roots_file.parent.mkdir(parents=True, exist_ok=True)
     runtime_roots_file.unlink(missing_ok=True)
-    child_env = env.copy()
-    child_env["PERF_GUARD_RUNTIME_ROOTS_FILE"] = str(runtime_roots_file)
 
     with subprocess.Popen(
         command,
         cwd=cwd,
-        env=child_env,
+        env=_env.child_env(env, values={EnvKey.PERF_GUARD_RUNTIME_ROOTS_FILE: str(runtime_roots_file)}),
         text=True,
         encoding="utf-8",
         errors="replace",
@@ -591,7 +597,7 @@ def _is_lite_console_line(line: str) -> bool:
 
 
 def _append_step_summary(markdown: str) -> None:
-    path = os.environ.get("GITHUB_STEP_SUMMARY")
+    path = _env.get(EnvKey.GITHUB_STEP_SUMMARY)
     if path:
         with Path(path).open("a", encoding="utf-8") as summary:
             summary.write(markdown.rstrip() + "\n\n")

@@ -117,7 +117,7 @@ exit "$final_status"
             pre_guard,
         ],
         cwd=tmp_path,
-        env=env,
+        env=_env.child_env(env),
         check=False,
         text=True,
         capture_output=True,

@@ -6,13 +6,14 @@ import os
 import shutil
 import subprocess
 
+from ci import typed_env as _env
+from ci.env_keys import EnvKey
+
 WINDOWS_MSVC_SUFFIX = "-pc-windows-msvc"
 
 
 def clean_env() -> dict[str, str]:
-    env = os.environ.copy()
-    env.pop("VIRTUAL_ENV", None)
-    return env
+    return _env.child_env(remove=(EnvKey.VIRTUAL_ENV,))
 
 
 def rustc_host() -> str | None:
@@ -29,7 +30,7 @@ def rustc_host() -> str | None:
         text=True,
         encoding="utf-8",
         errors="replace",
-        env=clean_env(),
+        env=_env.child_env(clean_env()),
     )
     if result.returncode != 0:
         return None

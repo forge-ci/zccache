@@ -8,6 +8,8 @@ from pathlib import Path
 import tomllib
 import yaml
 
+from ci import typed_env as _env
+from ci.env_keys import EnvKey
 from ci import local_gate
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -218,27 +220,25 @@ def test_rustc_argfile_regressions_run_in_hosted_ci() -> None:
 
 
 def test_integration_workflow_summary_handles_colored_nextest(tmp_path) -> None:
-    import os
     import subprocess
     block = _job_block('integration.yml', 'integration')
     script = block.split('          if [ $status -ne 0 ]; then', 1)[1].split('          exit $status', 1)[0]
     (tmp_path / 'test-output.txt').write_text('\x1b[31;1m        FAIL\x1b[0m [0.3s] crate test_name\n')
     summary = tmp_path / 'summary'
     proc = subprocess.run(['bash', '-c', 'status=100\nif [ $status -ne 0 ]; then' + script], cwd=tmp_path,
-                          env={**os.environ, 'GITHUB_STEP_SUMMARY': str(summary)}, timeout=10)
+                          env=_env.child_env(values={EnvKey.GITHUB_STEP_SUMMARY: str(summary)}), timeout=10)
     assert proc.returncode == 0
     assert 'FAIL [0.3s] crate test_name' in ' '.join(summary.read_text().split())
 
 
 def test_integration_workflow_unknown_failure_is_explicit(tmp_path) -> None:
-    import os
     import subprocess
     block = _job_block('integration.yml', 'integration')
     script = block.split('          if [ $status -ne 0 ]; then', 1)[1].split('          exit $status', 1)[0]
     (tmp_path / 'test-output.txt').write_text('runner disappeared\n')
     summary = tmp_path / 'summary'
     subprocess.run(['bash', '-c', 'status=137\nif [ $status -ne 0 ]; then' + script], cwd=tmp_path,
-                   env={**os.environ, 'GITHUB_STEP_SUMMARY': str(summary)}, timeout=10, check=True)
+                   env=_env.child_env(values={EnvKey.GITHUB_STEP_SUMMARY: str(summary)}), timeout=10, check=True)
     assert 'unknown failure (exit 137)' in summary.read_text()
 
 

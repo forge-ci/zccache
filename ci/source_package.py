@@ -17,6 +17,7 @@ from setuptools import Extension
 from setuptools.command.build_ext import build_ext
 from setuptools.command.editable_wheel import editable_wheel
 
+from ci import typed_env as _env
 from ci.soldr import cargo_command, rust_tool_command, self_build_env
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -44,7 +45,7 @@ class RustBuildExt(build_ext):
         target_dir = Path(env.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
         env["CARGO_TARGET_DIR"] = str(target_dir)
         info = subprocess.check_output(
-            rust_tool_command("rustc", "-vV"), cwd=ROOT, env=env, text=True
+            rust_tool_command("rustc", "-vV"), cwd=ROOT, env=_env.child_env(env), text=True
         )
         host = next(
             line.removeprefix("host: ")
@@ -66,7 +67,7 @@ class RustBuildExt(build_ext):
                 "zccache-fp",
             ),
             cwd=ROOT,
-            env=env,
+            env=_env.child_env(env),
             check=True,
         )
         # Separate invocations preserve each PyO3 library's link configuration.
@@ -75,7 +76,7 @@ class RustBuildExt(build_ext):
             subprocess.run(
                 cargo_command(*common, "-p", package, "--lib", *features),
                 cwd=ROOT,
-                env=env,
+                env=_env.child_env(env),
                 check=True,
             )
             filename = (

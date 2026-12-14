@@ -6,7 +6,6 @@ installing the wheel assembled from that platform's native artifacts.
 
 from __future__ import annotations
 
-import os
 import shutil
 import subprocess
 import tempfile
@@ -14,9 +13,17 @@ import threading
 import uuid
 from pathlib import Path
 
+import sys
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from ci import typed_env as _env
+from ci.env_keys import EnvKey
+
 
 def _dump_daemon_logs() -> None:
-    cache_dir = os.environ.get("ZCCACHE_CACHE_DIR")
+    cache_dir = _env.get(EnvKey.ZCCACHE_CACHE_DIR)
     if not cache_dir:
         return
     for log in sorted(Path(cache_dir).rglob("*.log")):
@@ -55,8 +62,8 @@ def main() -> None:
     with tempfile.TemporaryDirectory(
         prefix="zccache-exec-cached-", ignore_cleanup_errors=True
     ) as temp:
-        os.environ["ZCCACHE_CACHE_DIR"] = str(Path(temp) / "cache")
-        os.environ["ZCCACHE_DAEMON_NAMESPACE"] = namespace
+        _env.set_value(EnvKey.ZCCACHE_CACHE_DIR, str(Path(temp) / "cache"))
+        _env.set_value(EnvKey.ZCCACHE_DAEMON_NAMESPACE, namespace)
         source = Path(temp) / "input.txt"
         source.write_bytes(b"input-v1")
 
@@ -135,7 +142,7 @@ def main() -> None:
                 raise AssertionError("runner exception was not propagated")
 
             missing_namespace = f"{namespace}-missing"
-            os.environ["ZCCACHE_DAEMON_NAMESPACE"] = missing_namespace
+            _env.set_value(EnvKey.ZCCACHE_DAEMON_NAMESPACE, missing_namespace)
             unavailable_runner_called = False
 
             def unavailable_runner() -> bytes:
@@ -157,7 +164,7 @@ def main() -> None:
                 raise AssertionError("daemon-unavailable call unexpectedly succeeded")
             assert not unavailable_runner_called
         finally:
-            os.environ["ZCCACHE_DAEMON_NAMESPACE"] = namespace
+            _env.set_value(EnvKey.ZCCACHE_DAEMON_NAMESPACE, namespace)
             subprocess.run(
                 [binary, "stop"],
                 check=False,

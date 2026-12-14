@@ -49,10 +49,16 @@ import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
-from datetime import datetime
 from pathlib import Path
 
 import tomllib
+
+import sys
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from ci import typed_env as _env
 
 ROOT = Path(__file__).resolve().parent.parent
 # Workflow checkouts use the same pin (guarded by ci/tests/test_local_gate.py).
@@ -148,7 +154,7 @@ def shared_target_dir(lane: str, environ: dict[str, str] | None = None) -> str |
     None on CI (runners keep their own cached target) or when the caller
     already chose CARGO_TARGET_DIR.
     """
-    environ = os.environ if environ is None else environ
+    environ = _env.snapshot() if environ is None else environ
     if environ.get("CI") or environ.get("CARGO_TARGET_DIR"):
         return None
     home = environ.get("SOLDR_HOME") or str(Path.home() / ".soldr")
@@ -329,7 +335,7 @@ def run_captured(argv: list[str], env: dict[str, str] | None = None) -> Captured
         proc = subprocess.run(
             argv,
             cwd=ROOT,
-            env=env,
+            env=_env.child_env(env),
             stdin=subprocess.DEVNULL,
             stdout=out,
             stderr=subprocess.STDOUT,
@@ -346,7 +352,7 @@ def _run(check: Check) -> Result:
         return Result(check, 127, 0.0, f"{check.argv[0]}: not found on PATH")
     target = shared_target_dir(check.lane)
     extra = {**dict(check.env), **({"CARGO_TARGET_DIR": target} if target else {})}
-    env = {**os.environ, **extra} if extra else None
+    env = {**_env.snapshot(), **extra} if extra else None
     proc = run_captured(list(check.argv), env)
     return Result(check, proc.returncode, time.monotonic() - start, proc.output)
 

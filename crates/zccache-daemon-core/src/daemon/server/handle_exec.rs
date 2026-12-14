@@ -617,17 +617,14 @@ async fn spawn_tool(
     cwd: &Path,
     env: &[(String, String)],
 ) -> std::io::Result<std::process::Output> {
-    let mut builder = kernal_api::SpawnSpec::new(tool)
+    let builder = kernal_api::SpawnSpec::new(tool)
         .args(args.iter().cloned())
-        .current_dir(cwd)
-        .clear_env(true);
+        .current_dir(cwd);
     // Clear env and apply only the declared subset so the run is reproducible
     // across hosts that may have unrelated env differences. PATH is
     // intentionally NOT auto-injected — callers that need it must declare
     // `--input-env PATH` so it participates in the key.
-    for (k, v) in env {
-        builder = builder.env(k, v);
-    }
+    let builder = zccache_core::config::DeclaredInputs(env).apply(builder);
     // Route through the async priority helper so the tool wait flows through
     // the orphan-pipe watchdog (issue #962): a tool that leaves a pipe-holding
     // grandchild can no longer wedge the exec owner forever — which in turn

@@ -25,8 +25,9 @@ use zccache::embedded::{
 const SOURCE: &str = "pub fn answer() -> u32 { 42 }\n";
 const RLIB: &str = "target/libe2ecrate.rlib";
 
-fn e2e_root(variable: &str) -> Option<PathBuf> {
-    std::env::var_os(variable)
+fn e2e_root(variable: zccache_core::config::EnvKey) -> Option<PathBuf> {
+    variable
+        .get_os()
         .map(PathBuf::from)
         .filter(|path| path.is_dir())
 }
@@ -199,7 +200,7 @@ fn cache_copies_of(cache_root: &Path, bytes: &[u8]) -> Vec<PathBuf> {
 #[test]
 #[ignore = "e2e: needs ZCCACHE_REFLINK_E2E_ROOT on a reflink filesystem and rustc"]
 fn reflink_e2e_parent_child_worktrees_per_mode() {
-    let Some(root) = e2e_root("ZCCACHE_REFLINK_E2E_ROOT") else {
+    let Some(root) = e2e_root(zccache_core::config::EnvKey::ZccacheReflinkE2eRoot) else {
         assert!(
             zccache_core::config::EnvKey::ZccacheRequireReflinkE2e
                 .get_os()
@@ -292,8 +293,8 @@ fn reflink_e2e_parent_child_worktrees_per_mode() {
 #[ignore = "e2e: needs ZCCACHE_REFLINK_E2E_ROOT and ZCCACHE_REFLINK_E2E_OTHER_ROOT"]
 fn reflink_e2e_cross_device_falls_back_to_copy() {
     let (Some(root), Some(other)) = (
-        e2e_root("ZCCACHE_REFLINK_E2E_ROOT"),
-        e2e_root("ZCCACHE_REFLINK_E2E_OTHER_ROOT"),
+        e2e_root(zccache_core::config::EnvKey::ZccacheReflinkE2eRoot),
+        e2e_root(zccache_core::config::EnvKey::ZccacheReflinkE2eOtherRoot),
     ) else {
         assert!(
             zccache_core::config::EnvKey::ZccacheRequireReflinkE2e

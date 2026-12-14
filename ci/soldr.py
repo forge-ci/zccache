@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import os
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
+from ci import typed_env as _env
 from ci.env import clean_env
 
 REPO_ROOT = Path(__file__).parent.parent.resolve()
@@ -44,7 +44,7 @@ def run_workspace_cargo(args: list[str]) -> int:
         encoding="utf-8",
         errors="replace",
         cwd=str(REPO_ROOT),
-        env=self_build_env(),
+        env=_env.child_env(self_build_env()),
     )
     return result.returncode
 
@@ -65,7 +65,7 @@ def _run_cargo_bin(package: str) -> None:
         encoding="utf-8",
         errors="replace",
         cwd=str(REPO_ROOT),
-        env=self_build_env(),
+        env=_env.child_env(self_build_env()),
     )
     sys.exit(result.returncode)
 

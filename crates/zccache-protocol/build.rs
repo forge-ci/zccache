@@ -9,9 +9,9 @@ fn main() {
 
     let protoc = protoc_bin_vendored::protoc_bin_path()
         .expect("vendored protoc is available for zccache wire protobufs");
-    std::env::set_var("PROTOC", protoc);
 
     prost_build::Config::new()
+        .protoc_executable(protoc)
         .compile_protos(&["proto/zccache_v1.proto"], &["proto"])
         .expect("zccache wire protobufs compile");
 }

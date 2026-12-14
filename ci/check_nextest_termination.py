@@ -12,7 +12,6 @@ Run after the workspace is built, under CI=true or ZCCACHE_TEST_ISOLATED=1.
 from __future__ import annotations
 
 import argparse
-import os
 import re
 import subprocess
 import sys
@@ -20,6 +19,13 @@ import tempfile
 import time
 import tomllib
 from pathlib import Path
+
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from ci import typed_env as _env
+from ci.env_keys import EnvKey
 
 ROOT = Path(__file__).resolve().parent.parent
 HANG_TIMEOUT_S = 300
@@ -80,7 +86,7 @@ def check_hang(features: str) -> list[str]:
                 "-E", "test(planted_)",
             ),
             cwd=ROOT,
-            env={**os.environ, "ZCCACHE_TEST_PLANT_DIR": plant_dir},
+            env=_env.child_env(values={EnvKey.ZCCACHE_TEST_PLANT_DIR: plant_dir}),
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,

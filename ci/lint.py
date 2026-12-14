@@ -293,7 +293,7 @@ def _run_to_output(
         result = subprocess.run(
             command,
             cwd=str(cwd),
-            env=env,
+            env=_env.child_env(env),
             stdin=subprocess.DEVNULL,
             stdout=out,
             stderr=subprocess.STDOUT,
@@ -341,7 +341,7 @@ def _run_dylint_product_target(
     found: Counter[tuple[str, str]] = Counter()
     strict: list[str] = []
     for _attempt in range(2):
-        rc, output = _run_to_output(command, cwd=SCRIPT_DIR, env=run_env)
+        rc, output = _run_to_output(command, cwd=SCRIPT_DIR, env=_env.child_env(run_env))
         if rc != 0:
             return rc, Counter(), [], output
         found, strict, seen = parse_json_findings(output)
@@ -480,7 +480,7 @@ def run_cmd(cmd, *, env_overrides=None):
         encoding="utf-8",
         errors="replace",
         cwd=str(SCRIPT_DIR),
-        env={**env, **env_overrides} if env_overrides else env,
+        env=_env.child_env(env, values=env_overrides),
     )
 
 
@@ -493,7 +493,7 @@ def run_cmd_capture(cmd):
         encoding="utf-8",
         errors="replace",
         cwd=str(SCRIPT_DIR),
-        env=env,
+        env=_env.child_env(env),
         capture_output=True,
     )
 
@@ -665,7 +665,7 @@ def lint_dylint_only(pass_name: str = "all", *, all_platforms: bool = False):
             encoding="utf-8",
             errors="replace",
             cwd=str(SCRIPT_DIR),
-            env=env,
+            env=_env.child_env(env),
         )
         if result.returncode != 0:
             return result.returncode
@@ -684,7 +684,7 @@ def lint_dylint_only(pass_name: str = "all", *, all_platforms: bool = False):
             encoding="utf-8",
             errors="replace",
             cwd=str(SCRIPT_DIR),
-            env=env,
+            env=_env.child_env(env),
         )
         if active_targets.returncode != 0:
             return active_targets.returncode
@@ -738,7 +738,7 @@ def _run_dylint_fixture_target(
     rc, negative_out = _run_to_output(
         [*base, "--features", "violate", "--target", target],
         cwd=DYLINT_FIXTURE,
-        env=env,
+        env=_env.child_env(env),
     )
     if rc == 0 or DYLINT_FIXTURE_FINDING not in negative_out:
         return (
@@ -749,7 +749,7 @@ def _run_dylint_fixture_target(
     pos_rc, pos_out = _run_to_output(
         [*base, "--target", target],
         cwd=DYLINT_FIXTURE,
-        env=env,
+        env=_env.child_env(env),
     )
     return target, pos_rc, f"{negative_out}\n{pos_out}" if pos_out else negative_out
 
@@ -844,7 +844,7 @@ def _resolve_rustfmt_command() -> list[str]:
             errors="replace",
             capture_output=True,
             cwd=str(SCRIPT_DIR),
-            env=self_build_env(),
+            env=_env.child_env(self_build_env()),
         )
         candidate = probe.stdout.strip()
         if probe.returncode == 0 and candidate and Path(candidate).is_file():
@@ -865,7 +865,7 @@ def format_dylint_libraries() -> int:
             continue
         result = run_cmd(
             [*rustfmt_cmd, "--edition", edition, "--check", *files],
-            env_overrides={"SOLDR_VERDICTS": "off"},
+            env_overrides={EnvKey.SOLDR_VERDICTS: "off"},
         )
         if result.returncode != 0:
             print(
@@ -895,7 +895,7 @@ def lint_dylint_libraries(*, compile_only: bool = False) -> int:
         encoding="utf-8",
         errors="replace",
         cwd=str(SCRIPT_DIR),
-        env={**env, "SOLDR_DYLINT_TOOLCHAIN": DYLINT_TOOLCHAIN},
+        env=_env.child_env(env, values={EnvKey.SOLDR_DYLINT_TOOLCHAIN: DYLINT_TOOLCHAIN}),
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
     )
@@ -926,7 +926,7 @@ def lint_dylint_libraries(*, compile_only: bool = False) -> int:
         result = subprocess.run(
             command,
             cwd=str(SCRIPT_DIR / Path(manifest).parent),
-            env=env,
+            env=_env.child_env(env),
         )
         if result.returncode != 0:
             print(f"Dylint library tests failed: {manifest}", file=sys.stderr)
@@ -1034,7 +1034,7 @@ def lint_clippy_hosted(*, all_platforms: bool = False) -> int:
             if suffix == "workspace"
             else _isolated_target_env(base_env, f"clippy-hosted-{suffix}", workers)
         )
-        rc, output = _run_to_output(cmd, cwd=SCRIPT_DIR, env=env)
+        rc, output = _run_to_output(cmd, cwd=SCRIPT_DIR, env=_env.child_env(env))
         return suffix, rc, output
 
     results: dict[str, tuple[int, str]] = {}
@@ -1140,7 +1140,7 @@ def lint_ci_extras() -> int:
         start = time.monotonic()
         combined: list[str] = []
         for step_name, cmd, env in steps:
-            rc, out = _run_to_output(cmd, cwd=SCRIPT_DIR, env=env)
+            rc, out = _run_to_output(cmd, cwd=SCRIPT_DIR, env=_env.child_env(env))
             if out:
                 combined.append(out)
             if rc != 0:
@@ -1231,7 +1231,7 @@ def lint_workspace():
         encoding="utf-8",
         errors="replace",
         cwd=str(SCRIPT_DIR),
-        env=env,
+        env=_env.child_env(env),
     )
     return result.returncode
 

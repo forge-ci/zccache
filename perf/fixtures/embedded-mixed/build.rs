@@ -1,11 +1,14 @@
-use std::env;
+mod env_key;
+
+use env_key::EnvKey;
 use std::ffi::OsString;
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
-fn compiler(variable: &str, fallback: &str) -> Vec<OsString> {
-    env::var_os(variable)
+fn compiler(variable: EnvKey, fallback: &str) -> Vec<OsString> {
+    variable
+        .get_os()
         .map(|value| {
             value
                 .to_string_lossy()
@@ -24,23 +27,28 @@ fn run(command: &[OsString], args: &[OsString]) {
 }
 
 fn main() {
-    let language = env::var("EMBEDDED_LANGUAGE").unwrap_or_else(|_| "rust".into());
+    let language = EnvKey::EmbeddedLanguage
+        .var()
+        .unwrap_or_else(|_| "rust".into());
     println!("cargo:rustc-env=EMBEDDED_FIXTURE_LANGUAGE={language}");
-    println!("cargo:rerun-if-env-changed=EMBEDDED_LANGUAGE");
+    println!(
+        "cargo:rerun-if-env-changed={}",
+        EnvKey::EmbeddedLanguage.name()
+    );
 
     if language == "rust" {
         return;
     }
 
-    let manifest = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap());
-    let target = PathBuf::from(env::var_os("CARGO_TARGET_DIR").unwrap());
+    let manifest = PathBuf::from(EnvKey::CargoManifestDir.get_os().unwrap());
+    let target = PathBuf::from(EnvKey::CargoTargetDir.get_os().unwrap());
     let output_dir = target.join("embedded-artifacts").join(&language);
     fs::create_dir_all(&output_dir).unwrap();
 
     let (variable, fallback, extension, output_name) = match language.as_str() {
-        "c" => ("CC", "clang", "c", "app"),
-        "cpp" => ("CXX", "clang++", "cpp", "app"),
-        "emscripten" => ("CXX", "em++", "cpp", "app.js"),
+        "c" => (EnvKey::Cc, "clang", "c", "app"),
+        "cpp" => (EnvKey::Cxx, "clang++", "cpp", "app"),
+        "emscripten" => (EnvKey::Cxx, "em++", "cpp", "app.js"),
         other => panic!("unsupported EMBEDDED_LANGUAGE={other}"),
     };
     let command = compiler(variable, fallback);

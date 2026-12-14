@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 import time
 import urllib.error
@@ -20,6 +19,13 @@ from datetime import UTC, datetime, timedelta
 from enum import Enum
 from pathlib import Path
 from typing import Protocol
+
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from ci import typed_env as _env
+from ci.env_keys import EnvKey
 
 
 class GitHubApiError(RuntimeError):
@@ -237,7 +243,7 @@ def render_summary(observations: Sequence[QueueObservation], *, repository: str 
 
 
 def _append_summary(text: str) -> None:
-    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    summary = _env.get(EnvKey.GITHUB_STEP_SUMMARY)
     if summary:
         with Path(summary).open("a", encoding="utf-8") as handle:
             handle.write(text)
@@ -285,7 +291,7 @@ def main() -> int:
         summary = render_summary(observations, repository=args.repository, run_id=args.run_id)
         print(summary)
         _append_summary(summary)
-        missing_visible = time.monotonic() >= visibility_deadline and not upstream_pending(jobs, args.jobs, self_runner=os.environ.get("RUNNER_NAME"))
+        missing_visible = time.monotonic() >= visibility_deadline and not upstream_pending(jobs, args.jobs, self_runner=_env.get(EnvKey.RUNNER_NAME))
         verdict, offenders = decide(observations, maximum, missing_visible=missing_visible, deadline_expired=time.monotonic() >= deadline)
         if verdict is Verdict.PASS:
             return 0

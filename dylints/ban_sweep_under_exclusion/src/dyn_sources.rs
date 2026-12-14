@@ -67,7 +67,10 @@ pub(super) fn drop_effects<'tcx>(
         None => {}
     }
     summaries.dyn_summaries.insert(key, None);
-    if std::env::var_os("ZCCACHE_DYLINT_EXPLAIN_TRACE").is_some() {
+    if crate::env_key::EnvKey::ZccacheDylintExplainTrace
+        .get_os()
+        .is_some()
+    {
         super::effects::explain_trace(format_args!("dyn sources {object}"));
     }
     let sites = SITES.with(|cell| cell.borrow_mut().get_or_insert_with(|| collect(cx)).clone());

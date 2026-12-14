@@ -147,7 +147,7 @@ def _run(
     proc = subprocess.run(
         [BASH, str(script)],
         cwd=tmp_path,
-        env=env,
+        env=_env.child_env(env),
         capture_output=True,
         text=True,
         check=False,
