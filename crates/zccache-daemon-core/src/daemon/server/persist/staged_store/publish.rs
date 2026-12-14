@@ -2,14 +2,14 @@
 
 use super::*;
 
-pub(super) fn persist_staged_generation(
+pub(super) fn persist_configured_staged_generation(
     artifact_dir: &Path,
     key_hex: &str,
     sources: &[StagedSource<'_>],
     mode: MaterializationMode,
 ) -> io::Result<PersistArtifactFileStats> {
     let shared_root = shared_reflinks::configured_root();
-    persist_staged_generation_with_pool(
+    persist_staged_generation(
         artifact_dir,
         key_hex,
         sources,
@@ -18,7 +18,7 @@ pub(super) fn persist_staged_generation(
     )
 }
 
-pub(super) fn persist_staged_generation_with_pool(
+pub(super) fn persist_staged_generation(
     artifact_dir: &Path,
     key_hex: &str,
     sources: &[StagedSource<'_>],

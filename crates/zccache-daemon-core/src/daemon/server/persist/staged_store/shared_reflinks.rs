@@ -12,7 +12,7 @@ const LARGE_SIZE: u64 = 8 * 1024 * 1024;
 const MAX_SIZE: u64 = 64 * 1024 * 1024;
 
 pub(super) fn configured_root() -> Option<NormalizedPath> {
-    if !cfg!(target_os = "linux") {
+    if !crate::platform::host::is_linux() {
         return None;
     }
     let value = EnvKey::ZccacheStagedReflinkDir.get_os()?;
@@ -150,9 +150,9 @@ impl Candidate {
     }
 }
 
-#[cfg(all(test, target_os = "linux", feature = "test-support"))]
+#[cfg(all(test, feature = "test-support"))]
 mod tests {
-    use super::super::publish::persist_staged_generation_with_pool;
+    use super::super::publish::persist_staged_generation;
     use super::*;
     use crate::audit::{AuditConfig, AuditContext, AuditId, AuditMode};
     use crate::embedded::{
@@ -211,6 +211,9 @@ mod tests {
 
     #[tokio::test]
     async fn perf_repeated_crate_publication_across_slots() {
+        if !crate::platform::host::is_linux() {
+            return;
+        }
         let env_root = EnvKey::ZccacheReflinkE2eRoot.get_os();
         let disk = match env_root.as_deref() {
             Some(root) => tempfile::tempdir_in(root).unwrap(),
@@ -234,7 +237,7 @@ mod tests {
         let key = "8".repeat(64);
         let pool = disk.path().join("pool");
         let publish = |slot: &str, pool: Option<&Path>| {
-            persist_staged_generation_with_pool(
+            persist_staged_generation(
                 &disk.path().join(slot),
                 &key,
                 &sources,
