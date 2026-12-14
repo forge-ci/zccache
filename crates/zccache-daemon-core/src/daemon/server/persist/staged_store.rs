@@ -28,6 +28,7 @@ pub(in crate::daemon::server) use clear_detach::detach_clear_artifact_paths_for;
 pub(in crate::daemon::server) use maintenance::read_generation_pointer_for as read_staged_generation_pointer_for;
 pub(in crate::daemon::server) use pointer_path as staged_generation_pointer_path;
 mod publish;
+mod shared_reflinks;
 mod trash;
 #[cfg(test)]
 pub(in crate::daemon::server) use maintenance::clear_staged_artifacts;

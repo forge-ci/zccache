@@ -232,6 +232,7 @@ env_keys! {
     ZccacheSpawnStormN = "ZCCACHE_SPAWN_STORM_N",
     ZccacheSpawnWatchdogTestCase = "ZCCACHE_SPAWN_WATCHDOG_TEST_CASE",
     ZccacheStagedArtifacts = "ZCCACHE_STAGED_ARTIFACTS",
+    ZccacheStagedReflinkDir = "ZCCACHE_STAGED_REFLINK_DIR",
     ZccacheStagingDir = "ZCCACHE_STAGING_DIR",
     ZccacheStallWindowMs = "ZCCACHE_STALL_WINDOW_MS",
     ZccacheStatusProbeTimeoutSecs = "ZCCACHE_STATUS_PROBE_TIMEOUT_SECS",
