@@ -33,13 +33,14 @@ impl Drop for KillAndWaitGuard {
 
 #[test]
 fn daemon_owned_child_dies_when_helper_owner_is_killed() {
-    const PID_FILE_ENV: &str = "ZCCACHE_OWNER_DEATH_TEST_PID_FILE";
+    const PID_FILE_ENV: zccache_core::config::EnvKey =
+        zccache_core::config::EnvKey::ZccacheOwnerDeathTestPidFile;
 
     if zccache_core::config::EnvKey::ZccacheOwnerDeathTestHelper
         .get_os()
         .is_some()
     {
-        let builder = owner_death_test_child_builder(PID_FILE_ENV);
+        let builder = owner_death_test_child_builder(PID_FILE_ENV.name());
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -64,7 +65,7 @@ fn daemon_owned_child_dies_when_helper_owner_is_killed() {
             zccache_core::config::EnvKey::ZccacheOwnerDeathTestHelper,
             "1",
         )
-        .env(PID_FILE_ENV, &pid_file)
+        .env_key(PID_FILE_ENV, &pid_file)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())

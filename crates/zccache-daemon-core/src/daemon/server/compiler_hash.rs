@@ -893,9 +893,9 @@ pub(super) async fn hash_dylint_driver_identity_async(
     path: std::path::PathBuf,
     client_env: Vec<(String, String)>,
 ) -> Option<ContentHash> {
-    let cmd = client_env.into_iter().fold(
+    let cmd = super::client_env::overlay_probe_env(
         super::compiler_spawn::compiler_identity_probe_spawn(&path, "-V"),
-        |spec, (key, value)| spec.env(key, value),
+        client_env,
     );
     let timeout = rustc_probe_timeout();
     match output_within_async(&path, cmd, timeout).await {

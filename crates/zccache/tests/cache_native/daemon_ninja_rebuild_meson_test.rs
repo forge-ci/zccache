@@ -176,7 +176,10 @@ async fn meson_ninja_cold_then_warm_rebuild() {
     eprintln!("  zccache: {}", cli.display());
     eprintln!("  endpoint: {endpoint}");
 
-    let env = [("ZCCACHE_ENDPOINT", endpoint.as_str())];
+    let env = [(
+        zccache_core::config::EnvKey::ZccacheEndpoint,
+        endpoint.as_str(),
+    )];
 
     // ── Cold build (meson setup + ninja) ────────────────────────────
     let cold = meson.build(&build_dir, &native_file, &meson_bin, &ninja_bin, &env);
@@ -280,7 +283,10 @@ async fn meson_ninja_bench_warm_iterations() {
 
     MesonProject::write_native_file(&native_file, &clang, None, Some(&cli));
 
-    let env = [("ZCCACHE_ENDPOINT", endpoint.as_str())];
+    let env = [(
+        zccache_core::config::EnvKey::ZccacheEndpoint,
+        endpoint.as_str(),
+    )];
 
     eprintln!(
         "Meson+Ninja benchmark: {file_count} files, medium bodies, 3 warm iterations (release cli)"

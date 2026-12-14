@@ -252,13 +252,9 @@ fn spawn_daemon(bin: &Path, endpoint: &str) -> Result<(), String> {
     cmd.args(["--foreground", "--endpoint", endpoint]);
     // The baseline below drops the caller's environment. Without its `ZCCACHE_*`
     // configuration the daemon records itself under another cache root, where this
-    // client can never find it (#2090). Same rule as the compile daemon's
-    // `zccache_config_env_from`, which is behind the `cli` feature.
-    for (key, value) in zccache_core::config::snapshot_vars_os() {
-        if key.to_str().is_some_and(|key| key.starts_with("ZCCACHE_")) {
-            cmd.env(key, value);
-        }
-    }
+    // client can never find it (#2090). Share the namespace policy with the compile daemon.
+    zccache_core::config::DaemonConfig::Download
+        .forward(&mut cmd, zccache_core::config::snapshot_vars_os());
     // Canonical daemon launch owns null standard streams and sanitized native
     // handles. This is ordinary inherited placement, not independent spawning;
     // the existing no-spawn guard and readiness loop remain authoritative.

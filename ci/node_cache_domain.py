@@ -48,6 +48,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
 
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from ci import typed_env as _env
+from ci.env_keys import EnvKey
+
 SLOTS = 4
 STALE_SECS = 6 * 3600
 LEASE = ".lease"
@@ -534,7 +541,7 @@ def main(argv: list[str]) -> int:
     if args.action == "release":
         release(
             args.runner_temp,
-            success=os.environ.get("FORGE_NODE_CACHE_JOB_STATUS") == "success",
+            success=_env.get(EnvKey.FORGE_NODE_CACHE_JOB_STATUS) == "success",
         )
         return 0
     if args.action == "attach-dylint":
@@ -547,8 +554,8 @@ def main(argv: list[str]) -> int:
         if not args.layer:
             parser.error(f"{args.action} needs --layer")
         cache_dir = args.soldr_cache_dir or (
-            Path(os.environ["SOLDR_CACHE_DIR"])
-            if os.environ.get("SOLDR_CACHE_DIR")
+            Path(_env.require(EnvKey.SOLDR_CACHE_DIR))
+            if _env.get(EnvKey.SOLDR_CACHE_DIR)
             else None
         )
         if cache_dir is None:
@@ -561,9 +568,9 @@ def main(argv: list[str]) -> int:
     if not args.target:
         parser.error(f"{args.action} needs --target")
     if args.action == "select":
-        select(dict(os.environ), args.target, args.runner_temp)
+        select(_env.snapshot(), args.target, args.runner_temp)
     else:
-        acquire(dict(os.environ), args.target, args.runner_temp, args.workspace)
+        acquire(_env.snapshot(), args.target, args.runner_temp, args.workspace)
     return 0
 
 

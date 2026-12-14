@@ -13,14 +13,16 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-const HOLDER_ENV: &str = "ZCCACHE_TEST_2090_HOLD_PID";
+use zccache_core::config::CommandEnvExt as _;
+const HOLDER_ENV: zccache_core::config::EnvKey =
+    zccache_core::config::EnvKey::ZccacheTest2090HoldPid;
 const HOLDER_LIFETIME: Duration = Duration::from_secs(60);
 
 /// Not a test: the live process the tests below point a lock file at.
 #[test]
 #[ignore = "helper process for the #2090 tests"]
 fn download_pid_holder_process() {
-    if std::env::var_os(HOLDER_ENV).is_some() {
+    if HOLDER_ENV.get_os().is_some() {
         std::thread::sleep(HOLDER_LIFETIME);
     }
 }
@@ -56,7 +58,7 @@ impl Holder {
                     "--ignored",
                     "--nocapture",
                 ])
-                .env(HOLDER_ENV, "1")
+                .env_key(HOLDER_ENV, "1")
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null())
                 .spawn(),

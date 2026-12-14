@@ -1,7 +1,7 @@
-import os
 import subprocess
 from pathlib import Path
 
+from ci import typed_env as _env
 from ci import perf_guard, runner_identity
 
 SAMPLE_LOG = """\
@@ -77,7 +77,7 @@ def test_probe_script_output_round_trips(tmp_path: Path):
     script = Path(__file__).resolve().parents[1] / "runner_identity.sh"
     summary = tmp_path / "summary.md"
     env = {
-        **os.environ,
+        **_env.snapshot(),
         "RUNNER_TEMP": str(tmp_path),
         "GITHUB_STEP_SUMMARY": str(summary),
         "ImageOS": "ubuntu24",
@@ -86,7 +86,7 @@ def test_probe_script_output_round_trips(tmp_path: Path):
 
     def run(mode: str) -> str:
         return subprocess.run(
-            ["bash", str(script), mode], env=env, capture_output=True, text=True, check=True
+            ["bash", str(script), mode], env=_env.child_env(env), capture_output=True, text=True, check=True
         ).stdout
 
     out = run("begin") + run("end")

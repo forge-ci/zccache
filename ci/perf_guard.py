@@ -237,7 +237,7 @@ def run_benchmarks_once(
                 result = perf_watchdog.run_streamed_command(
                     command,
                     cwd=REPO_ROOT,
-                    env=env,
+                    env=_env.child_env(env),
                     log=log,
                     output_dir=log_path.parent,
                     cache_dir=cache_dir,

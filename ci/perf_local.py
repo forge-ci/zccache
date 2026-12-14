@@ -752,7 +752,7 @@ def run_zccache_docker_cmd(cmd: list[str]) -> int:
     print(f"$ {' '.join(cmd)}", file=sys.stderr, flush=True)
     env = _env.snapshot()
     env.setdefault("MSYS_NO_PATHCONV", "1")
-    return subprocess.run(cmd, check=False, env=env).returncode
+    return subprocess.run(cmd, check=False, env=_env.child_env(env)).returncode
 
 
 def run_cargo_in_container(cargo_args: list[str]) -> int:
@@ -840,7 +840,7 @@ def run_shell(args: list[str]) -> int:
     print(f"$ {' '.join(cmd)}", file=sys.stderr, flush=True)
     env = _env.snapshot()
     env.setdefault("MSYS_NO_PATHCONV", "1")
-    return subprocess.run(cmd, check=False, env=env).returncode
+    return subprocess.run(cmd, check=False, env=_env.child_env(env)).returncode
 
 
 def run_exec(args: list[str]) -> int:

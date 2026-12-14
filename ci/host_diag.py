@@ -31,6 +31,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from ci import typed_env as _env
+from ci.env_keys import EnvKey
 from ci.env import clean_env
 from ci.soldr import self_build_env, soldr_executable
 
@@ -266,7 +268,7 @@ def _run_capture(cmd: "list[str]", *, env: "dict[str, str] | None" = None) -> di
             encoding="utf-8",
             errors="replace",
             cwd=str(REPO_ROOT),
-            env=env if env is not None else clean_env(),
+            env=_env.child_env(env if env is not None else clean_env()),
             timeout=ENV_CAPTURE_TIMEOUT_S,
         )
     except (OSError, subprocess.TimeoutExpired) as error:
@@ -317,7 +319,7 @@ def capture_environment() -> dict:
     try:
         soldr = soldr_executable()
         environment["rustc_vv"] = _run_capture(
-            [soldr, "--no-cache", "rustc", "-vV"], env=self_build_env()
+            [soldr, "--no-cache", "rustc", "-vV"], env=_env.child_env(self_build_env())
         )
     except SystemExit as error:
         environment["rustc_vv"] = {"error": str(error)}
@@ -338,7 +340,7 @@ def capture_environment() -> dict:
         environment["disk_free_bytes"] = {"error": str(error)}
 
     environment["env_vars"] = {
-        name: os.environ.get(name) for name in CAPTURED_ENV_VARS
+        name: _env.get(EnvKey(name)) for name in CAPTURED_ENV_VARS
     }
 
     return environment
@@ -415,7 +417,7 @@ def run_gate(
             with subprocess.Popen(
                 cmd,
                 cwd=str(REPO_ROOT),
-                env=env,
+                env=_env.child_env(env),
                 text=True,
                 encoding="utf-8",
                 errors="replace",

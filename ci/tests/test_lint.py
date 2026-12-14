@@ -427,7 +427,7 @@ def test_format_dylint_libraries_batches_rustfmt_by_edition(monkeypatch):
     cmd, overrides = commands[0]
     assert cmd[:4] == ["/toolchain/bin/rustfmt", "--edition", "2021", "--check"]
     assert len(cmd) > 20
-    assert overrides == {"SOLDR_VERDICTS": "off"}
+    assert overrides == {lint.EnvKey.SOLDR_VERDICTS: "off"}
 
 
 def test_resolve_rustfmt_command_falls_back_when_rustup_missing(monkeypatch):

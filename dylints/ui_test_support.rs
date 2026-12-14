@@ -1,3 +1,7 @@
+#[allow(dead_code)]
+#[path = "../crates/zccache-core/src/config/env_key.rs"]
+mod env_key;
+
 /// Restores the caller's working directory after a UI test.
 pub(crate) struct CurrentDirGuard(std::path::PathBuf);
 
@@ -16,7 +20,7 @@ impl Drop for CurrentDirGuard {
 }
 
 fn prepare_dylint_library(manifest_dir: &std::path::Path, crate_name: &str) {
-    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let cargo = env_key::EnvKey::Cargo.get_os().unwrap_or_else(|| "cargo".into());
     let status = std::process::Command::new(cargo)
         .arg("build")
         .current_dir(manifest_dir)
@@ -24,9 +28,9 @@ fn prepare_dylint_library(manifest_dir: &std::path::Path, crate_name: &str) {
         .expect("cargo build should start");
     assert!(status.success(), "cargo build should succeed");
 
-    let toolchain = std::env::var("RUSTUP_TOOLCHAIN").expect("RUSTUP_TOOLCHAIN should be set");
+    let toolchain = env_key::EnvKey::RustupToolchain.var().expect("RUSTUP_TOOLCHAIN should be set");
     let library_name = crate_name.replace('-', "_");
-    let target_root = std::env::var_os("CARGO_TARGET_DIR")
+    let target_root = env_key::EnvKey::CargoTargetDir.get_os()
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| manifest_dir.join("target"));
     let target_debug = target_root.join("debug");

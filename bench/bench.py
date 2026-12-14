@@ -20,6 +20,12 @@ import tempfile
 import time
 from pathlib import Path
 
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from ci import typed_env as _env
+from ci.env_keys import EnvKey
+
 # ── Paths ──────────────────────────────────────────────────────────────
 HOME = Path.home()
 CLANG = str(HOME / ".clang-tool-chain/clang/win/x86_64/bin/clang++.exe")
@@ -130,16 +136,14 @@ int main() {{
 
 # ── Timing helpers ─────────────────────────────────────────────────────
 
-def time_command(cmd: list[str], workdir: Path, env: dict[str, str] | None = None) -> float:
+def time_command(cmd: list[str], workdir: Path, overrides: dict[EnvKey, str] | None = None) -> float:
     """Run command, return wall-clock seconds. Raises on failure."""
     out_file = workdir / "main.o"
     if out_file.exists():
         out_file.unlink()
 
-    run_env = None
-    if env:
-        run_env = {**os.environ, **env}
 
+    run_env = _env.child_env(values=overrides)
     start = time.perf_counter()
     result = subprocess.run(
         cmd,
@@ -160,11 +164,11 @@ def time_command(cmd: list[str], workdir: Path, env: dict[str, str] | None = Non
 
 
 def benchmark(label: str, cmd: list[str], workdir: Path,
-              iterations: int = ITERATIONS, env: dict[str, str] | None = None) -> list[float]:
+              iterations: int = ITERATIONS, overrides: dict[EnvKey, str] | None = None) -> list[float]:
     """Run command multiple times, return list of times (after warmup)."""
     times: list[float] = []
     for i in range(WARMUP + iterations):
-        t = time_command(cmd, workdir, env=env)
+        t = time_command(cmd, workdir, overrides=overrides)
         if i >= WARMUP:
             times.append(t)
         tag = "warmup" if i < WARMUP else f"run {i - WARMUP + 1}"
@@ -285,16 +289,16 @@ def main() -> None:
     session_info = json.loads(session_result.stdout.strip())
     session_id = str(session_info["session_id"])
     log(f"  Session ID: {session_id} (started at {session_info['started_at']})")
-    zccache_env = {"ZCCACHE_SESSION_ID": session_id}
+    zccache_env = {EnvKey.ZCCACHE_SESSION_ID: session_id}
 
     zccache_cmd = [ZCCACHE, CLANG] + flags_with_rsp
-    times_cold_z = benchmark("zccache cold", zccache_cmd, workdir, env=zccache_env)
+    times_cold_z = benchmark("zccache cold", zccache_cmd, workdir, overrides=zccache_env)
     cold_med_z = statistics.median(times_cold_z)
     show_zccache_stats()
 
     # ── 6. zccache — warm (cache populated) ──────────────────────────
     log("\n=== zccache (warm — with @file!) ===")
-    times_warm_z = benchmark("zccache warm", zccache_cmd, workdir, env=zccache_env)
+    times_warm_z = benchmark("zccache warm", zccache_cmd, workdir, overrides=zccache_env)
     warm_med_z = statistics.median(times_warm_z)
     show_zccache_stats()
     results["zccache"] = {"cold": cold_med_z, "warm": warm_med_z}

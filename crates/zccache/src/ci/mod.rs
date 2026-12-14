@@ -26,12 +26,12 @@
 //!    its daemon could be reaped.
 
 use crate::core::NormalizedPath;
-use std::env;
 use std::fs;
 use std::io::Write;
 use std::path::Path;
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
+use zccache_core::config::EnvKey;
 
 use wait_timeout::ChildExt;
 
@@ -321,11 +321,11 @@ fn dump_relevant_processes() {
 
 fn home_dir() -> Option<NormalizedPath> {
     let key = if kernal_api::platform::host::target_is_windows() {
-        "USERPROFILE"
+        EnvKey::Userprofile
     } else {
-        "HOME"
+        EnvKey::Home
     };
-    env::var_os(key).map(|os| NormalizedPath::new(Path::new(&os)))
+    key.get_os().map(|os| NormalizedPath::new(Path::new(&os)))
 }
 
 fn dump_daemon_lock() {

@@ -7,14 +7,7 @@
 //! ladder that decides *whether* to spawn stays in `mod.rs`.
 
 use super::*;
-
-/// Prefix of the environment namespace forwarded to the spawned daemon.
-const ZCCACHE_ENV_PREFIX: &str = "ZCCACHE_";
-
-/// kernal-api's opt-out of its crash handler, whose sampler snapshots the
-/// whole process every 50 ms. The caller's choice is forwarded like zccache's
-/// own settings, so a daemon costs no more CPU than the wrappers that start it.
-const CRASH_HANDLER_OPT_OUT_ENV: &str = "KERNAL_API_NO_CRASH_HANDLER";
+use zccache_core::config::{CommandEnvExt as _, EnvKey};
 
 /// Initialize spawn-lineage env vars on a command the CLI is about to spawn.
 ///
@@ -26,66 +19,40 @@ const CRASH_HANDLER_OPT_OUT_ENV: &str = "KERNAL_API_NO_CRASH_HANDLER";
 /// `zccache-cli:<pid>` unless an outer tool has already claimed it.
 fn apply_cli_spawn_lineage(cmd: &mut std::process::Command) {
     for (k, v) in cli_spawn_lineage_env() {
-        cmd.env(k, v);
+        cmd.env_key(k, v);
     }
 }
 
-/// Every `ZCCACHE_*` variable in the CLI's environment, and the crash handler
-/// opt-out, to be replayed onto the daemon it spawns.
-///
-/// The former `running_process::spawn_daemon` rebuilt the environment block
-/// rather than inheriting it — that is the point of the sanitized spawn, which exists to
-/// keep *foreign* state (notably grandparent pipe handles) out of a
-/// long-lived daemon. But it also dropped zccache's own configuration, so the
-/// daemon silently ran on defaults no matter what the caller set.
-///
-/// That was not the documented behaviour. `Args::idle_timeout` declares
-/// `env = "ZCCACHE_IDLE_TIMEOUT_SECS"` and its doc comment states the value
-/// "propagates to the daemon via `spawn_daemon`'s inherited environment, so a
-/// caller can ask for a shorter idle window without touching the command
-/// line." Measured on Windows: setting it to 7 still produced
-/// `idle_timeout=3600`. The same silence hid `ZCCACHE_CACHE_DIR`, so a daemon
-/// asked for an isolated cache root served the default one instead — while
-/// bound to an endpoint whose name *is* a hash of the requested root, which is
-/// how the two could disagree without anything reporting it.
-///
-/// The whole `ZCCACHE_*` namespace is forwarded rather than a curated list:
-/// the daemon is zccache, this is its configuration namespace, and an
-/// allowlist silently drifts every time a knob is added — which is precisely
-/// the failure mode being fixed.
-/// The filter, over a supplied iterator rather than the process environment,
-/// so it is testable without mutating global state the rest of the test
-/// binary shares.
-fn zccache_config_env_from<I>(vars: I) -> Vec<(String, String)>
-where
-    I: IntoIterator<Item = (String, String)>,
-{
-    vars.into_iter()
-        .filter(|(key, _)| key.starts_with(ZCCACHE_ENV_PREFIX) || key == CRASH_HANDLER_OPT_OUT_ENV)
+#[cfg(test)]
+fn zccache_config_env_from(vars: Vec<(String, String)>) -> Vec<(String, String)> {
+    let mut cmd = std::process::Command::new("zccache");
+    zccache_core::config::DaemonConfig::Compiler.forward(&mut cmd, vars);
+    cmd.get_envs()
+        .filter_map(|(key, value)| {
+            Some((
+                key.to_string_lossy().into_owned(),
+                value?.to_string_lossy().into_owned(),
+            ))
+        })
         .collect()
 }
 
-/// Compute the lineage env-var pairs the CLI sets on the daemon it
-/// spawns. Returns the same overrides `apply_cli_spawn_lineage` writes
-/// onto a `Command`, in a form usable by the Windows raw-spawn path
-/// (which needs to build its own merged environment block).
-fn cli_spawn_lineage_env() -> Vec<(String, String)> {
-    const ENV_ORIGINATOR: &str = "RUNNING_PROCESS_ORIGINATOR";
-    const ENV_LINEAGE: &str = "ZCCACHE_LINEAGE";
-    const ENV_PARENT_PID: &str = "ZCCACHE_PARENT_PID";
-    const ENV_CLIENT_PID: &str = "ZCCACHE_CLIENT_PID";
-
+/// Compute the registered lineage overrides for a CLI-spawned daemon.
+fn cli_spawn_lineage_env() -> Vec<(EnvKey, String)> {
     let cli_pid = std::process::id();
-    let mut out: Vec<(String, String)> = Vec::with_capacity(4);
+    let mut out = Vec::with_capacity(4);
 
     // Preserve any outer originator (e.g. the build tool was already wrapped
     // by running-process). Otherwise, claim the originator slot ourselves.
-    if std::env::var(ENV_ORIGINATOR).is_err() {
-        out.push((ENV_ORIGINATOR.to_string(), format!("zccache-cli:{cli_pid}")));
+    if EnvKey::RunningProcessOriginator.var().is_err() {
+        out.push((
+            EnvKey::RunningProcessOriginator,
+            format!("zccache-cli:{cli_pid}"),
+        ));
     }
 
     // Extend or initialize the chain with our PID.
-    let chain = match zccache_core::config::EnvKey::ZccacheLineage.var() {
+    let chain = match EnvKey::ZccacheLineage.var() {
         Ok(existing)
             if existing
                 .rsplit_once('>')
@@ -97,9 +64,9 @@ fn cli_spawn_lineage_env() -> Vec<(String, String)> {
         Ok(existing) => existing,
         Err(_) => cli_pid.to_string(),
     };
-    out.push((ENV_LINEAGE.to_string(), chain));
-    out.push((ENV_PARENT_PID.to_string(), cli_pid.to_string()));
-    out.push((ENV_CLIENT_PID.to_string(), cli_pid.to_string()));
+    out.push((EnvKey::ZccacheLineage, chain));
+    out.push((EnvKey::ZccacheParentPid, cli_pid.to_string()));
+    out.push((EnvKey::ZccacheClientPid, cli_pid.to_string()));
     out
 }
 
@@ -422,9 +389,7 @@ where
     ]);
     // Forward zccache's own configuration namespace before the lineage
     // overrides, so lineage still wins on any collision.
-    for (key, value) in zccache_config_env_from(vars) {
-        cmd.env(key, value);
-    }
+    zccache_core::config::DaemonConfig::Compiler.forward(&mut cmd, vars);
     apply_cli_spawn_lineage(&mut cmd);
     cmd
 }

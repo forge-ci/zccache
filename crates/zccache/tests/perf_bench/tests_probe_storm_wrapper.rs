@@ -33,7 +33,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
-use zccache_core::config::CommandEnvExt as _;
+use zccache_core::config::{CommandEnvExt as _, EnvKey};
 
 use super::common::{fmt_dur, fmt_ratio, median, WARM_TRIALS};
 
@@ -131,7 +131,7 @@ fn zccache_storm(
     zccache: &Path,
     compiler: &str,
     sources: &[PathBuf],
-    env: &[(&str, &str)],
+    env: &[(EnvKey, &str)],
 ) -> Duration {
     clean_outputs(sources);
     let start = Instant::now();
@@ -151,9 +151,7 @@ fn zccache_storm(
         // `cmd_compile_ephemeral` (which auto-starts a daemon) is what we
         // actually want for the bench.
         cmd.env_remove_key(zccache_core::config::EnvKey::ZccacheSessionId);
-        for (k, v) in env {
-            cmd.env(k, v);
-        }
+        cmd.env_keys(env);
         let output = cmd.output().expect("zccache wrapper spawn");
         assert!(
             output.status.success(),
@@ -197,7 +195,7 @@ async fn perf_meson_probe_storm_wrapper() {
     let trial_counter = std::sync::atomic::AtomicU64::new(0);
     let next_trial = || trial_counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 
-    let run_mode = |label: &str, env: &[(&str, &str)]| -> (Duration, Vec<Duration>) {
+    let run_mode = |label: &str, env: &[(EnvKey, &str)]| -> (Duration, Vec<Duration>) {
         eprintln!("  {label}");
         let dir = zccache::test_support::temp_cache_dir().unwrap();
         let probes = generate_probes(dir.path(), next_trial());
@@ -239,7 +237,7 @@ async fn perf_meson_probe_storm_wrapper() {
 
     let zc_cache_dir = zccache::test_support::temp_cache_dir().unwrap();
     let zc_cache_str = zc_cache_dir.path().to_string_lossy().into_owned();
-    let cache_env: Vec<(&str, &str)> = vec![("ZCCACHE_CACHE_DIR", zc_cache_str.as_str())];
+    let cache_env: Vec<(EnvKey, &str)> = vec![(EnvKey::ZccacheCacheDir, zc_cache_str.as_str())];
     let (cache_cold, cache_warm) = run_mode(
         "[2/3] zccache wrapper, cache mode (ZCCACHE_PROBE_BYPASS unset)",
         &cache_env,
@@ -247,9 +245,9 @@ async fn perf_meson_probe_storm_wrapper() {
 
     let bp_cache_dir = zccache::test_support::temp_cache_dir().unwrap();
     let bp_cache_str = bp_cache_dir.path().to_string_lossy().into_owned();
-    let bypass_env: Vec<(&str, &str)> = vec![
-        ("ZCCACHE_CACHE_DIR", bp_cache_str.as_str()),
-        ("ZCCACHE_PROBE_BYPASS", "1"),
+    let bypass_env: Vec<(EnvKey, &str)> = vec![
+        (EnvKey::ZccacheCacheDir, bp_cache_str.as_str()),
+        (EnvKey::ZccacheProbeBypass, "1"),
     ];
     let (bypass_cold, bypass_warm) = run_mode(
         "[3/3] zccache wrapper, bypass mode (ZCCACHE_PROBE_BYPASS=1)",
