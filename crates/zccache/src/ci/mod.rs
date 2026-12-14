@@ -25,8 +25,8 @@
 //!    catches the case where a previous agent turn was force-killed before
 //!    its daemon could be reaped.
 
-use crate::core::NormalizedPath;
 use crate::core::config::EnvKey;
+use crate::core::NormalizedPath;
 use std::fs;
 use std::io::Write;
 use std::path::Path;

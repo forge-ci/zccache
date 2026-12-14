@@ -18,9 +18,9 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, ExitCode};
 
-use zccache::ci::{StageOutcome, StageRunner, reap_orphan_daemons, resolve_timeout};
-use zccache::core::NormalizedPath;
+use zccache::ci::{reap_orphan_daemons, resolve_timeout, StageOutcome, StageRunner};
 use zccache::core::config::EnvKey;
+use zccache::core::NormalizedPath;
 
 fn project_root() -> NormalizedPath {
     #[expect(
