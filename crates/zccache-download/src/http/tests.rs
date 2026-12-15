@@ -11,6 +11,12 @@ const SHORT: HttpPolicy = HttpPolicy {
     stall: Duration::from_millis(300),
     total: None,
 };
+/// For tests that need the response headers to arrive: the header budget is
+/// not what they exercise, so it must not race a loaded host.
+const PATIENT: HttpPolicy = HttpPolicy {
+    headers: Duration::from_secs(30),
+    ..SHORT
+};
 /// Far past every budget here: reaching it means the budget did not fire.
 const HANG: Duration = Duration::from_secs(30);
 
@@ -75,7 +81,7 @@ async fn silent_server_expires_at_the_header_budget_without_leaking_the_query() 
 #[tokio::test]
 async fn stalled_body_expires_at_the_stall_budget() {
     let url = stalled_server(partial_body).await;
-    let mut response = within(client().get(&url, SHORT).send(&uncancelled()))
+    let mut response = within(client().get(&url, PATIENT).send(&uncancelled()))
         .await
         .unwrap();
     assert!(within(response.next_chunk()).await.unwrap().is_some());
@@ -180,7 +186,7 @@ async fn cancellation_interrupts_a_stalled_body() {
     let source = CancellationSource::new();
     let patient = HttpPolicy {
         stall: HANG * 2,
-        ..SHORT
+        ..PATIENT
     };
     let mut response = within(client().get(&url, patient).send(&source.token()))
         .await
@@ -201,7 +207,7 @@ async fn control_bodies_are_size_limited() {
             .await;
     })
     .await;
-    let response = within(client().get(&url, SHORT).send(&uncancelled())).await;
+    let response = within(client().get(&url, PATIENT).send(&uncancelled())).await;
     let error = within(response.unwrap().read_limited(4)).await.unwrap_err();
     assert!(matches!(error, HttpError::BodyTooLarge { .. }), "{error:?}");
     assert!(!error.to_string().contains("SECRET"), "{error}");
