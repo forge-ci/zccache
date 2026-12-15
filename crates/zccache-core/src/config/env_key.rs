@@ -372,7 +372,9 @@ pub trait SpawnSpecEnvExt: Sized {
 
 #[cfg(test)]
 mod tests {
-    use super::EnvKey;
+    use super::{CommandEnvExt, EnvKey};
+
+    const SNAPSHOT_TEST_VALUE: &str = "snapshot test";
 
     #[test]
     fn names_are_unique_and_round_trip() {
@@ -386,10 +388,39 @@ mod tests {
 
     #[test]
     fn snapshots_enumerate_the_same_environment_as_std() {
+        // This module is also compiled into Dylint test binaries whose UI
+        // tests change the process environment. Run only the probe in a child.
+        let module = module_path!().split_once("::").expect("crate path").1;
+        let probe = format!("{module}::snapshot_probe");
+        let result = std::process::Command::new(std::env::current_exe().expect("test binary"))
+            .args(["--exact", &probe, "--ignored", "--nocapture"])
+            .env_key(EnvKey::Ci, SNAPSHOT_TEST_VALUE)
+            .output()
+            .expect("run snapshot probe");
+
+        assert!(
+            result.status.success()
+                && String::from_utf8_lossy(&result.stdout).contains("snapshot probe passed"),
+            "snapshot probe must run and pass"
+        );
+    }
+
+    #[test]
+    #[ignore = "run in isolation by the snapshot test"]
+    fn snapshot_probe() {
         use std::collections::BTreeSet;
+        use std::ffi::OsStr;
+        if EnvKey::Ci.get_os().as_deref() != Some(OsStr::new(SNAPSHOT_TEST_VALUE)) {
+            return;
+        }
         let ours: BTreeSet<_> = super::snapshot_vars_os().collect();
         let std_view: BTreeSet<_> = std::env::vars_os().collect();
-        assert_eq!(ours, std_view);
+        assert!(ours.contains(&(EnvKey::Ci.name().into(), SNAPSHOT_TEST_VALUE.into())));
+        assert!(
+            ours == std_view,
+            "snapshot must match the standard environment"
+        );
+        println!("snapshot probe passed");
     }
 
     #[test]
