@@ -161,12 +161,7 @@ pub(super) async fn run_post_link_deploy_hook(
         builder = builder.current_dir(parent);
     }
     if let Some(vars) = env {
-        builder = builder.clear_env(true);
-        for (key, val) in vars {
-            if client_env_var_is_safe_to_replay(key) {
-                builder = builder.env(key, val);
-            }
-        }
+        builder = replay_client_env(builder, vars);
     }
     builder = lineage.apply_to_async_builder(builder, env);
 

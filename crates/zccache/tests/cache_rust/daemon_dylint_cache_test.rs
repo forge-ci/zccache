@@ -190,7 +190,7 @@ async fn nested_dylint_hits_and_invalidates_every_external_input() {
         return;
     };
 
-    zccache::test_support::test_timeout(async move {
+    zccache::test_support::build_test_timeout(async move {
         let tmp = tempfile::tempdir().unwrap();
         let cache = tmp.path().join("cache");
         let _cache_env = CacheDirEnvGuard::set(&cache);
@@ -337,7 +337,7 @@ async fn dylint_metadata_compat_hit_uses_current_cargo_destination() {
         return;
     };
 
-    zccache::test_support::test_timeout(async move {
+    zccache::test_support::build_test_timeout(async move {
         let tmp = tempfile::tempdir().unwrap();
         let cache = tmp.path().join("cache");
         let _cache_env = CacheDirEnvGuard::set(&cache);
@@ -440,7 +440,7 @@ async fn plain_and_dylint_share_artifact_bytes_but_not_verdicts() {
         return;
     };
 
-    zccache::test_support::test_timeout(async move {
+    zccache::test_support::build_test_timeout(async move {
         let tmp = tempfile::tempdir().unwrap();
         let cache = tmp.path().join("cache");
         let _cache_env = CacheDirEnvGuard::set(&cache);
@@ -568,7 +568,7 @@ async fn nested_dylint_hits_across_sibling_worktrees() {
         return;
     };
 
-    zccache::test_support::test_timeout(async move {
+    zccache::test_support::build_test_timeout(async move {
         let tmp = tempfile::tempdir().unwrap();
         let cache = tmp.path().join("cache");
         let _cache_env = CacheDirEnvGuard::set(&cache);
@@ -709,7 +709,7 @@ async fn dylint_cdylib_restores_primary_and_toolchain_sidecar(out_dir_rel: &str)
     assert!(rustc.as_path().is_file(), "missing compiler: {rustc:?}");
     let out_dir_rel = out_dir_rel.to_string();
 
-    zccache::test_support::test_timeout(async move {
+    zccache::test_support::build_test_timeout(async move {
         let tmp = tempfile::tempdir().unwrap();
         let cache = tmp.path().join("cache");
         let _cache_env = CacheDirEnvGuard::set(&cache);
@@ -831,7 +831,7 @@ async fn nested_dylint_proc_macro_hits_across_checkouts() {
         return;
     };
 
-    zccache::test_support::test_timeout(async move {
+    zccache::test_support::build_test_timeout(async move {
         let tmp = tempfile::tempdir().unwrap();
         let cache = tmp.path().join("cache");
         let _cache_env = CacheDirEnvGuard::set(&cache);

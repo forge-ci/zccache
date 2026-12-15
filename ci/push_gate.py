@@ -16,13 +16,18 @@ required by `gh-runner/scripts/remote-gate.py` (`verifier: local_gate`) and
 
 from __future__ import annotations
 
-import os
 import subprocess
 import sys
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from ci import typed_env as _env
 
 ROOT = Path(__file__).resolve().parents[1]
 PROOFT_LANE = "lint"
@@ -53,7 +58,7 @@ class LintEnv:
 
     @classmethod
     def from_environ(cls, base: Mapping[str, str] | None = None) -> LintEnv:
-        source = os.environ if base is None else base
+        source = _env.snapshot() if base is None else base
         return cls(
             entries=tuple(
                 EnvEntry(key=key, value=value)
@@ -142,7 +147,7 @@ def main(cwd: Path = ROOT) -> int:
     env = LintEnv.from_environ().as_dict()
     print(f"soldr lint: starting ({' '.join(argv)})", flush=True)
     started = time.monotonic()
-    code = subprocess.run(argv, cwd=cwd, env=env, check=False).returncode
+    code = subprocess.run(argv, cwd=cwd, env=_env.child_env(env), check=False).returncode
     secs = int(round(time.monotonic() - started))
     print(f"soldr lint: exit {code} in {secs}s", flush=True)
     if code != 0:

@@ -170,6 +170,18 @@ pub async fn test_timeout<F: std::future::Future<Output = ()>>(f: F) {
         .expect("integration test timed out after 30s — daemon may be unresponsive");
 }
 
+/// Hang watchdog for tests whose body runs nested builds (e.g. Dylint cache
+/// tests). Those take as long as the host lets them; this bounds a real hang,
+/// not latency, so it must stay far above the loaded-runner worst case.
+pub const BUILD_TEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// Like [`test_timeout`] for tests that run nested builds.
+pub async fn build_test_timeout<F: std::future::Future<Output = ()>>(f: F) {
+    tokio::time::timeout(BUILD_TEST_TIMEOUT, f)
+        .await
+        .expect("nested-build integration test timed out after 600s — daemon may be unresponsive");
+}
+
 // ─── Temp directories ───────────────────────────────────────────────────────
 
 /// Create a temporary directory for test artifacts.
@@ -657,11 +669,13 @@ fn path_with_ninja(ninja_bin: &Path) -> String {
 }
 
 /// Apply extra environment variables + PATH to a command.
-fn apply_env(cmd: &mut std::process::Command, path: &str, extra_env: &[(&str, &str)]) {
+fn apply_env(
+    cmd: &mut std::process::Command,
+    path: &str,
+    extra_env: &[(zccache_core::config::EnvKey, &str)],
+) {
     cmd.env_key(zccache_core::config::EnvKey::Path, path);
-    for (k, v) in extra_env {
-        cmd.env(k, v);
-    }
+    cmd.env_keys(extra_env);
 }
 
 impl MesonProject {
@@ -745,7 +759,7 @@ endian = 'little'
         native_file: &Path,
         meson_bin: &Path,
         ninja_bin: &Path,
-        extra_env: &[(&str, &str)],
+        extra_env: &[(zccache_core::config::EnvKey, &str)],
     ) -> MesonBuildResult {
         // Clean build dir
         if build_dir.exists() {
@@ -799,7 +813,11 @@ endian = 'little'
     }
 
     /// Run a ninja rebuild (after clean), returning the build time in milliseconds.
-    pub fn ninja_rebuild(ninja_bin: &Path, build_dir: &Path, extra_env: &[(&str, &str)]) -> u128 {
+    pub fn ninja_rebuild(
+        ninja_bin: &Path,
+        build_dir: &Path,
+        extra_env: &[(zccache_core::config::EnvKey, &str)],
+    ) -> u128 {
         let path = path_with_ninja(ninja_bin);
         Self::run_ninja(ninja_bin, build_dir, &path, extra_env)
     }
@@ -809,7 +827,7 @@ endian = 'little'
         ninja_bin: &Path,
         build_dir: &Path,
         path: &str,
-        extra_env: &[(&str, &str)],
+        extra_env: &[(zccache_core::config::EnvKey, &str)],
     ) -> u128 {
         let t = std::time::Instant::now();
         let mut cmd = std::process::Command::new(ninja_bin);

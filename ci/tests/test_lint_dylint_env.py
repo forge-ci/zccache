@@ -99,6 +99,7 @@ def test_product_wait_lint_fails_from_the_single_capped_run(monkeypatch, tmp_pat
 
     monkeypatch.setattr(lint, "DYLINT_FEATURE_BASELINE", baseline)
     monkeypatch.setattr(lint.subprocess, "run", fake_run)
+    monkeypatch.setattr(lint, "_prebuilt_workspace_dylint_dir", lambda _env: None)
     assert lint.dylint_product_pass({}, [None, "x86_64-pc-windows-msvc"]) == 1
     assert len(commands) == 1
     assert "--message-format=json" in commands[0]

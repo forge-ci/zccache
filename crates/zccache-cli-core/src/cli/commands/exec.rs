@@ -97,11 +97,7 @@ pub(crate) fn cmd_exec(params: ExecParams) -> ExitCode {
     // Snapshot only the declared env vars into the request — the daemon
     // refuses to import the rest of the process env so the cache key
     // depends only on what the caller declared.
-    let mut env_pairs: Vec<(String, String)> = Vec::with_capacity(input_env.len());
-    for name in &input_env {
-        let value = std::env::var(name).unwrap_or_default();
-        env_pairs.push((name.clone(), value));
-    }
+    let env_pairs = zccache_core::config::DeclaredInputs::snapshot(&input_env);
 
     let cwd_norm: NormalizedPath = std::env::current_dir().unwrap_or_default().into();
 

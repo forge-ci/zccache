@@ -4236,6 +4236,7 @@ dependencies = [
  "thiserror",
  "tokio",
  "tracing",
+ "zccache-core",
  "zccache-download",
 ]
 

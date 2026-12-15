@@ -91,7 +91,7 @@ def verify_sdist(archive: Path) -> None:
         subprocess.run(
             ["uv", "venv", "--python", sys.executable, str(venv)],
             cwd=root,
-            env=env,
+            env=_env.child_env(env),
             check=True,
         )
         bin_dir = venv / ("Scripts" if os.name == "nt" else "bin")
@@ -109,7 +109,7 @@ def verify_sdist(archive: Path) -> None:
                 str(archive),
             ],
             cwd=root,
-            env=env,
+            env=_env.child_env(env),
             check=True,
         )
         subprocess.run(
@@ -120,7 +120,7 @@ def verify_sdist(archive: Path) -> None:
                 "import zccache; import zccache._native; import zccache.fingerprint._native; import zccache.watcher._native",
             ],
             cwd=root,
-            env=env,
+            env=_env.child_env(env),
             check=True,
         )
         subprocess.run(
@@ -129,7 +129,7 @@ def verify_sdist(archive: Path) -> None:
                 "--version",
             ],
             cwd=root,
-            env=env,
+            env=_env.child_env(env),
             check=True,
         )
 

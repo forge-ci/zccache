@@ -79,13 +79,10 @@ pub(in crate::daemon) fn rustup_probe_env(
 
 /// Apply rustup-selection environment variables to an internal rustc probe.
 pub(in crate::daemon) fn apply_rustup_probe_env(
-    mut spec: kernal_api::SpawnSpec,
+    spec: kernal_api::SpawnSpec,
     client_env: &[(String, String)],
 ) -> kernal_api::SpawnSpec {
-    for (key, value) in rustup_probe_env(client_env) {
-        spec = spec.env(key, value);
-    }
-    spec
+    super::client_env::overlay_probe_env(spec, rustup_probe_env(client_env))
 }
 
 /// Inspect compiled metadata only. Bootstrap never reaches user compilations.

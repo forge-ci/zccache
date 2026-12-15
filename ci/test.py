@@ -12,6 +12,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from ci import typed_env as _env
 from ci.release_checks import ReleaseCheckError, validate_release_metadata
 from ci.soldr import cargo_command, self_build_env
 
@@ -43,7 +44,7 @@ def prebuild_test_helper_bins() -> int:
         encoding="utf-8",
         errors="replace",
         cwd=str(SCRIPT_DIR),
-        env=self_build_env(),
+        env=_env.child_env(self_build_env()),
     )
     return result.returncode
 
@@ -143,7 +144,7 @@ def main():
         encoding="utf-8",
         errors="replace",
         cwd=str(SCRIPT_DIR),
-        env=self_build_env(),
+        env=_env.child_env(self_build_env()),
     )
     return result.returncode
 

@@ -43,7 +43,13 @@ impl LinkCacheKeyBuilder {
 
     /// Add a relevant environment variable.
     #[must_use]
-    pub fn env(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
+    pub fn env(self, key: impl Into<String>, value: impl Into<String>) -> Self {
+        self.hash_env_input(key, value)
+    }
+
+    /// Hash an already-selected linker input without changing any process.
+    #[must_use]
+    pub fn hash_env_input(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
         self.env_vars.insert(key.into(), value.into());
         self
     }
@@ -230,7 +236,7 @@ mod tests {
         let k2 = LinkCacheKeyBuilder::new()
             .tool(tool)
             .flag("rcs")
-            .env("LIB", "/some/path")
+            .hash_env_input("LIB", "/some/path")
             .input(input)
             .build();
 

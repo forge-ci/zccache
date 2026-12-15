@@ -25,8 +25,8 @@
 //!    catches the case where a previous agent turn was force-killed before
 //!    its daemon could be reaped.
 
+use crate::core::config::EnvKey;
 use crate::core::NormalizedPath;
-use std::env;
 use std::fs;
 use std::io::Write;
 use std::path::Path;
@@ -43,7 +43,7 @@ pub const DEFAULT_TIMEOUT_SECS: u64 = 300;
 /// Resolve the wall-clock timeout from the environment, falling back to
 /// [`DEFAULT_TIMEOUT_SECS`].
 pub fn resolve_timeout() -> Duration {
-    let secs = zccache_core::config::EnvKey::ZccacheCiTimeoutSecs
+    let secs = EnvKey::ZccacheCiTimeoutSecs
         .var()
         .ok()
         .and_then(|v| v.parse::<u64>().ok())
@@ -321,11 +321,11 @@ fn dump_relevant_processes() {
 
 fn home_dir() -> Option<NormalizedPath> {
     let key = if kernal_api::platform::host::target_is_windows() {
-        "USERPROFILE"
+        EnvKey::Userprofile
     } else {
-        "HOME"
+        EnvKey::Home
     };
-    env::var_os(key).map(|os| NormalizedPath::new(Path::new(&os)))
+    key.get_os().map(|os| NormalizedPath::new(Path::new(&os)))
 }
 
 fn dump_daemon_lock() {

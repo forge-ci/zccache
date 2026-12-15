@@ -4,6 +4,8 @@ use std::ffi::OsString;
 use std::io;
 use std::path::Path;
 
+use crate::core::config::EnvKey;
+
 const HASH_PREFIX_BYTES: usize = 8;
 
 /// Directory under the cache root that holds memoized executable hashes.
@@ -139,7 +141,7 @@ where
 
 /// Establish the daemon namespace before CLI or daemon configuration is read.
 pub fn initialize() -> io::Result<()> {
-    let inherited = zccache_core::config::EnvKey::ZccacheDaemonNamespace.get_os();
+    let inherited = EnvKey::ZccacheDaemonNamespace.get_os();
     // #2267: a scoped process uses its scope id as the namespace unless one
     // is explicit, so dev builds do not synthesize a hash namespace instead.
     let explicit = inherited.as_deref().and_then(|value| {
@@ -147,7 +149,7 @@ pub fn initialize() -> io::Result<()> {
     });
     if explicit.is_none() {
         if let Some(scope) = crate::core::config::scope() {
-            zccache_core::config::EnvKey::ZccacheDaemonNamespace.set_var(scope);
+            EnvKey::ZccacheDaemonNamespace.set_var(scope);
             return Ok(());
         }
     }
@@ -187,7 +189,7 @@ pub fn initialize() -> io::Result<()> {
     if let Some(namespace) = namespace {
         // The binary entrypoints call this before CLI/daemon initialization.
         // The value then flows to compiler children and the spawned daemon.
-        zccache_core::config::EnvKey::ZccacheDaemonNamespace.set_var(namespace);
+        EnvKey::ZccacheDaemonNamespace.set_var(namespace);
     }
     Ok(())
 }

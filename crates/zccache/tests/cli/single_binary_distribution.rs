@@ -2,6 +2,7 @@
 //! both daemon entry points under exact argv[0] names.
 
 use std::process::Command;
+#[cfg(unix)]
 use zccache_core::config::CommandEnvExt as _;
 
 #[test]

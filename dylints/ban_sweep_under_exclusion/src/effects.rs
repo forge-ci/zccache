@@ -219,7 +219,10 @@ fn function<'tcx>(
                     targets(cx, body, true)
                 }
             };
-            if std::env::var_os("ZCCACHE_DYLINT_EXPLAIN_TRACE").is_some() {
+            if crate::env_key::EnvKey::ZccacheDylintExplainTrace
+                .get_os()
+                .is_some()
+            {
                 explain_trace(format_args!("MIR targets {}", cx.tcx.def_path_str(local)));
             }
             seen.targets.insert(local, calls.clone());
@@ -389,7 +392,10 @@ pub(super) fn drop_value<'tcx>(
     }
     let epoch = summaries.incomplete_epoch;
     active.push(value);
-    if std::env::var_os("ZCCACHE_DYLINT_EXPLAIN_TRACE").is_some() {
+    if crate::env_key::EnvKey::ZccacheDylintExplainTrace
+        .get_os()
+        .is_some()
+    {
         explain_trace(format_args!("drop analysis {value}"));
     }
     let effects = match value.kind() {
@@ -520,7 +526,7 @@ pub(super) fn drop_value<'tcx>(
 /// sweep or unknown effects; cargo does not forward raw driver stderr.
 pub(super) fn explain_trace(line: std::fmt::Arguments<'_>) {
     use std::io::Write;
-    let Some(path) = std::env::var_os("ZCCACHE_DYLINT_EXPLAIN_TRACE") else {
+    let Some(path) = crate::env_key::EnvKey::ZccacheDylintExplainTrace.get_os() else {
         return;
     };
     if let Ok(mut file) = std::fs::OpenOptions::new()
@@ -540,7 +546,10 @@ fn explain_chain(
     label: &str,
     seen: &[(DefId, ty::GenericArgsRef<'_>, Option<u8>)],
 ) {
-    if std::env::var_os("ZCCACHE_DYLINT_EXPLAIN_TRACE").is_none() {
+    if crate::env_key::EnvKey::ZccacheDylintExplainTrace
+        .get_os()
+        .is_none()
+    {
         return;
     }
     let path = seen

@@ -13,12 +13,19 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 import time
 import urllib.error
 import urllib.request
 from datetime import datetime
+
+from pathlib import Path
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from ci import typed_env as _env
+from ci.env_keys import EnvKey
 
 BLOCKING = frozenset(
     {"failure", "cancelled", "timed_out", "startup_failure", "action_required"}
@@ -108,11 +115,11 @@ def _get(url: str, token: str, tries: int = 6) -> dict:
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser()
-    p.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", ""))
-    p.add_argument("--run-id", default=os.environ.get("GITHUB_RUN_ID", ""))
-    p.add_argument("--attempt", default=os.environ.get("GITHUB_RUN_ATTEMPT", "1"))
+    p.add_argument("--repo", default=_env.get(EnvKey.GITHUB_REPOSITORY, ""))
+    p.add_argument("--run-id", default=_env.get(EnvKey.GITHUB_RUN_ID, ""))
+    p.add_argument("--attempt", default=_env.get(EnvKey.GITHUB_RUN_ATTEMPT, "1"))
     a = p.parse_args(argv)
-    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN", "")
+    token = _env.get(EnvKey.GH_TOKEN) or _env.get(EnvKey.GITHUB_TOKEN, "")
     jobs = fetch_jobs(a.repo, a.run_id, a.attempt, token)
     for j in jobs:
         print(f"  {j.get('conclusion') or j.get('status'):<16} {j['name']}")

@@ -4,7 +4,7 @@
 
 use super::false_green_check::{cargo, Daemon};
 use std::path::{Path, PathBuf};
-use zccache_core::config::CommandEnvExt as _;
+use zccache_core::config::{CommandEnvExt as _, EnvKey};
 
 fn write(project: &Path, name: &str, contents: &str) {
     let path = project.join(name);
@@ -152,18 +152,18 @@ fn archive_fixture(library: &str, joined: bool, cross_checkout: bool) {
         PathBuf::from(env!("CARGO_BIN_EXE_zccache"))
     };
     let mut envs = vec![
-        ("CARGO_NET_OFFLINE", PathBuf::from("true")),
-        ("SOLDR_RUSTC_WRAPPER", wrapper),
-        ("ZCCACHE_CACHE_DIR", cache.clone()),
+        (EnvKey::CargoNetOffline, PathBuf::from("true")),
+        (EnvKey::SoldrRustcWrapper, wrapper),
+        (EnvKey::ZccacheCacheDir, cache.clone()),
         (
-            "ZCCACHE_DAEMON_NAMESPACE",
+            EnvKey::ZccacheDaemonNamespace,
             PathBuf::from(format!("i1945-{}", std::process::id())),
         ),
     ];
     if cross_checkout {
         envs.extend([
-            ("ZCCACHE_PATH_REMAP", PathBuf::from("auto")),
-            ("CARGO_PROFILE_DEV_DEBUG", PathBuf::from("0")),
+            (EnvKey::ZccachePathRemap, PathBuf::from("auto")),
+            (EnvKey::CargoProfileDevDebug, PathBuf::from("0")),
         ]);
     }
     let _daemon = Daemon { envs: &envs };
@@ -176,7 +176,7 @@ fn archive_fixture(library: &str, joined: bool, cross_checkout: bool) {
         let mut build_envs = envs.clone();
         if cross_checkout {
             // The outer Soldr test command may export the repository's root.
-            build_envs.push(("ZCCACHE_WORKTREE_ROOT", project.to_path_buf()));
+            build_envs.push((EnvKey::ZccacheWorktreeRoot, project.to_path_buf()));
         }
         write(
             project,
@@ -274,14 +274,14 @@ fn main() {
     let cache = fixture.path().join("cache");
     let target = project.join("target");
     let envs = [
-        ("CARGO_NET_OFFLINE", PathBuf::from("true")),
+        (EnvKey::CargoNetOffline, PathBuf::from("true")),
         (
-            "SOLDR_RUSTC_WRAPPER",
+            EnvKey::SoldrRustcWrapper,
             PathBuf::from(env!("CARGO_BIN_EXE_zccache")),
         ),
-        ("ZCCACHE_CACHE_DIR", cache.clone()),
+        (EnvKey::ZccacheCacheDir, cache.clone()),
         (
-            "ZCCACHE_DAEMON_NAMESPACE",
+            EnvKey::ZccacheDaemonNamespace,
             PathBuf::from(format!("i2212-{}", std::process::id())),
         ),
     ];

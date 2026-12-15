@@ -15,6 +15,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from ci import typed_env as _env
 from ci.soldr import cargo_command, self_build_env
 
 SCRIPT_DIR = Path(__file__).parent.parent.resolve()
@@ -41,7 +42,7 @@ def main():
         encoding="utf-8",
         errors="replace",
         cwd=str(SCRIPT_DIR),
-        env=self_build_env(),
+        env=_env.child_env(self_build_env()),
     )
     return result.returncode
 
