@@ -470,34 +470,49 @@ async fn watchdog_records_a_tree_peak_that_covers_a_heavy_descendant() {
     .await;
 }
 
-/// The watchdog must not serialize concurrent child waits: running N of them
-/// at once should take about as long as one, not N times as long. Guards
-/// against a regression where the per-wait select loop / CPU sampling
-/// accidentally holds a shared lock or blocks a worker (acceptance for
-/// #894 — the bridge preserves compile concurrency).
+fn stdin_gated_child_cmd() -> tokio::process::Command {
+    #[cfg(windows)]
+    let (shell, flag, script) = ("cmd", "/c", "echo ready & set /p release= & exit /b 0");
+    #[cfg(unix)]
+    let (shell, flag, script) = ("sh", "-c", "echo ready; read -r release || :");
+    let mut cmd = piped(tokio::process::Command::new(shell));
+    cmd.args([flag, script]).stdin(Stdio::piped());
+    cmd
+}
+
+/// Every watchdog wait must drain its child's output before any child exits (#894).
 #[tokio::test]
 async fn concurrent_waits_are_not_serialized() {
     crate::test_support::test_timeout(async {
-        const N: usize = 4;
-        let start = Instant::now();
-        let handles: Vec<_> = (0..N)
+        let (mut gates, waits): (Vec<_>, Vec<_>) = (0..4)
             .map(|_| {
-                let child = piped(short_sleep_cmd()).spawn().expect("spawn");
-                tokio::spawn(async move { wait_with_output_watchdog(child, "sleep1").await })
+                let mut child = stdin_gated_child_cmd().spawn().expect("spawn");
+                let stdin = child.stdin.take().expect("piped stdin");
+                let (sender, receiver) = kernal_api::async_engine::channel(8);
+                let wait = tokio::spawn(watchdog_inner_impl(
+                    child,
+                    "stdin-gated child",
+                    DEFAULT_POST_EXIT_GRACE,
+                    Duration::ZERO,
+                    STALL_TICK,
+                    Some(sender),
+                ));
+                ((stdin, receiver), wait)
             })
-            .collect();
-        for h in handles {
-            h.await.expect("join").expect("watchdog wait");
+            .unzip();
+        for (_, receiver) in &mut gates {
+            let chunk = receiver
+                .recv_within(crate::core::wait::PROBE)
+                .await
+                .expect("each child must stream output before any child can exit");
+            assert!(matches!(chunk, RawOutputChunk::Stdout(bytes) if !bytes.is_empty()));
         }
-        let elapsed = start.elapsed();
-        // Serial would be ~N seconds; concurrent is ~1s. A generous 3s bound
-        // (< N s) still fails loudly on any serialization while tolerating CI
-        // scheduling jitter.
-        assert!(
-            elapsed < Duration::from_secs(3),
-            "watchdog serialized {N} concurrent ~1s waits (took {elapsed:?}); \
-                 concurrency was reduced (#894)"
-        );
+        assert!(waits.iter().all(|wait| !wait.is_finished()));
+        drop(gates); // Close every stdin pipe so the children can exit.
+        for wait in waits {
+            let output = wait.await.expect("join").expect("watchdog wait");
+            assert!(output.status.success());
+        }
     })
     .await;
 }
