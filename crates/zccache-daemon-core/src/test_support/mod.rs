@@ -170,6 +170,18 @@ pub async fn test_timeout<F: std::future::Future<Output = ()>>(f: F) {
         .expect("integration test timed out after 30s — daemon may be unresponsive");
 }
 
+/// Hang watchdog for tests whose body runs nested builds (e.g. Dylint cache
+/// tests). Those take as long as the host lets them; this bounds a real hang,
+/// not latency, so it must stay far above the loaded-runner worst case.
+pub const BUILD_TEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// Like [`test_timeout`] for tests that run nested builds.
+pub async fn build_test_timeout<F: std::future::Future<Output = ()>>(f: F) {
+    tokio::time::timeout(BUILD_TEST_TIMEOUT, f)
+        .await
+        .expect("nested-build integration test timed out after 600s — daemon may be unresponsive");
+}
+
 // ─── Temp directories ───────────────────────────────────────────────────────
 
 /// Create a temporary directory for test artifacts.
