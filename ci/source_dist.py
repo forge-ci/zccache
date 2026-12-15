@@ -11,6 +11,7 @@ import tempfile
 from pathlib import Path
 
 import tomllib
+from ci import typed_env as _env
 
 MAX_SDIST_BYTES = 20 * 1024 * 1024
 ROOT = Path(__file__).resolve().parents[1]
@@ -82,7 +83,7 @@ def check_sdist(archive: Path) -> int:
 
 
 def verify_sdist(archive: Path) -> None:
-    env = dict(os.environ)
+    env = _env.snapshot()
     env.pop("PYTHONPATH", None)
     with tempfile.TemporaryDirectory(prefix="zccache-sdist-") as scratch:
         root = Path(scratch)
@@ -90,7 +91,7 @@ def verify_sdist(archive: Path) -> None:
         subprocess.run(
             ["uv", "venv", "--python", sys.executable, str(venv)],
             cwd=root,
-            env=env,
+            env=_env.child_env(env),
             check=True,
         )
         bin_dir = venv / ("Scripts" if os.name == "nt" else "bin")
@@ -108,7 +109,7 @@ def verify_sdist(archive: Path) -> None:
                 str(archive),
             ],
             cwd=root,
-            env=env,
+            env=_env.child_env(env),
             check=True,
         )
         subprocess.run(
@@ -119,7 +120,7 @@ def verify_sdist(archive: Path) -> None:
                 "import zccache; import zccache._native; import zccache.fingerprint._native; import zccache.watcher._native",
             ],
             cwd=root,
-            env=env,
+            env=_env.child_env(env),
             check=True,
         )
         subprocess.run(
@@ -128,7 +129,7 @@ def verify_sdist(archive: Path) -> None:
                 "--version",
             ],
             cwd=root,
-            env=env,
+            env=_env.child_env(env),
             check=True,
         )
 

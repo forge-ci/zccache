@@ -137,10 +137,7 @@ pub(crate) fn cmd_configure(
 
     let env_inputs = input_env_names(&extra_input_env);
 
-    let env_pairs: Vec<(String, String)> = env_inputs
-        .iter()
-        .map(|name| (name.clone(), std::env::var(name).unwrap_or_default()))
-        .collect();
+    let env_pairs = zccache_core::config::DeclaredInputs::snapshot(&env_inputs);
 
     // With `--no-walk` the caller takes full responsibility for naming
     // every input file via `--input-file`. The implicit walk of the

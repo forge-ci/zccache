@@ -184,8 +184,8 @@ mod tests {
 
     fn isolate_daemon_state_env() -> crate::test_env::EnvVarGuard {
         crate::test_env::EnvVarGuard::set_all(&[
-            (zccache_core::config::DAEMON_NAMESPACE_ENV, None),
-            (zccache_core::config::DAEMON_STATE_DIR_ENV, None),
+            (zccache_core::config::EnvKey::ZccacheDaemonNamespace, None),
+            (zccache_core::config::EnvKey::ZccacheDaemonStateDir, None),
         ])
     }
 

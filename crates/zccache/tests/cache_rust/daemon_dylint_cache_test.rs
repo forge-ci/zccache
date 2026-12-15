@@ -93,7 +93,7 @@ async fn compile(
     dylint_metadata: &str,
     path_remap: bool,
 ) -> (i32, bool, Vec<u8>, Vec<u8>) {
-    let mut env: Vec<(String, String)> = std::env::vars().collect();
+    let mut env: Vec<(String, String)> = zccache_core::config::snapshot_vars().collect();
     env.retain(|(name, _)| {
         name != "DYLINT_LIBS"
             && name != "DYLINT_METADATA"
@@ -742,7 +742,7 @@ async fn dylint_cdylib_restores_primary_and_toolchain_sidecar(out_dir_rel: &str)
         let mut client = zccache::ipc::connect(&endpoint).await.unwrap();
         let session_log = tmp.path().join("session.log");
         let session_id = start_session(&mut client, Some(session_log.clone().into())).await;
-        let mut env: Vec<(String, String)> = std::env::vars().collect();
+        let mut env: Vec<(String, String)> = zccache_core::config::snapshot_vars().collect();
         env.retain(|(name, _)| name != "CARGO_PKG_NAME" && name != "RUSTUP_TOOLCHAIN");
         env.push(("CARGO_PKG_NAME".to_string(), "lint".to_string()));
         env.push((

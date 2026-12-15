@@ -20,9 +20,16 @@ Usage: ``GH_TOKEN=... uv run --no-project python ci/check_cache_budget.py [owner
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 import sys
+
+from pathlib import Path
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from ci import typed_env as _env
+from ci.env_keys import EnvKey
 
 BUDGET_BYTES = int(9.5 * 1000**3)
 TOP = 10
@@ -139,7 +146,7 @@ def _gh(path: str) -> object:
 
 
 def main(argv: list[str]) -> int:
-    repo = argv[1] if len(argv) > 1 else os.environ.get("GITHUB_REPOSITORY", "")
+    repo = argv[1] if len(argv) > 1 else _env.get(EnvKey.GITHUB_REPOSITORY, "")
     if not repo:
         print("error: pass owner/repo or set GITHUB_REPOSITORY", file=sys.stderr)
         return 2

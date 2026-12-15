@@ -25,6 +25,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from ci import typed_env as _env
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github" / "workflows" / "ci-check.yml"
@@ -42,7 +43,7 @@ class Step:
     if_: str
     run: str
     with_: dict[str, str]
-    env: dict[str, str]
+    workflow_env: dict[str, str]
     id: str
 
     @classmethod
@@ -54,7 +55,7 @@ class Step:
             if_=str(raw.get("if", "")),
             run=str(raw.get("run", "")),
             with_={str(k): str(v) for k, v in (raw.get("with") or {}).items()},
-            env={str(k): str(v) for k, v in (raw.get("env") or {}).items()},
+            workflow_env={str(k): str(v) for k, v in (raw.get("env") or {}).items()},
             id=str(raw.get("id", "")),
         )
 
@@ -113,7 +114,7 @@ def test_isolated_store_is_published_after_its_daemon_stops() -> None:
     )
     assert LINUX_X64 in publish.if_ and "always()" in publish.if_
 
-    users = [s for s in steps if s.env.get("SOLDR_CACHE_DIR") == isolated]
+    users = [s for s in steps if s.workflow_env.get("SOLDR_CACHE_DIR") == isolated]
     stop = [s for s in users if "soldr cache shutdown" in s.run]
     assert stop, "a step must stop the isolated daemon so its index is flushed"
     assert publish.index > max(s.index for s in users), (
@@ -136,12 +137,12 @@ needs_bash = pytest.mark.skipif(BASH is None, reason="needs a POSIX bash")
 
 
 def _run_publish(isolated: Path, build_cache_path: str) -> subprocess.CompletedProcess:
-    env = dict(os.environ)
+    env = _env.snapshot()
     env["ISOLATED_SOLDR_CACHE_DIR"] = str(isolated)
     env["BUILD_CACHE_PATH"] = build_cache_path
     return subprocess.run(
         [BASH, "-e", "-c", _publish_script()],
-        env=env,
+        env=_env.child_env(env),
         capture_output=True,
         text=True,
         check=False,

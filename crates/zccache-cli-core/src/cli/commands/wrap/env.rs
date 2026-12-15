@@ -133,7 +133,7 @@ fn windows_pch_guard_default_for(is_windows: bool, guard_value: Option<&str>) ->
 }
 
 pub(super) fn client_env(overrides: WrapperOverrides) -> Vec<(String, String)> {
-    let mut env: Vec<(String, String)> = std::env::vars().collect();
+    let mut env: Vec<(String, String)> = zccache_core::config::snapshot_vars().collect();
     if let Some(mode) = overrides.strict_paths {
         set_client_env(&mut env, "ZCCACHE_STRICT_PATHS", mode.as_str().to_string());
     }

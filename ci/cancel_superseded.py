@@ -16,11 +16,18 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import re
 import sys
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
+
+from pathlib import Path
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from ci import typed_env as _env
+from ci.env_keys import EnvKey
 
 QUEUE_RE = re.compile(r"(?:^|/)gh-readonly-queue/[^/]+/pr-(\d+)-[0-9a-f]+$")
 LIVE = ("queued", "in_progress", "waiting", "pending", "requested")
@@ -54,7 +61,7 @@ def api(path: str, method: str = "GET") -> dict:
         f"https://api.github.com/{path}",
         method=method,
         headers={
-            "Authorization": f"Bearer {os.environ['GH_TOKEN']}",
+            "Authorization": f"Bearer {_env.require(EnvKey.GH_TOKEN)}",
             "Accept": "application/vnd.github+json",
         },
     )
@@ -67,8 +74,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
-    repo = os.environ["GITHUB_REPOSITORY"]
-    current = api(f"repos/{repo}/actions/runs/{os.environ['GITHUB_RUN_ID']}")
+    repo = _env.require(EnvKey.GITHUB_REPOSITORY)
+    current = api(f"repos/{repo}/actions/runs/{_env.require(EnvKey.GITHUB_RUN_ID)}")
     workflow = current["workflow_id"]
     runs: list[dict] = []
     for status in LIVE:

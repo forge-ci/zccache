@@ -6,6 +6,7 @@ import argparse
 import base64
 import csv
 import hashlib
+import importlib.util
 import io
 import json
 import os
@@ -24,6 +25,8 @@ from pathlib import Path
 from typing import Any
 
 from ci.env import clean_env
+from ci import typed_env as _env
+from ci.env_keys import EnvKey
 from ci.publish_amalgamate import prepare_zccache_crate_for_publish
 from ci.release_checks import (
     RUST_PUBLISH_ORDER,
@@ -235,7 +238,7 @@ def check_crates_versions(version: str) -> set[str]:
 
 
 def write_github_output(values: dict[str, str]) -> None:
-    output_path = os.environ.get("GITHUB_OUTPUT")
+    output_path = _env.get(EnvKey.GITHUB_OUTPUT)
     if not output_path:
         return
     with open(output_path, "a", encoding="utf-8") as f:
@@ -424,6 +427,39 @@ def assert_wheel_script_metadata(wheel_path: Path) -> None:
         )
 
 
+def _wheel_target_install_command(target: Path, wheel_path: Path) -> list[str]:
+    """Build the `--target` install command for the running interpreter.
+
+    uv-managed environments ship without pip, so fall back to `uv pip` when the
+    interpreter has no pip module and uv is on PATH.
+    """
+
+    uv = shutil.which("uv")
+    if importlib.util.find_spec("pip") is None and uv is not None:
+        return [
+            uv,
+            "pip",
+            "install",
+            "--python",
+            sys.executable,
+            "--no-deps",
+            "--target",
+            str(target),
+            str(wheel_path),
+        ]
+    return [
+        sys.executable,
+        "-m",
+        "pip",
+        "install",
+        "--disable-pip-version-check",
+        "--no-deps",
+        "--target",
+        str(target),
+        str(wheel_path),
+    ]
+
+
 def assert_installed_wheel_scripts_executable(wheel_path: Path) -> None:
     """Install a built wheel into a scratch target and validate script modes."""
 
@@ -446,19 +482,7 @@ def assert_installed_wheel_scripts_executable(wheel_path: Path) -> None:
 
     with tempfile.TemporaryDirectory(prefix="zccache-wheel-install-") as tmp:
         target = Path(tmp) / "target"
-        run(
-            [
-                sys.executable,
-                "-m",
-                "pip",
-                "install",
-                "--disable-pip-version-check",
-                "--no-deps",
-                "--target",
-                str(target),
-                str(wheel_path),
-            ]
-        )
+        run(_wheel_target_install_command(target, wheel_path))
 
         scripts_dir = target / "bin"
         for script_name in script_names:
@@ -632,7 +656,7 @@ def command_build_wheels(args: argparse.Namespace) -> None:
 
 
 def command_publish_crates(_: argparse.Namespace) -> None:
-    if not os.environ.get("CARGO_REGISTRY_TOKEN"):
+    if not _env.get(EnvKey.CARGO_REGISTRY_TOKEN):
         raise SystemExit("ERROR: CARGO_REGISTRY_TOKEN is required for crates.io publish")
     version = read_workspace_version()
     existing_crates = check_crates_versions(version)
@@ -769,19 +793,19 @@ def command_verify_pypi(args: argparse.Namespace) -> None:
 def command_resolve_release(_args: argparse.Namespace) -> None:
     """Resolve the build revision and tolerate absent or malformed release lookups."""
     version = read_workspace_version()
-    tag = os.environ.get("RAW_TAG", "").removeprefix("refs/tags/")
-    is_tag = os.environ.get("GITHUB_REF_TYPE") == "tag"
+    tag = _env.get(EnvKey.RAW_TAG, "").removeprefix("refs/tags/")
+    is_tag = _env.get(EnvKey.GITHUB_REF_TYPE) == "tag"
     if is_tag:
-        tag = os.environ["GITHUB_REF_NAME"].removeprefix("refs/tags/")
+        tag = _env.require(EnvKey.GITHUB_REF_NAME).removeprefix("refs/tags/")
     normalized = (tag or version).removeprefix("v")
     if normalized != version:
         print(f"Tag {tag} does not match workspace version {version}", file=sys.stderr)
         raise SystemExit(1)
 
-    checkout_ref = os.environ.get("GITHUB_SHA", "")
+    checkout_ref = _env.get(EnvKey.GITHUB_SHA, "")
     if is_tag:
         checkout_ref = tag
-    elif not tag and os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch":
+    elif not tag and _env.get(EnvKey.GITHUB_EVENT_NAME) == "workflow_dispatch":
         tag = version
     else:
         for candidate in ([tag] if tag else [version, f"v{version}"]):
@@ -796,7 +820,7 @@ def command_resolve_release(_args: argparse.Namespace) -> None:
     exists = False
     for candidate in dict.fromkeys([tag, normalized, f"v{normalized}"]):
         result = subprocess.run(
-            ["gh", "api", f"repos/{os.environ['GITHUB_REPOSITORY']}/releases/tags/{candidate}"],
+            ["gh", "api", f"repos/{_env.require(EnvKey.GITHUB_REPOSITORY)}/releases/tags/{candidate}"],
             capture_output=True, text=True, check=False,
         )
         if result.returncode != 0:

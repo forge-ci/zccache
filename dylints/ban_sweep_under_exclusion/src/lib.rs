@@ -6,6 +6,10 @@ extern crate rustc_index;
 extern crate rustc_middle;
 extern crate rustc_mir_dataflow;
 
+#[allow(dead_code)]
+#[path = "../../../crates/zccache-core/src/config/env_key.rs"]
+mod env_key;
+
 mod blocking_transfer;
 mod checked_transfer;
 mod cleanup_owners;
@@ -216,7 +220,9 @@ fn emit(cx: &LateContext<'_>, span: Span, message: &str) {
 /// `ZCCACHE_DYLINT_EXPLAIN=1` attaches the effect and held-guard notes. They
 /// stay opt-in so the UI fixtures keep their stable primary diagnostics.
 fn emit_explained(cx: &LateContext<'_>, span: Span, message: &str, notes: Vec<String>) {
-    let explain = std::env::var_os("ZCCACHE_DYLINT_EXPLAIN").is_some_and(|value| value == "1");
+    let explain = crate::env_key::EnvKey::ZccacheDylintExplain
+        .get_os()
+        .is_some_and(|value| value == "1");
     cx.opt_span_lint(
         BAN_SWEEP_UNDER_EXCLUSION,
         Some(span),
@@ -249,8 +255,8 @@ fn ui() {
             .as_nanos(),
     ));
     std::fs::File::create_new(&trace).unwrap();
-    let previous_trace = std::env::var_os("ZCCACHE_DYLINT_EXPLAIN_TRACE");
-    std::env::set_var("ZCCACHE_DYLINT_EXPLAIN_TRACE", &trace);
+    let previous_trace = crate::env_key::EnvKey::ZccacheDylintExplainTrace.get_os();
+    crate::env_key::EnvKey::ZccacheDylintExplainTrace.set_var(&trace);
     ui_test_support::run(env!("CARGO_PKG_NAME"), env!("CARGO_MANIFEST_DIR"));
     let summaries = std::fs::read_to_string(&trace).unwrap();
     assert_eq!(
@@ -304,8 +310,8 @@ fn ui() {
         trace.display()
     );
     match previous_trace {
-        Some(value) => std::env::set_var("ZCCACHE_DYLINT_EXPLAIN_TRACE", value),
-        None => std::env::remove_var("ZCCACHE_DYLINT_EXPLAIN_TRACE"),
+        Some(value) => crate::env_key::EnvKey::ZccacheDylintExplainTrace.set_var(value),
+        None => crate::env_key::EnvKey::ZccacheDylintExplainTrace.remove_var(),
     }
     let _directory =
         ui_test_support::CurrentDirGuard::set(std::path::Path::new(env!("CARGO_MANIFEST_DIR")));

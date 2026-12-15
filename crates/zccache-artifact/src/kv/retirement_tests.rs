@@ -1,6 +1,7 @@
 //! Clear retires a namespace before later recursive cleanup.
 use super::*;
 use std::time::Duration;
+use zccache_core::config::SpawnSpecEnvExt as _;
 
 #[test]
 fn retired_namespace_sweep_preserves_a_fresh_put() {
@@ -53,8 +54,8 @@ fn namespace_retirement_survives_process_exit_and_preserves_replacement() {
                 "--ignored",
                 "--nocapture",
             ])
-            .env(
-                "ZCCACHE_KV_RETIREMENT_EXIT_CHILD",
+            .env_key(
+                zccache_core::config::EnvKey::ZccacheKvRetirementExitChild,
                 directory.path().as_os_str(),
             ),
         Duration::from_secs(10),

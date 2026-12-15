@@ -26,12 +26,12 @@ GITHUB_WORKFLOW, GITHUB_REF, GITHUB_EVENT_NAME, GITHUB_SHA, GH_TOKEN.
 from __future__ import annotations
 
 import json
-import os
 import sys
 import urllib.parse
 import urllib.request
 
 from ci.ci_summary import BLOCKING, fetch_jobs
+from ci import typed_env as _env
 
 LABEL = "main-red"
 SELF_PREFIX = "Main red notifier"
@@ -141,7 +141,7 @@ def run(env: dict[str, str]) -> str:
 
 def main() -> int:
     try:
-        print(f"main-red notifier: {run(dict(os.environ))}")
+        print(f"main-red notifier: {run(_env.snapshot())}")
     except Exception as exc:  # never redden main from the notifier itself
         print(f"::warning::main-red notifier failed: {exc}")
     return 0

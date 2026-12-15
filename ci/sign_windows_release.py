@@ -33,7 +33,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import importlib.util
-import os
 import shutil
 import struct
 import subprocess
@@ -42,6 +41,13 @@ import sysconfig
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
+
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from ci import typed_env as _env
+from ci.env_keys import EnvKey
 
 
 JSIGN_VERSION = "7.6"
@@ -161,7 +167,7 @@ def access_token() -> str:
     token = completed.stdout.strip()
     if not token:
         raise SigningError("az returned an empty code-signing access token")
-    if os.environ.get("GITHUB_ACTIONS") == "true":
+    if _env.get(EnvKey.GITHUB_ACTIONS) == "true":
         print(f"::add-mask::{token}", flush=True)
     return token
 
@@ -251,8 +257,7 @@ def sign_staging_dir(jar: Path, config: SigningConfig, staging_dir: Path) -> Non
     files = pe_files(staging_dir)
     if not files:
         raise SigningError(f"no Windows PE files found under {staging_dir}")
-    env = dict(os.environ)
-    env[TOKEN_ENV] = access_token()
+    env = _env.child_env(values={EnvKey.ZCCACHE_AZURE_SIGNING_TOKEN: access_token()})
     print(f"jsign: signing {len(files)} file(s) with {config.account}/{config.profile}")
     subprocess.run(jsign_command(jar, config, files), env=env, check=True)
 
@@ -279,7 +284,7 @@ def authenticode_status(binary: Path) -> str:
     literal = str(binary.resolve()).replace("'", "''")
     # A pwsh 7 step exports its own PSModulePath; Windows PowerShell 5.1 then
     # cannot autoload Microsoft.PowerShell.Security. Let 5.1 use its default.
-    env = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}
+    env = {k: v for k, v in _env.snapshot().items() if k.upper() != "PSMODULEPATH"}
     completed = subprocess.run(
         [
             "powershell",
@@ -291,7 +296,7 @@ def authenticode_status(binary: Path) -> str:
         stdout=subprocess.PIPE,
         text=True,
         check=True,
-        env=env,
+        env=_env.child_env(env),
     )
     return completed.stdout.strip()
 
@@ -324,7 +329,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.mode == "check-installed":
             check_installed()
             return 0
-        config = config_from_env(dict(os.environ))
+        config = config_from_env(_env.snapshot())
         if args.mode == "sign":
             sign_staging_dir(fetch_jsign(args.jsign_dir), config, args.staging_dir)
         verify_staging_dir(args.staging_dir, config.publisher)

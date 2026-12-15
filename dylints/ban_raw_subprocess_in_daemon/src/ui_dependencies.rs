@@ -1,12 +1,16 @@
 //! Get real-core UI link inputs without parsing Cargo's wrapped compiler argv.
 
+use zccache_core::config::CommandEnvExt as _;
+
 pub(super) fn dependency_flags() -> Vec<String> {
-    let toolchain = std::env::var("RUSTUP_TOOLCHAIN").expect("UI toolchain must be explicit");
+    let toolchain = zccache_core::config::EnvKey::RustupToolchain
+        .var()
+        .expect("UI toolchain must be explicit");
     let output = std::process::Command::new("soldr")
         // Match ci.yml's DYLINT_CARGO_SHIM: this is a new managed toolchain
         // invocation, not a recursive front-door dispatch. Keep the compiler
         // wrapper and explicit nightly toolchain intact.
-        .env_remove("IN_SOLDR_PID")
+        .env_remove_key(zccache_core::config::EnvKey::InSoldrPid)
         .args([
             "rustup",
             "run",
