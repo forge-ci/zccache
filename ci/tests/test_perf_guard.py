@@ -296,8 +296,8 @@ def test_rust_workspace_link_warm_ratchet_catches_injected_1ms_hit_regression():
     #
     # Baseline numbers are a passing release-profile sample (run 36493296576,
     # ci/perf_threshold_history.json): bare 0.043s, sccache 0.061s,
-    # zccache 0.010s -> 4.3x / 6.1x, both above the ratcheted floors
-    # (3.25x / 4.09x, ci/perf_floor.py WARM_RATIO_FLOORS).
+    # zccache 0.010s (within the calibrated 14.9 ms budget in
+    # ci/perf_floor.py WARM_HIT_BUDGET_SECONDS; +5 ms -> 0.015s exceeds it).
     passing_log = """
 ## Rust Workspace Link Benchmark: 50 .rlib inputs, 5 warm trials
 

@@ -289,3 +289,81 @@ def test_cpp_batched_warm_budget_matches_retained_attempts() -> None:
     assert budget_ns / 1e9 == perf_floor.warm_hit_budget_seconds(
         "cpp-inline", "Multi-file, Warm"
     )
+
+
+@pytest.mark.parametrize("baseline_seconds", [0.025, 0.046])
+@pytest.mark.parametrize(
+    "hit_seconds, expected", [(0.007275730, True), (0.012343189, True), (0.015, False)]
+)
+def test_rust_workspace_link_warm_budget_is_independent_of_compiler_speed(
+    baseline_seconds: float, hit_seconds: float, expected: bool
+) -> None:
+    row = {
+        "benchmark": "rust-workspace-link",
+        "benchmark_label": "Rust workspace link",
+        "language": "rust",
+        "mode": "warm",
+        "scenario": "Workspace staticlib link, Warm",
+        "bare_label": "Bare rustc",
+        "bare_seconds": baseline_seconds,
+        "sccache_seconds": baseline_seconds,
+        "zccache_seconds": hit_seconds,
+        "zccache_vs_bare_ratio": baseline_seconds / hit_seconds,
+        "zccache_vs_sccache_ratio": baseline_seconds / hit_seconds,
+    }
+    report = perf_guard.evaluate_attempts(
+        [[row]],
+        languages=("rust",),
+        require_coverage=False,
+        apply_warm_ratchet=True,
+    )
+    assert len(report.statuses) == 2
+    assert report.passed is expected
+
+
+def test_rust_workspace_link_warm_uses_nanosecond_record_at_budget_boundary() -> None:
+    row = {
+        "benchmark": "rust-workspace-link",
+        "mode": "warm",
+        "scenario": "Workspace staticlib link, Warm",
+        "zccache_seconds": 0.014,
+        "bare_seconds": 0.040,
+        "sccache_seconds": 0.045,
+    }
+    record = dict(
+        row,
+        zccache_duration_ns=14_900_001,
+        bare_duration_ns=40_000_000,
+        sccache_duration_ns=45_000_000,
+    )
+    (precise,) = perf_precision.apply_metric_precision(
+        [row], "ZCCACHE_BENCH_METRIC_V1 " + json.dumps(record)
+    )
+    budget = perf_floor.warm_hit_budget_seconds(
+        "rust-workspace-link", "Workspace staticlib link, Warm"
+    )
+    assert budget is not None
+    assert precise["zccache_seconds"] > budget
+
+
+def test_rust_workspace_link_warm_budget_matches_retained_attempts() -> None:
+    history_path = (
+        Path(__file__).resolve().parents[2] / "ci/perf_threshold_history.json"
+    )
+    history = json.loads(history_path.read_text("utf-8"))
+    (record,) = [
+        entry
+        for entry in history
+        if entry.get("kind") == "warm-floor-provenance"
+        and entry.get("benchmark") == "rust-workspace-link"
+    ]
+    samples = record["samples"]
+    assert len(samples) == record["n_attempts"] == 25
+    assert len({sample["run_id"] for sample in samples}) == record["n_runs"] == 11
+    # Integer arithmetic: max * 1.2, rounded UP to the next 100,000 ns.
+    largest_ns = max(sample["zccache_duration_ns"] for sample in samples)
+    budget_ns = ((largest_ns * 12 + 999_999) // 1_000_000) * 100_000
+    assert budget_ns == record["budget_ns"]
+    assert budget_ns / 1e9 == perf_floor.warm_hit_budget_seconds(
+        "rust-workspace-link", "Workspace staticlib link, Warm"
+    )
