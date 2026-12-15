@@ -36,6 +36,8 @@ from shutil import which
 import tomllib
 
 from ci import check_kernal_api_baseline
+from ci import typed_env as _env
+from ci.env_keys import EnvKey
 from ci.env import clean_env
 from ci.release_checks import ReleaseCheckError, validate_release_metadata
 from ci.soldr import cargo_command, rust_tool_command, self_build_env
@@ -202,7 +204,7 @@ def parse_json_findings(output: str) -> tuple[Counter[tuple[str, str]], list[str
 
 def _prebuilt_workspace_dylint_dir(env: dict[str, str]) -> Path | None:
     """Return the prebuilt Dylint library dir when every workspace library is ready."""
-    configured = Path(env.get("CARGO_TARGET_DIR") or os.environ.get("CARGO_TARGET_DIR") or "target")
+    configured = Path(env.get("CARGO_TARGET_DIR") or _env.get(EnvKey.CARGO_TARGET_DIR) or "target")
     base_target = configured if configured.is_absolute() else SCRIPT_DIR / configured
     libraries_root = base_target / "dylint" / "libraries"
     if not libraries_root.is_dir():
@@ -234,7 +236,7 @@ def resolve_lint_parallelism(check_count: int) -> int:
     """Compute bounded concurrency for parallel lint waves (mirrors soldr#4519)."""
     if check_count <= 1:
         return max(check_count, 1)
-    raw = os.environ.get("SOLDR_LINT_PARALLELISM", "").strip()
+    raw = _env.get(EnvKey.SOLDR_LINT_PARALLELISM, "").strip()
     if raw.isdigit() and int(raw) > 0:
         return min(int(raw), check_count)
     cpus = os.cpu_count() or 4
@@ -244,7 +246,7 @@ def resolve_lint_parallelism(check_count: int) -> int:
 
 
 def _base_target_dir(env: dict[str, str]) -> Path:
-    configured = env.get("CARGO_TARGET_DIR") or os.environ.get("CARGO_TARGET_DIR") or "target"
+    configured = env.get("CARGO_TARGET_DIR") or _env.get(EnvKey.CARGO_TARGET_DIR) or "target"
     path = Path(configured)
     return path if path.is_absolute() else SCRIPT_DIR / path
 
@@ -291,7 +293,7 @@ def _run_to_output(
         result = subprocess.run(
             command,
             cwd=str(cwd),
-            env=env,
+            env=_env.child_env(env),
             stdin=subprocess.DEVNULL,
             stdout=out,
             stderr=subprocess.STDOUT,
@@ -339,7 +341,7 @@ def _run_dylint_product_target(
     found: Counter[tuple[str, str]] = Counter()
     strict: list[str] = []
     for _attempt in range(2):
-        rc, output = _run_to_output(command, cwd=SCRIPT_DIR, env=run_env)
+        rc, output = _run_to_output(command, cwd=SCRIPT_DIR, env=_env.child_env(run_env))
         if rc != 0:
             return rc, Counter(), [], output
         found, strict, seen = parse_json_findings(output)
@@ -478,7 +480,7 @@ def run_cmd(cmd, *, env_overrides=None):
         encoding="utf-8",
         errors="replace",
         cwd=str(SCRIPT_DIR),
-        env={**env, **env_overrides} if env_overrides else env,
+        env=_env.child_env(env, values=env_overrides),
     )
 
 
@@ -491,7 +493,7 @@ def run_cmd_capture(cmd):
         encoding="utf-8",
         errors="replace",
         cwd=str(SCRIPT_DIR),
-        env=env,
+        env=_env.child_env(env),
         capture_output=True,
     )
 
@@ -527,7 +529,7 @@ def dylint_command() -> list[str]:
 
 def ensure_dylint_aliases():
     """Create cargo-dylint's expected `name@toolchain` aliases when missing."""
-    configured_target = Path(os.environ.get("CARGO_TARGET_DIR", "target"))
+    configured_target = Path(_env.get(EnvKey.CARGO_TARGET_DIR, "target"))
     target_dir = (
         configured_target
         if configured_target.is_absolute()
@@ -663,7 +665,7 @@ def lint_dylint_only(pass_name: str = "all", *, all_platforms: bool = False):
             encoding="utf-8",
             errors="replace",
             cwd=str(SCRIPT_DIR),
-            env=env,
+            env=_env.child_env(env),
         )
         if result.returncode != 0:
             return result.returncode
@@ -682,7 +684,7 @@ def lint_dylint_only(pass_name: str = "all", *, all_platforms: bool = False):
             encoding="utf-8",
             errors="replace",
             cwd=str(SCRIPT_DIR),
-            env=env,
+            env=_env.child_env(env),
         )
         if active_targets.returncode != 0:
             return active_targets.returncode
@@ -709,7 +711,7 @@ def _prebuilt_fixture_library_dir(env: dict[str, str]) -> Path | None:
     recompiling 230+ clippy_utils dependencies into the fixture's separate
     workspace target directory (~4-5 min saved per cold CI run).
     """
-    configured = Path(env.get("CARGO_TARGET_DIR") or os.environ.get("CARGO_TARGET_DIR") or "target")
+    configured = Path(env.get("CARGO_TARGET_DIR") or _env.get(EnvKey.CARGO_TARGET_DIR) or "target")
     base_target = configured if configured.is_absolute() else SCRIPT_DIR / configured
     libraries_root = base_target / "dylint" / "libraries"
     if not libraries_root.is_dir():
@@ -736,7 +738,7 @@ def _run_dylint_fixture_target(
     rc, negative_out = _run_to_output(
         [*base, "--features", "violate", "--target", target],
         cwd=DYLINT_FIXTURE,
-        env=env,
+        env=_env.child_env(env),
     )
     if rc == 0 or DYLINT_FIXTURE_FINDING not in negative_out:
         return (
@@ -747,7 +749,7 @@ def _run_dylint_fixture_target(
     pos_rc, pos_out = _run_to_output(
         [*base, "--target", target],
         cwd=DYLINT_FIXTURE,
-        env=env,
+        env=_env.child_env(env),
     )
     return target, pos_rc, f"{negative_out}\n{pos_out}" if pos_out else negative_out
 
@@ -842,7 +844,7 @@ def _resolve_rustfmt_command() -> list[str]:
             errors="replace",
             capture_output=True,
             cwd=str(SCRIPT_DIR),
-            env=self_build_env(),
+            env=_env.child_env(self_build_env()),
         )
         candidate = probe.stdout.strip()
         if probe.returncode == 0 and candidate and Path(candidate).is_file():
@@ -863,7 +865,7 @@ def format_dylint_libraries() -> int:
             continue
         result = run_cmd(
             [*rustfmt_cmd, "--edition", edition, "--check", *files],
-            env_overrides={"SOLDR_VERDICTS": "off"},
+            env_overrides={EnvKey.SOLDR_VERDICTS: "off"},
         )
         if result.returncode != 0:
             print(
@@ -893,7 +895,7 @@ def lint_dylint_libraries(*, compile_only: bool = False) -> int:
         encoding="utf-8",
         errors="replace",
         cwd=str(SCRIPT_DIR),
-        env={**env, "SOLDR_DYLINT_TOOLCHAIN": DYLINT_TOOLCHAIN},
+        env=_env.child_env(env, values={EnvKey.SOLDR_DYLINT_TOOLCHAIN: DYLINT_TOOLCHAIN}),
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
     )
@@ -924,7 +926,7 @@ def lint_dylint_libraries(*, compile_only: bool = False) -> int:
         result = subprocess.run(
             command,
             cwd=str(SCRIPT_DIR / Path(manifest).parent),
-            env=env,
+            env=_env.child_env(env),
         )
         if result.returncode != 0:
             print(f"Dylint library tests failed: {manifest}", file=sys.stderr)
@@ -1032,7 +1034,7 @@ def lint_clippy_hosted(*, all_platforms: bool = False) -> int:
             if suffix == "workspace"
             else _isolated_target_env(base_env, f"clippy-hosted-{suffix}", workers)
         )
-        rc, output = _run_to_output(cmd, cwd=SCRIPT_DIR, env=env)
+        rc, output = _run_to_output(cmd, cwd=SCRIPT_DIR, env=_env.child_env(env))
         return suffix, rc, output
 
     results: dict[str, tuple[int, str]] = {}
@@ -1082,7 +1084,7 @@ def lint_ci_extras() -> int:
     13-CPU runner overlaps them instead of idling at ~1 CPU across a 40-minute
     serial chain.
     """
-    base_env = dict(os.environ)
+    base_env = _env.snapshot()
     base_root = _base_target_dir(base_env)
     waves: list[tuple[str, list[tuple[str, list[str], dict[str, str]]]]] = [
         (
@@ -1109,7 +1111,7 @@ def lint_ci_extras() -> int:
                 {
                     **base_env,
                     # Bound inner fan-out so Clippy + Dylint don't oversubscribe RAM.
-                    "SOLDR_LINT_PARALLELISM": os.environ.get("SOLDR_LINT_PARALLELISM") or "2",
+                    "SOLDR_LINT_PARALLELISM": _env.get(EnvKey.SOLDR_LINT_PARALLELISM) or "2",
                 },
             )],
         ),
@@ -1121,7 +1123,7 @@ def lint_ci_extras() -> int:
                     list(CI_EXTRAS[3][1]),
                     {
                         **base_env,
-                        "SOLDR_LINT_PARALLELISM": os.environ.get("SOLDR_LINT_PARALLELISM") or "3",
+                        "SOLDR_LINT_PARALLELISM": _env.get(EnvKey.SOLDR_LINT_PARALLELISM) or "3",
                     },
                 ),
                 ("Dylint (fixture)", list(CI_EXTRAS[4][1]), base_env),
@@ -1138,7 +1140,7 @@ def lint_ci_extras() -> int:
         start = time.monotonic()
         combined: list[str] = []
         for step_name, cmd, env in steps:
-            rc, out = _run_to_output(cmd, cwd=SCRIPT_DIR, env=env)
+            rc, out = _run_to_output(cmd, cwd=SCRIPT_DIR, env=_env.child_env(env))
             if out:
                 combined.append(out)
             if rc != 0:
@@ -1229,7 +1231,7 @@ def lint_workspace():
         encoding="utf-8",
         errors="replace",
         cwd=str(SCRIPT_DIR),
-        env=env,
+        env=_env.child_env(env),
     )
     return result.returncode
 
@@ -1254,7 +1256,7 @@ def main():
     args = sys.argv[1:]
 
     if (
-        os.environ.get("ZCCACHE_LINT_SKIP_EXTRA") == "1"
+        _env.get(EnvKey.ZCCACHE_LINT_SKIP_EXTRA) == "1"
         and args
         and args[0]
         in {

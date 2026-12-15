@@ -624,8 +624,10 @@ fn assert_busy_child_fixture_cleanup(unwind: bool) {
 #[cfg(target_os = "linux")]
 #[test]
 fn busy_child_fixture_expires_after_owner_exit() {
-    const PID_FILE_ENV: &str = "ZCCACHE_BUSY_FIXTURE_PID_FILE";
-    if let Some(path) = std::env::var_os(PID_FILE_ENV) {
+    use zccache_core::config::CommandEnvExt as _;
+    const PID_FILE_ENV: zccache_core::config::EnvKey =
+        zccache_core::config::EnvKey::ZccacheBusyFixturePidFile;
+    if let Some(path) = PID_FILE_ENV.get_os() {
         let mut driver = spawn_busy_compiler_driver(1);
         let mut fixture = BusyCompilerGuard {
             driver: &mut driver,
@@ -643,7 +645,7 @@ fn busy_child_fixture_expires_after_owner_exit() {
             "--exact",
             "daemon::process::session_tests::busy_child_fixture_expires_after_owner_exit",
         ])
-        .env(PID_FILE_ENV, &pid_file)
+        .env_key(PID_FILE_ENV, &pid_file)
         .status()
         .expect("fixture owner starts");
     assert!(

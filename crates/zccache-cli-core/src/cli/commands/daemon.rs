@@ -6,9 +6,9 @@ use zccache_core::config::EnvKey;
 
 use super::util::{connect, resolve_endpoint, run_async, LOST_CONNECTION_MSG};
 
-const DAEMON_PROFILE_ENV: &str = "ZCCACHE_DAEMON_PROFILE";
+const DAEMON_PROFILE_ENV: EnvKey = EnvKey::ZccacheDaemonProfile;
 const TOKIO_CONSOLE_PROFILE: &str = "tokio-console";
-const TOKIO_CONSOLE_BIND_ENV: &str = "TOKIO_CONSOLE_BIND";
+const TOKIO_CONSOLE_BIND_ENV: EnvKey = EnvKey::TokioConsoleBind;
 const TOKIO_CONSOLE_OPEN_ENV: EnvKey = EnvKey::ZccacheTokioConsoleOpen;
 const TOKIO_CONSOLE_DEFAULT_BIND: &str = "127.0.0.1:6669";
 const PROFILE_START_REASON: &str = "tokio-console-profile-start";
@@ -80,16 +80,13 @@ pub(crate) fn tokio_console_bind(bind: Option<&str>) -> String {
         .unwrap_or_else(|| TOKIO_CONSOLE_DEFAULT_BIND.to_string())
 }
 
-pub(crate) fn profile_env_overrides(bind: &str, open: bool) -> Vec<(String, String)> {
+pub(crate) fn profile_env_overrides(bind: &str, open: bool) -> Vec<(EnvKey, String)> {
     let mut env = vec![
-        (
-            DAEMON_PROFILE_ENV.to_string(),
-            TOKIO_CONSOLE_PROFILE.to_string(),
-        ),
-        (TOKIO_CONSOLE_BIND_ENV.to_string(), bind.to_string()),
+        (DAEMON_PROFILE_ENV, TOKIO_CONSOLE_PROFILE.to_string()),
+        (TOKIO_CONSOLE_BIND_ENV, bind.to_string()),
     ];
     if open {
-        env.push((TOKIO_CONSOLE_OPEN_ENV.to_string(), "1".to_string()));
+        env.push((TOKIO_CONSOLE_OPEN_ENV, "1".to_string()));
     }
     env
 }
@@ -124,17 +121,17 @@ fn env_truthy(key: EnvKey) -> bool {
 }
 
 struct ScopedEnv {
-    previous: Vec<(String, Option<String>)>,
+    previous: Vec<(EnvKey, Option<String>)>,
 }
 
 impl ScopedEnv {
-    fn apply(overrides: &[(String, String)]) -> Self {
+    fn apply(overrides: &[(EnvKey, String)]) -> Self {
         let previous = overrides
             .iter()
             .map(|(key, value)| {
-                let old = std::env::var(key).ok();
-                std::env::set_var(key, value);
-                (key.clone(), old)
+                let old = key.var().ok();
+                key.set_var(value);
+                (*key, old)
             })
             .collect();
         Self { previous }
@@ -145,8 +142,8 @@ impl Drop for ScopedEnv {
     fn drop(&mut self) {
         for (key, value) in self.previous.iter().rev() {
             match value {
-                Some(value) => std::env::set_var(key, value),
-                None => std::env::remove_var(key),
+                Some(value) => key.set_var(value),
+                None => key.remove_var(),
             }
         }
     }

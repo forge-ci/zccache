@@ -42,14 +42,34 @@ env_keys! {
     CargoCfgTargetEnv = "CARGO_CFG_TARGET_ENV",
     CargoFeaturePython = "CARGO_FEATURE_PYTHON",
     CargoHome = "CARGO_HOME",
+    CargoManifestDir = "CARGO_MANIFEST_DIR",
+    CargoRegistryToken = "CARGO_REGISTRY_TOKEN",
+    CargoNetOffline = "CARGO_NET_OFFLINE",
+    CargoProfileDevDebug = "CARGO_PROFILE_DEV_DEBUG",
     CargoTargetDir = "CARGO_TARGET_DIR",
     CargoTermColor = "CARGO_TERM_COLOR",
+    Cc = "CC",
     Ci = "CI",
     Circleci = "CIRCLECI",
     Computername = "COMPUTERNAME",
+    Cxx = "CXX",
     DylintDriverPath = "DYLINT_DRIVER_PATH",
     DylintLibs = "DYLINT_LIBS",
+    EmbeddedLanguage = "EMBEDDED_LANGUAGE",
+    GhToken = "GH_TOKEN",
+    ForgeNodeCacheJobStatus = "FORGE_NODE_CACHE_JOB_STATUS",
     GithubActions = "GITHUB_ACTIONS",
+    GithubEventName = "GITHUB_EVENT_NAME",
+    GithubOutput = "GITHUB_OUTPUT",
+    GithubRefName = "GITHUB_REF_NAME",
+    GithubRefType = "GITHUB_REF_TYPE",
+    GithubRepository = "GITHUB_REPOSITORY",
+    GithubRunAttempt = "GITHUB_RUN_ATTEMPT",
+    GithubRunId = "GITHUB_RUN_ID",
+    GithubSha = "GITHUB_SHA",
+    GithubToken = "GITHUB_TOKEN",
+    GithubWorkspace = "GITHUB_WORKSPACE",
+    GithubStepSummary = "GITHUB_STEP_SUMMARY",
     GitlabCi = "GITLAB_CI",
     Home = "HOME",
     Hostname = "HOSTNAME",
@@ -57,6 +77,7 @@ env_keys! {
     InSoldrPid = "IN_SOLDR_PID",
     InSoldrRole = "IN_SOLDR_ROLE",
     JenkinsUrl = "JENKINS_URL",
+    KernalApiCrashSpoolDir = "KERNAL_API_CRASH_SPOOL_DIR",
     KernalApiNoCrashHandler = "KERNAL_API_NO_CRASH_HANDLER",
     LdLibraryPath = "LD_LIBRARY_PATH",
     Lib = "LIB",
@@ -66,6 +87,8 @@ env_keys! {
     NixLdLibraryPath = "NIX_LD_LIBRARY_PATH",
     NoColor = "NO_COLOR",
     OutDir = "OUT_DIR",
+    Localappdata = "LOCALAPPDATA",
+    NoFileWatching = "NO_FILE_WATCHING",
     Path = "PATH",
     PerfGuardRuntimeRootsFile = "PERF_GUARD_RUNTIME_ROOTS_FILE",
     PersistBenchFiles = "PERSIST_BENCH_FILES",
@@ -74,7 +97,13 @@ env_keys! {
     PersistBenchTotalMb = "PERSIST_BENCH_TOTAL_MB",
     PersistBenchTrials = "PERSIST_BENCH_TRIALS",
     Protoc = "PROTOC",
+    RawTag = "RAW_TAG",
+    RunnerName = "RUNNER_NAME",
+    RunnerOs = "RUNNER_OS",
     RunningProcessDisable = "RUNNING_PROCESS_DISABLE",
+    RunningProcessFakeBackend = "RUNNING_PROCESS_FAKE_BACKEND",
+    RunningProcessOriginator = "RUNNING_PROCESS_ORIGINATOR",
+    Rustc = "RUSTC",
     RustcBootstrap = "RUSTC_BOOTSTRAP",
     RustcWorkspaceWrapper = "RUSTC_WORKSPACE_WRAPPER",
     RustcWrapper = "RUSTC_WRAPPER",
@@ -84,12 +113,18 @@ env_keys! {
     SccacheDir = "SCCACHE_DIR",
     Shell = "SHELL",
     SoldrAllowUnpinned = "SOLDR_ALLOW_UNPINNED",
+    SoldrCacheDir = "SOLDR_CACHE_DIR",
     SoldrCacheEnabled = "SOLDR_CACHE_ENABLED",
+    SoldrDylintToolchain = "SOLDR_DYLINT_TOOLCHAIN",
+    SoldrLintParallelism = "SOLDR_LINT_PARALLELISM",
     SoldrLockWatchdog = "SOLDR_LOCK_WATCHDOG",
     SoldrPorcelain = "SOLDR_PORCELAIN",
+    SoldrRemoteGateHost = "SOLDR_REMOTE_GATE_HOST",
     SoldrRustcWrapper = "SOLDR_RUSTC_WRAPPER",
     SoldrSkipCargoRegistrySave = "SOLDR_SKIP_CARGO_REGISTRY_SAVE",
     SoldrTargetCacheTarThreads = "SOLDR_TARGET_CACHE_TAR_THREADS",
+    SoldrZccacheMode = "SOLDR_ZCCACHE_MODE",
+    SoldrVerdicts = "SOLDR_VERDICTS",
     SystemRoot = "SystemRoot",
     Target = "TARGET",
     TeamcityVersion = "TEAMCITY_VERSION",
@@ -98,9 +133,14 @@ env_keys! {
     User = "USER",
     Username = "USERNAME",
     Userprofile = "USERPROFILE",
+    VirtualEnv = "VIRTUAL_ENV",
     XdgRuntimeDir = "XDG_RUNTIME_DIR",
     Zccache = "ZCCACHE_",
+    ZccacheAzureSigningToken = "ZCCACHE_AZURE_SIGNING_TOKEN",
+    XdgCacheHome = "XDG_CACHE_HOME",
     ZccacheAutoInstallSymbols = "ZCCACHE_AUTO_INSTALL_SYMBOLS",
+    ZccacheBenchmarkPagesUrl = "ZCCACHE_BENCHMARK_PAGES_URL",
+    ZccacheBenchmarkRawBaseUrl = "ZCCACHE_BENCHMARK_RAW_BASE_URL",
     ZccacheBenchRealExts = "ZCCACHE_BENCH_REAL_EXTS",
     ZccacheBenchRoot = "ZCCACHE_BENCH_ROOT",
     ZccacheBurstN = "ZCCACHE_BURST_N",
@@ -109,6 +149,7 @@ env_keys! {
     ZccacheCacheSizeBytes = "ZCCACHE_CACHE_SIZE_BYTES",
     ZccacheCacheSizePercent = "ZCCACHE_CACHE_SIZE_PERCENT",
     ZccacheCacheTestBins = "ZCCACHE_CACHE_TEST_BINS",
+    ZccacheCiBin = "ZCCACHE_CI_BIN",
     ZccacheCiTimeoutSecs = "ZCCACHE_CI_TIMEOUT_SECS",
     ZccacheClientPid = "ZCCACHE_CLIENT_PID",
     ZccacheColocate = "ZCCACHE_COLOCATE",
@@ -127,6 +168,8 @@ env_keys! {
     ZccacheDisableMtimeFloor = "ZCCACHE_DISABLE_MTIME_FLOOR",
     ZccacheDownloadEndpoint = "ZCCACHE_DOWNLOAD_ENDPOINT",
     ZccacheDurability = "ZCCACHE_DURABILITY",
+    ZccacheDylintExplain = "ZCCACHE_DYLINT_EXPLAIN",
+    ZccacheDylintExplainTrace = "ZCCACHE_DYLINT_EXPLAIN_TRACE",
     ZccacheDylintCacheInputHash = "ZCCACHE_DYLINT_CACHE_INPUT_HASH",
     ZccacheEmbeddedShutdownDeadlineSecs = "ZCCACHE_EMBEDDED_SHUTDOWN_DEADLINE_SECS",
     ZccacheEndpoint = "ZCCACHE_ENDPOINT",
@@ -143,6 +186,7 @@ env_keys! {
     ZccacheKvRetirementExitChild = "ZCCACHE_KV_RETIREMENT_EXIT_CHILD",
     ZccacheLegacyPathValidate = "ZCCACHE_LEGACY_PATH_VALIDATE",
     ZccacheLineage = "ZCCACHE_LINEAGE",
+    ZccacheLintSkipExtra = "ZCCACHE_LINT_SKIP_EXTRA",
     ZccacheLockWatchdog = "ZCCACHE_LOCK_WATCHDOG",
     ZccacheLogFile = "ZCCACHE_LOG_FILE",
     ZccacheLogFileMaxBytes = "ZCCACHE_LOG_FILE_MAX_BYTES",
@@ -171,6 +215,8 @@ env_keys! {
     ZccacheRequireChecksum = "ZCCACHE_REQUIRE_CHECKSUM",
     ZccacheRequireFsMatrix = "ZCCACHE_REQUIRE_FS_MATRIX",
     ZccacheRequireLargeCow = "ZCCACHE_REQUIRE_LARGE_COW",
+    ZccacheReflinkE2eRoot = "ZCCACHE_REFLINK_E2E_ROOT",
+    ZccacheReflinkE2eOtherRoot = "ZCCACHE_REFLINK_E2E_OTHER_ROOT",
     ZccacheRequireReflinkE2e = "ZCCACHE_REQUIRE_REFLINK_E2E",
     ZccacheRequireRefs = "ZCCACHE_REQUIRE_REFS",
     ZccacheRetirementExitChild = "ZCCACHE_RETIREMENT_EXIT_CHILD",
@@ -196,6 +242,7 @@ env_keys! {
     ZccacheSummaryVerbose = "ZCCACHE_SUMMARY_VERBOSE",
     ZccacheTest1976HoldPid = "ZCCACHE_TEST_1976_HOLD_PID",
     ZccacheTest2090HoldPid = "ZCCACHE_TEST_2090_HOLD_PID",
+    ZccacheTestCargoRegistryEnvRestore = "ZCCACHE_TEST_CARGO_REGISTRY_ENV_RESTORE",
     ZccacheTestChildPidFile = "ZCCACHE_TEST_CHILD_PID_FILE",
     ZccacheTestChildRole = "ZCCACHE_TEST_CHILD_ROLE",
     ZccacheTestEntryWriter = "ZCCACHE_TEST_ENTRY_WRITER",
@@ -252,6 +299,23 @@ impl EnvKey {
     }
 }
 
+/// The whole process environment, read in one pass (ENV-002 snapshot access).
+///
+/// Whole-environment enumeration has no key to type: forwarding, filtering
+/// or hashing the inherited environment goes through this snapshot instead
+/// of a scattered `std::env::vars_os()`.
+#[must_use]
+pub fn snapshot_vars_os() -> std::env::VarsOs {
+    std::env::vars_os()
+}
+
+/// [`snapshot_vars_os`] as UTF-8 pairs: like `std::env::vars()`, it panics
+/// on a non-Unicode name or value.
+#[must_use]
+pub fn snapshot_vars() -> std::env::Vars {
+    std::env::vars()
+}
+
 /// Messages name the variable exactly as a user would set it.
 impl std::fmt::Display for EnvKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -261,6 +325,16 @@ impl std::fmt::Display for EnvKey {
 
 /// Child-process environment mutation through typed [`EnvKey`] symbols.
 pub trait CommandEnvExt {
+    /// Replace inherited variables with a closed set of registered values.
+    fn replace_env<'a>(&mut self, values: impl IntoIterator<Item = (EnvKey, &'a str)>)
+        -> &mut Self;
+    /// Set a collection of registered overrides without clearing inherited values.
+    fn env_keys<V: AsRef<OsStr>>(&mut self, entries: &[(EnvKey, V)]) -> &mut Self {
+        for (key, value) in entries {
+            self.env_key(*key, value);
+        }
+        self
+    }
     /// `Command::env` with a typed key.
     fn env_key<V: AsRef<OsStr>>(&mut self, key: EnvKey, value: V) -> &mut Self;
     /// `Command::env_remove` with a typed key.
@@ -268,6 +342,17 @@ pub trait CommandEnvExt {
 }
 
 impl CommandEnvExt for std::process::Command {
+    fn replace_env<'a>(
+        &mut self,
+        values: impl IntoIterator<Item = (EnvKey, &'a str)>,
+    ) -> &mut Self {
+        self.env_clear();
+        for (key, value) in values {
+            self.env_key(key, value);
+        }
+        self
+    }
+
     fn env_key<V: AsRef<OsStr>>(&mut self, key: EnvKey, value: V) -> &mut Self {
         self.env(key.name(), value)
     }
@@ -277,32 +362,18 @@ impl CommandEnvExt for std::process::Command {
     }
 }
 
-impl CommandEnvExt for tokio::process::Command {
-    fn env_key<V: AsRef<OsStr>>(&mut self, key: EnvKey, value: V) -> &mut Self {
-        self.env(key.name(), value)
-    }
-
-    fn env_remove_key(&mut self, key: EnvKey) -> &mut Self {
-        self.env_remove(key.name())
-    }
-}
-
-/// Typed keys for the by-value [`kernal_api::SpawnSpec`] builder (re-exported
+/// Typed keys for the by-value `kernal_api::SpawnSpec` builder (re-exported
 /// as `zccache_core::wait::CommandSpec`).
 pub trait SpawnSpecEnvExt: Sized {
     /// `SpawnSpec::env` with a typed key.
     fn env_key<V: Into<std::ffi::OsString>>(self, key: EnvKey, value: V) -> Self;
 }
 
-impl SpawnSpecEnvExt for kernal_api::SpawnSpec {
-    fn env_key<V: Into<std::ffi::OsString>>(self, key: EnvKey, value: V) -> Self {
-        self.env(key.name(), value)
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::EnvKey;
+    use super::{CommandEnvExt, EnvKey};
+
+    const SNAPSHOT_TEST_VALUE: &str = "snapshot test";
 
     #[test]
     fn names_are_unique_and_round_trip() {
@@ -312,6 +383,43 @@ mod tests {
             assert_eq!(EnvKey::from_name(key.name()), Some(*key));
         }
         assert_eq!(EnvKey::ZccacheCacheDir.name(), "ZCCACHE_CACHE_DIR");
+    }
+
+    #[test]
+    fn snapshots_enumerate_the_same_environment_as_std() {
+        // This module is also compiled into Dylint test binaries whose UI
+        // tests change the process environment. Run only the probe in a child.
+        let module = module_path!().split_once("::").expect("crate path").1;
+        let probe = format!("{module}::snapshot_probe");
+        let result = std::process::Command::new(std::env::current_exe().expect("test binary"))
+            .args(["--exact", &probe, "--ignored", "--nocapture"])
+            .env_key(EnvKey::Ci, SNAPSHOT_TEST_VALUE)
+            .output()
+            .expect("run snapshot probe");
+
+        assert!(
+            result.status.success()
+                && String::from_utf8_lossy(&result.stdout).contains("snapshot probe passed"),
+            "snapshot probe must run and pass"
+        );
+    }
+
+    #[test]
+    #[ignore = "run in isolation by the snapshot test"]
+    fn snapshot_probe() {
+        use std::collections::BTreeSet;
+        use std::ffi::OsStr;
+        if EnvKey::Ci.get_os().as_deref() != Some(OsStr::new(SNAPSHOT_TEST_VALUE)) {
+            return;
+        }
+        let ours: BTreeSet<_> = super::snapshot_vars_os().collect();
+        let std_view: BTreeSet<_> = std::env::vars_os().collect();
+        assert!(ours.contains(&(EnvKey::Ci.name().into(), SNAPSHOT_TEST_VALUE.into())));
+        assert!(
+            ours == std_view,
+            "snapshot must match the standard environment"
+        );
+        println!("snapshot probe passed");
     }
 
     #[test]

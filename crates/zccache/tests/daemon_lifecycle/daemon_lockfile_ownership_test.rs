@@ -150,16 +150,22 @@ fn lock_file_path_for_cache_dir(cache_dir: &Path, namespace: &str, endpoint: &st
         .as_path()
         .to_path_buf();
     unsafe {
-        restore_env("ZCCACHE_CACHE_DIR", prev_cache_dir);
-        restore_env("ZCCACHE_DAEMON_NAMESPACE", prev_namespace);
-        restore_env("ZCCACHE_COLOCATE", prev_colocate);
+        restore_env(
+            zccache_core::config::EnvKey::ZccacheCacheDir,
+            prev_cache_dir,
+        );
+        restore_env(
+            zccache_core::config::EnvKey::ZccacheDaemonNamespace,
+            prev_namespace,
+        );
+        restore_env(zccache_core::config::EnvKey::ZccacheColocate, prev_colocate);
     }
     lockfile
 }
 
-unsafe fn restore_env(key: &str, value: Option<std::ffi::OsString>) {
+unsafe fn restore_env(key: zccache_core::config::EnvKey, value: Option<std::ffi::OsString>) {
     match value {
-        Some(v) => unsafe { std::env::set_var(key, v) },
-        None => unsafe { std::env::remove_var(key) },
+        Some(v) => key.set_var(v),
+        None => key.remove_var(),
     }
 }

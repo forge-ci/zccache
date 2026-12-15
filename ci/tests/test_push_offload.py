@@ -14,6 +14,8 @@ import sys
 from types import ModuleType
 
 import pytest
+from ci import typed_env as _env
+from ci.env_keys import EnvKey
 
 ROOT = Path(__file__).resolve().parents[2]
 PUSH_SCRIPT = ROOT / "push"
@@ -58,7 +60,7 @@ def test_remote_offload_success_hands_off_to_prooft_push(
 
     code = push.main(
         ["--no-pr", "--base", "main"],
-        env={},
+        env=_env.child_env({}),
         repo_root=repo_root,
         run_cmd=fake_run,
         exec_prooft=fake_exec,
@@ -104,7 +106,7 @@ def test_remote_offload_exit_75_falls_back_to_local_prooft_push(
 
     code = push.main(
         ["--remote", "upstream"],
-        env={},
+        env=_env.child_env({}),
         repo_root=repo_root,
         run_cmd=fake_run,
         exec_prooft=fake_exec,
@@ -143,7 +145,7 @@ def test_remote_offload_failure_propagates_without_local_fallback(
 
     code = push.main(
         [],
-        env={},
+        env=_env.child_env({}),
         repo_root=repo_root,
         run_cmd=fake_run,
         exec_prooft=fake_exec,
@@ -166,7 +168,7 @@ def test_local_flag_bypasses_remote_and_is_stripped(tmp_path: Path) -> None:
 
     code = push.main(
         ["--local", "--no-pr", "--base", "main"],
-        env={},
+        env=_env.child_env({}),
         repo_root=repo_root,
         run_cmd=lambda cmd: (ran.append(cmd), 0)[1],
         exec_prooft=lambda cmd: (execed.append(cmd), 0)[1],
@@ -197,7 +199,7 @@ def test_env_guards_bypass_remote_offload(tmp_path: Path, env: dict[str, str]) -
 
     code = push.main(
         ["--no-pr"],
-        env=env,
+        env=_env.child_env(env),
         repo_root=repo_root,
         run_cmd=lambda cmd: (ran.append(cmd), 0)[1],
         exec_prooft=lambda cmd: (execed.append(cmd), 0)[1],
@@ -230,7 +232,7 @@ def test_help_and_dry_run_bypass_remote_offload(
 
     code = push.main(
         argv,
-        env={},
+        env=_env.child_env({}),
         repo_root=repo_root,
         run_cmd=lambda cmd: (ran.append(cmd), 0)[1],
         exec_prooft=lambda cmd: (execed.append(cmd), 0)[1],
@@ -251,7 +253,7 @@ def test_missing_remote_gate_bypasses_remote_offload(tmp_path: Path) -> None:
 
     code = push.main(
         ["--no-pr"],
-        env={},
+        env=_env.child_env({}),
         repo_root=repo_root,
         run_cmd=lambda cmd: (ran.append(cmd), 0)[1],
         exec_prooft=lambda cmd: (execed.append(cmd), 0)[1],
@@ -286,7 +288,7 @@ def test_remote_gate_host_env_override(tmp_path: Path) -> None:
     ran: list[list[str]] = []
     code = push.main(
         [],
-        env={"SOLDR_REMOTE_GATE_HOST": "dell-jw22zc3"},
+        env=_env.child_env({}, values={EnvKey.SOLDR_REMOTE_GATE_HOST: "dell-jw22zc3"}),
         repo_root=repo_root,
         run_cmd=lambda cmd: (ran.append(cmd), 0)[1],
         exec_prooft=lambda _cmd: 0,
@@ -336,14 +338,14 @@ def test_subprocess_push_exec_contract(tmp_path: Path) -> None:
     ) -> tuple[subprocess.CompletedProcess[str], list[dict[str, object]]]:
         log_file = tmp_path / f"log-{len(list(tmp_path.glob('log-*')))}.jsonl"
         env = {
-            "PATH": f"{fake_bin}{os.pathsep}{os.environ.get('PATH', '')}",
+            "PATH": f"{fake_bin}{os.pathsep}{_env.get(EnvKey.PATH, '')}",
             "FAKE_LOG": str(log_file),
             **extra_env,
         }
         proc = subprocess.run(
             [sys.executable, str(push_copy), *argv],
             cwd=repo_root,
-            env=env,
+            env=_env.child_env(env),
             capture_output=True,
             text=True,
             check=False,

@@ -192,6 +192,11 @@ fn def_path_starts_with(
 }
 
 #[cfg(test)]
+#[allow(dead_code)]
+#[path = "../../../crates/zccache-core/src/config/env_key.rs"]
+mod env_key;
+
+#[cfg(test)]
 struct CurrentDirGuard(std::path::PathBuf);
 
 #[cfg(test)]
@@ -213,10 +218,13 @@ fn prepare_dylint_library() {
         .expect("cargo build should start");
     assert!(status.success(), "cargo build should succeed");
 
-    let toolchain = std::env::var("RUSTUP_TOOLCHAIN").expect("RUSTUP_TOOLCHAIN should be set");
+    let toolchain = env_key::EnvKey::RustupToolchain
+        .var()
+        .expect("RUSTUP_TOOLCHAIN should be set");
     let library_name = env!("CARGO_PKG_NAME").replace('-', "_");
     // Honor CARGO_TARGET_DIR like cargo does; CI shares one across lints.
-    let target_debug = std::env::var_os("CARGO_TARGET_DIR")
+    let target_debug = env_key::EnvKey::CargoTargetDir
+        .get_os()
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| manifest_dir.join("target"))
         .join("debug");

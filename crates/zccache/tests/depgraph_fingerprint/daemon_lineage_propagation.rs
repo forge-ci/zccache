@@ -24,6 +24,7 @@ use zccache::daemon::lineage::{
     Lineage, ENV_CLIENT_PID, ENV_DAEMON_PID, ENV_LINEAGE, ENV_ORIGINATOR, ENV_PARENT_PID,
     ENV_SESSION_ID,
 };
+use zccache_core::config::{CommandEnvExt, EnvKey, SpawnSpecEnvExt};
 
 /// Spawn a tiny "print one env var" child and return its stdout.
 fn capture_child_env(
@@ -132,7 +133,7 @@ fn nested_spawn_extends_chain() {
             // Replicate apply_client_env: clear, replay env, overlay lineage.
             cmd = cmd.clear_env(true);
             for (k, v) in &build_env {
-                cmd = cmd.env(k, v);
+                cmd = cmd.env_key(EnvKey::from_name(k).unwrap(), v);
             }
             daemon_lineage.apply_to_async_builder(cmd, Some(&build_env))
         },
@@ -147,7 +148,7 @@ fn nested_spawn_extends_chain() {
         |mut cmd| {
             cmd = cmd.clear_env(true);
             for (k, v) in &build_env {
-                cmd = cmd.env(k, v);
+                cmd = cmd.env_key(EnvKey::from_name(k).unwrap(), v);
             }
             daemon_lineage.apply_to_async_builder(cmd, Some(&build_env))
         },
@@ -189,7 +190,7 @@ fn outer_originator_survives_full_apply_client_env_flow() {
         client_pid: Some(444),
         session_id: Some("flow".into()),
     };
-    let outer = vec![
+    let outer: Vec<(String, String)> = vec![
         (ENV_ORIGINATOR.into(), "fbuild:1".to_string()),
         (ENV_LINEAGE.into(), "1>444".to_string()),
         ("RUSTC".into(), "/usr/bin/rustc".to_string()),
@@ -205,10 +206,11 @@ fn outer_originator_survives_full_apply_client_env_flow() {
             ENV_ORIGINATOR, ENV_LINEAGE
         ),
     ]);
-    cmd.env_clear();
-    for (k, v) in &outer {
-        cmd.env(k, v);
-    }
+    cmd.replace_env(
+        outer
+            .iter()
+            .map(|(key, value)| (EnvKey::from_name(key).unwrap(), value.as_str())),
+    );
     lineage.apply_to_sync(&mut cmd, Some(&outer));
 
     let output = cmd.output().expect("spawn /bin/sh");

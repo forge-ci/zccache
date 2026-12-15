@@ -4,6 +4,7 @@
 //! endpoint-scoped ownership records in `zccache stop` (issue #1904).
 
 use std::process::ExitCode;
+use zccache_core::config::EnvKey;
 
 use super::super::daemon::{
     cmd_stop, profile_env_overrides, tokio_console_bind, wait_for_daemon_teardown,
@@ -79,15 +80,11 @@ fn tokio_console_bind_prefers_cli_over_env_over_default() {
 fn profile_env_overrides_enable_tokio_console_profile() {
     let env = profile_env_overrides("localhost:1234", true);
 
-    assert!(env.contains(&(
-        "ZCCACHE_DAEMON_PROFILE".to_string(),
-        "tokio-console".to_string()
-    )));
-    assert!(env.contains(&(
-        "TOKIO_CONSOLE_BIND".to_string(),
-        "localhost:1234".to_string()
-    )));
-    assert!(env.contains(&("ZCCACHE_TOKIO_CONSOLE_OPEN".to_string(), "1".to_string())));
+    let has = |key: EnvKey, value: &str| env.contains(&(key, value.to_string()));
+    assert!(has(EnvKey::ZccacheDaemonProfile, "tokio-console"));
+    assert!(has(EnvKey::TokioConsoleBind, "localhost:1234"));
+    assert!(has(EnvKey::ZccacheTokioConsoleOpen, "1"));
+    assert_eq!(EnvKey::TokioConsoleBind.name(), "TOKIO_CONSOLE_BIND");
 }
 
 /// The bounded wait loop must return promptly when the IPC endpoint is
@@ -261,12 +258,12 @@ impl IsolatedCacheRoot {
 impl Drop for IsolatedCacheRoot {
     fn drop(&mut self) {
         for (name, previous) in [
-            ("ZCCACHE_CACHE_DIR", &self.previous_cache_dir),
-            ("ZCCACHE_DAEMON_NAMESPACE", &self.previous_namespace),
+            (EnvKey::ZccacheCacheDir, &self.previous_cache_dir),
+            (EnvKey::ZccacheDaemonNamespace, &self.previous_namespace),
         ] {
             match previous {
-                Some(value) => std::env::set_var(name, value),
-                None => std::env::remove_var(name),
+                Some(value) => name.set_var(value),
+                None => name.remove_var(),
             }
         }
     }

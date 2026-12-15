@@ -3,6 +3,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
+use zccache_core::config::EnvKey;
 use zccache_download::http::header::{ACCEPT, AUTHORIZATION, CONTENT_RANGE, CONTENT_TYPE};
 use zccache_download::http::{
     self, HttpClient, HttpError, HttpPolicy, HttpRequest, HttpResponse, Url,
@@ -87,9 +88,17 @@ impl GhaCache {
     /// Returns `Err(GhaError::NotAvailable)` when not running inside GitHub
     /// Actions (i.e., the required env vars are missing).
     pub fn from_env() -> Result<Self, GhaError> {
-        let base_url = std::env::var("ACTIONS_CACHE_URL").map_err(|_| GhaError::NotAvailable)?;
-        let token = std::env::var("ACTIONS_RUNTIME_TOKEN").map_err(|_| GhaError::NotAvailable)?;
+        Self::from_lookup(|key| key.var().ok())
+    }
 
+    fn credentials(read: impl Fn(EnvKey) -> Option<String>) -> Result<(String, String), GhaError> {
+        let url = read(EnvKey::ActionsCacheUrl).ok_or(GhaError::NotAvailable)?;
+        let token = read(EnvKey::ActionsRuntimeToken).ok_or(GhaError::NotAvailable)?;
+        Ok((url, token))
+    }
+
+    fn from_lookup(read: impl Fn(EnvKey) -> Option<String>) -> Result<Self, GhaError> {
+        let (base_url, token) = Self::credentials(read)?;
         Self::with_budgets(
             &base_url,
             token,
@@ -117,7 +126,7 @@ impl GhaCache {
 
     /// Check whether GHA cache env vars are present.
     pub fn is_available() -> bool {
-        std::env::var("ACTIONS_CACHE_URL").is_ok() && std::env::var("ACTIONS_RUNTIME_TOKEN").is_ok()
+        Self::credentials(|key| key.var().ok()).is_ok()
     }
 
     fn api_url(&self, path: &str) -> String {
@@ -290,7 +299,6 @@ impl GhaCache {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::{Mutex, MutexGuard, OnceLock};
 
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
@@ -381,47 +389,12 @@ mod tests {
         assert!(!rendered.contains("TOKEN"), "{rendered}");
     }
 
-    fn env_lock() -> &'static Mutex<()> {
-        static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-        LOCK.get_or_init(|| Mutex::new(()))
-    }
-
-    struct EnvGuard {
-        _lock: MutexGuard<'static, ()>,
-        old_cache_url: Option<String>,
-        old_runtime_token: Option<String>,
-    }
-
-    impl EnvGuard {
-        fn new() -> Self {
-            Self {
-                _lock: env_lock().lock().unwrap(),
-                old_cache_url: std::env::var("ACTIONS_CACHE_URL").ok(),
-                old_runtime_token: std::env::var("ACTIONS_RUNTIME_TOKEN").ok(),
-            }
-        }
-    }
-
-    impl Drop for EnvGuard {
-        fn drop(&mut self) {
-            match &self.old_cache_url {
-                Some(value) => std::env::set_var("ACTIONS_CACHE_URL", value),
-                None => std::env::remove_var("ACTIONS_CACHE_URL"),
-            }
-            match &self.old_runtime_token {
-                Some(value) => std::env::set_var("ACTIONS_RUNTIME_TOKEN", value),
-                None => std::env::remove_var("ACTIONS_RUNTIME_TOKEN"),
-            }
-        }
-    }
-
     #[test]
-    fn is_available_returns_false_without_env_vars() {
-        let _guard = EnvGuard::new();
-        // Clear env vars in case they happen to be set.
-        std::env::remove_var("ACTIONS_CACHE_URL");
-        std::env::remove_var("ACTIONS_RUNTIME_TOKEN");
-        assert!(!GhaCache::is_available());
+    fn missing_credentials_are_unavailable() {
+        assert!(matches!(
+            GhaCache::credentials(|_| None),
+            Err(GhaError::NotAvailable)
+        ));
     }
 
     #[test]
@@ -441,49 +414,35 @@ mod tests {
 
     #[test]
     fn from_env_returns_not_available_without_env_vars() {
-        let _guard = EnvGuard::new();
-        std::env::remove_var("ACTIONS_CACHE_URL");
-        std::env::remove_var("ACTIONS_RUNTIME_TOKEN");
-        let err = GhaCache::from_env().unwrap_err();
-        assert!(
-            matches!(err, GhaError::NotAvailable),
-            "expected NotAvailable, got: {err}"
-        );
+        assert!(matches!(
+            GhaCache::from_lookup(|_| None),
+            Err(GhaError::NotAvailable)
+        ));
     }
 
     #[test]
     fn from_env_returns_not_available_with_partial_env() {
-        let _guard = EnvGuard::new();
-        // Only one of the two vars set.
-        std::env::set_var("ACTIONS_CACHE_URL", "https://example.com");
-        std::env::remove_var("ACTIONS_RUNTIME_TOKEN");
-        let err = GhaCache::from_env().unwrap_err();
-        assert!(matches!(err, GhaError::NotAvailable));
+        for available in [EnvKey::ActionsCacheUrl, EnvKey::ActionsRuntimeToken] {
+            let result =
+                GhaCache::from_lookup(|key| (key == available).then(|| "value".to_owned()));
+            assert!(matches!(result, Err(GhaError::NotAvailable)));
+        }
     }
 
     #[test]
     fn from_env_succeeds_with_both_env_vars() {
-        let _guard = EnvGuard::new();
-        std::env::set_var("ACTIONS_CACHE_URL", "https://example.com/cache/");
-        std::env::set_var("ACTIONS_RUNTIME_TOKEN", "test-token");
-        let cache = GhaCache::from_env().expect("should succeed with both vars set");
-        // Verify trailing slash is stripped.
+        let cache = cache_with_base("https://example.com/cache/");
         assert_eq!(cache.base_url, "https://example.com/cache");
         assert_eq!(cache.token, "test-token");
     }
 
-    /// Build a `GhaCache` from `base`, returning the `EnvGuard` alongside it.
-    ///
-    /// The guard is returned rather than dropped here so the caller keeps
-    /// `env_lock()` held for the whole test body; dropping it at the end of
-    /// this helper would let a later env mutation in the same test race with
-    /// the other env-var tests in this module.
-    fn cache_with_base(base: &str) -> (GhaCache, EnvGuard) {
-        let guard = EnvGuard::new();
-        std::env::set_var("ACTIONS_CACHE_URL", base);
-        std::env::set_var("ACTIONS_RUNTIME_TOKEN", "test-token");
-        let cache = GhaCache::from_env().expect("both env vars are set");
-        (cache, guard)
+    fn cache_with_base(base: &str) -> GhaCache {
+        GhaCache::from_lookup(|key| match key {
+            EnvKey::ActionsCacheUrl => Some(base.to_owned()),
+            EnvKey::ActionsRuntimeToken => Some("test-token".to_owned()),
+            _ => None,
+        })
+        .expect("both env vars are set")
     }
 
     fn query_pairs(url: &str) -> Vec<(String, String)> {
@@ -496,7 +455,7 @@ mod tests {
 
     #[test]
     fn restore_url_percent_encodes_hash_in_key() {
-        let (cache, _guard) = cache_with_base("https://example.com/cache/");
+        let cache = cache_with_base("https://example.com/cache/");
         let url = cache.restore_url("plan#1", "v1").expect("valid base url");
         assert!(!url.contains('#'), "key must not leak a fragment: {url}");
         assert_eq!(
@@ -510,7 +469,7 @@ mod tests {
 
     #[test]
     fn restore_url_percent_encodes_ampersand_in_key() {
-        let (cache, _guard) = cache_with_base("https://example.com/cache/");
+        let cache = cache_with_base("https://example.com/cache/");
         let url = cache
             .restore_url("a&version=evil", "v1")
             .expect("valid base url");
@@ -525,7 +484,7 @@ mod tests {
 
     #[test]
     fn restore_url_percent_encodes_space_in_key() {
-        let (cache, _guard) = cache_with_base("https://example.com/cache/");
+        let cache = cache_with_base("https://example.com/cache/");
         let url = cache.restore_url("a b", "v1").expect("valid base url");
         assert_eq!(
             query_pairs(&url),
@@ -538,7 +497,7 @@ mod tests {
 
     #[test]
     fn restore_url_keeps_path_and_both_query_params() {
-        let (cache, _guard) = cache_with_base("https://example.com/cache/");
+        let cache = cache_with_base("https://example.com/cache/");
         let url = cache
             .restore_url("linux-target/debug", "abc123")
             .expect("valid base url");
@@ -556,7 +515,7 @@ mod tests {
 
     #[test]
     fn restore_url_rejects_invalid_base_url() {
-        let (cache, _guard) = cache_with_base("not a url");
+        let cache = cache_with_base("not a url");
         let err = cache
             .restore_url("k", "v")
             .expect_err("invalid base url must fail");

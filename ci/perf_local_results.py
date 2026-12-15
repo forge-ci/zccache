@@ -3,12 +3,18 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 import shutil
 import statistics
 import time
 from pathlib import Path
+
+import sys
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from ci import typed_env as _env
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PERF_THRESHOLDS_PATH = REPO_ROOT / "ci" / "perf_thresholds.json"
@@ -79,7 +85,7 @@ def run_scenario(
     # Pass any ZCCACHE_* env through to the container so the daemon's
     # env-gated instrumentation (e.g. ZCCACHE_HIT_TRACE=1 for the sub-phase
     # dump from issue #468) reaches the in-container daemon process.
-    pass_through_env = [(k, v) for k, v in os.environ.items() if k.startswith("ZCCACHE_")]
+    pass_through_env = [(k, v) for k, v in _env.snapshot().items() if k.startswith("ZCCACHE_")]
     # Docker Desktop commonly has an 8 GiB VM even when the Windows host has
     # substantially more RAM. An unconstrained medium-fixture build can run
     # enough rustc processes to exhaust that VM and surface os error 12 through

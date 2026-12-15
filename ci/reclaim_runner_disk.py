@@ -25,6 +25,14 @@ import subprocess
 import sys
 import time
 
+from pathlib import Path
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from ci import typed_env as _env
+from ci.env_keys import EnvKey
+
 # Preinstalled toolsets on the GitHub ubuntu image that no zccache lane uses.
 UNUSED_SDK_DIRS: tuple[str, ...] = (
     "/usr/local/lib/android",
@@ -90,10 +98,10 @@ def reclaim(
 
 
 def main() -> int:
-    if not is_hosted_linux_runner(dict(os.environ)):
+    if not is_hosted_linux_runner(_env.snapshot()):
         print("reclaim_runner_disk: not a GitHub-hosted Linux runner; skipping")
         return 0
-    root = os.environ.get("GITHUB_WORKSPACE", "/")
+    root = _env.get(EnvKey.GITHUB_WORKSPACE, "/")
     before = shutil.disk_usage(root).free / GIB
     removed = reclaim(UNUSED_SDK_DIRS, DIR_TIMEOUT_S, TOTAL_BUDGET_S, DELETE_COMMAND)
     after = shutil.disk_usage(root).free / GIB

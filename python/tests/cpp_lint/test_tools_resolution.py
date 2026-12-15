@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import sys
 from pathlib import Path
 from unittest import mock
@@ -66,10 +65,8 @@ def test_env_path_lookup(tmp_path: Path) -> None:
         ast_queries=(AstQuery(name="x", matcher_body="m"),),
         default_scope="src/**",
     )
-    new_path = str(tmp_path) + os.pathsep + os.environ.get("PATH", "")
-    with mock.patch.dict(os.environ, {"PATH": new_path}):
-        result = resolve_tools(li)
-    assert TOOL_CLANG_QUERY in result.paths
+    result = resolve_tools(li, search_path=str(tmp_path))
+    assert Path(result.paths[TOOL_CLANG_QUERY]).resolve() == cq.resolve()
     assert result.fetched == ()
 
 
@@ -81,9 +78,8 @@ def test_missing_with_error_policy_raises(tmp_path: Path) -> None:
         allow_missing_clang=MissingClangPolicy.ERROR,
     )
     # Empty PATH so shutil.which can't find clang-query.
-    with mock.patch.dict(os.environ, {"PATH": ""}):
-        with pytest.raises(RuntimeError, match="missing required tools"):
-            resolve_tools(li)
+    with pytest.raises(RuntimeError, match="missing required tools"):
+        resolve_tools(li, search_path="")
 
 
 def test_missing_with_fetch_policy_calls_ensure(tmp_path: Path) -> None:
@@ -106,9 +102,8 @@ def test_missing_with_fetch_policy_calls_ensure(tmp_path: Path) -> None:
     fake_ctcb = mock.MagicMock()
     fake_ctcb.ensure = mock.MagicMock(return_value=[_FakeResult()])
 
-    with mock.patch.dict(os.environ, {"PATH": ""}):
-        with mock.patch.dict(sys.modules, {"clang_tool_chain_bins": fake_ctcb}):
-            result = resolve_tools(li)
+    with mock.patch.dict(sys.modules, {"clang_tool_chain_bins": fake_ctcb}):
+        result = resolve_tools(li, search_path="")
     assert TOOL_CLANG_QUERY in result.paths
     assert result.fetched == (TOOL_CLANG_QUERY,)
     fake_ctcb.ensure.assert_called_with(TOOL_CLANG_QUERY)

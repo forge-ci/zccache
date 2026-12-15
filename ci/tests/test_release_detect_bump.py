@@ -22,6 +22,7 @@ import textwrap
 from pathlib import Path
 
 import pytest
+from ci import typed_env as _env
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github" / "workflows" / "auto-release.yml"
@@ -125,7 +126,7 @@ def _run(
     github_output = tmp_path / "gh_output.txt"
     github_output.write_text("", encoding="utf-8")
 
-    env = dict(os.environ)
+    env = _env.snapshot()
     # A non-interactive bash sources $BASH_ENV (and sh sources $ENV) before
     # the script runs. An agent or CI harness that uses it to re-prepend its
     # own shim directory to PATH puts a real `git` ahead of the stub below,
@@ -146,7 +147,7 @@ def _run(
     proc = subprocess.run(
         [BASH, str(script)],
         cwd=tmp_path,
-        env=env,
+        env=_env.child_env(env),
         capture_output=True,
         text=True,
         check=False,

@@ -30,15 +30,21 @@ impl EnvGuard {
 
 impl Drop for EnvGuard {
     fn drop(&mut self) {
-        restore_env("ZCCACHE_CACHE_DIR", self.cache_dir.as_ref());
-        restore_env("ZCCACHE_STAGED_ARTIFACTS", self.staged.as_ref());
+        restore_env(
+            zccache_core::config::EnvKey::ZccacheCacheDir,
+            self.cache_dir.as_ref(),
+        );
+        restore_env(
+            zccache_core::config::EnvKey::ZccacheStagedArtifacts,
+            self.staged.as_ref(),
+        );
     }
 }
 
-fn restore_env(name: &str, value: Option<&std::ffi::OsString>) {
+fn restore_env(name: zccache_core::config::EnvKey, value: Option<&std::ffi::OsString>) {
     match value {
-        Some(value) => std::env::set_var(name, value),
-        None => std::env::remove_var(name),
+        Some(value) => name.set_var(value),
+        None => name.remove_var(),
     }
 }
 

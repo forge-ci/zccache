@@ -85,7 +85,7 @@ async fn compile_full(
     // The wrapper forwards the full client environment; the daemon reads
     // `%INCLUDE%` out of it for `cl.exe`. Passing `None` here would leave the
     // compiler unable to find `<stdio.h>` and is not what a real client does.
-    let env: Vec<(String, String)> = std::env::vars().collect();
+    let env: Vec<(String, String)> = zccache_core::config::snapshot_vars().collect();
     client
         .send(&Request::Compile {
             session_id: session_id.to_string(),

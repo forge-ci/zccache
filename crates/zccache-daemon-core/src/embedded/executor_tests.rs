@@ -155,13 +155,10 @@ async fn mirror_compile(compiler: &Path, root: &Path, job: &CompileJob) -> Execu
         )
         .unwrap();
     }
-    let mut builder = kernal_api::SpawnSpec::new(compiler)
+    let builder = kernal_api::SpawnSpec::new(compiler)
         .args(job.args.iter().map(|s| remap(s)))
-        .current_dir(remap(&job.cwd.to_string_lossy()))
-        .clear_env(true);
-    for (name, value) in &job.exec_env {
-        builder = builder.env(name, value);
-    }
+        .current_dir(remap(&job.cwd.to_string_lossy()));
+    let builder = zccache_core::config::DeclaredInputs(&job.exec_env).apply(builder);
     let result = crate::daemon::process::async_builder_output_with_priority(
         builder,
         crate::daemon::process::CompilePriority::Normal,

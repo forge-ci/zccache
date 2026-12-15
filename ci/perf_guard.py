@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import subprocess
 import sys
 import tempfile
@@ -21,6 +20,8 @@ from ci import (
     perf_watchdog,
     runner_identity,
 )
+from ci import typed_env as _env
+from ci.env_keys import EnvKey
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_OUTPUT_DIR = REPO_ROOT / "perf-guard-output"
@@ -236,7 +237,7 @@ def run_benchmarks_once(
                 result = perf_watchdog.run_streamed_command(
                     command,
                     cwd=REPO_ROOT,
-                    env=env,
+                    env=_env.child_env(env),
                     log=log,
                     output_dir=log_path.parent,
                     cache_dir=cache_dir,
@@ -306,7 +307,7 @@ def audit_cache_logs(
     interpret individual lifecycle events.
     """
     command = [
-        os.environ.get("ZCCACHE_CI_BIN", "zccache-ci"),
+        _env.get(EnvKey.ZCCACHE_CI_BIN, "zccache-ci"),
         "audit-logs",
         str(cache_dir),
         "--context",
@@ -349,7 +350,7 @@ def audit_cache_logs(
 
 
 def _benchmark_env(cache_dir: Path, language: str | None) -> dict[str, str]:
-    env = os.environ.copy()
+    env = _env.snapshot()
     env["ZCCACHE_CACHE_DIR"] = str(cache_dir)
     env["ZCCACHE_COMPILE_PRIORITY"] = "auto"
     # #1792: gate the same explicit delivery chain the published benchmarks
@@ -980,7 +981,7 @@ def write_final_status(output_dir: Path, final_status: str) -> None:
 
 
 def _append_step_summary(markdown: str) -> None:
-    summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+    summary_path = _env.get(EnvKey.GITHUB_STEP_SUMMARY)
     if not summary_path:
         return
     with open(summary_path, "a", encoding="utf-8") as handle:

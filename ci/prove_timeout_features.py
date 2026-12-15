@@ -4,13 +4,14 @@ Run with an empty directory created by safe-mktemp as the sole argument.
 The caller retains the snapshot and logs as evidence, then uses safe-rm.
 """
 
-import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tomllib
 
+from ci import typed_env as _env
+from ci.env_keys import EnvKey
 from ci import lint
 
 PROBE = """
@@ -60,7 +61,7 @@ def main() -> int:
         "env['SOLDR_VERDICTS']='off'; "
         "sys.exit(lint.dylint_product_pass(env, [sys.argv[1]]))"
     )
-    env = {**os.environ, "CARGO_TARGET_DIR": str(root / "target" / "timeout-feature-proof")}
+    env = _env.child_env(values={EnvKey.CARGO_TARGET_DIR: str(root / "target" / "timeout-feature-proof")})
     for index, paths in enumerate(groups(snapshot)):
         originals = {path: (snapshot / path).read_text() for path in paths}
         try:

@@ -24,12 +24,7 @@ pub(super) fn apply_client_env_builder(
     is_dylint_driver: bool,
 ) -> kernal_api::SpawnSpec {
     if let Some(vars) = client_env {
-        builder = builder.clear_env(true);
-        for (key, val) in vars {
-            if client_env_var_is_safe_to_replay(key) {
-                builder = builder.env(key, val);
-            }
-        }
+        builder = replay_client_env(builder, vars);
     }
     if let Some(ld_library_path) =
         dylint_nix_ld_library_path(client_env.as_deref(), is_dylint_driver)
@@ -116,4 +111,28 @@ pub(super) fn apply_client_env_sync(
 /// they know.
 pub(super) fn session_client_pid(state: &SharedState, sid: &SessionId) -> Option<u32> {
     state.sessions.get(sid).map(|s| s.client_pid)
+}
+
+/// Start with just the client's replayable variables, before lineage overrides.
+pub(super) fn replay_client_env(
+    mut builder: kernal_api::SpawnSpec,
+    vars: &[(String, String)],
+) -> kernal_api::SpawnSpec {
+    builder = builder.clear_env(true);
+    for (key, val) in vars {
+        if client_env_var_is_safe_to_replay(key) {
+            builder = builder.env(key, val);
+        }
+    }
+    builder
+}
+
+/// Compiler identity probes overlay the caller's selections on the probe's
+/// base environment. Preserve original spelling, including on Unix.
+pub(super) fn overlay_probe_env(
+    spec: kernal_api::SpawnSpec,
+    vars: Vec<(String, String)>,
+) -> kernal_api::SpawnSpec {
+    vars.into_iter()
+        .fold(spec, |spec, (key, value)| spec.env(key, value))
 }

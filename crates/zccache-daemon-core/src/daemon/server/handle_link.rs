@@ -275,7 +275,7 @@ pub(super) async fn handle_link_ephemeral(
     // The linker's own environment (library search dirs, subprogram lookup,
     // Apple deployment target) decides what it links (#1806).
     for (name, value) in zccache_core::key_env::keyed_link_env(env.as_deref().unwrap_or_default()) {
-        key_builder = key_builder.env(name, value);
+        key_builder = key_builder.hash_env_input(name, value);
     }
 
     for (path, hash) in &hash_results {

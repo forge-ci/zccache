@@ -12,26 +12,28 @@
 //! caring whether the spawn went through running-process directly or through
 //! zccache. See issue #7 for the design rationale.
 
+use zccache_core::config::{CommandEnvExt, EnvKey, SpawnSpecEnvExt};
+
 /// Compatibility marker used by `running-process` for crash-resilient orphan
 /// discovery. Format: `TOOL:PID`. Preserved across the chain — the outermost
 /// owner that already set this value remains the originator.
-pub const ENV_ORIGINATOR: &str = "RUNNING_PROCESS_ORIGINATOR";
+pub const ENV_ORIGINATOR: &str = EnvKey::RunningProcessOriginator.name();
 
 /// `>`-separated chain of ancestor PIDs (oldest first), terminating in the
 /// PID that just spawned this child. Each spawn boundary appends.
-pub const ENV_LINEAGE: &str = "ZCCACHE_LINEAGE";
+pub const ENV_LINEAGE: &str = EnvKey::ZccacheLineage.name();
 
 /// PID of the immediate parent that spawned this child (the daemon).
-pub const ENV_PARENT_PID: &str = "ZCCACHE_PARENT_PID";
+pub const ENV_PARENT_PID: &str = EnvKey::ZccacheParentPid.name();
 
 /// PID of the zccache daemon that owns this spawn.
-pub const ENV_DAEMON_PID: &str = "ZCCACHE_DAEMON_PID";
+pub const ENV_DAEMON_PID: &str = EnvKey::ZccacheDaemonPid.name();
 
 /// PID of the CLI client that issued the request (when known).
-pub const ENV_CLIENT_PID: &str = "ZCCACHE_CLIENT_PID";
+pub const ENV_CLIENT_PID: &str = EnvKey::ZccacheClientPid.name();
 
 /// Session ID associated with the spawn (when known).
-pub const ENV_SESSION_ID: &str = "ZCCACHE_SESSION_ID";
+pub const ENV_SESSION_ID: &str = EnvKey::ZccacheSessionId.name();
 
 /// All lineage env var names this module sets. Useful for tests and tooling
 /// that wants to inspect the full set of markers in one place.
@@ -76,6 +78,13 @@ impl Lineage {
         &self,
         incoming_env: Option<&[(String, String)]>,
     ) -> Vec<(String, String)> {
+        self.child_entries(incoming_env)
+            .into_iter()
+            .map(|(key, value)| (key.name().to_owned(), value))
+            .collect()
+    }
+
+    fn child_entries(&self, incoming_env: Option<&[(String, String)]>) -> Vec<(EnvKey, String)> {
         fn lookup<'a>(env: Option<&'a [(String, String)]>, key: &str) -> Option<&'a str> {
             env.and_then(|e| e.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str()))
         }
@@ -109,16 +118,16 @@ impl Lineage {
         let lineage = chain.join(">");
 
         let mut out = vec![
-            (ENV_ORIGINATOR.into(), originator),
-            (ENV_LINEAGE.into(), lineage),
-            (ENV_DAEMON_PID.into(), self.daemon_pid.to_string()),
-            (ENV_PARENT_PID.into(), self.daemon_pid.to_string()),
+            (EnvKey::RunningProcessOriginator, originator),
+            (EnvKey::ZccacheLineage, lineage),
+            (EnvKey::ZccacheDaemonPid, self.daemon_pid.to_string()),
+            (EnvKey::ZccacheParentPid, self.daemon_pid.to_string()),
         ];
         if let Some(pid) = self.client_pid {
-            out.push((ENV_CLIENT_PID.into(), pid.to_string()));
+            out.push((EnvKey::ZccacheClientPid, pid.to_string()));
         }
         if let Some(ref sid) = self.session_id {
-            out.push((ENV_SESSION_ID.into(), sid.clone()));
+            out.push((EnvKey::ZccacheSessionId, sid.clone()));
         }
         out
     }
@@ -130,8 +139,8 @@ impl Lineage {
         cmd: &mut std::process::Command,
         incoming_env: Option<&[(String, String)]>,
     ) {
-        for (k, v) in self.env_for_child(incoming_env) {
-            cmd.env(k, v);
+        for (k, v) in self.child_entries(incoming_env) {
+            cmd.env_key(k, v);
         }
     }
 
@@ -141,9 +150,9 @@ impl Lineage {
         builder: kernal_api::SpawnSpec,
         incoming_env: Option<&[(String, String)]>,
     ) -> kernal_api::SpawnSpec {
-        self.env_for_child(incoming_env)
+        self.child_entries(incoming_env)
             .into_iter()
-            .fold(builder, |builder, (key, value)| builder.env(key, value))
+            .fold(builder, |builder, (key, value)| builder.env_key(key, value))
     }
 }
 
@@ -359,7 +368,7 @@ mod tests {
         };
         let mut cmd = std::process::Command::new("echo");
         for (k, v) in &incoming {
-            cmd.env(k, v);
+            cmd.env_key(EnvKey::from_name(k).unwrap(), v);
         }
         l.apply_to_sync(&mut cmd, Some(&incoming));
         let envs: Vec<(String, String)> = cmd

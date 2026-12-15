@@ -264,7 +264,7 @@ async fn compile_outcome(
     args: Vec<String>,
     replay: Option<&str>,
 ) -> (i32, bool, String) {
-    let mut env: Vec<(String, String)> = std::env::vars().collect();
+    let mut env: Vec<(String, String)> = zccache_core::config::snapshot_vars().collect();
     // The harness's own ZCCACHE_* settings (e.g. a worktree root pointing at
     // this repository) must not leak into the fixture's checkout.
     env.retain(|(key, _)| !key.starts_with("ZCCACHE_"));

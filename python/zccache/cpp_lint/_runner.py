@@ -35,6 +35,7 @@ from heapq import heappop, heappush
 from pathlib import Path
 from typing import Any, Iterator
 
+from zccache._env import EnvKey
 from zccache.cpp_lint._cache import (
     DETERMINISTIC_ERROR_KINDS,
     CacheKey,
@@ -70,7 +71,7 @@ from zccache.cpp_lint._validate import validate
 
 
 def _default_cache_root() -> Path:
-    xdg = os.environ.get("XDG_CACHE_HOME")
+    xdg = EnvKey.XDG_CACHE_HOME.get()
     base = Path(xdg) if xdg else Path.home() / ".cache"
     return base / "zccache"
 

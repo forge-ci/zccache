@@ -202,7 +202,7 @@ async fn a_disabled_probe_budget_keeps_the_unconditional_replace() {
     // pre-#753 behaviour. It must not accidentally become "never replace":
     // with the probe off there is no evidence of life, so the answer is
     // "not merely busy" and recovery proceeds.
-    let _guard = EnvVarGuard::set("ZCCACHE_WEDGE_PROBE_BUDGET_MS", "0");
+    let _guard = EnvVarGuard::set(zccache_core::config::EnvKey::ZccacheWedgeProbeBudgetMs, "0");
     assert!(
         !probe_says_daemon_is_merely_busy("definitely-not-a-real-endpoint").await,
         "a disabled probe must not be read as proof the daemon is healthy"
@@ -215,7 +215,10 @@ async fn an_unreachable_endpoint_is_not_merely_busy() {
     // which classifies as escalate. Guards against the inverted default,
     // where a probe failure would wrongly protect a dead daemon and wedge
     // the client forever.
-    let _guard = EnvVarGuard::set("ZCCACHE_WEDGE_PROBE_BUDGET_MS", "250");
+    let _guard = EnvVarGuard::set(
+        zccache_core::config::EnvKey::ZccacheWedgeProbeBudgetMs,
+        "250",
+    );
     assert!(
         !probe_says_daemon_is_merely_busy(&crate::ipc::unique_test_endpoint()).await,
         "an endpoint with no daemon must not be treated as busy-but-healthy"
@@ -225,14 +228,14 @@ async fn an_unreachable_endpoint_is_not_merely_busy() {
 /// Restores the previous value on drop so these cases cannot leak into
 /// the rest of the binary's tests.
 struct EnvVarGuard {
-    key: &'static str,
+    key: zccache_core::config::EnvKey,
     previous: Option<std::ffi::OsString>,
 }
 
 impl EnvVarGuard {
-    fn set(key: &'static str, value: &str) -> Self {
-        let previous = std::env::var_os(key);
-        std::env::set_var(key, value);
+    fn set(key: zccache_core::config::EnvKey, value: &str) -> Self {
+        let previous = key.get_os();
+        key.set_var(value);
         Self { key, previous }
     }
 }
@@ -240,8 +243,8 @@ impl EnvVarGuard {
 impl Drop for EnvVarGuard {
     fn drop(&mut self) {
         match self.previous.take() {
-            Some(v) => std::env::set_var(self.key, v),
-            None => std::env::remove_var(self.key),
+            Some(v) => self.key.set_var(v),
+            None => self.key.remove_var(),
         }
     }
 }

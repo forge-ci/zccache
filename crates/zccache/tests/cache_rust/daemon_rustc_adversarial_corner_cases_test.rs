@@ -106,7 +106,8 @@ async fn compile(
 }
 
 fn full_env_with_overrides(overrides: Vec<(String, String)>) -> Vec<(String, String)> {
-    let mut env: std::collections::BTreeMap<String, String> = std::env::vars().collect();
+    let mut env: std::collections::BTreeMap<String, String> =
+        zccache_core::config::snapshot_vars().collect();
     env.remove("ZCCACHE_WORKTREE_ROOT");
     env.remove("ZCCACHE_PATH_REMAP");
     for (key, value) in overrides {

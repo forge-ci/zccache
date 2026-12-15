@@ -1,8 +1,8 @@
-"""Ratchet: raw environment access may only shrink (ENV-002 candidate).
+"""Reject raw environment access (ENV-002, forge-ci/ci.yml#647, zccache#2401).
 
-forge-ci/ci.yml#647 bans raw-string environment access; zccache#2401 migrates
-this tree onto typed accessors. This check keeps the debt from growing while
-that happens. It mirrors soldr's `.github/scripts/env_access_ratchet.py`.
+Scan every tracked file, even without a merge base. Use --base-ref to also
+report changes against a branch. Only typed adapters and exact Dylint UI
+inputs are exempt. The inventory lists those fixture reads separately.
 
 Counted, per file:
 
@@ -11,12 +11,8 @@ Counted, per file:
   `env::remove_var(`, and child builders `.env(`, `.envs(`, `.env_remove(`,
   `.env_clear(`.
 * Python (`*.py`, AST): `os.environ`, `os.getenv`, `os.putenv`,
-  `os.unsetenv`, those names imported from `os`, and `env=` keywords.
-
-For each added, modified or renamed file (renames keep their old path's
-count) the count at HEAD must not exceed the merge base's; new files start at
-zero. The merge base is the baseline, so no baseline file is kept. Reviewed
-adapters (`ADAPTERS`) are exempt.
+  `os.unsetenv`, those names imported from `os`, and `env=` keywords unless built by the
+  imported CI adapter, directly or through an unmodified local.
 
 Usage:
     python ci/env_access_ratchet.py [--base-ref origin/main] [--list]
@@ -26,7 +22,7 @@ from __future__ import annotations
 
 import argparse
 import ast
-import os
+import hashlib
 import re
 import subprocess
 import sys
@@ -37,11 +33,19 @@ ADAPTERS = frozenset(
     {
         # The registered-switch owner: one lookup and parser per setting.
         "crates/zccache-core/src/config/env_key.rs",
+        # Runtime implementations of CommandEnvExt and SpawnSpecEnvExt.
+        "crates/zccache-core/src/config/env_child.rs",
         "crates/zccache-core/src/config/env_policy.rs",
         # The request-scoped child environment sink.
         "crates/zccache-daemon-core/src/daemon/server/client_env.rs",
-        # This script: it reads the Actions base ref (GITHUB_BASE_REF).
-        "ci/env_access_ratchet.py",
+        # The Python adapter: typed EnvKey access for CI scripts.
+        "ci/typed_env.py",
+        # Generated adapter for the dependency-free benchmark fixture.
+        "perf/fixtures/embedded-mixed/env_key.rs",
+        # Generated package adapters, checked by gen_env_keys_py.py --check.
+        "python/zccache/_env.py",
+        "python/zccache/watcher/_env.py",
+        "crates/zccache-watcher/python/zccache/watcher/_env.py",
     }
 )
 EXCLUDED_DIR_NAMES = {"target", ".venv", "__pycache__"}
@@ -71,6 +75,53 @@ def rust_count(source: str) -> int:
     )
 
 
+def _adapter_call(value: ast.AST, adapters: set[str]) -> bool:
+    return (
+        isinstance(value, ast.Call)
+        and isinstance(value.func, ast.Attribute)
+        and value.func.attr in {"snapshot", "child_env"}
+        and isinstance(value.func.value, ast.Name)
+        and value.func.value.id in adapters
+    )
+
+
+def _local_child_env(
+    value: ast.AST, parents: dict[ast.AST, ast.AST], adapters: set[str]
+) -> bool:
+    """Accept one local assignment used exclusively as env= arguments.
+
+    Aliasing, mutating, passing to another function, or rebinding the name
+    makes its contents uncertain. Keep counting all such cases.
+    """
+    if not isinstance(value, ast.Name):
+        return False
+    scope: ast.AST = value
+    while not isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        if isinstance(scope, (ast.Module, ast.Lambda, ast.ClassDef)):
+            return False
+        scope = parents[scope]
+    bound = False
+    for node in ast.walk(scope):
+        if isinstance(node, ast.arg) and node.arg == value.id:
+            return False
+        if not isinstance(node, ast.Name) or node.id != value.id:
+            continue
+        owner = parents[node]
+        if isinstance(owner, ast.keyword) and owner.arg == "env":
+            continue
+        if (
+            bound
+            or not isinstance(owner, ast.Assign)
+            or owner.targets != [node]
+            or parents[owner] is not scope
+            or owner.lineno >= value.lineno
+            or not _adapter_call(owner.value, adapters)
+        ):
+            return False
+        bound = True
+    return bound
+
+
 def python_count(source: str) -> int:
     try:
         tree = ast.parse(source)
@@ -82,6 +133,16 @@ def python_count(source: str) -> int:
             for alias in node.names:
                 if alias.name in PY_OS_ENV_NAMES:
                     imported.add(alias.asname or alias.name)
+    adapters = {
+        alias.asname or alias.name
+        for statement in tree.body
+        if isinstance(statement, ast.ImportFrom)
+        and statement.module == "ci"
+        and not statement.level
+        for alias in statement.names
+        if alias.name == "typed_env"
+    }
+    parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
     found = 0
     for node in ast.walk(tree):
         if (
@@ -94,8 +155,29 @@ def python_count(source: str) -> int:
         elif isinstance(node, ast.Name) and node.id in imported and isinstance(node.ctx, ast.Load):
             found += 1
         elif isinstance(node, ast.keyword) and node.arg == "env":
-            found += 1
+            value = node.value
+            if not _adapter_call(value, adapters) and not _local_child_env(
+                value, parents, adapters
+            ):
+                found += 1
     return found
+
+
+# These Dylint UI inputs exercise diagnostics on literal raw reads.
+# Pin the complete source (normalized for Git line endings). Any edit restores
+# the full raw count until the fixture is reviewed again.
+FIXTURE_SHA256 = {
+    "dylints/ban_registered_env_read/ui/disallowed.rs": "73cb825ea97f3d6e558254224c9a688fd2112990dec8b0d51c72cca7e59551bd",
+    "dylints/ban_raw_env_flag/ui/allowed.rs": "d7a6a39057ab17d2fa1ea14d14677ec84865753444d661ecc38ef1d80f33fb10",
+    "dylints/ban_raw_env_flag/ui/disallowed.rs": "8e4829aca209f341b65694cc008d3cc5322ca37049369047753679c66f8452b2",
+}
+
+
+def pinned_fixture(path: str, source: str) -> bool:
+    expected = FIXTURE_SHA256.get(path)
+    return expected is not None and hashlib.sha256(
+        source.replace("\r\n", "\n").encode()
+    ).hexdigest() == expected
 
 
 def count(path: str, source: str | None) -> int:
@@ -103,7 +185,7 @@ def count(path: str, source: str | None) -> int:
         return 0
     suffix = PurePosixPath(path).suffix
     if suffix == ".rs":
-        return rust_count(source)
+        return 0 if pinned_fixture(path, source) else rust_count(source)
     if suffix == ".py":
         return python_count(source)
     return 0
@@ -203,28 +285,31 @@ def inventory() -> list[tuple[str, int]]:
     return rows
 
 
-def default_base_ref() -> str:
-    return f"origin/{os.environ.get('GITHUB_BASE_REF') or 'main'}"
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base-ref", default=None)
     parser.add_argument("--list", dest="list_all", action="store_true")
     args = parser.parse_args(argv)
 
-    if args.list_all:
-        rows = inventory()
+    rows = inventory()
+    if args.list_all or rows or not args.base_ref:
+        for path in FIXTURE_SHA256:
+            source = read_worktree(path)
+            if source and pinned_fixture(path, source):
+                print(f"  {rust_count(source):5d} pinned fixture reads in {path}")
         print(f"env_access_ratchet: {sum(n for _, n in rows)} raw sites in {len(rows)} files")
         for path, found in rows:
             print(f"  {found:5d} {path}")
+        if rows and not args.list_all:
+            print("env_access_ratchet: FAIL (ENV-002)", file=sys.stderr)
+            return 1
         return 0
 
-    base_ref = args.base_ref or default_base_ref()
+    base_ref = args.base_ref
     try:
         growth, checked = evaluate(base_ref)
     except NoMergeBase:
-        print(f"env_access_ratchet: skipped, no merge base with {base_ref}.", file=sys.stderr)
+        print(f"env_access_ratchet: zero raw sites, no merge base with {base_ref}.", file=sys.stderr)
         return 0
     if not growth:
         print(f"env_access_ratchet: {checked} changed file(s) checked, no growth.")

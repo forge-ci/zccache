@@ -34,7 +34,7 @@ class ToolResolution:
     fetched: tuple[str, ...]
 
 
-def resolve_tools(lint_input: LintInput) -> ToolResolution:
+def resolve_tools(lint_input: LintInput, *, search_path: str | None = None) -> ToolResolution:
     """Resolve the tool paths needed for this LintInput.
 
     Only resolves tools the input actually uses — clang-query iff
@@ -69,7 +69,7 @@ def resolve_tools(lint_input: LintInput) -> ToolResolution:
             resolved[tool] = str(override)
             continue
         # 2. env PATH.
-        found = shutil.which(tool)
+        found = shutil.which(tool, path=search_path)
         if found is not None:
             resolved[tool] = str(Path(found).resolve())
             continue

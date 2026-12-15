@@ -21,6 +21,13 @@ import tempfile
 import time
 from pathlib import Path
 
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from ci import typed_env as _env
+from ci.env_keys import EnvKey
+
 # ── Tool path resolution ─────────────────────────────────────────────
 
 HOME = Path.home()
@@ -131,7 +138,7 @@ def clear_sccache(tools: dict[str, str]) -> None:
     sccache = tools["sccache"]
     subprocess.run([sccache, "--stop-server"], capture_output=True)
     time.sleep(1)
-    cache_dir = Path(os.environ.get("LOCALAPPDATA", "")) / "Mozilla" / "sccache"
+    cache_dir = Path(_env.get(EnvKey.LOCALAPPDATA, "")) / "Mozilla" / "sccache"
     if cache_dir.exists():
         shutil.rmtree(cache_dir, ignore_errors=True)
     subprocess.run([sccache, "--start-server"], capture_output=True)
@@ -176,11 +183,11 @@ def time_command(
     env: dict[str, str] | None = None,
 ) -> float:
     """Run a command, return wall-clock seconds. Raises on failure."""
-    run_env = {**os.environ, **(env or {})}
+    run_env = {**_env.snapshot(), **(env or {})}
     log(f"  [{label}] {' '.join(cmd[:6])}{'...' if len(cmd) > 6 else ''}")
 
     start = time.perf_counter()
-    result = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, env=run_env)
+    result = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, env=_env.child_env(run_env))
     elapsed = time.perf_counter() - start
 
     if result.returncode != 0:
@@ -225,7 +232,7 @@ def run_scenario(
 
     # Put the project venv on PATH so meson can find ninja
     venv_scripts = str(project_dir / ".venv" / "Scripts")
-    path_env = {"PATH": venv_scripts + os.pathsep + os.environ.get("PATH", "")}
+    path_env = {"PATH": venv_scripts + os.pathsep + _env.get(EnvKey.PATH, "")}
 
     # 3. meson setup
     setup_cmd = [
@@ -236,14 +243,14 @@ def run_scenario(
         "-Denable_examples=false",
         "-Denable_unit_tests=false",
     ]
-    setup_s = time_command(setup_cmd, str(project_dir), f"{name} meson setup", env=path_env)
+    setup_s = time_command(setup_cmd, str(project_dir), f"{name} meson setup", env=_env.child_env(path_env))
     log(f"  meson setup: {setup_s:.2f}s")
 
     # 4. ninja build
     ninja_cmd = [tools["ninja"], "-C", str(build_dir)]
     if ninja_jobs is not None:
         ninja_cmd.extend(["-j", str(ninja_jobs)])
-    build_s = time_command(ninja_cmd, str(project_dir), f"{name} ninja build", env=path_env)
+    build_s = time_command(ninja_cmd, str(project_dir), f"{name} ninja build", env=_env.child_env(path_env))
     log(f"  ninja build: {build_s:.2f}s")
 
     total_s = setup_s + build_s

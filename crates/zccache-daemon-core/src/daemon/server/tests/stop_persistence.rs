@@ -135,7 +135,17 @@ async fn compile_batch(endpoint: &str, work: &std::path::Path, cc: &std::path::P
             })
             .await
             .unwrap();
-        let response = client.recv::<Response>().await.unwrap();
+        // A live compile can send progress frames before its final result.
+        let response = tokio::time::timeout(crate::core::wait::HELPER_JOIN, async {
+            loop {
+                let response = client.recv::<Response>().await.unwrap();
+                if !matches!(response, Some(Response::CompileProgress { .. })) {
+                    break response;
+                }
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("compile {i} did not finish"));
         assert!(
             matches!(response, Some(Response::CompileResult { exit_code: 0, cached: actual, .. }) if actual == cached),
             "compile {i}, expected cached={cached}: {response:?}"

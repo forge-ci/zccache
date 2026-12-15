@@ -22,10 +22,16 @@ resolved ``true`` or ``false`` to stdout.
 from __future__ import annotations
 
 import ipaddress
-import os
 import sys
 from typing import Mapping
 from urllib.parse import urlsplit
+
+from pathlib import Path
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from ci import typed_env as _env
 
 CACHE_URL_VARS = ("ACTIONS_CACHE_URL", "ACTIONS_RESULTS_URL")
 
@@ -87,7 +93,7 @@ def decide(mode: str, event: str, env: Mapping[str, str]) -> tuple[bool, str]:
 
 
 def main(env: Mapping[str, str] | None = None) -> int:
-    env = os.environ if env is None else env
+    env = _env.snapshot() if env is None else env
     try:
         mode = parse_mode(env.get("INPUT_SAVE_CACHE"))
     except ValueError as exc:
