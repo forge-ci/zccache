@@ -173,6 +173,7 @@ pub(super) fn build_rustc_compile_context(
         compiler_hash,
         is_plain_rustc_driver(compilation),
     );
+    normalize_out_dir_remaps(&mut rustc_ctx.remap_path_prefixes);
     tool_keys::normalize_managed_remaps(&mut rustc_ctx.remap_path_prefixes, client_env, raw_args);
 
     let compat_ctx = CompileContext {
@@ -230,6 +231,7 @@ pub(super) async fn build_rustc_compile_context_async(
         compiler_hash,
         is_plain_rustc_driver(compilation),
     );
+    normalize_out_dir_remaps(&mut rustc_ctx.remap_path_prefixes);
     tool_keys::normalize_managed_remaps(&mut rustc_ctx.remap_path_prefixes, client_env, raw_args);
 
     let compat_ctx = CompileContext {
@@ -1096,6 +1098,43 @@ pub(super) fn rust_remap_value_matches_old(value: &str, old: &Path) -> bool {
     };
     let existing_old = Path::new(existing_old);
     existing_old.is_absolute() && same_key_path(existing_old, old)
+}
+
+/// Does any user `--remap-path-prefix` source contain `path` or lie beneath
+/// it? Rustc applies the last matching remap, so an overlapping user remap
+/// decides the spelling and an injected one must stay out of its way.
+/// Key the injected `OUT_DIR` remap (zccache#2359) by its checkout-independent
+/// destination rather than the physical target dir it maps from.
+fn normalize_out_dir_remaps(remaps: &mut [String]) {
+    for remap in remaps.iter_mut() {
+        if let Some(normalized) = out_dir_remap_key_value(remap) {
+            *remap = normalized;
+        }
+    }
+}
+
+pub(super) fn rust_args_have_remap_overlapping(args: &[String], path: &Path) -> bool {
+    let path = crate::core::path::normalize_for_key(path);
+    let mut values = Vec::new();
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        if arg == "--remap-path-prefix" {
+            values.extend(iter.next().map(String::as_str));
+        } else if let Some(value) = arg.strip_prefix("--remap-path-prefix=") {
+            values.push(value);
+        }
+    }
+    values.into_iter().any(|value| {
+        let Some((old, _)) = value.rsplit_once('=') else {
+            return false;
+        };
+        let old = crate::core::path::normalize_for_key(Path::new(old));
+        let old = old.trim_end_matches('/');
+        !old.is_empty()
+            && (path == old
+                || path.starts_with(&format!("{old}/"))
+                || old.starts_with(&format!("{path}/")))
+    })
 }
 
 pub(super) fn rust_remap_values_have_old<'a>(

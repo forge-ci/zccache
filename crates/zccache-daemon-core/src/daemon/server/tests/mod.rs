@@ -37,6 +37,7 @@ mod empty_system_includes;
 mod env_lock_bound;
 mod env_precision_1806;
 mod exec_probe;
+mod external_out_dir_remap;
 mod fingerprint;
 mod fingerprint_encoding;
 mod fs_matrix;
