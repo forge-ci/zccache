@@ -44,6 +44,10 @@ pub(super) fn cargo(
         // that policy must not disable the cache exercised by this fixture.
         .env_remove_key(zccache_core::config::EnvKey::SoldrCacheEnabled)
         .env_remove_key(zccache_core::config::EnvKey::ZccacheDisable)
+        // Outer CI jobs (e.g. MSRV) export `RUSTFLAGS="-D warnings"`, which
+        // would turn intentional fixture warnings into hard compile errors.
+        .env_remove_key(zccache_core::config::EnvKey::Rustflags)
+        .env_remove_key(zccache_core::config::EnvKey::CargoEncodedRustflags)
         .current_dir(project)
         .env_key(zccache_core::config::EnvKey::CargoTargetDir, target)
         .env_key(zccache_core::config::EnvKey::CargoTermColor, "never")

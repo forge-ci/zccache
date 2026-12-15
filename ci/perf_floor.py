@@ -124,8 +124,6 @@ WARM_RATIO_FLOORS: dict[tuple[str, str, str], float] = {
     ("rust", "Check, Warm", "sccache"): 9.98,
     ("rust-sibling-remap", "Sibling-workspace, Warm", "bare"): 10.2,
     ("rust-sibling-remap", "Sibling-workspace, Warm", "sccache"): 12.39,
-    ("rust-workspace-link", "Workspace staticlib link, Warm", "bare"): 3.25,
-    ("rust-workspace-link", "Workspace staticlib link, Warm", "sccache"): 4.09,
 }
 
 
@@ -167,10 +165,21 @@ def warm_ratio_floor(benchmark: str, scenario: str, baseline: str) -> float | No
 # Same 20% calibration margin as the ratio ratchet; provenance and exact ns
 # samples live in ci/perf_threshold_history.json. A 20 ms hit fails regardless
 # of compiler speed. Each sample is already the median of five warm trials.
+# Rust workspace link warm (#2430): the bare/sccache baseline varies
+# 23.5-47.3 ms across hosted runner classes while zccache warm hits stay
+# 7.15-12.34 ms. The old 3.25x/4.09x floors rejected faster hits (7.28 ms on
+# run 49552512309 and 11.04 ms on run 49582332786) on faster runners while
+# passing slower hits (11.22 ms on run 49582045038) on slower runners.
+# Reuse the absolute-budget policy over ALL 25 retained attempts from 11
+# consecutive completed main runs (including failures).
+# Budget = ceil(max(hit_ns) * 1.2 / 100_000) * 100_000 ns = 14.9 ms.
+# Still fails a +1 ms/hit (+5 ms over 5 trials -> 15 ms) regression on every
+# runner class; provenance lives in ci/perf_threshold_history.json.
 WARM_HIT_BUDGET_SECONDS: dict[tuple[str, str], float] = {
     ("c-static-library-link", "Static archive, Warm"): 0.0009,
     ("cpp-driver-link", "Driver link, Warm"): 0.0009,
     ("cpp-inline", "Multi-file, Warm"): 0.0185,
+    ("rust-workspace-link", "Workspace staticlib link, Warm"): 0.0149,
 }
 
 

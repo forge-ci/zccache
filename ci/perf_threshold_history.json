@@ -1,6 +1,194 @@
 [
   {
     "kind": "warm-floor-provenance",
+    "benchmark": "rust-workspace-link",
+    "scenario": "Workspace staticlib link, Warm",
+    "source_run_url": "https://github.com/forge-ci/zccache/actions/runs/49582332786",
+    "classification": "runner-dependent ratio floor, not warm-path regression",
+    "policy": "ceil(max(all recorded attempt medians) * 1.2 / 100000) * 100000 ns",
+    "budget_ns": 14900000,
+    "n_attempts": 25,
+    "n_runs": 11,
+    "samples": [
+      {
+        "run_id": 48939085394,
+        "attempt": 1,
+        "zccache_duration_ns": 7148980,
+        "bare_duration_ns": 25692125,
+        "sccache_duration_ns": 32050079
+      },
+      {
+        "run_id": 48946740307,
+        "attempt": 1,
+        "zccache_duration_ns": 8444831,
+        "bare_duration_ns": 38762044,
+        "sccache_duration_ns": 47263989
+      },
+      {
+        "run_id": 49155088160,
+        "attempt": 3,
+        "zccache_duration_ns": 9896684,
+        "bare_duration_ns": 31097543,
+        "sccache_duration_ns": 34518534
+      },
+      {
+        "run_id": 49155088160,
+        "attempt": 2,
+        "zccache_duration_ns": 9015783,
+        "bare_duration_ns": 31288258,
+        "sccache_duration_ns": 34352005
+      },
+      {
+        "run_id": 49155088160,
+        "attempt": 1,
+        "zccache_duration_ns": 9233158,
+        "bare_duration_ns": 32060739,
+        "sccache_duration_ns": 36377708
+      },
+      {
+        "run_id": 49174887792,
+        "attempt": 2,
+        "zccache_duration_ns": 7347873,
+        "bare_duration_ns": 26037739,
+        "sccache_duration_ns": 29747670
+      },
+      {
+        "run_id": 49174887792,
+        "attempt": 1,
+        "zccache_duration_ns": 8363631,
+        "bare_duration_ns": 26449263,
+        "sccache_duration_ns": 30482950
+      },
+      {
+        "run_id": 49175658812,
+        "attempt": 3,
+        "zccache_duration_ns": 11984968,
+        "bare_duration_ns": 37591894,
+        "sccache_duration_ns": 41483522
+      },
+      {
+        "run_id": 49175658812,
+        "attempt": 2,
+        "zccache_duration_ns": 12343189,
+        "bare_duration_ns": 38142935,
+        "sccache_duration_ns": 41625485
+      },
+      {
+        "run_id": 49175658812,
+        "attempt": 1,
+        "zccache_duration_ns": 11273632,
+        "bare_duration_ns": 38227407,
+        "sccache_duration_ns": 42781469
+      },
+      {
+        "run_id": 49181570277,
+        "attempt": 2,
+        "zccache_duration_ns": 7714367,
+        "bare_duration_ns": 29800910,
+        "sccache_duration_ns": 32903249
+      },
+      {
+        "run_id": 49181570277,
+        "attempt": 1,
+        "zccache_duration_ns": 7885232,
+        "bare_duration_ns": 29344057,
+        "sccache_duration_ns": 32375374
+      },
+      {
+        "run_id": 49203283960,
+        "attempt": 3,
+        "zccache_duration_ns": 8205056,
+        "bare_duration_ns": 25747074,
+        "sccache_duration_ns": 30103310
+      },
+      {
+        "run_id": 49203283960,
+        "attempt": 2,
+        "zccache_duration_ns": 7992758,
+        "bare_duration_ns": 27229164,
+        "sccache_duration_ns": 30060061
+      },
+      {
+        "run_id": 49203283960,
+        "attempt": 1,
+        "zccache_duration_ns": 8272889,
+        "bare_duration_ns": 26061527,
+        "sccache_duration_ns": 29459009
+      },
+      {
+        "run_id": 49458415135,
+        "attempt": 3,
+        "zccache_duration_ns": 8094323,
+        "bare_duration_ns": 27449596,
+        "sccache_duration_ns": 29778875
+      },
+      {
+        "run_id": 49458415135,
+        "attempt": 2,
+        "zccache_duration_ns": 8516073,
+        "bare_duration_ns": 25595635,
+        "sccache_duration_ns": 29652762
+      },
+      {
+        "run_id": 49458415135,
+        "attempt": 1,
+        "zccache_duration_ns": 8460186,
+        "bare_duration_ns": 24978482,
+        "sccache_duration_ns": 27704881
+      },
+      {
+        "run_id": 49552512309,
+        "attempt": 3,
+        "zccache_duration_ns": 7358356,
+        "bare_duration_ns": 23521847,
+        "sccache_duration_ns": 27257346
+      },
+      {
+        "run_id": 49552512309,
+        "attempt": 2,
+        "zccache_duration_ns": 7275730,
+        "bare_duration_ns": 25192717,
+        "sccache_duration_ns": 27172924
+      },
+      {
+        "run_id": 49552512309,
+        "attempt": 1,
+        "zccache_duration_ns": 7876699,
+        "bare_duration_ns": 24495583,
+        "sccache_duration_ns": 26629943
+      },
+      {
+        "run_id": 49582045038,
+        "attempt": 1,
+        "zccache_duration_ns": 11219519,
+        "bare_duration_ns": 41973501,
+        "sccache_duration_ns": 46192908
+      },
+      {
+        "run_id": 49582332786,
+        "attempt": 3,
+        "zccache_duration_ns": 11109250,
+        "bare_duration_ns": 36644834,
+        "sccache_duration_ns": 40559344
+      },
+      {
+        "run_id": 49582332786,
+        "attempt": 2,
+        "zccache_duration_ns": 11040817,
+        "bare_duration_ns": 37056371,
+        "sccache_duration_ns": 40197475
+      },
+      {
+        "run_id": 49582332786,
+        "attempt": 1,
+        "zccache_duration_ns": 11399795,
+        "bare_duration_ns": 36608405,
+        "sccache_duration_ns": 40617453
+      }
+    ]
+  },
+  {
+    "kind": "warm-floor-provenance",
     "benchmark": "cpp-inline",
     "scenario": "Multi-file, Warm",
     "source_run_url": "https://github.com/forge-ci/zccache/actions/runs/42176721996",
