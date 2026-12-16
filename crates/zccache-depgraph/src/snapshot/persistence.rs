@@ -68,6 +68,12 @@ pub fn inject_save_failures_for_tests(scope: &Path, count: usize) {
     *slot = (count > 0).then(|| (scope.to_string_lossy().into_owned(), count));
 }
 
+/// Test seam: consume one pending injected save failure matching `path`.
+#[doc(hidden)]
+pub fn take_injected_save_failure_for_tests(path: &Path) -> bool {
+    take_injected_failure(path)
+}
+
 fn take_injected_failure(path: &Path) -> bool {
     let mut slot = INJECTED_SAVE_FAILURES
         .lock_for(zccache_core::sync::STATE_TIMEOUT)

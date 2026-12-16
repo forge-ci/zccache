@@ -68,6 +68,9 @@ dashmap = "6"
 arc-swap = "1"
 clang = { version = "2", features = ["runtime"] }
 tempfile = "3"
+# soldr#4705: pin ONLY zackees/fjall upstream/correctness-20261017 (3.1.12 with
+# 4 deadlock/OOM/journal-replay fixes). Never replace with unpatched crates.io fjall.
+fjall = { git = "https://github.com/zackees/fjall.git", rev = "a7e2237b65495a7cacfb0a1638cdce39abae6a49", default-features = false, features = ["lz4"] }
 rayon = "1"
 memchr = "2"
 bytes = "1"

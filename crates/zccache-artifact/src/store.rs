@@ -119,7 +119,7 @@ impl ArtifactIndex {
 /// WAL writer on its timer.
 pub struct ArtifactStore {
     path: NormalizedPath,
-    entries: DashMap<String, ArtifactIndex>,
+    pub(crate) entries: DashMap<String, ArtifactIndex>,
     flush_lock: Arc<zccache_core::sync::Gate>,
     /// Set when a `load_from_disk` found the blob present but unparseable.
     ///
@@ -138,11 +138,11 @@ pub struct ArtifactStore {
     /// nothing changed between the WAL's flush and the final store flush.
     /// `load_from_disk` deliberately does not set this — its inserts mirror
     /// content already on disk.
-    dirty: std::sync::atomic::AtomicBool,
-    pending: DashMap<String, ()>,
-    clear_requested: std::sync::atomic::AtomicBool,
+    pub(crate) dirty: std::sync::atomic::AtomicBool,
+    pub(crate) pending: DashMap<String, ()>,
+    pub(crate) clear_requested: std::sync::atomic::AtomicBool,
     journal_state: crate::journal::JournalState,
-    migration_requested: std::sync::atomic::AtomicBool,
+    pub(crate) migration_requested: std::sync::atomic::AtomicBool,
 }
 
 impl ArtifactStore {

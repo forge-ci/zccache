@@ -44,6 +44,7 @@ mod fs_matrix;
 mod ignored_input_freshness;
 mod index_writer_gone;
 mod input_freshness;
+mod kv_cutover;
 mod link_cache;
 mod link_env_1806;
 mod metadata_deferred;

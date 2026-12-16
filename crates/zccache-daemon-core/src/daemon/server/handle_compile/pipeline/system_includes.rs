@@ -165,11 +165,16 @@ pub(super) async fn discover_system_includes(
                     if let Some(publication) = begin_artifact_publication(state).await {
                         if let Some(root) = state.cache_root_lock.lease_for(STATE_TIMEOUT) {
                             let path = state.system_includes_cache_path.clone();
+                            let kv = state.kv_store();
                             kernal_api::async_engine::launch_blocking(move || {
                                 let _ = &publication;
                                 let _root = root;
                                 let _publication = publication;
-                                if let Err(e) = snapshot.save_to_disk(path.as_path()) {
+                                if let Err(e) = kv_checkpoint::save_system_includes(
+                                    kv.as_deref(),
+                                    &snapshot,
+                                    path.as_path(),
+                                ) {
                                     tracing::warn!(
                                         path = %path.display(),
                                         "system include cache write-through failed: {e}"
