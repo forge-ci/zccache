@@ -18,7 +18,9 @@ pub(super) struct Cache<'tcx> {
     depth: usize,
     pub(super) incomplete_epoch: usize,
     incomplete_functions: HashSet<usize>,
+    completed_functions: HashMap<(DefId, ty::GenericArgsRef<'tcx>, ty::TypingEnv<'tcx>), u8>,
     drops: HashMap<(ty::Ty<'tcx>, ty::TypingEnv<'tcx>), u8>,
+    incomplete_drops: HashMap<(ty::Ty<'tcx>, ty::TypingEnv<'tcx>), u8>,
     pub(super) dyn_summaries: HashMap<(ty::Ty<'tcx>, ty::TypingEnv<'tcx>), Option<(u8, bool)>>,
     targets: HashMap<LocalDefId, Vec<Target<'tcx>>>,
     guards: HashMap<(ty::Ty<'tcx>, super::guard_types::Scope), bool>,
@@ -42,6 +44,7 @@ impl<'tcx> Cache<'tcx> {
             .retain(|_, result| matches!(*result, Some((_, true))));
         self.entries.clear();
         self.indices.clear();
+        self.incomplete_drops.clear();
         self.depth = 0;
         self.incomplete_epoch = 0;
         self.incomplete_functions.clear();
@@ -96,7 +99,12 @@ fn function<'tcx>(
     arguments: ty::GenericArgsRef<'tcx>,
     seen: &mut Cache<'tcx>,
 ) -> u8 {
-    if let Some(index) = seen.indices.get(&(definition, arguments)) {
+    let canonical_args = cx.tcx.erase_and_anonymize_regions(arguments);
+    let completed_key = (definition, canonical_args, cx.typing_env());
+    if let Some(&effects) = seen.completed_functions.get(&completed_key) {
+        return effects;
+    }
+    if let Some(index) = seen.indices.get(&(definition, canonical_args)) {
         if seen.entries[*index].2.is_none() || seen.incomplete_functions.contains(index) {
             seen.incomplete_epoch += 1;
         }
@@ -109,8 +117,8 @@ fn function<'tcx>(
     }
     let index = seen.entries.len();
     let epoch = seen.incomplete_epoch;
-    seen.entries.push((definition, arguments, None));
-    seen.indices.insert((definition, arguments), index);
+    seen.entries.push((definition, canonical_args, None));
+    seen.indices.insert((definition, canonical_args), index);
     seen.depth += 1;
     let result = (|| {
         let path = cx.get_def_path(definition);
@@ -219,10 +227,7 @@ fn function<'tcx>(
                     targets(cx, body, true)
                 }
             };
-            if crate::env_key::EnvKey::ZccacheDylintExplainTrace
-                .get_os()
-                .is_some()
-            {
+            if trace_enabled() {
                 explain_trace(format_args!("MIR targets {}", cx.tcx.def_path_str(local)));
             }
             seen.targets.insert(local, calls.clone());
@@ -232,8 +237,9 @@ fn function<'tcx>(
             if let Target::Erase(source, destination) = target {
                 let source = ty::EarlyBinder::bind(cx.tcx, source).instantiate(cx.tcx, arguments).skip_norm_wip();
                 let destination = ty::EarlyBinder::bind(cx.tcx, destination).instantiate(cx.tcx, arguments).skip_norm_wip();
-                let owns = |value| super::guard_types::contains(cx, value, super::guard_types::Scope::Ownership, &mut Vec::new());
-                return effects | if owns(source) && !owns(destination) { ESCAPE } else { 0 };
+                let source_owns = seen.contains_guard(cx, source, super::guard_types::Scope::Ownership);
+                let dest_owns = source_owns && seen.contains_guard(cx, destination, super::guard_types::Scope::Ownership);
+                return effects | if source_owns && !dest_owns { ESCAPE } else { 0 };
             }
             // Only this sealed cursor's direct one-level directory open is
             // metadata work. Every other effect in its body/helper graph
@@ -259,6 +265,8 @@ fn function<'tcx>(
     seen.entries[index].2 = Some(result);
     if seen.incomplete_epoch != epoch {
         seen.incomplete_functions.insert(index);
+    } else {
+        seen.completed_functions.insert(completed_key, result);
     }
     seen.depth -= 1;
     result
@@ -367,6 +375,20 @@ pub(super) fn drop_value<'tcx>(
     summaries: &mut Cache<'tcx>,
     active: &mut Vec<ty::Ty<'tcx>>,
 ) -> u8 {
+    match value.kind() {
+        ty::Bool
+        | ty::Char
+        | ty::Int(_)
+        | ty::Uint(_)
+        | ty::Float(_)
+        | ty::Str
+        | ty::Ref(..)
+        | ty::RawPtr(..)
+        | ty::FnDef(..)
+        | ty::FnPtr(..)
+        | ty::Never => return 0,
+        _ => {}
+    }
     if matches!(value.kind(), ty::Alias(..)) {
         if let Ok(normalized) = cx
             .tcx
@@ -377,11 +399,16 @@ pub(super) fn drop_value<'tcx>(
             }
         }
     }
-    let key = (cx.tcx.erase_and_anonymize_regions(value), cx.typing_env());
-    if let Some(effects) = summaries.drops.get(&key) {
-        return *effects;
+    let canonical = cx.tcx.erase_and_anonymize_regions(value);
+    let key = (canonical, cx.typing_env());
+    if let Some(&effects) = summaries.drops.get(&key) {
+        return effects;
     }
-    if active.contains(&value) {
+    if let Some(&effects) = summaries.incomplete_drops.get(&key) {
+        summaries.incomplete_epoch += 1;
+        return effects;
+    }
+    if active.contains(&canonical) {
         summaries.incomplete_epoch += 1;
         return 0;
     }
@@ -391,11 +418,8 @@ pub(super) fn drop_value<'tcx>(
         return UNKNOWN;
     }
     let epoch = summaries.incomplete_epoch;
-    active.push(value);
-    if crate::env_key::EnvKey::ZccacheDylintExplainTrace
-        .get_os()
-        .is_some()
-    {
+    active.push(canonical);
+    if trace_enabled() {
         explain_trace(format_args!("drop analysis {value}"));
     }
     let effects = match value.kind() {
@@ -518,15 +542,27 @@ pub(super) fn drop_value<'tcx>(
     // retain that partial answer for a later root or generic typing context.
     if summaries.incomplete_epoch == epoch {
         summaries.drops.insert(key, effects);
+    } else {
+        summaries.incomplete_drops.insert(key, effects);
     }
     effects
+}
+
+fn trace_path() -> Option<&'static std::ffi::OsStr> {
+    static PATH: std::sync::OnceLock<Option<std::ffi::OsString>> = std::sync::OnceLock::new();
+    PATH.get_or_init(|| crate::env_key::EnvKey::ZccacheDylintExplainTrace.get_os())
+        .as_deref()
+}
+
+pub(super) fn trace_enabled() -> bool {
+    trace_path().is_some()
 }
 
 /// `ZCCACHE_DYLINT_EXPLAIN_TRACE=<file>` appends which destructors carry
 /// sweep or unknown effects; cargo does not forward raw driver stderr.
 pub(super) fn explain_trace(line: std::fmt::Arguments<'_>) {
     use std::io::Write;
-    let Some(path) = crate::env_key::EnvKey::ZccacheDylintExplainTrace.get_os() else {
+    let Some(path) = trace_path() else {
         return;
     };
     if let Ok(mut file) = std::fs::OpenOptions::new()
@@ -546,10 +582,7 @@ fn explain_chain(
     label: &str,
     seen: &[(DefId, ty::GenericArgsRef<'_>, Option<u8>)],
 ) {
-    if crate::env_key::EnvKey::ZccacheDylintExplainTrace
-        .get_os()
-        .is_none()
-    {
+    if !trace_enabled() {
         return;
     }
     let path = seen

@@ -9,6 +9,7 @@ pub(super) fn moves<'tcx>(
     body: &mir::Body<'tcx>,
     terminator: &mir::Terminator<'tcx>,
     scope: Scope,
+    cache: &mut super::effects::Cache<'tcx>,
 ) -> Vec<mir::Place<'tcx>> {
     let mir::TerminatorKind::Call { func, args, .. } = &terminator.kind else {
         return Vec::new();
@@ -46,9 +47,7 @@ pub(super) fn moves<'tcx>(
     } else {
         scope
     };
-    if !super::guard_types::contains(cx, value, scope, &mut Vec::new())
-        || !cancellation_safe(cx, value, exclusion)
-    {
+    if !cache.contains_guard(cx, value, scope) || !cancellation_safe(cx, value, exclusion, cache) {
         return Vec::new();
     }
     vec![place]
@@ -59,7 +58,7 @@ pub(super) fn cancellation_safe<'tcx>(
     cx: &LateContext<'tcx>,
     value: ty::Ty<'tcx>,
     scope: Scope,
+    cache: &mut super::effects::Cache<'tcx>,
 ) -> bool {
-    matches!(value.kind(), ty::Closure(..))
-        && super::ordered_drop::safe(cx, value, scope, &mut super::effects::Cache::default())
+    matches!(value.kind(), ty::Closure(..)) && super::ordered_drop::safe(cx, value, scope, cache)
 }
