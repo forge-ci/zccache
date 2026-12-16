@@ -54,7 +54,7 @@ pub(super) fn prune<'tcx>(
         // Every pass removes at least one Drop; no original MIR is modified.
         for (block, target) in removed {
             body.basic_blocks.as_mut()[block].terminator_mut().kind =
-                mir::TerminatorKind::Goto { target };
+                mir::TerminatorKind::goto(target);
         }
     }
 }

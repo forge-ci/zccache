@@ -172,23 +172,38 @@ fn external_target_out_dir_include_hits_every_unit_in_sibling_checkout() {
     let stderr = String::from_utf8_lossy(&build_b.stderr).replace('\\', "/");
     let slash = |path: &Path| path.to_string_lossy().replace('\\', "/");
     assert!(stderr.contains("unused_generated"), "{stderr}");
+    // Cargo 1.95 used `debug/build/outdirgen-<hash>/out/generated.rs`; Cargo 1.100+
+    // uses the build-dir layout `debug/build/outdirgen/<hash>/out/generated.rs`.
+    let out_dir_prefix_legacy = format!("{}/debug/build/outdirgen-", slash(target_b));
+    let out_dir_prefix_build_dir = format!("{}/debug/build/outdirgen/", slash(target_b));
     assert!(
-        stderr.contains(&format!("{}/debug/build/outdirgen-", slash(target_b))),
+        stderr.contains(&out_dir_prefix_legacy) || stderr.contains(&out_dir_prefix_build_dir),
         "B's diagnostics must name B's OUT_DIR:\n{stderr}"
     );
     assert!(
         !stderr.contains(&slash(target_a)) && !stderr.contains("/zccache-out-dir"),
         "B's diagnostics must not leak A's OUT_DIR or the remap token:\n{stderr}"
     );
-    let depinfo = std::fs::read_dir(target_b.join("debug/deps"))
-        .expect("deps")
-        .map(|entry| entry.expect("deps entry").path())
-        .find(|path| {
-            path.extension().is_some_and(|ext| ext == "d")
+    fn find_outdirgen_depinfo(dir: &Path) -> Option<PathBuf> {
+        for entry in std::fs::read_dir(dir).ok()? {
+            let path = entry.ok()?.path();
+            if path.is_dir() {
+                if let Some(found) = find_outdirgen_depinfo(&path) {
+                    return Some(found);
+                }
+                continue;
+            }
+            if path.extension().is_some_and(|ext| ext == "d")
                 && path
                     .file_name()
                     .is_some_and(|name| name.to_string_lossy().starts_with("outdirgen-"))
-        })
+            {
+                return Some(path);
+            }
+        }
+        None
+    }
+    let depinfo = find_outdirgen_depinfo(&target_b.join("debug"))
         .map(|path| {
             std::fs::read_to_string(path)
                 .expect("dep-info")

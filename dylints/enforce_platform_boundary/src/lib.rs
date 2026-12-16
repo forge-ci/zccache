@@ -1,4 +1,4 @@
-#![feature(rustc_private)]
+#![feature(rustc_private, default_field_values)]
 
 extern crate rustc_ast;
 extern crate rustc_errors;
@@ -328,8 +328,8 @@ impl<'ecx> State<'ecx> {
         match &tree.kind {
             UseTreeKind::Simple(_) | UseTreeKind::Glob(_) => {}
             UseTreeKind::Nested { items, .. } => {
-                for (nested, _id) in items {
-                    self.check_use_tree(nested);
+                for nested in items {
+                    self.check_use_tree(&nested.inner);
                 }
             }
         }

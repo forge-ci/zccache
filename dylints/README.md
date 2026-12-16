@@ -22,14 +22,16 @@ Custom Rust lints used by this workspace.
 
 - `ban_sweep_under_exclusion`: confines raw tree deletion to approved cleanup owners (#1964; guard lifetime enforcement is in progress).
 
-All sixteen libraries use Dylint 6.2.0 and the pinned `nightly-2026-08-15`
-toolchain. Soldr downloads the published tools and driver. Each crate uses
-`dylint-link` to emit the toolchain-suffixed library Dylint expects.
+All seventeen libraries run under `cargo-dylint` / `dylint-link` 6.6.0 on the
+pinned `nightly-2026-11-13` toolchain (with `dylint_linting` / `dylint_testing`
+`=6.3.2` for `toml ^1.1` compatibility with `kernal-api`). Soldr downloads the
+published tools and driver. Each crate uses `dylint-link` to emit the
+toolchain-suffixed library Dylint expects.
 
 Run from the repository root:
 
 ```bash
-env -u RUSTUP_TOOLCHAIN -u RUSTFLAGS SOLDR_DYLINT_TOOLCHAIN=nightly-2026-08-15 soldr dylint prepare
+env -u RUSTUP_TOOLCHAIN -u RUSTFLAGS SOLDR_DYLINT_TOOLCHAIN=nightly-2026-11-13 soldr dylint prepare
 ./lint
 ```
 

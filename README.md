@@ -979,7 +979,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: 1.95.0
+          toolchain: 1.100.1
 
       - uses: zackees/zccache@main
         with:
@@ -1017,7 +1017,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: 1.95.0
+          toolchain: 1.100.1
           targets: ${{ matrix.target }}
 
       # One action replaces sccache + rust-cache

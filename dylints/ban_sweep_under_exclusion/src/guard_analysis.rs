@@ -101,9 +101,7 @@ pub(super) fn check<'tcx>(
         if let mir::TerminatorKind::FalseEdge { real_target, .. }
         | mir::TerminatorKind::FalseUnwind { real_target, .. } = terminator.kind
         {
-            terminator.kind = mir::TerminatorKind::Goto {
-                target: real_target,
-            };
+            terminator.kind = mir::TerminatorKind::goto(real_target);
         }
     }
     let leaf_sets = [
@@ -114,11 +112,10 @@ pub(super) fn check<'tcx>(
     // Fake reads register exact move paths without any initialization/move
     // effects. Their block has no predecessors and never executes.
     let mut declarations = mir::BasicBlockData::new(
-        Some(mir::Terminator {
+        mir::Terminator {
             source_info: mir::SourceInfo::outermost(owned.span),
-            attributes: Default::default(),
             kind: mir::TerminatorKind::Unreachable,
-        }),
+        },
         false,
     );
     for place in leaf_sets.iter().flatten() {
@@ -455,7 +452,7 @@ fn guard_leaves<'tcx>(
                     place
                 };
                 for (index, field) in definition.fields.iter_enumerated() {
-                    let field = field.ty(cx.tcx, arguments).skip_norm_wip();
+                    let field = field.ty(cx.tcx, *arguments).skip_norm_wip();
                     guard_leaves(
                         cx,
                         field,

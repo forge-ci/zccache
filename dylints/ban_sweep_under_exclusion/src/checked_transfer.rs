@@ -82,7 +82,7 @@ pub(super) fn known_output<'tcx>(
         }
         ty::Adt(definition, arguments) if definition.did().is_local() => definition
             .all_fields()
-            .all(|field| known_output(cx, field.ty(cx.tcx, arguments).skip_norm_wip(), seen)),
+            .all(|field| known_output(cx, field.ty(cx.tcx, *arguments).skip_norm_wip(), seen)),
         ty::Adt(_, arguments) => arguments.types().all(|field| known_output(cx, field, seen)),
         _ => true,
     }

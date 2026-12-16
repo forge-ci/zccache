@@ -177,7 +177,7 @@ impl<'a, 'tcx> Analysis<'tcx> for GuardInitialization<'a, 'tcx> {
     fn apply_switch_int_edge_effect(
         &self,
         state: &mut Self::Domain,
-        data: &mut Self::SwitchIntData,
+        data: &Self::SwitchIntData,
         target: SwitchTargetIndex,
     ) {
         let entry = &self.switch_entries[*data];

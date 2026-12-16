@@ -34,23 +34,40 @@ pub(super) fn dependency_flags() -> Vec<String> {
     let mut flags = vec!["--edition=2021".into()];
     flags.extend(dependency_dirs(&messages));
     for name in ["zccache_core", "kernal_api", "tokio"] {
-        let artifact = messages
-            .iter()
-            .find_map(|message| {
-                if message["reason"] != "compiler-artifact" || message["target"]["name"] != name {
-                    return None;
-                }
-                message["filenames"]
-                    .as_array()?
-                    .iter()
-                    .filter_map(|value| value.as_str())
-                    .find(|path| path.ends_with(".rlib"))
-            })
+        let artifact = metadata_artifact(&messages, name)
             .unwrap_or_else(|| panic!("Cargo JSON missing {name} artifact"));
-        let artifact = std::path::Path::new(artifact);
         flags.push(format!("--extern={name}={}", artifact.display()));
     }
     flags
+}
+
+/// Prefer `.rmeta` over `.rlib` for `--emit=metadata` UI checks: newer Cargo/rustc
+/// emits split metadata stubs in `.rlib` with full metadata in the sibling `.rmeta`.
+fn metadata_artifact(messages: &[serde_json::Value], name: &str) -> Option<std::path::PathBuf> {
+    messages.iter().find_map(|message| {
+        if message["reason"] != "compiler-artifact" || message["target"]["name"] != name {
+            return None;
+        }
+        let names = message["filenames"].as_array()?;
+        if let Some(rmeta) = names
+            .iter()
+            .filter_map(|value| value.as_str())
+            .find(|path| path.ends_with(".rmeta"))
+        {
+            return Some(std::path::PathBuf::from(rmeta));
+        }
+        let rlib = names
+            .iter()
+            .filter_map(|value| value.as_str())
+            .find(|path| path.ends_with(".rlib"))?;
+        let path = std::path::PathBuf::from(rlib);
+        let sibling_rmeta = path.with_extension("rmeta");
+        if sibling_rmeta.is_file() {
+            Some(sibling_rmeta)
+        } else {
+            Some(path)
+        }
+    })
 }
 
 /// One `-Ldependency` per artifact directory: Cargo's new build-dir layout

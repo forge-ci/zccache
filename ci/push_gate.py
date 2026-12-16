@@ -37,8 +37,6 @@ SOLDR_LINT_ARGV: tuple[str, ...] = (
     "lint",
     "rust",
     "--check",
-    "--lib",
-    "--bins",
 )
 
 

@@ -53,7 +53,7 @@ pub(in crate::daemon::server::handle_compile) async fn handle_compile_request(
     .await
     {
         Ok(prepared) => prepared,
-        Err(response) => return response,
+        Err(response) => return *response,
     };
 
     // Share one journal clock across this request's file hashes.
@@ -97,7 +97,7 @@ pub(in crate::daemon::server::handle_compile) async fn handle_compile_request(
     .await
     {
         Ok(outcome) => outcome,
-        Err(response) => return response,
+        Err(response) => return *response,
     };
 
     state.sessions.touch(&sid);
@@ -129,7 +129,7 @@ pub(in crate::daemon::server::handle_compile) async fn handle_compile_request(
     .await
     {
         Ok(parsed) => parsed,
-        Err(response) => return response,
+        Err(response) => return *response,
     };
 
     wait_for_startup_depgraph_load(state, &sid).await;

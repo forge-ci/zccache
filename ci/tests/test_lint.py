@@ -14,9 +14,9 @@ def test_single_soldr_lint_job_replaces_sharded_dylint_and_clippy_jobs():
     assert "name: Lint (soldr lint)" in job
     assert "fromJSON(needs.pool-lint.outputs.runs-on)" in job  # zccache#2360 leased runner
     assert "needs.ci-mode.outputs.skip_lint != 'true'" in job
-    assert "forge-ci/setup-soldr@77d2e8cf4712f3191eec44130e6d1e484980ea07" in job
+    assert "forge-ci/setup-soldr@8b802fd904bd0881985af22e9d19239249f3145e" in job
     assert "soldr dylint prepare" in job
-    assert "soldr lint rust --check --lib --bins" in job
+    assert "soldr lint rust --check --host-only" in job
     for retired in (
         "\n  fmt:\n",
         "\n  docs:\n",
@@ -39,7 +39,7 @@ def test_ci_lint_job_installs_targets_for_every_os_and_proves_fixture():
     job = workflow.split("\n  lint:\n", 1)[1].split("\n  dylint-libraries:\n", 1)[0]
     for target in lint.DYLINT_OS_TARGETS.values():
         assert f"--target {target}" in job
-    assert "soldr lint rust --check --lib --bins" in job
+    assert "soldr lint rust --check --host-only" in job
     cargo = (lint.SCRIPT_DIR / "Cargo.toml").read_text(encoding="utf-8")
     assert '"--ci-extras"' in cargo
     extras = [" ".join(cmd) for _, cmd in lint.CI_EXTRAS]
@@ -86,7 +86,7 @@ def test_dylint_libraries_job_remains_in_ci_with_pinned_nightly():
     )
     libs_job = workflow.split("\n  dylint-libraries:\n", 1)[1].split("\n  msrv:\n", 1)[0]
     assert "ci.lint --dylint-libraries-run" in libs_job
-    assert "dylint-toolchain: nightly-2026-08-15" in libs_job
+    assert "dylint-toolchain: nightly-2026-11-13" in libs_job
     assert 'export PATH="${CARGO_HOME}/bin:${PATH}"' not in libs_job
     assert '$(dirname "${RUSTC}")' not in libs_job
 
@@ -130,7 +130,7 @@ def test_ensure_dylint_aliases_copies_each_bare_library_once(monkeypatch, tmp_pa
 
 def test_lint_dylint_only_uses_managed_fast_path_and_fails_closed(monkeypatch):
     monkeypatch.setattr(lint, "which", lambda _: "/tools/soldr")
-    monkeypatch.setattr(lint, "self_build_env", lambda: {"RUSTFLAGS": "-D warnings", "RUSTUP_TOOLCHAIN": "1.95.0"})
+    monkeypatch.setattr(lint, "self_build_env", lambda: {"RUSTFLAGS": "-D warnings", "RUSTUP_TOOLCHAIN": "1.100.1"})
     attempts = iter(
         [
             SimpleNamespace(returncode=0, stdout="", stderr=""),
@@ -200,11 +200,12 @@ def test_split_dylint_passes_preserve_every_os_and_product_check(monkeypatch, pa
     monkeypatch.setattr(lint.subprocess, "run", fake_run)
     monkeypatch.setattr(lint, "dylint_product_pass", product)
     assert lint.lint_dylint_only(pass_name) == (0 if pass_name == "default" else 7)
-    analyses = [c for c in calls if "--all" in c]
+    analyses = [c for c in calls if "--all" in c and "list" not in c]
     targets = [c[c.index("--target") + 1] if "--target" in c else None for c in analyses]
     expected = [None, "x86_64-pc-windows-msvc", "aarch64-apple-darwin"]
     assert targets == ([] if pass_name == "product" else expected)
     assert product_targets == ([] if pass_name == "default" else expected)
+    assert (["soldr", "dylint", "list", "--all"] in calls) == (pass_name == "product")
     active_add = [
         "soldr", "rustup", "target", "add",
         "x86_64-pc-windows-msvc", "aarch64-apple-darwin",
@@ -385,8 +386,8 @@ def test_lint_job_uses_pinned_forge_ci_setup_soldr():
     workflow = (lint.SCRIPT_DIR / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     start = workflow.split("\n  lint:\n", 1)[1]
     block = re.split(r"\n  \S", start, maxsplit=1)[0]
-    assert "forge-ci/setup-soldr@77d2e8cf4712f3191eec44130e6d1e484980ea07" in block
-    assert "soldr lint rust --check --lib --bins" in block
+    assert "forge-ci/setup-soldr@8b802fd904bd0881985af22e9d19239249f3145e" in block
+    assert "soldr lint rust --check --host-only" in block
 
 
 @pytest.mark.parametrize(
@@ -497,6 +498,27 @@ def test_dylint_library_names_reads_declared_package_names():
     assert names == sorted(names)
     assert "ban_std_pathbuf" in names
     assert "ban_manual_slash_normalize" not in names
+
+
+def test_prebuilt_dylint_dirs_support_per_library_hashed_layout(monkeypatch, tmp_path):
+    """Dylint 6.6 / soldr 0.9.68 places each library in its own `<name>-<hash>/release` dir."""
+    monkeypatch.setattr(lint, "dylint_library_names", lambda: ["ban_one", "ban_std_pathbuf"])
+    libs_root = tmp_path / "dylint" / "libraries"
+    dir_one = libs_root / "ban_one-aaaa1111" / "release"
+    dir_two = libs_root / "ban_std_pathbuf-bbbb2222" / "release"
+    dir_one.mkdir(parents=True)
+    dir_two.mkdir(parents=True)
+    triple = f"{lint.DYLINT_TOOLCHAIN}-x86_64-unknown-linux-gnu"
+    (dir_one / f"libban_one@{triple}.so").write_bytes(b"one")
+    (dir_two / f"libban_std_pathbuf@{triple}.so").write_bytes(b"two")
+
+    env = {"CARGO_TARGET_DIR": str(tmp_path)}
+    # Bare `.so` alongside `@<nightly>` must not trigger bogus `@<lib>-<hash>` aliases.
+    (dir_one / "libban_one.so").write_bytes(b"one")
+    ws_path = lint._prebuilt_workspace_dylint_dir(env)
+    assert not (dir_one / "libban_one@ban_one-aaaa1111.so").exists()
+    assert ws_path == os.pathsep.join([str(dir_one), str(dir_two)])
+    assert lint._prebuilt_fixture_library_dir(env) == dir_two
 
 
 def test_prebuilt_dir_requires_every_declared_library_not_a_count(monkeypatch, tmp_path):

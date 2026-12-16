@@ -239,9 +239,7 @@ fn decode_utf16(payload: &[u8], decode_word: fn([u8; 2]) -> u16) -> std::io::Res
             "UTF-16 response file has an odd byte count",
         ));
     }
-    let words = payload
-        .chunks_exact(2)
-        .map(|chunk| decode_word([chunk[0], chunk[1]]));
+    let words = payload.as_chunks::<2>().0.iter().copied().map(decode_word);
     char::decode_utf16(words)
         .collect::<Result<String, _>>()
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))

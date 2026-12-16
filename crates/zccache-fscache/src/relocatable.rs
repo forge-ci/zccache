@@ -144,7 +144,7 @@ pub fn identity(bytes: &[u8]) -> Option<ContentHash> {
         .find(|section| section.name == b".dynamic")?;
     let dynstr = sections.iter().find(|section| section.name == b".dynstr")?;
     let mut runpaths = Vec::new();
-    for entry in dynamic.data.chunks_exact(16) {
+    for entry in dynamic.data.as_chunks::<16>().0 {
         let tag = u64::from_le_bytes(entry[..8].try_into().ok()?);
         let value = u64::from_le_bytes(entry[8..].try_into().ok()?);
         if tag == DT_NULL {
@@ -187,7 +187,7 @@ pub fn identity(bytes: &[u8]) -> Option<ContentHash> {
             hasher.update(&strings);
         } else if section.name == b".dynamic" {
             hasher.update(&(section.data.len() as u64).to_le_bytes());
-            for entry in section.data.chunks_exact(16) {
+            for entry in section.data.as_chunks::<16>().0 {
                 let tag = u64::from_le_bytes(entry[..8].try_into().ok()?);
                 hasher.update(&entry[..8]);
                 if tag == DT_STRSZ {

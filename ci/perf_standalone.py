@@ -41,7 +41,7 @@ FIXTURE_HASH_FIELDS = {
     "zccache-ci": "zccache_ci_sha256",
 }
 TOOL_VERSION_MARKERS = {
-    "rustc": "rustc 1.95.0",
+    "rustc": "rustc 1.100.1",
     "clang": "clang version 14.",
     "sccache": "sccache 0.10.0",
     "emscripten": "3.1.74",

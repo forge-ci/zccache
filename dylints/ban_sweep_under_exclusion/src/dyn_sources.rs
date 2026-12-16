@@ -181,7 +181,7 @@ fn used_function<'tcx>(
     cx: &LateContext<'tcx>,
     owner: LocalDefId,
     hir_id: HirId,
-) -> Option<(DefId, ty::GenericArgsRef<'tcx>)> {
+) -> Option<(DefId, ty::GenericArgs<'tcx>)> {
     let results = cx.tcx.typeck(owner);
     let (definition, arguments) = match results.type_dependent_def(hir_id) {
         Some((_, definition)) => (definition, results.node_args(hir_id)),
@@ -365,7 +365,7 @@ fn generic_local_use<'tcx>(
     cx: &LateContext<'tcx>,
     results: &'tcx ty::TypeckResults<'tcx>,
     expr: &Expr<'tcx>,
-) -> Option<(DefId, ty::GenericArgsRef<'tcx>)> {
+) -> Option<(DefId, ty::GenericArgs<'tcx>)> {
     let (definition, arguments) = match expr.kind {
         ExprKind::MethodCall(..) => (
             results.type_dependent_def_id(expr.hir_id)?,

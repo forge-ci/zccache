@@ -48,7 +48,7 @@ exclude = [
 [workspace.package]
 version = "1.15.29"
 edition = "2021"
-rust-version = "1.95.0"
+rust-version = "1.100.1"
 license = "AGPL-3.0-only"
 repository = "https://github.com/zackees/zccache"
 homepage = "https://github.com/zackees/zccache"
@@ -136,16 +136,17 @@ targets = [
 libraries = [{ path = "dylints/*" }]
 
 # `soldr lint` is the single local, push-time attestation, and CI lint engine
-# (forge-ci/soldr#4531, forge-ci/ci.yml#594/#622), running on the host (never
-# under bosn). Built-in steps run fmt, workspace Clippy across all 7 declared
-# targets above, and host Dylint over `dylints/*`. Extras cover static/Python/
-# policy checks (wire-stability, feature-matrix, basedpyright/ruff, guards),
-# rustdoc, hosted Clippy + spawn ownership, all-3-OS product-feature Dylint
-# (Linux/Windows/macOS; additive superset of default features since no product
-# feature is negated by `#[cfg(not(feature = ...))]`), and the per-OS Dylint
-# fixture proof.
+# (forge-ci/soldr#4531, forge-ci/ci.yml#594/#622, zccache#2433), running on the
+# host (never under bosn). The built-in `fmt` step checks workspace formatting;
+# built-in default-feature `clippy` and host-only `dylint` are omitted because
+# `ci.lint --ci-extras` runs their strict additive supersets once each in
+# parallel: hosted+product Clippy (`--all-targets` + spawn ownership), all-3-OS
+# product-feature Dylint (Linux/Windows/macOS; additive superset of default
+# features since no product feature is negated by `#[cfg(not(feature = ...))]`),
+# per-OS Dylint fixture proof, rustdoc, and static/Python/policy checks.
 [workspace.metadata.soldr.lint]
-steps = ["fmt", "clippy", "dylint"]
+steps = ["fmt"]
+dylint_targets = ["lib", "bins"]
 extra = [
     ["uv", "run", "--no-project", "python", "ci/check_dylint_wiring.py"],
     ["uv", "run", "--no-project", "--python", "3.13", "python", "-m", "ci.lint", "--ci-extras"],

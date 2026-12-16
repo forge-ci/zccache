@@ -1,7 +1,7 @@
 # zccache-daemon-core clippy config. Clippy reads only the nearest config, so
 # this file repeats the workspace `.clippy.toml` settings; keep them in sync.
 
-msrv = "1.95.0"
+msrv = "1.100.1"
 
 # Workspace clippy config — see #944.
 #

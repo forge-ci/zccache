@@ -1,4 +1,4 @@
-#![feature(rustc_private)]
+#![feature(rustc_private, default_field_values)]
 extern crate rustc_abi;
 extern crate rustc_errors;
 extern crate rustc_hir;
@@ -29,12 +29,13 @@ mod ordered_drop;
 mod output_policy;
 mod runtime_mir;
 extern crate rustc_lint;
+extern crate rustc_lint_defs;
 extern crate rustc_session;
 extern crate rustc_span;
 
 dylint_linting::dylint_library!();
 
-rustc_session::declare_lint! {
+rustc_lint_defs::declare_lint! {
     /// Confine recursive deletion to cleanup owners and keep it outside exclusion.
     pub BAN_SWEEP_UNDER_EXCLUSION,
     Deny,
@@ -49,7 +50,7 @@ use rustc_span::{FileName, RemapPathScopeComponents, Span};
 struct BanSweepUnderExclusion<'tcx> {
     effects: effects::Cache<'tcx>,
 }
-rustc_session::impl_lint_pass!(BanSweepUnderExclusion<'_> => [BAN_SWEEP_UNDER_EXCLUSION]);
+rustc_lint_defs::impl_lint_pass!(BanSweepUnderExclusion<'_> => [BAN_SWEEP_UNDER_EXCLUSION]);
 
 #[unsafe(no_mangle)]
 pub fn register_lints(_: &rustc_session::Session, store: &mut rustc_lint::LintStore) {

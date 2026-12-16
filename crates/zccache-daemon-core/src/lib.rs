@@ -9,6 +9,7 @@
 // #2027: compiler children are spawned only through
 // `daemon::server::compiler_spawn` (see this crate's clippy.toml).
 #![deny(clippy::disallowed_methods)]
+#![recursion_limit = "256"]
 
 // Subsystem-crate aliases (mirrors the former `zccache` facade so the moved
 // daemon code's `crate::core` / `crate::ipc` / … paths keep resolving).
