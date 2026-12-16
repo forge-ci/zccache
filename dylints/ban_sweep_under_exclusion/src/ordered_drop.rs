@@ -85,9 +85,6 @@ fn check<'tcx>(
         _ => false,
     }
 }
-fn owns<'tcx>(cx: &LateContext<'tcx>, value: ty::Ty<'tcx>, scope: Scope) -> bool {
-    super::guard_types::contains(cx, value, scope, &mut Vec::new())
-}
 fn fields<'tcx>(
     cx: &LateContext<'tcx>,
     values: Vec<ty::Ty<'tcx>>,
@@ -97,10 +94,10 @@ fn fields<'tcx>(
 ) -> bool {
     let mut held = values
         .iter()
-        .filter(|field| owns(cx, **field, scope))
+        .filter(|field| cache.contains_guard(cx, **field, scope))
         .count();
     for field in values {
-        let own = owns(cx, field, scope);
+        let own = cache.contains_guard(cx, field, scope);
         // A nested owner can order its own releases, but it cannot release a
         // guard owned by a different field or a different caller variable.
         if held != 0 && !(own && held == 1 && check(cx, field, scope, depth + 1, cache)) {
@@ -118,7 +115,7 @@ fn fields<'tcx>(
             }
         }
         if own {
-            if !releases(cx, field, scope, depth + 1) {
+            if !releases(cx, field, scope, depth + 1, cache) {
                 return false;
             }
             held -= 1;
@@ -126,11 +123,17 @@ fn fields<'tcx>(
     }
     true
 }
-fn releases<'tcx>(cx: &LateContext<'tcx>, value: ty::Ty<'tcx>, scope: Scope, depth: usize) -> bool {
+fn releases<'tcx>(
+    cx: &LateContext<'tcx>,
+    value: ty::Ty<'tcx>,
+    scope: Scope,
+    depth: usize,
+    cache: &mut super::effects::Cache<'tcx>,
+) -> bool {
     if depth >= 32 {
         return false;
     }
-    if !owns(cx, value, scope) {
+    if !cache.contains_guard(cx, value, scope) {
         return true;
     }
     match value.kind() {
@@ -139,12 +142,12 @@ fn releases<'tcx>(cx: &LateContext<'tcx>, value: ty::Ty<'tcx>, scope: Scope, dep
         }
         ty::Tuple(fields) => fields
             .iter()
-            .all(|field| releases(cx, field, scope, depth + 1)),
+            .all(|field| releases(cx, field, scope, depth + 1, cache)),
         ty::Closure(_, arguments) => arguments
             .as_closure()
             .upvar_tys()
             .iter()
-            .all(|field| releases(cx, field, scope, depth + 1)),
+            .all(|field| releases(cx, field, scope, depth + 1, cache)),
         ty::Adt(definition, arguments) if structural(cx, *definition) => {
             definition.all_fields().all(|field| {
                 releases(
@@ -152,6 +155,7 @@ fn releases<'tcx>(cx: &LateContext<'tcx>, value: ty::Ty<'tcx>, scope: Scope, dep
                     field.ty(cx.tcx, arguments).skip_norm_wip(),
                     scope,
                     depth + 1,
+                    cache,
                 )
             })
         }
