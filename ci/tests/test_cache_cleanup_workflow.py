@@ -43,8 +43,11 @@ def test_producer_completion_cleanup_follows_trailing_main_head_and_waits_for_qu
     workflow = yaml.safe_load(
         (ROOT / ".github/workflows/cache-cleanup.yml").read_text(encoding="utf-8")
     )
+    wait_job = workflow["jobs"]["wait-for-main-settled"]
     steps = workflow["jobs"]["prune-per-commit-caches"]["steps"]
-    barrier = next(step for step in steps if step.get("id") == "producer-barrier")
+    barrier = next(
+        step for step in wait_job["steps"] if step.get("id") == "producer-barrier"
+    )
     script = barrier["with"]["script"]
     assert "listWorkflowRunsForRepo" in script
     assert 'workflow_id: "cache-pre-prune.yml"' in script
@@ -60,13 +63,18 @@ def test_producer_completion_cleanup_follows_trailing_main_head_and_waits_for_qu
     assert 'run.status !== "completed"' in script
     assert "quietSince && Date.now() - quietSince >= 120_000" in script
     assert "Workflow-run delivery can lag" in script
-    assert "maxAttempts = 120" in script
+    # #2410: bounded 15-minute wait, success-with-skip on timeout.
+    assert "Date.now() + 15 * 60_000" in script
+    assert "maxAttempts" not in script
+    assert 'core.setOutput("ready", "false")' in script
+    assert "throw new Error" not in script.split("did not settle")[-1]
     assert "head !== expectedSha" in script
     assert "syncCheckout(expectedSha)" in script
     assert "branchHead() !== expectedSha" in script
     assert "expected-main-sha" in script
     assert "skipping this stale inventory" not in script
     assert '"Cache Cleanup"' not in script
+    assert not any(step.get("id") == "producer-barrier" for step in steps)
     for step_id in ("gate", "count-prune", "hard-cap"):
         step = next(step for step in steps if step.get("id") == step_id)
         assert "EXPECTED_MAIN_SHA" in step.get("env", {})
@@ -74,6 +82,29 @@ def test_producer_completion_cleanup_follows_trailing_main_head_and_waits_for_qu
     hard_cap = next(step for step in steps if step.get("id") == "hard-cap")
     assert "stopping stale deletes" in count_prune["with"]["script"]
     assert "stopping stale deletes" in hard_cap["with"]["script"]
+
+
+def test_cleanup_wait_runs_off_the_pool_and_gates_the_prune_job() -> None:
+    """#2410: the wait must not hold a Dell pool slot."""
+    workflow = yaml.safe_load(
+        (ROOT / ".github/workflows/cache-cleanup.yml").read_text(encoding="utf-8")
+    )
+    jobs = workflow["jobs"]
+    wait_job = jobs["wait-for-main-settled"]
+    prune = jobs["prune-per-commit-caches"]
+    assert "FORGE_QUICK_LABELS" in wait_job["runs-on"]
+    assert "FORGE_POOL_LABELS" not in wait_job["runs-on"]
+    assert wait_job["timeout-minutes"] <= 20
+    assert "wait-for-main-settled" in prune["needs"]
+    assert "needs.wait-for-main-settled.outputs.ready == 'true'" in prune["if"]
+    assert "FORGE_POOL_LABELS" in prune["runs-on"]
+    for name, job in jobs.items():
+        assert "timeout-minutes" in job, name
+    pool_steps = json.dumps(prune["steps"])
+    # Only the bounded (<= 6 x 10 s) usage-endpoint convergence may sleep.
+    assert pool_steps.count("setTimeout") == 1
+    assert "const sleep" not in pool_steps
+    assert "maxAttempts = 120" not in pool_steps
 
 
 def test_cache_cleanup_uses_a_scoped_cache_write_permission() -> None:
@@ -101,7 +132,10 @@ def test_manual_cleanup_defaults_to_dry_run_and_lists_exact_targets() -> None:
     hard_cap = next(step for step in steps if step.get("id") == "hard-cap")
     gate = next(step for step in steps if step.get("id") == "gate")
     checkout = next(step for step in steps if step.get("uses") == "actions/checkout@v6")
-    assert checkout["with"]["ref"] == "main"
+    assert (
+        checkout["with"]["ref"]
+        == "${{ needs.wait-for-main-settled.outputs.expected-main-sha }}"
+    )
     for step in (count_prune, hard_cap):
         assert step["env"]["DRY_RUN"] == "${{ inputs['dry-run'] }}"
         assert "deleteActionsCacheById" in step["with"]["script"]
