@@ -493,6 +493,50 @@ impl SystemIncludeCache {
     ///
     /// Returns I/O errors from `create_dir_all`, `write`, `rename`, or
     /// bincode serialization.
+    /// Serialize non-empty entries into the versioned snapshot byte format, or
+    /// `Ok(None)` when the cache has zero entries.
+    pub fn encode_snapshot_bytes(&self) -> std::io::Result<Option<Vec<u8>>> {
+        let entries: Vec<(NormalizedPath, SystemIncludeEntry)> = self
+            .cache
+            .iter()
+            .filter(|(_, entry)| entry.known_empty || !entry.paths.is_empty())
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        if entries.is_empty() {
+            return Ok(None);
+        }
+        let snapshot = PersistedSystemIncludes {
+            version: FORMAT_VERSION,
+            entries,
+        };
+        bincode::serialize(&snapshot)
+            .map(Some)
+            .map_err(|e| std::io::Error::other(format!("bincode serialize: {e}")))
+    }
+
+    /// Decode a previously serialized system-include snapshot byte payload.
+    pub fn decode_snapshot_bytes(bytes: &[u8]) -> std::io::Result<Self> {
+        let snapshot: PersistedSystemIncludes = bincode::deserialize(bytes)
+            .map_err(|e| std::io::Error::other(format!("bincode deserialize: {e}")))?;
+        if snapshot.version != FORMAT_VERSION {
+            return Err(std::io::Error::other(format!(
+                "system include cache version mismatch: file={}, expected={}",
+                snapshot.version, FORMAT_VERSION
+            )));
+        }
+        let mut cache: HashMap<NormalizedPath, SystemIncludeEntry> =
+            HashMap::with_capacity(snapshot.entries.len());
+        for (key, value) in snapshot.entries {
+            if value.known_empty || !value.paths.is_empty() {
+                cache.insert(key, value);
+            }
+        }
+        Ok(Self {
+            cache,
+            dirty: false,
+        })
+    }
+
     pub fn save_to_disk(&self, path: &Path) -> std::io::Result<()> {
         let entries: Vec<(NormalizedPath, SystemIncludeEntry)> = self
             .cache

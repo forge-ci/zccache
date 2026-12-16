@@ -16,6 +16,7 @@ pub mod shared_tier;
 pub mod snapshot;
 pub mod staged_lock;
 mod store;
+mod store_kv;
 
 pub use kv::{
     is_valid_namespace, DetachedKvNamespace, Key, KvError, KvResult, KvStore, KvSweepReport,

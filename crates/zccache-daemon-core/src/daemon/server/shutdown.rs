@@ -61,6 +61,12 @@ async fn drain(
     save_metadata(state).await;
     save_compiler_hashes(state).await;
     save_system_includes(state).await;
+    if let Some(kv) = state.kv_store_if_open() {
+        let _ = kernal_api::async_engine::launch_blocking(move || {
+            kv_checkpoint::checkpoint_idle(Some(kv.as_ref()), 0)
+        })
+        .await;
+    }
     state
         .record_checkpoint_files()
         .map_err(|_| ShutdownError::Persistence)?;
@@ -81,6 +87,7 @@ async fn drain(
     }
     // Release only after all publishers and snapshots have finished. On error
     // outstanding owners retain the lease until they stop writing.
+    state.release_kv_store();
     state.cache_root_lock.release();
     Ok(())
 }
@@ -91,8 +98,9 @@ async fn save_depgraph(state: &Arc<SharedState>) {
         return;
     }
     let path = depgraph_file_path_for_cache_dir(&state.cache_dir);
+    let kv = state.kv_store();
     let result = run_depgraph_save_with(Arc::clone(state), None, move |graph| {
-        crate::depgraph::save_to_file(graph, &path)
+        kv_checkpoint::save_depgraph(kv.as_deref(), graph, &path, 0)
     })
     .await
     .map_err(|error| error.to_string())
@@ -111,10 +119,12 @@ async fn save_metadata(state: &Arc<SharedState>) {
     }
     let owner = Arc::clone(state);
     let result = kernal_api::async_engine::launch_blocking(move || {
-        owner
-            .cache_system
-            .metadata()
-            .save_to_disk(owner.metadata_path.as_path())
+        let kv = owner.kv_store();
+        kv_checkpoint::save_metadata(
+            kv.as_deref(),
+            owner.cache_system.metadata(),
+            owner.metadata_path.as_path(),
+        )
     })
     .await
     .map_err(|error| error.to_string())
@@ -130,9 +140,12 @@ async fn save_compiler_hashes(state: &Arc<SharedState>) {
     }
     let owner = Arc::clone(state);
     let result = kernal_api::async_engine::launch_blocking(move || {
-        owner
-            .compiler_hash_cache
-            .save_to_disk(owner.compiler_hash_cache_path.as_path())
+        let kv = owner.kv_store();
+        kv_checkpoint::save_compiler_hashes(
+            kv.as_deref(),
+            &owner.compiler_hash_cache,
+            owner.compiler_hash_cache_path.as_path(),
+        )
     })
     .await
     .map_err(|error| error.to_string())
@@ -156,9 +169,10 @@ async fn save_system_includes(state: &Arc<SharedState>) {
             return;
         };
         let path = state.system_includes_cache_path.clone();
+        let kv = state.kv_store();
         let result = kernal_api::async_engine::launch_blocking(move || {
             let _root = root;
-            includes.save_to_disk(path.as_path())
+            kv_checkpoint::save_system_includes(kv.as_deref(), &includes, path.as_path())
         })
         .await
         .map_err(|error| error.to_string())

@@ -112,6 +112,70 @@ impl MetadataCache {
     ///
     /// Returns I/O errors from `create_dir_all`, `write`, or `rename`.
     /// Bincode serialisation errors are wrapped in `io::Error::other`.
+    /// Serialize persistable entries into the versioned snapshot byte format,
+    /// or `Ok(None)` when the cache has zero persistable entries.
+    pub fn encode_snapshot_bytes(&self) -> std::io::Result<Option<Vec<u8>>> {
+        let entries: Vec<(NormalizedPath, PersistedEntry)> = self
+            .iter_for_persist()
+            .into_iter()
+            .filter_map(|(key, value)| {
+                value.content_hash.map(|content_hash| {
+                    (
+                        key,
+                        PersistedEntry {
+                            mtime: value.mtime,
+                            hashed_at: value.hashed_at,
+                            size: value.size,
+                            identity: value.identity,
+                            content_hash,
+                        },
+                    )
+                })
+            })
+            .collect();
+        if entries.is_empty() {
+            return Ok(None);
+        }
+        let snapshot = PersistedMetadata {
+            version: FORMAT_VERSION,
+            entries,
+        };
+        bincode::serialize(&snapshot)
+            .map(Some)
+            .map_err(|e| std::io::Error::other(format!("bincode serialize: {e}")))
+    }
+
+    /// Decode a previously serialized metadata snapshot byte payload.
+    pub fn decode_snapshot_bytes(bytes: &[u8]) -> std::io::Result<Self> {
+        let snapshot: PersistedMetadata = bincode::deserialize(bytes)
+            .map_err(|e| std::io::Error::other(format!("bincode deserialize: {e}")))?;
+
+        if snapshot.version != FORMAT_VERSION {
+            return Err(std::io::Error::other(format!(
+                "metadata snapshot version mismatch: file={} expected={}",
+                snapshot.version, FORMAT_VERSION
+            )));
+        }
+
+        let cache = Self::new();
+        let now = Instant::now();
+        for (key, entry) in snapshot.entries {
+            cache.insert(
+                key,
+                FileMetadata {
+                    mtime: entry.mtime,
+                    size: entry.size,
+                    identity: entry.identity,
+                    confidence: Confidence::Medium,
+                    last_verified: now,
+                    hashed_at: entry.hashed_at,
+                    content_hash: Some(entry.content_hash),
+                },
+            );
+        }
+        Ok(cache)
+    }
+
     pub fn save_to_disk(&self, path: &Path) -> std::io::Result<()> {
         // Snapshot first so we don't hold DashMap shard locks across the
         // serialise + disk write. The `.clone()` is justified because we

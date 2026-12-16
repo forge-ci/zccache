@@ -75,12 +75,25 @@ async fn embedded_flush_persists_queued_index_rows_before_returning() {
     assert_eq!(report.artifact_entries, expected as u64);
     assert_eq!(state.artifact_store.len(), expected);
 
-    let index_path = crate::core::config::index_path_from_cache_dir(&cache_dir);
-    let reopened = crate::artifact::ArtifactStore::open(index_path.as_path()).unwrap();
-    assert_eq!(reopened.len(), state.artifact_store.len());
-    assert_eq!(reopened.len(), expected);
+    {
+        let kv = state.kv_store().expect("kv open");
+        assert_eq!(
+            kv.list_artifact_index_entries("default").unwrap().len(),
+            expected
+        );
+    }
 
     let _ = daemon.shutdown().await;
+    let reopened_kv =
+        crate::core::kv_store::FjallMetadataStore::open_default(&cache_dir.as_path().join("kv"))
+            .unwrap();
+    let reopened = crate::artifact::ArtifactStore::load_from_fjall(
+        &reopened_kv,
+        "default",
+        crate::core::config::index_path_from_cache_dir(&cache_dir).as_path(),
+    )
+    .unwrap();
+    assert_eq!(reopened.len(), expected);
 }
 
 #[tokio::test]
@@ -115,11 +128,11 @@ async fn embedded_flush_waits_for_detached_publisher_handoff() {
         .unwrap();
     assert!(report.pending_writes_drained);
     assert!(daemon.state.artifact_store.get(&key).is_some());
-    let reopened = crate::artifact::ArtifactStore::open(
-        crate::core::config::index_path_from_cache_dir(&cache_dir).as_path(),
-    )
-    .unwrap();
-    assert!(reopened.get(&key).is_some());
+    let kv = daemon.state.kv_store().expect("kv open");
+    assert!(kv
+        .get_artifact_index("default", key.as_bytes())
+        .unwrap()
+        .is_some());
     let _ = daemon.shutdown().await;
 }
 
@@ -154,11 +167,13 @@ async fn embedded_shutdown_waits_for_detached_publisher_before_stopping_writer()
         .unwrap()
         .unwrap();
     assert!(report.pending_writes_drained);
-    let reopened = crate::artifact::ArtifactStore::open(
-        crate::core::config::index_path_from_cache_dir(&cache_dir).as_path(),
-    )
-    .unwrap();
-    assert!(reopened.get(&key).is_some());
+    let reopened_kv =
+        crate::core::kv_store::FjallMetadataStore::open_default(&cache_dir.as_path().join("kv"))
+            .unwrap();
+    assert!(reopened_kv
+        .get_artifact_index("default", key.as_bytes())
+        .unwrap()
+        .is_some());
 }
 
 #[tokio::test]
@@ -272,8 +287,15 @@ async fn dropping_without_shutdown_still_checkpoints_the_index() {
         // way a `?` on an error path in the host would.
     }
 
-    let reopened = crate::artifact::ArtifactStore::open(index_path.as_path())
-        .expect("drop must leave a readable index behind");
+    let reopened_kv =
+        crate::core::kv_store::FjallMetadataStore::open_default(&cache_dir.as_path().join("kv"))
+            .expect("drop must leave a readable Fjall KV store behind");
+    let reopened = crate::artifact::ArtifactStore::load_from_fjall(
+        &reopened_kv,
+        "default",
+        index_path.as_path(),
+    )
+    .expect("load index from Fjall");
     assert_eq!(
         reopened.len(),
         expected,
@@ -320,12 +342,22 @@ async fn an_unloaded_checkpoint_leaves_on_disk_state_untouched() {
         }
         let _ = daemon.shutdown().await;
     }
-    assert_eq!(
-        crate::artifact::ArtifactStore::open(index_path.as_path())
+    {
+        let seeded_kv = crate::core::kv_store::FjallMetadataStore::open_default(
+            &cache_dir.as_path().join("kv"),
+        )
+        .expect("seeded kv");
+        assert_eq!(
+            crate::artifact::ArtifactStore::load_from_fjall(
+                &seeded_kv,
+                "default",
+                index_path.as_path(),
+            )
             .expect("seeded index")
             .len(),
-        survivors
-    );
+            survivors
+        );
+    }
 
     // A service whose loads have not landed: its in-memory store is empty and
     // must not be published over the good on-disk one.
@@ -355,10 +387,17 @@ async fn an_unloaded_checkpoint_leaves_on_disk_state_untouched() {
         // Dropped unshut, so the checkpoint runs — and must decline every write.
     }
 
+    let surviving_kv =
+        crate::core::kv_store::FjallMetadataStore::open_default(&cache_dir.as_path().join("kv"))
+            .expect("kv must survive an unloaded checkpoint");
     assert_eq!(
-        crate::artifact::ArtifactStore::open(index_path.as_path())
-            .expect("index must survive an unloaded checkpoint")
-            .len(),
+        crate::artifact::ArtifactStore::load_from_fjall(
+            &surviving_kv,
+            "default",
+            index_path.as_path(),
+        )
+        .expect("index must survive an unloaded checkpoint")
+        .len(),
         survivors,
         "an unloaded checkpoint must not publish an empty index over a populated one"
     );
@@ -393,7 +432,15 @@ async fn shutdown_suppresses_the_drop_time_checkpoint() {
         "shutdown must latch the flag the drop-time checkpoint gates on"
     );
     let index_path = crate::core::config::index_path_from_cache_dir(&cache_dir);
-    let reopened = crate::artifact::ArtifactStore::open(index_path.as_path()).unwrap();
+    let reopened_kv =
+        crate::core::kv_store::FjallMetadataStore::open_default(&cache_dir.as_path().join("kv"))
+            .unwrap();
+    let reopened = crate::artifact::ArtifactStore::load_from_fjall(
+        &reopened_kv,
+        "default",
+        index_path.as_path(),
+    )
+    .unwrap();
     assert_eq!(reopened.len(), 1, "the graceful flush must still be intact");
 }
 
@@ -494,50 +541,74 @@ async fn second_clean_embedded_flush_performs_zero_snapshot_rewrites() {
     let compiler_hash_path = daemon.state.compiler_hash_cache_path.clone();
     let system_includes_path = daemon.state.system_includes_cache_path.clone();
 
+    let kv = daemon
+        .state
+        .kv_store_if_open()
+        .expect("first flush must open and persist to Fjall KV");
     assert!(
-        crate::artifact::ArtifactStore::has_persisted_index(index_path.as_path()),
-        "first flush must persist artifact index"
+        !kv.list_artifact_index_entries("default")
+            .unwrap()
+            .is_empty(),
+        "first flush must persist artifact index in Fjall"
     );
-    if index_path.as_path().exists() {
-        std::fs::remove_file(index_path.as_path()).unwrap();
-    }
-    if index_entries_path.exists() {
-        std::fs::remove_dir_all(&index_entries_path).unwrap();
-    }
     assert!(
-        depgraph_path.as_path().exists() || depgraph_entries_path.exists(),
-        "first flush must persist depgraph"
+        !kv.list_depgraph_entries("default").unwrap().is_empty(),
+        "first flush must persist depgraph in Fjall"
     );
-    if depgraph_path.as_path().exists() {
-        std::fs::remove_file(depgraph_path.as_path()).unwrap();
-    }
-    if depgraph_entries_path.exists() {
-        std::fs::remove_dir_all(&depgraph_entries_path).unwrap();
-    }
-    for path in [&metadata_path, &compiler_hash_path, &system_includes_path] {
+    for kind in [
+        crate::core::kv_store::SingletonMetaKind::FscacheMetadata,
+        crate::core::kv_store::SingletonMetaKind::CompilerHash,
+        crate::core::kv_store::SingletonMetaKind::SystemIncludes,
+    ] {
         assert!(
-            path.as_path().exists(),
-            "first flush must persist {}",
-            path.display()
+            kv.get_singleton_meta(kind, b"snapshot").unwrap().is_some(),
+            "first flush must persist {kind:?} in Fjall"
         );
-        std::fs::remove_file(path.as_path()).unwrap();
     }
-
-    // Second flush with no intervening mutations must perform zero snapshot rewrites.
-    let second = daemon.flush().await;
-    assert!(second.is_complete(), "{second:?}");
     assert!(
         !crate::artifact::ArtifactStore::has_persisted_index(index_path.as_path()),
-        "second clean flush must not rewrite artifact index"
+        "KV cutover must not write legacy index.bin"
     );
     assert!(
         !depgraph_path.as_path().exists() && !depgraph_entries_path.exists(),
-        "second clean flush must not rewrite depgraph"
+        "KV cutover must not write legacy depgraph.bin"
     );
     for path in [&metadata_path, &compiler_hash_path, &system_includes_path] {
         assert!(
             !path.as_path().exists(),
-            "second clean flush must not rewrite {}",
+            "KV cutover must not write legacy {}",
+            path.display()
+        );
+    }
+    let buffered_after_first = kv.buffered_flush_count();
+    let sync_after_first = kv.sync_flush_count();
+
+    // Second flush with no intervening mutations must perform zero snapshot rewrites.
+    let second = daemon.flush().await;
+    assert!(second.is_complete(), "{second:?}");
+    assert_eq!(
+        kv.buffered_flush_count(),
+        buffered_after_first,
+        "second clean flush must not perform buffered Fjall writes"
+    );
+    assert_eq!(
+        kv.sync_flush_count(),
+        sync_after_first,
+        "second clean flush must not perform durable Fjall checkpoints"
+    );
+    assert!(
+        !crate::artifact::ArtifactStore::has_persisted_index(index_path.as_path())
+            && !index_entries_path.exists(),
+        "second clean flush must not write legacy artifact index"
+    );
+    assert!(
+        !depgraph_path.as_path().exists() && !depgraph_entries_path.exists(),
+        "second clean flush must not write legacy depgraph"
+    );
+    for path in [&metadata_path, &compiler_hash_path, &system_includes_path] {
+        assert!(
+            !path.as_path().exists(),
+            "second clean flush must not write legacy {}",
             path.display()
         );
     }

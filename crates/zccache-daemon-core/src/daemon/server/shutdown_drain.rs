@@ -54,9 +54,10 @@ pub(super) async fn drain_durable_state_for_shutdown(
             .lease_for(STATE_TIMEOUT)
             .ok_or(ShutdownError::Persistence)?;
         let store = Arc::clone(&state.artifact_store);
+        let kv = state.kv_store();
         let result = kernal_api::async_engine::launch_blocking(move || {
             let _root = root;
-            store.flush()
+            kv_checkpoint::sync_artifact_store(kv.as_deref(), &store)
         })
         .await;
         if !matches!(result, Ok(Ok(()))) {

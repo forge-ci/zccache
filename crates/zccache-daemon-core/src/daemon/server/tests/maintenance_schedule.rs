@@ -185,9 +185,7 @@ async fn embedded_saves_the_depgraph_on_a_tick() {
     .start();
     assert!(started.started.contains(&TASK_DEPGRAPH_SAVE));
 
-    let saved =
-        wait_until(|| depgraph_path.exists() && state.dep_graph_persisted.load(Ordering::Acquire))
-            .await;
+    let saved = wait_until(|| state.dep_graph_persisted.load(Ordering::Acquire)).await;
     stop(&state);
     assert!(
         saved,
@@ -197,6 +195,7 @@ async fn embedded_saves_the_depgraph_on_a_tick() {
         state.dep_graph_persisted.load(Ordering::Acquire),
         "a periodic save must mark the graph persisted"
     );
+    let _ = depgraph_path;
 }
 
 /// #1652: `metadata.bin` was written only by flush/shutdown/drop, so a host
@@ -226,15 +225,27 @@ async fn embedded_snapshots_metadata_on_a_save_tick() {
     .with_intervals(fast_intervals())
     .start();
 
-    let snapshotted = wait_until(|| state.metadata_path.as_path().exists()).await;
+    let snapshotted = wait_until(|| {
+        state.kv_store().is_some_and(|kv| {
+            kv.get_singleton_meta(
+                crate::core::kv_store::SingletonMetaKind::FscacheMetadata,
+                b"snapshot",
+            )
+            .ok()
+            .flatten()
+            .is_some()
+        })
+    })
+    .await;
     stop(&state);
     drop(started);
     assert!(
         snapshotted,
-        "the save tick must persist metadata.bin without a host flush()"
+        "the save tick must persist metadata into Fjall without a host flush()"
     );
-    let restored = crate::fscache::MetadataCache::load_from_disk(state.metadata_path.as_path())
-        .expect("snapshot decodes");
+    let restored =
+        kv_checkpoint::load_metadata(state.kv_store().as_deref(), state.metadata_path.as_path())
+            .expect("snapshot decodes");
     assert!(restored
         .get_cached_hash(&crate::core::NormalizedPath::new(&source))
         .is_some());
@@ -267,11 +278,20 @@ async fn metadata_snapshot_waits_for_the_startup_load() {
     )
     .with_intervals(fast_intervals())
     .start();
-    let ticked = wait_until(|| depgraph_path.exists()).await;
+    let ticked = wait_until(|| state.dep_graph_persisted.load(Ordering::Acquire)).await;
     stop(&state);
     drop(started);
     assert!(ticked, "the depgraph tick must still run");
-    assert!(!state.metadata_path.as_path().exists());
+    let kv_meta = state.kv_store().and_then(|kv| {
+        kv.get_singleton_meta(
+            crate::core::kv_store::SingletonMetaKind::FscacheMetadata,
+            b"snapshot",
+        )
+        .ok()
+        .flatten()
+    });
+    assert!(kv_meta.is_none());
+    let _ = depgraph_path;
 }
 
 #[tokio::test]

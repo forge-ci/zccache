@@ -465,12 +465,21 @@ impl MaintenanceSchedule {
                             std::fs::create_dir_all(parent).ok();
                         }
                         let save_path = path.clone();
+                        let kv = state.kv_store();
+                        let inflight = state.active_cache_requests.load(Ordering::Acquire);
                         match run_depgraph_save_with(
                             Arc::clone(&state),
                             runtime_handle.as_ref(),
                             move |dg| {
                                 let saved = dg.stats().context_count;
-                                let result = if reason == "incremental" {
+                                let result = if kv.is_some() {
+                                    kv_checkpoint::save_depgraph(
+                                        kv.as_deref(),
+                                        dg,
+                                        &save_path,
+                                        inflight,
+                                    )
+                                } else if reason == "incremental" {
                                     dg.persist_incremental(&save_path)
                                 } else {
                                     crate::depgraph::save_to_file(dg, &save_path)
@@ -630,11 +639,13 @@ async fn snapshot_metadata(
     let snapshot_state = Arc::clone(state);
     let saved = launch_maintenance_blocking(runtime_handle, move || {
         let started = std::time::Instant::now();
-        snapshot_state
-            .cache_system
-            .metadata()
-            .save_to_disk(snapshot_state.metadata_path.as_path())
-            .map(|()| started.elapsed().as_nanos() as u64)
+        let kv = snapshot_state.kv_store();
+        kv_checkpoint::save_metadata(
+            kv.as_deref(),
+            snapshot_state.cache_system.metadata(),
+            snapshot_state.metadata_path.as_path(),
+        )
+        .map(|()| started.elapsed().as_nanos() as u64)
     })
     .await;
     match saved {

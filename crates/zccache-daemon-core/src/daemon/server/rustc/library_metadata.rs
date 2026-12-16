@@ -52,12 +52,38 @@ pub(super) fn probe_count() -> u64 {
 }
 
 static DURABLE: OnceLock<NormalizedPath> = OnceLock::new();
+static DURABLE_KV: OnceLock<State<std::sync::Weak<crate::core::kv_store::FjallMetadataStore>>> =
+    OnceLock::new();
 
-/// Persist probe output across daemon restarts and generations, keyed by the
-/// compiler identity and the library's content identity (soldr#4333: a
-/// restart re-snapshotted and re-probed every rlib on the host at once).
+fn durable_kv_cell() -> &'static State<std::sync::Weak<crate::core::kv_store::FjallMetadataStore>> {
+    DURABLE_KV.get_or_init(|| State::new(std::sync::Weak::new()))
+}
+
+fn current_durable_kv() -> Option<Arc<crate::core::kv_store::FjallMetadataStore>> {
+    durable_kv_cell().with_blocking_for(STATE_WAIT, |weak| weak.upgrade())
+}
+
+/// Persist probe output across daemon restarts and generations inside the
+/// daemon-exclusive Fjall `rust_lib_meta_v1` keyspace (soldr#4705, replacing
+/// thousands of loose `.ls` files in `rust-library-metadata-v1/`). Legacy `.ls`
+/// files are still read as a transparent fallback when present.
 pub(in crate::daemon::server) fn set_durable_dir(dir: &Path) {
     let _ = DURABLE.set(NormalizedPath::new(dir.join("rust-library-metadata-v1")));
+}
+
+/// Attach a weak reference to the daemon's shared [`FjallMetadataStore`] so
+/// `rust-library-metadata-v1` reads/writes share one database handle without
+/// pinning the Fjall directory lock past daemon shutdown.
+pub(in crate::daemon::server) fn set_durable_kv(
+    store: &Arc<crate::core::kv_store::FjallMetadataStore>,
+) {
+    durable_kv_cell().with_blocking_for(STATE_WAIT, |slot| {
+        *slot = Arc::downgrade(store);
+    });
+}
+
+fn durable_key(key: (ContentHash, ContentHash)) -> String {
+    format!("{}-{}", key.0.to_hex(), key.1.to_hex())
 }
 
 fn durable_path(key: (ContentHash, ContentHash)) -> Option<NormalizedPath> {
@@ -70,10 +96,28 @@ fn durable_path(key: (ContentHash, ContentHash)) -> Option<NormalizedPath> {
 }
 
 fn durable_read(key: (ContentHash, ContentHash)) -> Option<Metadata> {
-    parse(&std::fs::read_to_string(durable_path(key)?.as_path()).ok()?).ok()
+    let kv = current_durable_kv();
+    if let Some(store) = kv.as_ref() {
+        if let Ok(Some(text)) = store.get_rust_lib_meta(&durable_key(key)) {
+            if let Ok(parsed) = parse(&text) {
+                return Some(parsed);
+            }
+        }
+    }
+    let text = std::fs::read_to_string(durable_path(key)?.as_path()).ok()?;
+    let parsed = parse(&text).ok()?;
+    if let Some(store) = kv.as_ref() {
+        let _ = store.put_rust_lib_meta(&durable_key(key), &text);
+    }
+    Some(parsed)
 }
 
 fn write_disk_cache(key: (ContentHash, ContentHash), text: &str) {
+    if let Some(store) = current_durable_kv() {
+        if store.put_rust_lib_meta(&durable_key(key), text).is_ok() {
+            return;
+        }
+    }
     let Some(path) = durable_path(key) else {
         return;
     };

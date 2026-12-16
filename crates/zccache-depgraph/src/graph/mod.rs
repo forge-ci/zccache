@@ -211,11 +211,11 @@ pub struct DepGraph {
     /// and `new()` populate the maps directly rather than through the
     /// mutating methods below, so the on-disk content and the in-memory
     /// content agree until the first real mutation.
-    pub(super) dirty: AtomicBool,
+    pub(crate) dirty: AtomicBool,
     pub(crate) persistence_gate: std::sync::Arc<zccache_core::sync::Gate>,
     // Keep persistence bookkeeping off the graph value carried by load-result enums.
-    pub(super) pending_contexts: Box<DashMap<ContextKey, Option<u64>>>,
-    pub(super) migration_requested: AtomicBool,
+    pub(crate) pending_contexts: Box<DashMap<ContextKey, Option<u64>>>,
+    pub(crate) migration_requested: AtomicBool,
     pub(crate) clear_requested: AtomicBool,
     pub(crate) legacy_rejected: AtomicBool,
     pub(crate) journal_state: zccache_artifact::journal::JournalState,
