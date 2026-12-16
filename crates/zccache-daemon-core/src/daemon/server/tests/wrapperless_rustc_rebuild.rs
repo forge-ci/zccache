@@ -61,8 +61,15 @@ fn interface_outputs(project: &Path) -> Vec<std::path::PathBuf> {
                 continue;
             }
             let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            let in_deps = path.parent().and_then(|p| p.file_name()) == Some("deps".as_ref());
-            if in_deps
+            // Cargo 1.95 puts artifacts under `target/debug/deps/`; Cargo 1.100+
+            // build-dir layout puts them under `target/debug/build/<pkg>/<hash>/out/`.
+            let in_artifact_dir = matches!(
+                path.parent()
+                    .and_then(|p| p.file_name())
+                    .and_then(|n| n.to_str()),
+                Some("deps" | "out")
+            );
+            if in_artifact_dir
                 && (name.starts_with("libprobe") || name.starts_with("probe"))
                 && (name.ends_with(".rmeta") || name.ends_with(".rlib"))
             {
