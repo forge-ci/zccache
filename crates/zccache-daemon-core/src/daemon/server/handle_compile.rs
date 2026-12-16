@@ -42,7 +42,15 @@ pub(super) async fn handle_compile(
         return response;
     }
     let _active_request = state_arc.begin_cache_request();
-    pipeline::handle_compile_request(CompileRequest {
+    // zccache#2359: an external `OUT_DIR` is remapped onto a per-unit
+    // destination, which the cache stores verbatim. Map it back to this
+    // request's physical `OUT_DIR` on the way out, live or replayed.
+    let out_dir_unmap = compiler_is_rustc_like(compiler_path)
+        .then(|| out_dir_remap_destination(client_env.as_deref()))
+        .flatten();
+    // Boxed: the pipeline future is large, and wrapping it in an output scope
+    // below must not double its footprint on the polling thread's stack.
+    let request = Box::pin(pipeline::handle_compile_request(CompileRequest {
         state_arc,
         session_id,
         args,
@@ -50,6 +58,27 @@ pub(super) async fn handle_compile(
         compiler_path,
         client_env,
         stdin,
-    })
-    .await
+    }));
+    let Some((destination, physical)) = out_dir_unmap else {
+        return request.await;
+    };
+    let unmap = {
+        let (destination, physical) = (destination.clone(), physical.clone());
+        move |bytes: &[u8]| unmap_out_dir_destination(bytes, &destination, &physical)
+    };
+    let mut response = match crate::daemon::compile_output::current() {
+        Some(context) => {
+            let context = context.with_rewrite(Arc::new(unmap));
+            crate::daemon::compile_output::scope(context, request).await
+        }
+        None => request.await,
+    };
+    if let Response::CompileResult { stdout, stderr, .. } = &mut response {
+        for stream in [stdout, stderr] {
+            if let Some(bytes) = unmap_out_dir_destination(stream, &destination, &physical) {
+                *stream = Arc::new(bytes);
+            }
+        }
+    }
+    response
 }

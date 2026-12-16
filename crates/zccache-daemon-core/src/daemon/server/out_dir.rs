@@ -15,6 +15,13 @@
 //!   the physical value and stays per-worktree. The verdict is learned when
 //!   the entry is stored, and a lookup uses the root-relative value only when
 //!   that is exactly what the entry recorded.
+//!
+//! An `OUT_DIR` outside the worktree root (an external `CARGO_TARGET_DIR`) is
+//! not covered by the root remap, so it gets its own
+//! `--remap-path-prefix=<OUT_DIR>=/zccache-out-dir/build/<unit>/out`
+//! (zccache#2359). That keeps `include!`d generated paths out of the outputs,
+//! letting the same output-text proof pass across checkouts; the destination
+//! is keyed instead of the physical path and mapped back in diagnostics.
 
 use super::*;
 use sha2::{Digest, Sha256};
@@ -211,18 +218,112 @@ pub(super) fn root_relative_out_dir_value(
         .map(|suffix| format!("{TARGET_RELATIVE_OUT_DIR_PREFIX}{suffix}"))
 }
 
-/// `build/<pkg>-<hash>/out` for a Cargo build-script `OUT_DIR`.
-fn target_relative_out_dir_suffix(out_dir: &Path) -> Option<String> {
-    let out = out_dir.file_name()?;
-    let unit = out_dir.parent()?;
-    let build = unit.parent()?;
-    if out != "out" || build.file_name()? != "build" {
+/// `build/<pkg>-<hash>/out` (Cargo's classic layout) or
+/// `build/<pkg>/<hash>/out` (the build-dir layout, zccache#2359) for a Cargo
+/// build-script `OUT_DIR`.
+pub(super) fn target_relative_out_dir_suffix(out_dir: &Path) -> Option<String> {
+    if out_dir.file_name()? != "out" {
         return None;
     }
-    let unit = unit.file_name()?.to_str()?;
-    let (_, hash) = unit.rsplit_once('-')?;
-    (hash.len() == 16 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
-        .then(|| format!("build/{unit}/out"))
+    let unit = out_dir.parent()?;
+    let unit_name = unit.file_name()?.to_str()?;
+    let above = unit.parent()?;
+    if above.file_name()? == "build" {
+        let (_, hash) = unit_name.rsplit_once('-')?;
+        return is_cargo_unit_hash(hash).then(|| format!("build/{unit_name}/out"));
+    }
+    let package = above.file_name()?.to_str()?;
+    (is_cargo_unit_hash(unit_name) && above.parent()?.file_name()? == "build")
+        .then(|| format!("build/{package}/{unit_name}/out"))
+}
+
+fn is_cargo_unit_hash(hash: &str) -> bool {
+    hash.len() == 16 && hash.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Remap destination prefix for a build-script `OUT_DIR` outside the
+/// remapped worktree root (zccache#2359). The full destination appends the
+/// target-relative suffix, so it is identical across checkouts and distinct
+/// per build-script unit.
+pub(super) const OUT_DIR_REMAP_TOKEN: &str = "/zccache-out-dir";
+
+/// `(physical OUT_DIR, remap destination)` for a rustc unit whose `OUT_DIR`
+/// lies outside `worktree_root` and has Cargo's shape, when path remapping is
+/// on. The physical path is what rustc sees; the destination is what lands in
+/// outputs and diagnostics instead.
+pub(super) fn external_out_dir_remap<'a>(
+    client_env: Option<&'a [(String, String)]>,
+    worktree_root: &Path,
+) -> Option<(&'a str, String)> {
+    if !path_remap_auto_enabled(client_env) {
+        return None;
+    }
+    let physical = rustc_env_dep_value(client_env, "OUT_DIR")?;
+    let out_dir = Path::new(physical);
+    if !out_dir.is_absolute() || physical.contains('=') || out_dir.starts_with(worktree_root) {
+        return None;
+    }
+    let suffix = target_relative_out_dir_suffix(out_dir)?;
+    Some((physical, format!("{OUT_DIR_REMAP_TOKEN}/{suffix}")))
+}
+
+/// The remap destination for this request's `OUT_DIR`, if the auto remap
+/// could have been injected; used to map diagnostics back on replay.
+pub(super) fn out_dir_remap_destination(
+    client_env: Option<&[(String, String)]>,
+) -> Option<(String, String)> {
+    if !path_remap_auto_enabled(client_env) {
+        return None;
+    }
+    let physical = rustc_env_dep_value(client_env, "OUT_DIR")?;
+    let out_dir = Path::new(physical);
+    if !out_dir.is_absolute() {
+        return None;
+    }
+    let suffix = target_relative_out_dir_suffix(out_dir)?;
+    Some((
+        format!("{OUT_DIR_REMAP_TOKEN}/{suffix}"),
+        physical.to_owned(),
+    ))
+}
+
+/// Key spelling of an injected `OUT_DIR` remap value (`<old>=<new>`): the
+/// physical source is dropped when it is the `OUT_DIR` the destination names,
+/// so two checkouts with different target dirs key the same. `None` for any
+/// other remap.
+pub(super) fn out_dir_remap_key_value(value: &str) -> Option<String> {
+    let (old, new) = value.rsplit_once('=')?;
+    let suffix = new.strip_prefix(OUT_DIR_REMAP_TOKEN)?.strip_prefix('/')?;
+    let old = Path::new(old);
+    (old.is_absolute() && target_relative_out_dir_suffix(old).as_deref() == Some(suffix))
+        .then(|| format!("\0zccache-out-dir-remap={new}"))
+}
+
+/// Replace the `OUT_DIR` remap destination with the physical `OUT_DIR` in
+/// compiler output, line by line. JSON diagnostic lines get a JSON-escaped
+/// replacement so Windows separators stay valid. `None` when nothing matched.
+pub(super) fn unmap_out_dir_destination(
+    bytes: &[u8],
+    destination: &str,
+    physical: &str,
+) -> Option<Vec<u8>> {
+    let finder = memchr::memmem::Finder::new(destination.as_bytes());
+    finder.find(bytes)?;
+    let json_physical = serde_json::to_string(physical).ok()?;
+    let json_physical = &json_physical[1..json_physical.len() - 1];
+    let mut out = Vec::with_capacity(bytes.len() + physical.len());
+    for line in bytes.split_inclusive(|byte| *byte == b'\n') {
+        let json = line.iter().find(|byte| !byte.is_ascii_whitespace()) == Some(&b'{');
+        let replacement = if json { json_physical } else { physical };
+        let mut cursor = 0;
+        for at in finder.find_iter(line) {
+            out.extend_from_slice(&line[cursor..at]);
+            out.extend_from_slice(replacement.as_bytes());
+            cursor = at + destination.len();
+        }
+        out.extend_from_slice(&line[cursor..]);
+    }
+    Some(out)
 }
 
 /// Map a recorded dependency path beneath another checkout's `OUT_DIR` for
