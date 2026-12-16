@@ -6,6 +6,12 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
+/// Clone without copying bytes. Callers select the requested-output mode or
+/// the independently configured shared-store policy before calling this.
+pub(super) fn clone_staged_payload(source: &Path, destination: &Path) -> io::Result<()> {
+    kernal_api::platform::fs::reflink_file(source, destination)
+}
+
 fn copy_independent(
     source: &Path,
     output: &OutputDestination,
@@ -22,7 +28,7 @@ fn copy_independent(
             true
         }
     };
-    if reflink_allowed && kernal_api::platform::fs::reflink_file(source, destination).is_ok() {
+    if reflink_allowed && clone_staged_payload(source, destination).is_ok() {
         return Ok((true, 0));
     }
     // A failed reflink probe may leave a partial destination, including

@@ -515,6 +515,23 @@ stat or open of a listed entry retries those on a bounded ladder (under one
 second): the entry counts as vanished only if it then reports `NotFound`, and one
 that stays denied fails the pass naming its path.
 
+## Shared staged payload reflinks
+
+On Linux, `ZCCACHE_STAGED_REFLINK_DIR` can point each daemon in a trusted
+runner lane to the same absolute directory on the reflink-enabled volume
+that backs its private artifact store. This shares payload extents across
+staged stores. Each daemon still owns its cache keys, generations, index,
+and depgraph. Using this directory enables reflinks between cache files
+regardless of the requested-output delivery mode.
+
+The first publisher writes its payload to its local store and seeds the
+shared directory with a reflink. A later publisher can reflink the same
+bytes from the shared directory after verifying them against the compiler
+output. Missing, corrupt, or uncloneable files fall back to local
+publication. The directory retains up to 4,096 blobs from 16 KiB through
+8 MiB and 128 blobs above 8 MiB through 64 MiB. Its contents can be pruned
+without invalidating any local cache entries.
+
 ## Shared artifact tier (`ZCCACHE_SHARED_DIR`, #1864)
 
 `ZCCACHE_SHARED_DIR=<dir>` adds an optional second tier holding

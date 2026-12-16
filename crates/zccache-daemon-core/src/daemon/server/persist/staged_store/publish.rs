@@ -2,11 +2,28 @@
 
 use super::*;
 
+pub(super) fn persist_configured_staged_generation(
+    artifact_dir: &Path,
+    key_hex: &str,
+    sources: &[StagedSource<'_>],
+    mode: MaterializationMode,
+) -> io::Result<PersistArtifactFileStats> {
+    let shared_root = shared_reflinks::configured_root();
+    persist_staged_generation(
+        artifact_dir,
+        key_hex,
+        sources,
+        mode,
+        shared_root.as_ref().map(NormalizedPath::as_path),
+    )
+}
+
 pub(super) fn persist_staged_generation(
     artifact_dir: &Path,
     key_hex: &str,
     sources: &[StagedSource<'_>],
     mode: MaterializationMode,
+    shared_root: Option<&Path>,
 ) -> io::Result<PersistArtifactFileStats> {
     let publish_started = std::time::Instant::now();
     validate_key(key_hex)?;
@@ -60,9 +77,10 @@ pub(super) fn persist_staged_generation(
             fault::inject(artifact_dir, StagedFaultPoint::OutputCopy(index))
                 .map_err(|error| publish_error(StagedPublishFailure::OutputCopy, error))?;
             let output_destination = private_outputs.output(&destination)?;
+            let mut shared = shared_reflinks::SharedOutput::new(shared_root, source);
             let (reflink, copied_bytes) =
-                source
-                    .write_to(&output_destination, mode)
+                shared
+                    .write(source, &output_destination, mode)
                     .map_err(|error| {
                         publish_error(
                             StagedPublishFailure::OutputCopy,
@@ -95,18 +113,19 @@ pub(super) fn persist_staged_generation(
             #[cfg(test)]
             fault::inject(artifact_dir, StagedFaultPoint::OutputHash(index))
                 .map_err(|error| publish_error(StagedPublishFailure::Hash, error))?;
-            let (size, digest_hex, digest_bytes) = digest_file(&destination).map_err(|error| {
-                publish_error(
-                    StagedPublishFailure::Hash,
-                    io::Error::new(
-                        error.kind(),
-                        format!(
-                            "staged output hash failed: {}: {error}",
-                            destination.display()
+            let (size, digest_hex, digest_bytes) =
+                shared.finish(&destination).map_err(|error| {
+                    publish_error(
+                        StagedPublishFailure::Hash,
+                        io::Error::new(
+                            error.kind(),
+                            format!(
+                                "staged output hash failed: {}: {error}",
+                                destination.display()
+                            ),
                         ),
-                    ),
-                )
-            })?;
+                    )
+                })?;
             stats.staged_hash_ns = stats
                 .staged_hash_ns
                 .saturating_add(hash_started.elapsed().as_nanos() as u64);

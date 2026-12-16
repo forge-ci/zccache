@@ -28,6 +28,7 @@ pub(in crate::daemon::server) use clear_detach::detach_clear_artifact_paths_for;
 pub(in crate::daemon::server) use maintenance::read_generation_pointer_for as read_staged_generation_pointer_for;
 pub(in crate::daemon::server) use pointer_path as staged_generation_pointer_path;
 mod publish;
+mod shared_reflinks;
 mod trash;
 #[cfg(test)]
 pub(in crate::daemon::server) use maintenance::clear_staged_artifacts;
@@ -40,7 +41,7 @@ pub(crate) use maintenance::{
     detach_orphaned_staged_paths_for, detach_staged_artifact_keys_if_unchanged,
     scan_staged_disk_artifacts, DetachedStagedEviction, StagedDiskArtifact,
 };
-use publish::persist_staged_generation;
+use publish::persist_configured_staged_generation;
 pub(crate) use trash::{sweep_staged_trash_for, DetachedStagedTrash};
 mod materialize;
 #[cfg(test)]
@@ -526,7 +527,7 @@ pub(in crate::daemon::server) fn persist_staged_artifact_paths_with_mode(
         .iter()
         .map(|source| StagedSource::Path(source.as_path()))
         .collect();
-    persist_staged_generation(artifact_dir, key_hex, &sources, mode)
+    persist_configured_staged_generation(artifact_dir, key_hex, &sources, mode)
 }
 
 pub(in crate::daemon::server) fn persist_staged_artifact_payloads(
@@ -548,7 +549,7 @@ pub(in crate::daemon::server) fn persist_staged_artifact_payloads(
         .iter()
         .map(|payload| StagedSource::Bytes(payload.as_slice()))
         .collect();
-    persist_staged_generation(artifact_dir, key_hex, &sources, MaterializationMode::Auto)
+    persist_configured_staged_generation(artifact_dir, key_hex, &sources, MaterializationMode::Auto)
 }
 
 #[cfg(test)]
