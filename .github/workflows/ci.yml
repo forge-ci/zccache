@@ -186,16 +186,6 @@ jobs:
     env:
       SOLDR_S3_CACHE_ACCESS_KEY: ${{ secrets.SOLDR_S3_CACHE_ACCESS_KEY }}
       SOLDR_S3_CACHE_SECRET_KEY: ${{ secrets.SOLDR_S3_CACHE_SECRET_KEY }}
-      # zccache#2433: let setup-soldr@8b802fd9 use its built-in patched soldr
-      # 0.9.68+patch.f4e073915414 (Dylint 6.6.0 / nightly-2026-11-13) instead
-      # of an older fleet SETUP_SOLDR_SOLDR_URL override, and keep nightly
-      # rustc-dev extraction in persistent disk RUSTUP_HOME rather than /run tmpfs.
-      SETUP_SOLDR_SOLDR_URL: ""
-      SETUP_SOLDR_SOLDR_SHA256: ""
-      SETUP_SOLDR_SOLDR_VERSION: ""
-      RUSTUP_HOME: ""
-      SETUP_SOLDR_PUBLIC_RUSTUP_READ_ONLY: ""
-      FORGE_PERSISTENT_RUSTUP_HOME: ""
     steps:
       - uses: actions/checkout@v6
       - uses: astral-sh/setup-uv@v6
@@ -207,7 +197,11 @@ jobs:
       # soldr#4649 port: current forge node-cache path. Acquire the slot BEFORE
       # setup-soldr can replace the runner's cache variables.
       - name: Acquire forge node cache slot
-        run: uv run --no-project python ci/node_cache_domain.py acquire --target x86_64-unknown-linux-gnu --runner-temp "${{ runner.temp }}" --workspace "$GITHUB_WORKSPACE"
+        # zccache#2433: override any older Dell fleet $GITHUB_ENV soldr pin
+        # so setup-soldr@8b802fd9 uses its built-in patched soldr (Dylint 6.6.0
+        # + catalogued nightly-2026-11-13 driver), and move RUSTUP_HOME off
+        # the small /run tmpfs onto setup-soldr's persistent disk root.
+        run: uv run --no-project python ci/node_cache_domain.py acquire --target x86_64-unknown-linux-gnu --runner-temp "${{ runner.temp }}" --workspace "$GITHUB_WORKSPACE" && printf 'SETUP_SOLDR_SOLDR_URL=\nSETUP_SOLDR_SOLDR_SHA256=\nSETUP_SOLDR_SOLDR_VERSION=\n' >> "$GITHUB_ENV" && { [[ "${RUSTUP_HOME:-}" != /run/* && -z "${FORGE_PERSISTENT_RUSTUP_HOME:-}" ]] || printf 'RUSTUP_HOME=\nSETUP_SOLDR_PUBLIC_RUSTUP_READ_ONLY=\nFORGE_PERSISTENT_RUSTUP_HOME=\n' >> "$GITHUB_ENV"; }
       - id: setup-soldr
         uses: forge-ci/setup-soldr@8b802fd904bd0881985af22e9d19239249f3145e # setup-soldr#753
         env:
@@ -307,13 +301,6 @@ jobs:
       SOLDR_S3_CACHE_ACCESS_KEY: ${{ secrets.SOLDR_S3_CACHE_ACCESS_KEY }}
       SOLDR_S3_CACHE_SECRET_KEY: ${{ secrets.SOLDR_S3_CACHE_SECRET_KEY }}
       CARGO_ENV_RUSTUP_TOOLCHAIN: nightly-2026-11-13
-      # zccache#2433: same patched soldr + persistent disk RUSTUP_HOME policy as `lint`.
-      SETUP_SOLDR_SOLDR_URL: ""
-      SETUP_SOLDR_SOLDR_SHA256: ""
-      SETUP_SOLDR_SOLDR_VERSION: ""
-      RUSTUP_HOME: ""
-      SETUP_SOLDR_PUBLIC_RUSTUP_READ_ONLY: ""
-      FORGE_PERSISTENT_RUSTUP_HOME: ""
     steps:
       - uses: actions/checkout@v6
       - uses: astral-sh/setup-uv@v6
@@ -324,7 +311,8 @@ jobs:
       # soldr#4649 port: current forge node-cache path. Acquire the slot BEFORE
       # setup-soldr can replace the runner's cache variables.
       - name: Acquire forge node cache slot
-        run: uv run --no-project python ci/node_cache_domain.py acquire --target x86_64-unknown-linux-gnu --runner-temp "${{ runner.temp }}" --workspace "$GITHUB_WORKSPACE"
+        # zccache#2433: same patched soldr + persistent disk RUSTUP_HOME policy as `lint`.
+        run: uv run --no-project python ci/node_cache_domain.py acquire --target x86_64-unknown-linux-gnu --runner-temp "${{ runner.temp }}" --workspace "$GITHUB_WORKSPACE" && printf 'SETUP_SOLDR_SOLDR_URL=\nSETUP_SOLDR_SOLDR_SHA256=\nSETUP_SOLDR_SOLDR_VERSION=\n' >> "$GITHUB_ENV" && { [[ "${RUSTUP_HOME:-}" != /run/* && -z "${FORGE_PERSISTENT_RUSTUP_HOME:-}" ]] || printf 'RUSTUP_HOME=\nSETUP_SOLDR_PUBLIC_RUSTUP_READ_ONLY=\nFORGE_PERSISTENT_RUSTUP_HOME=\n' >> "$GITHUB_ENV"; }
       - id: setup-soldr
         uses: forge-ci/setup-soldr@8b802fd904bd0881985af22e9d19239249f3145e # setup-soldr#753
         env:
