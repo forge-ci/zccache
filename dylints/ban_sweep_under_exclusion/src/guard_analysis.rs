@@ -12,39 +12,86 @@ pub(super) fn check<'tcx>(
     let receive_owner = super::index_clear_policy::receive_owner(cx, owner.to_def_id());
     use rustc_mir_dataflow::{move_paths::MoveData, Analysis};
     let (stored, _) = cx.tcx.mir_promoted(owner);
-    let (mut owned, frame, aliases, suspensions) = if stored.is_stolen() {
-        match super::runtime_mir::prepare(cx, cx.tcx.optimized_mir(owner).clone()) {
-            Ok(prepared) => (
-                prepared.body,
-                prepared.frame,
-                prepared.aliases,
-                prepared.suspensions,
-            ),
+    let (mut owned, frame, aliases, suspensions, borrowed_ownership, ownership_leaves) = if stored
+        .is_stolen()
+    {
+        let prepared = match super::runtime_mir::prepare(cx, cx.tcx.optimized_mir(owner).clone()) {
+            Ok(prepared) => prepared,
             Err(message) => {
                 super::emit(cx, cx.tcx.def_span(owner), message);
                 return;
             }
+        };
+        let suspension_count = count_suspensions(&prepared.body, prepared.suspensions.len());
+        if receive_owner && suspension_count > 1 {
+            super::emit(
+                cx,
+                cx.tcx.def_span(owner),
+                "index Clear receive permits only its bounded commit wait",
+            );
         }
-    } else {
-        ((*stored.borrow()).clone(), None, Vec::new(), Vec::new())
-    };
-    let suspension_count = owned
-        .basic_blocks
-        .iter()
-        .filter(|block| {
-            block.terminator.as_ref().is_some_and(|terminator| {
-                matches!(terminator.kind, mir::TerminatorKind::Yield { .. })
-            })
-        })
-        .count()
-        .max(suspensions.len());
-    if receive_owner && suspension_count > 1 {
-        super::emit(
+        let borrowed_ownership = has_borrowed_guard(
             cx,
-            cx.tcx.def_span(owner),
-            "index Clear receive permits only its bounded commit wait",
+            &prepared.body,
+            Scope::Ownership,
+            &prepared.aliases,
+            prepared.frame,
         );
-    }
+        let ownership_leaves = collect_leaves(
+            cx,
+            &prepared.body,
+            Scope::Ownership,
+            &prepared.aliases,
+            cache,
+        );
+        if !receive_owner && ownership_leaves.is_empty() && !borrowed_ownership {
+            return;
+        }
+        (
+            prepared.body,
+            prepared.frame,
+            prepared.aliases,
+            prepared.suspensions,
+            borrowed_ownership,
+            ownership_leaves,
+        )
+    } else {
+        let (suspension_count, borrowed_ownership, ownership_leaves, cloned) = {
+            let body = stored.borrow();
+            let suspension_count = count_suspensions(&body, 0);
+            let borrowed_ownership = has_borrowed_guard(cx, &body, Scope::Ownership, &[], None);
+            let ownership_leaves = collect_leaves(cx, &body, Scope::Ownership, &[], cache);
+            let cloned = if !receive_owner && ownership_leaves.is_empty() && !borrowed_ownership {
+                None
+            } else {
+                Some((*body).clone())
+            };
+            (
+                suspension_count,
+                borrowed_ownership,
+                ownership_leaves,
+                cloned,
+            )
+        };
+        if receive_owner && suspension_count > 1 {
+            super::emit(
+                cx,
+                cx.tcx.def_span(owner),
+                "index Clear receive permits only its bounded commit wait",
+            );
+        }
+        let Some(owned) = cloned else {
+            return;
+        };
+        (
+            owned,
+            None,
+            Vec::new(),
+            Vec::new(),
+            borrowed_ownership,
+            ownership_leaves,
+        )
+    };
     // Borrow checking has imaginary edges that bypass real moves/drops.
     // Analyze execution paths, preserving the original MIR for the compiler.
     for block in owned.basic_blocks.as_mut() {
@@ -59,34 +106,11 @@ pub(super) fn check<'tcx>(
             };
         }
     }
-    let mut leaf_sets = Vec::new();
-    for scope in [Scope::Critical, Scope::Any, Scope::Ownership] {
-        let mut leaves = Vec::new();
-        for (local, declaration) in owned.local_decls.iter_enumerated() {
-            if !aliases.contains(&local) {
-                guard_leaves(
-                    cx,
-                    declaration.ty,
-                    mir::Place::from(local),
-                    scope,
-                    &mut leaves,
-                    cache,
-                );
-            }
-        }
-        let mut collector = GuardPlaces {
-            cx,
-            body: &owned,
-            scope,
-            aliases: &aliases,
-            leaves: &mut leaves,
-            cache,
-        };
-        rustc_middle::mir::visit::Visitor::visit_body(&mut collector, &owned);
-        let mut unique = std::collections::HashSet::new();
-        leaves.retain(|leaf| unique.insert(*leaf));
-        leaf_sets.push(leaves);
-    }
+    let leaf_sets = [
+        collect_leaves(cx, &owned, Scope::Critical, &aliases, cache),
+        collect_leaves(cx, &owned, Scope::Any, &aliases, cache),
+        ownership_leaves,
+    ];
     // Fake reads register exact move paths without any initialization/move
     // effects. Their block has no predecessors and never executes.
     let mut declarations = mir::BasicBlockData::new(
@@ -107,26 +131,13 @@ pub(super) fn check<'tcx>(
     super::dead_drop_edges::prune(cx, &mut owned, frame);
     let body = &owned;
     let data = MoveData::gather_moves(body, cx.tcx, |_| true);
+    let borrowed = [
+        has_borrowed_guard(cx, body, Scope::Critical, &aliases, frame),
+        has_borrowed_guard(cx, body, Scope::Any, &aliases, frame),
+        borrowed_ownership,
+    ];
     let mut sets = Vec::new();
-    let mut borrowed = Vec::new();
-    for (scope, leaves) in [Scope::Critical, Scope::Any, Scope::Ownership]
-        .into_iter()
-        .zip(leaf_sets)
-    {
-        // Dropping/moving a reference never releases its caller-owned guard.
-        borrowed.push(
-            body.args_iter().any(|local| {
-                !aliases.contains(&local)
-                    && super::guard_types::borrowed(
-                        cx,
-                        body.local_decls[local].ty,
-                        scope,
-                        &mut Vec::new(),
-                    )
-            }) || frame.is_some_and(|local| {
-                super::guard_types::borrowed(cx, body.local_decls[local].ty, scope, &mut Vec::new())
-            }),
-        );
+    for leaves in leaf_sets {
         let mut guards = Vec::new();
         for leaf in leaves {
             let index = match data.rev_lookup.find(leaf.as_ref()) {
@@ -257,6 +268,7 @@ pub(super) fn check<'tcx>(
             body,
             terminator,
             [Scope::Critical, Scope::Any, Scope::Ownership][index],
+            cache,
         );
         if (receive_owner
             && effects & (super::effects::BULK | super::effects::SWEEP | super::effects::UNKNOWN)
@@ -326,6 +338,68 @@ pub(super) fn check<'tcx>(
             );
         }
     }
+}
+
+fn count_suspensions(body: &mir::Body<'_>, rewritten: usize) -> usize {
+    body.basic_blocks
+        .iter()
+        .filter(|block| {
+            block.terminator.as_ref().is_some_and(|terminator| {
+                matches!(terminator.kind, mir::TerminatorKind::Yield { .. })
+            })
+        })
+        .count()
+        .max(rewritten)
+}
+
+fn collect_leaves<'tcx>(
+    cx: &LateContext<'tcx>,
+    body: &mir::Body<'tcx>,
+    scope: Scope,
+    aliases: &[mir::Local],
+    cache: &mut super::effects::Cache<'tcx>,
+) -> Vec<mir::Place<'tcx>> {
+    let mut leaves = Vec::new();
+    for (local, declaration) in body.local_decls.iter_enumerated() {
+        if !aliases.contains(&local) {
+            guard_leaves(
+                cx,
+                declaration.ty,
+                mir::Place::from(local),
+                scope,
+                &mut leaves,
+                cache,
+            );
+        }
+    }
+    let mut collector = GuardPlaces {
+        cx,
+        body,
+        scope,
+        aliases,
+        leaves: &mut leaves,
+        cache,
+    };
+    rustc_middle::mir::visit::Visitor::visit_body(&mut collector, body);
+    let mut unique = std::collections::HashSet::new();
+    leaves.retain(|leaf| unique.insert(*leaf));
+    leaves
+}
+
+fn has_borrowed_guard<'tcx>(
+    cx: &LateContext<'tcx>,
+    body: &mir::Body<'tcx>,
+    scope: Scope,
+    aliases: &[mir::Local],
+    frame: Option<mir::Local>,
+) -> bool {
+    // Dropping/moving a reference never releases its caller-owned guard.
+    body.args_iter().any(|local| {
+        !aliases.contains(&local)
+            && super::guard_types::borrowed(cx, body.local_decls[local].ty, scope, &mut Vec::new())
+    }) || frame.is_some_and(|local| {
+        super::guard_types::borrowed(cx, body.local_decls[local].ty, scope, &mut Vec::new())
+    })
 }
 
 // Query guard leaves rather than initialized wrapper roots. Moving one field

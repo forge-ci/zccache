@@ -280,6 +280,24 @@ fn ui() {
     assert_eq!(
         summaries
             .lines()
+            .filter(|line| { line.starts_with("drop analysis ") && line.ends_with("DagSweep") })
+            .count(),
+        1,
+        "a complete leaf destructor in a cyclic DAG must be reused across roots: {}\n{summaries}",
+        trace.display()
+    );
+    assert_eq!(
+        summaries
+            .lines()
+            .filter(|line| { line.starts_with("drop analysis ") && line.ends_with("Dag22") })
+            .count(),
+        4,
+        "incomplete drop summaries in a cyclic DAG must be memoized within each root (drop(first), drop(second), and 2 unwind fields), then discarded: {}\n{summaries}",
+        trace.display()
+    );
+    assert_eq!(
+        summaries
+            .lines()
             .filter(|line| { line.starts_with("dyn sources ") && line.contains("MemoCycleB") })
             .count(),
         3,

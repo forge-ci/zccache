@@ -8,6 +8,7 @@ pub(super) fn moves<'tcx>(
     body: &mir::Body<'tcx>,
     terminator: &mir::Terminator<'tcx>,
     scope: Scope,
+    cache: &mut super::effects::Cache<'tcx>,
 ) -> Vec<mir::Place<'tcx>> {
     let mir::TerminatorKind::Call { func, args, .. } = &terminator.kind else {
         return Vec::new();
@@ -16,7 +17,7 @@ pub(super) fn moves<'tcx>(
         return Vec::new();
     };
     let Some(local) = definition.as_local() else {
-        return super::blocking_transfer::moves(cx, body, terminator, scope);
+        return super::blocking_transfer::moves(cx, body, terminator, scope, cache);
     };
     if !matches!(
         cx.tcx.def_kind(definition),
