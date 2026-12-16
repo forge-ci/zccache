@@ -23,6 +23,14 @@ fn refusal(path: &Path, error: impl std::fmt::Display) -> AliasScanError {
     AliasScanError(format!("{}: {error}", path.display()))
 }
 
+/// Keep the preprocessing action visible to compiler launchers, including when
+/// the remaining flags are transported through a response file.
+///
+/// `-M` implies preprocessing to Clang itself, but not to native launchers
+/// (such as `clang-tool-chain`) that select link behavior from literal
+/// `-c`/`-S`/`-E` actions before Clang expands `@response` files.
+const ALIAS_SCAN_DRIVER_PREFIX: &[&str] = &["-E"];
+
 /// Retain each original spelling, including hardlinks and symlinked directories.
 #[allow(clippy::too_many_arguments)]
 pub(in crate::daemon::server) async fn extend_overlay_aliases(
@@ -75,9 +83,10 @@ pub(in crate::daemon::server) async fn extend_overlay_aliases(
         "zccache_pch_alias_scan".to_owned(),
     ]);
     scan_args.splice(insertion..insertion, private_flags);
-    let (builder, _response_file) = super::super::compiler_spawn::internal_scan_spawn(
+    let (builder, _response_file) = super::super::compiler_spawn::internal_scan_spawn_with_prefix(
         compiler.as_path(),
         crate::compiler::CompilerFamily::Clang,
+        ALIAS_SCAN_DRIVER_PREFIX,
         &scan_args,
         Some(cwd),
         Some(directory),
@@ -341,6 +350,13 @@ fn strip_scan_outputs(args: &[String], forwarded: bool) -> Result<Vec<String>, &
         }
     }
     Ok(result)
+}
+
+#[cfg(test)]
+fn scan_driver_args(args: &[String], response: Option<String>) -> Vec<String> {
+    let safe =
+        super::super::compiler_spawn::scan_safe_args(crate::compiler::CompilerFamily::Clang, args);
+    super::super::compiler_spawn::scan_driver_args(ALIAS_SCAN_DRIVER_PREFIX, &safe, response)
 }
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
 //! #2027: internal scans are warning-neutral and cannot refuse a compile.
 
-use super::{scan_safe_args, UNUSED_ARGUMENT_SUPPRESSION};
+use super::{scan_driver_args, scan_safe_args, UNUSED_ARGUMENT_SUPPRESSION};
 use crate::compiler::CompilerFamily;
 
 fn argv(args: &[&str]) -> Vec<String> {
@@ -75,6 +75,20 @@ fn msvc_and_rust_scans_are_unchanged() {
         let input = argv(&["/E", "a.cpp"]);
         assert_eq!(scan_safe_args(family, &input), input, "{family:?}");
     }
+}
+
+#[test]
+fn scan_driver_args_keeps_prefix_outside_response_file() {
+    let args = argv(&["-M", "-MF", "aliases.d", "tu.cpp"]);
+    assert_eq!(
+        scan_driver_args(&["-E"], &args, None),
+        argv(&["-E", "-M", "-MF", "aliases.d", "tu.cpp"])
+    );
+    assert_eq!(
+        scan_driver_args(&["-E"], &args, Some("@scan.rsp".to_owned())),
+        argv(&["-E", "@scan.rsp"])
+    );
+    assert_eq!(scan_driver_args(&[], &args, None), args);
 }
 
 /// Scan modules return plain errors; only their fail-open callers decide
