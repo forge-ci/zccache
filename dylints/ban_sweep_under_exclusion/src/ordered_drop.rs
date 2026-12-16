@@ -74,7 +74,7 @@ fn check<'tcx>(
                     variant
                         .fields
                         .iter()
-                        .map(|field| field.ty(cx.tcx, arguments).skip_norm_wip())
+                        .map(|field| field.ty(cx.tcx, *arguments).skip_norm_wip())
                         .collect(),
                     scope,
                     depth,
@@ -152,7 +152,7 @@ fn releases<'tcx>(
             definition.all_fields().all(|field| {
                 releases(
                     cx,
-                    field.ty(cx.tcx, arguments).skip_norm_wip(),
+                    field.ty(cx.tcx, *arguments).skip_norm_wip(),
                     scope,
                     depth + 1,
                     cache,

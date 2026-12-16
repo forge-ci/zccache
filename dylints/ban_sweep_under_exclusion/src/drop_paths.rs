@@ -57,7 +57,7 @@ fn visit<'tcx>(
                         place
                     };
                     for (index, field) in definition.fields.iter_enumerated() {
-                        let field = field.ty(cx.tcx, args).skip_norm_wip();
+                        let field = field.ty(cx.tcx, *args).skip_norm_wip();
                         visit(
                             cx,
                             body,

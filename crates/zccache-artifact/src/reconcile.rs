@@ -294,7 +294,7 @@ mod tests {
     #[test]
     fn reconciliation_is_idempotent_across_repeated_scans() {
         let dir = tempfile::tempdir().expect("tempdir");
-        for (index, byte) in [b'1', b'2', b'3'].into_iter().enumerate() {
+        for (index, byte) in (*b"123").into_iter().enumerate() {
             let key = (byte as char).to_string().repeat(64);
             crate::layout::fixtures::seed_staged_generation(
                 dir.path(),

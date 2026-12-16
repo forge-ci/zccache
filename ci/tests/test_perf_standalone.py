@@ -102,7 +102,7 @@ def test_docker_command_uses_read_only_source_and_named_build_volumes(tmp_path):
 
 def test_pinned_tool_versions_are_required():
     versions = {
-        "rustc": "rustc 1.95.0 (fake)",
+        "rustc": "rustc 1.100.1 (fake)",
         "clang": "Ubuntu clang version 14.0.0",
         "sccache": "sccache 0.10.0",
         "emscripten": "emcc 3.1.74",
@@ -226,7 +226,7 @@ def test_resume_reuses_recorded_fixture_without_rebuilding(tmp_path, monkeypatch
 
 def test_verify_requires_hashes_for_every_reused_executable(tmp_path, monkeypatch):
     valid_versions = {
-        "rustc": "rustc 1.95.0 (fake)",
+        "rustc": "rustc 1.100.1 (fake)",
         "clang": "Ubuntu clang version 14.0.0",
         "sccache": "sccache 0.10.0",
         "emscripten": "emcc 3.1.74",
@@ -521,7 +521,7 @@ def test_dockerfile_pins_all_campaign_tools():
     assert "emscripten/emsdk:3.1.74@sha256:" in dockerfile
     assert "SOLDR_VERSION=0.8.16" in dockerfile
     assert "SCCACHE_VERSION=0.10.0" in dockerfile
-    assert "RUST_VERSION=1.95.0" in dockerfile
+    assert "RUST_VERSION=1.100.1" in dockerfile
     assert "clang-14" in dockerfile
     assert 'org.zccache.campaign.recipe="${CAMPAIGN_RECIPE_SHA}"' in dockerfile
     assert "SOLDR_COMMAND_OUTPUT_TIMEOUT_SECS=600" in dockerfile

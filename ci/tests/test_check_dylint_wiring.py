@@ -231,5 +231,20 @@ def test_check_requires_soldr_lint_to_run_every_library(tmp_path: Path) -> None:
 
     errors = check_dylint_wiring.check(tmp_path)
 
-    assert any("steps must include" in error for error in errors)
+    assert any("must include \"dylint\" in steps or run `ci.lint --ci-extras`" in error for error in errors)
     assert "[workspace.metadata.dylint] libraries omits dylints/example/Cargo.toml" in errors
+
+
+def test_check_accepts_soldr_lint_dylint_via_ci_extras(tmp_path: Path) -> None:
+    """zccache#2433: `soldr lint` may run Dylint through `--ci-extras` without a duplicate built-in pass."""
+    _scaffold(tmp_path)
+    _write(
+        tmp_path,
+        "Cargo" + ".toml",
+        '[workspace]\nexclude = ["dylints/example"]\n'
+        '[workspace.metadata.dylint]\nlibraries = [{ path = "dylints/*" }]\n'
+        '[workspace.metadata.soldr.lint]\nsteps = ["fmt"]\n'
+        'extra = [["uv", "run", "--no-project", "python", "-m", "ci.lint", "--ci-extras"]]\n',
+    )
+
+    assert check_dylint_wiring.check(tmp_path) == []

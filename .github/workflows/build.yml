@@ -52,7 +52,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: 1.95.0
+          toolchain: 1.100.1
           targets: x86_64-unknown-linux-gnu
 
       - name: Build bootstrap zccache without a compiler wrapper

@@ -96,17 +96,14 @@ impl DepGraph {
         file_hashes.push((entry.context.source_file.clone(), source_hash));
 
         for header in &entry.resolved_includes {
-            match get_hash(header) {
-                Some(h) => file_hashes.push((header.clone(), h)),
-                None => return None, // Incomplete hashes → state stays unchanged
-            }
+            // Incomplete hashes → state stays unchanged
+            let h = get_hash(header)?;
+            file_hashes.push((header.clone(), h));
         }
         // Hash force-included files (PCH content must affect artifact key).
         for fi in &entry.context.force_includes {
-            match get_hash(fi) {
-                Some(h) => file_hashes.push((fi.clone(), h)),
-                None => return None,
-            }
+            let h = get_hash(fi)?;
+            file_hashes.push((fi.clone(), h));
         }
         let file_hashes_build_ns = t_file_hashes
             .map(|t| t.elapsed().as_nanos() as u64)

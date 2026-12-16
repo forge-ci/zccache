@@ -158,10 +158,7 @@ pub fn find_rustfmt_config(start_dir: &Path) -> Option<NormalizedPath> {
         if hidden.exists() {
             return Some(hidden);
         }
-        match dir.parent() {
-            Some(parent) => dir = parent,
-            None => return None,
-        }
+        dir = dir.parent()?;
     }
 }
 

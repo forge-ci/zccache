@@ -95,7 +95,7 @@ class BlockingJobsTest(unittest.TestCase):
             job("CI summary", None),
             job("Cache janitor", "success"),
             job("Cancel superseded queue runs", "success"),
-            job("MSRV (1.95.0)", None),
+            job("MSRV (1.100.1)", None),
         ]
         self.assertEqual(blocking_jobs(jobs), [])
 

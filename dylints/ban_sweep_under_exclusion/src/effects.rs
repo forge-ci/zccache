@@ -13,12 +13,12 @@ pub(super) const ESCAPE: u8 = 8;
 /// targets are cached: recursive effect evaluation keeps its own cycle state.
 #[derive(Default)]
 pub(super) struct Cache<'tcx> {
-    entries: Vec<(DefId, ty::GenericArgsRef<'tcx>, Option<u8>)>,
-    indices: HashMap<(DefId, ty::GenericArgsRef<'tcx>), usize>,
+    entries: Vec<(DefId, ty::GenericArgs<'tcx>, Option<u8>)>,
+    indices: HashMap<(DefId, ty::GenericArgs<'tcx>), usize>,
     depth: usize,
     pub(super) incomplete_epoch: usize,
     incomplete_functions: HashSet<usize>,
-    completed_functions: HashMap<(DefId, ty::GenericArgsRef<'tcx>, ty::TypingEnv<'tcx>), u8>,
+    completed_functions: HashMap<(DefId, ty::GenericArgs<'tcx>, ty::TypingEnv<'tcx>), u8>,
     drops: HashMap<(ty::Ty<'tcx>, ty::TypingEnv<'tcx>), u8>,
     incomplete_drops: HashMap<(ty::Ty<'tcx>, ty::TypingEnv<'tcx>), u8>,
     pub(super) dyn_summaries: HashMap<(ty::Ty<'tcx>, ty::TypingEnv<'tcx>), Option<(u8, bool)>>,
@@ -96,7 +96,7 @@ pub(super) fn call<'tcx>(
 fn function<'tcx>(
     cx: &LateContext<'tcx>,
     definition: DefId,
-    arguments: ty::GenericArgsRef<'tcx>,
+    arguments: ty::GenericArgs<'tcx>,
     seen: &mut Cache<'tcx>,
 ) -> u8 {
     let canonical_args = cx.tcx.erase_and_anonymize_regions(arguments);
@@ -194,7 +194,7 @@ fn function<'tcx>(
                 .types()
                 .fold(0, |effects, value| match value.kind() {
                     ty::Closure(callback, arguments) => {
-                        effects | function(cx, *callback, arguments, seen)
+                        effects | function(cx, *callback, *arguments, seen)
                     }
                     _ => effects,
                 });
@@ -311,9 +311,7 @@ fn targets<'tcx>(
             if let mir::TerminatorKind::FalseEdge { real_target, .. }
             | mir::TerminatorKind::FalseUnwind { real_target, .. } = terminator.kind
             {
-                terminator.kind = mir::TerminatorKind::Goto {
-                    target: real_target,
-                };
+                terminator.kind = mir::TerminatorKind::goto(real_target);
             }
         }
     }
@@ -442,7 +440,7 @@ pub(super) fn drop_value<'tcx>(
                 let own = definition
                     .destructor(cx.tcx)
                     .filter(|drop| drop.did.is_local())
-                    .map_or(0, |drop| function(cx, drop.did, arguments, summaries));
+                    .map_or(0, |drop| function(cx, drop.did, *arguments, summaries));
                 if own & (SWEEP | UNKNOWN) != 0 {
                     explain_trace(format_args!("destructor {value} effects {own}"));
                 }
@@ -452,7 +450,7 @@ pub(super) fn drop_value<'tcx>(
                             effects
                                 | drop_value(
                                     cx,
-                                    field.ty(cx.tcx, arguments).skip_norm_wip(),
+                                    field.ty(cx.tcx, *arguments).skip_norm_wip(),
                                     summaries,
                                     active,
                                 )
@@ -580,7 +578,7 @@ pub(super) fn explain_trace(line: std::fmt::Arguments<'_>) {
 fn explain_chain(
     cx: &LateContext<'_>,
     label: &str,
-    seen: &[(DefId, ty::GenericArgsRef<'_>, Option<u8>)],
+    seen: &[(DefId, ty::GenericArgs<'_>, Option<u8>)],
 ) {
     if !trace_enabled() {
         return;

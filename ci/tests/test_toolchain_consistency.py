@@ -14,8 +14,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 
-EXPECTED = "1.95.0"
-LEGACY = "1.94.1"
+EXPECTED = "1.100.1"
+LEGACY = "1.95.0"
 
 # Files that build, lint, or document zccache's own toolchain. Each must
 # declare EXPECTED and must not mention LEGACY.
@@ -57,13 +57,32 @@ MUST_PIN: tuple[str, ...] = (
 # a second toolchain mid-benchmark; leaving them on LEGACY after the MSRV bump
 # cost 75s + 570MB per run with network and failed outright without it (#1474).
 INTENTIONAL_LEGACY: tuple[str, ...] = (
+    "ci/cache_cleanup_plan.js",
+    "ci/tests/data/zccache_caches_2026-10-26.json",
+    "ci/tests/fixtures/cache_cleanup_shapes.json",
+    "ci/tests/fixtures/cache_inventory_integration_1885.json",
+    "ci/tests/fixtures/cache_inventory_live_1858.json",
+    "ci/tests/fixtures/cache_inventory_live_release_saves.json",
+    "ci/tests/fixtures/cache_inventory_live_soldr_generation.json",
+    "ci/tests/fixtures/cache_lock_transition_1758.json",
+    "ci/tests/integration_cache_plan.js",
+    "ci/tests/test_cache_cleanup_workflow.py",
+    "ci/tests/test_cache_pre_prune_dylint_1858.py",
+    "ci/tests/test_cache_pre_prune_live_9490.py",
+    "ci/tests/test_cache_pre_prune_retire_first.py",
+    "ci/tests/test_cache_pre_prune_v3_keys.py",
+    "ci/tests/test_cache_pre_prune_workflow.py",
+    "ci/tests/test_perf_embedded.py",
     "ci/tests/test_toolchain_consistency.py",
-    "crates/zccache/tests/audit-fixtures/embedded-cold-compile.jsonl",
-    "crates/zccache/tests/audit-fixtures/embedded-cancelled-compile.jsonl",
-    "crates/zccache-artifact/src/rust_plan/tests/mod.rs",
-    "crates/zccache-depgraph/src/context/tests/rustc.rs",
-    "docs/architecture/rust-artifact-plan.md",
-    "ci/tests/test_host_diag.py",
+    "crates/zccache-daemon-core/src/daemon/server/rustc/library_inputs_tests.rs",
+    "crates/zccache-daemon-core/src/daemon/server/tests/compiler_probe_diagnostics.rs",
+    "crates/zccache-daemon-core/src/embedded/termination.rs",
+    "docs/architecture/kernal-api-migration.toml",
+    "docs/architecture/kernal-api-phase-0-baseline.md",
+    "docs/evidence/kernal-api-migration/phase-0/windows-x86_64/20260826T194847Z/README.md",
+    "docs/evidence/kernal-api-migration/phase-0/windows-x86_64/20260826T194847Z/clean-build-timing.html",
+    "docs/evidence/kernal-api-migration/phase-0/windows-x86_64/20260826T194847Z/incremental-build-timing.html",
+    "tasks/todo.md",
 )
 
 

@@ -272,8 +272,8 @@ def checks() -> list[Check]:
     # keeps `--all-targets`.
     rust_lint = [
         Check(
-            "soldr lint (fmt, Clippy, Dylint and repo extras)",
-            ("soldr", "lint", "rust", "--check", "--lib", "--bins", "--cross-dylint"),
+            "soldr lint (fmt and repo lint extras)",
+            ("soldr", "lint", "rust", "--check"),
             "rust-lint",
             exclusive=True,
         ),

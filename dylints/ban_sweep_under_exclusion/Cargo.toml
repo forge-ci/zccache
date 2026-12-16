@@ -8,11 +8,11 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
-dylint_linting = "=6.2.0"
+dylint_linting = "=6.3.2"
 
 [dev-dependencies]
 kernal-api = { version = "=0.1.48", default-features = false }
-dylint_testing = "=6.2.0"
+dylint_testing = "=6.3.2"
 serde_json = "1"
 zccache-core = { path = "../../crates/zccache-core" }
 zccache-artifact = { path = "../../crates/zccache-artifact" }

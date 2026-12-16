@@ -177,11 +177,18 @@ def check_soldr_lint_wiring(workspace: dict, expected: set[str]) -> list[str]:
     """`soldr lint` must run every Dylint library (lint never runs under bosn)."""
     metadata = workspace.get("workspace", {}).get("metadata", {})
     errors: list[str] = []
-    steps = metadata.get("soldr", {}).get("lint", {}).get("steps", [])
-    if "dylint" not in steps:
+    lint_table = metadata.get("soldr", {}).get("lint", {})
+    steps = lint_table.get("steps", [])
+    extras = [
+        " ".join(str(part) for part in entry)
+        for entry in lint_table.get("extra", [])
+        if isinstance(entry, list)
+    ]
+    runs_dylint_via_extras = any("ci.lint --ci-extras" in extra for extra in extras)
+    if "dylint" not in steps and not runs_dylint_via_extras:
         errors.append(
-            "[workspace.metadata.soldr.lint] steps must include \"dylint\" "
-            "so `soldr lint` runs the dylints/* libraries"
+            "[workspace.metadata.soldr.lint] must include \"dylint\" in steps or "
+            "run `ci.lint --ci-extras` in extra so `soldr lint` runs the dylints/* libraries"
         )
     paths = {
         entry.get("path")

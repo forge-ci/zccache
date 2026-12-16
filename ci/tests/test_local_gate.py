@@ -46,9 +46,9 @@ def test_ci_lint_pin_is_the_same_everywhere() -> None:
 
 
 def test_unified_lint_job_runs_soldr_lint_and_local_gate_lanes_are_wired() -> None:
-    """#622: single `lint` job runs `soldr lint`; local_gate lanes stay consistent."""
+    """#622 / #2433: single `lint` job runs `soldr lint`; local_gate lanes stay consistent."""
     block = _job_block("ci.yml", "lint")
-    assert "soldr lint rust --check --lib --bins" in block
+    assert "soldr lint rust --check --host-only" in block
     assert {c.lane for c in local_gate.checks()} == set(local_gate.LANES)
 
 
@@ -254,7 +254,11 @@ def test_soldr_lint_covers_the_skipped_lint_jobs() -> None:
     from ci import lint
 
     config = metadata["soldr"]["lint"]
-    assert config["steps"] == ["fmt", "clippy", "dylint"]
+    # zccache#2433: built-in `clippy` and `dylint` are omitted so `soldr lint`
+    # does not run redundant default-feature host Clippy or Linux Dylint ahead
+    # of `ci.lint --ci-extras`'s hosted Clippy and 3-OS product Dylint passes.
+    assert config["steps"] == ["fmt"]
+    assert config["dylint_targets"] == ["lib", "bins"]
     extras = [" ".join(extra) for extra in config["extra"]]
     assert any("ci/check_dylint_wiring.py" in extra for extra in extras), extras
     assert any("ci.lint --ci-extras" in extra for extra in extras), extras
@@ -277,7 +281,7 @@ def test_hosted_test_jobs_do_not_depend_on_local_attestations() -> None:
     gate = tomllib.loads((ROOT / "local-gate.toml").read_text())["gate"]
     attestations = yaml.safe_load((ROOT / "ci-attestations.yml").read_text())
     assert set(gate["lanes"]) == {"lint", "py-static"}
-    assert gate["lanes"]["lint"]["run"] == ["soldr", "lint", "rust", "--check", "--lib", "--bins"]
+    assert gate["lanes"]["lint"]["run"] == ["soldr", "lint", "rust", "--check"]
     assert {g["lane"] for g in attestations["gates"].values()} == {"lint", "py-static"}
     assert all("pytest" not in check.argv for check in local_gate.checks())
     assert all(check.argv[0] != "bosn" for check in local_gate.checks())

@@ -29,7 +29,7 @@ jobs:
     steps:
       - uses: zackees/setup-soldr@v0
         with:
-          toolchain: 1.95.0
+          toolchain: 1.100.1
           cook-delta: false
           solo-toolchain-cache: false
 """

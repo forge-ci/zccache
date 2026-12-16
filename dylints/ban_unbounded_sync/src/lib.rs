@@ -1,8 +1,9 @@
-#![feature(rustc_private)]
+#![feature(rustc_private, default_field_values)]
 
 extern crate rustc_errors;
 extern crate rustc_hir;
 extern crate rustc_lint;
+extern crate rustc_lint_defs;
 extern crate rustc_middle;
 extern crate rustc_session;
 extern crate rustc_span;
@@ -17,26 +18,26 @@ use rustc_hir::{Expr, ExprKind};
 use rustc_lint::{LateContext, LateLintPass, LintContext};
 use rustc_span::{symbol::Symbol, FileName, RemapPathScopeComponents};
 
-rustc_session::declare_lint! {
+rustc_lint_defs::declare_lint! {
     /// Raw waits and locks must go through the bounded product facades.
     pub BAN_UNBOUNDED_SYNC,
     Deny,
     "use zccache_core bounded synchronization/wait facades"
 }
-rustc_session::declare_lint! {
+rustc_lint_defs::declare_lint! {
     /// Protected-data guards must not survive an async suspension.
     pub BAN_GUARD_ACROSS_AWAIT,
     Deny,
     "a data lock guard is held across await; use sync::State's synchronous callback"
 }
-rustc_session::declare_lint! {
+rustc_lint_defs::declare_lint! {
     /// Bounded wait results must not be silently discarded via `let _ = wait::*(...)`.
     pub BAN_DISCARDED_WAIT_RESULT,
     Deny,
     "do not discard wait/join/send/recv/lock results with `let _ =`; handle or log timeouts explicitly"
 }
 struct BoundedSync;
-rustc_session::impl_lint_pass!(BoundedSync => [BAN_UNBOUNDED_SYNC, BAN_GUARD_ACROSS_AWAIT, BAN_DISCARDED_WAIT_RESULT]);
+rustc_lint_defs::impl_lint_pass!(BoundedSync => [BAN_UNBOUNDED_SYNC, BAN_GUARD_ACROSS_AWAIT, BAN_DISCARDED_WAIT_RESULT]);
 #[unsafe(no_mangle)]
 pub fn register_lints(_: &rustc_session::Session, store: &mut rustc_lint::LintStore) {
     store.register_lints(&[
@@ -789,7 +790,7 @@ fn contains_data_guard<'tcx>(
         guard
             || (adt.did().is_local()
                 && adt.all_fields().any(|field| {
-                    contains_data_guard(cx, field.ty(cx.tcx, args).skip_norm_wip(), seen)
+                    contains_data_guard(cx, field.ty(cx.tcx, *args).skip_norm_wip(), seen)
                 }))
     })
 }

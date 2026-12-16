@@ -1,11 +1,6 @@
 [toolchain]
-channel = "1.95.0"
+channel = "1.100.1"
 profile = "minimal"
-# setup-soldr#334: declare rustfmt here so setup-soldr installs it
-# during the toolchain phase. This makes rustfmt part of the
-# solo-toolchain-cache snapshot, so warm restores include both the
-# manifest AND the cargo-fmt binary (avoids the
-# "the 'cargo-fmt' binary is not applicable to the toolchain" error
-# that previously forced solo-toolchain-cache: false on the
-# Formatting job).
-components = ["rustfmt"]
+# setup-soldr#334: declare rustfmt and clippy here so setup-soldr installs
+# them during the toolchain phase (matching forge-ci/soldr's 1.100.1 pin).
+components = ["rustfmt", "clippy"]

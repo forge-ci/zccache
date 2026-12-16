@@ -60,12 +60,7 @@ fn check_await(cx: &LateContext<'_>, expr: &Expr<'_>) {
     let Res::Def(_, definition) = cx.qpath_res(&path, callee.hir_id) else {
         return;
     };
-    if cx
-        .tcx
-        .lang_items()
-        .get(rustc_hir::attrs::lang_items::LangItem::IntoFutureIntoFuture)
-        != Some(definition)
-    {
+    if cx.tcx.lang_items().into_future_fn() != Some(definition) {
         return;
     }
     let valid = match future.kind {

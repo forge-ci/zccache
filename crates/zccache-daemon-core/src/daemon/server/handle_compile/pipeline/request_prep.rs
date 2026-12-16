@@ -49,29 +49,31 @@ pub(super) async fn prepare_request_arguments(
     cwd: &Path,
     mut client_env: Option<Vec<(String, String)>>,
     stdin: &[u8],
-) -> Result<ParsedRequestArguments, Response> {
-    let sid = session_id
-        .parse::<SessionId>()
-        .map_err(|_| Response::Error {
+) -> Result<ParsedRequestArguments, Box<Response>> {
+    let sid = session_id.parse::<SessionId>().map_err(|_| {
+        Box::new(Response::Error {
             message: format!("invalid session ID: {session_id}"),
-        })?;
+        })
+    })?;
 
     // Expand before request caching so mutations to an @file cannot reuse a
     // fast-hit entry keyed only by the raw argument list. rustc reads cargo's
     // argfiles one argument per line, so the family picks the grammar.
     let family = crate::compiler::detect_family(&compiler_path.to_string_lossy());
     let expanded_args = expand_args_cached(state, raw_args, cwd, family)
-        .map_err(|error| compile_failure_stderr(format!("zccache: {error}")))?;
+        .map_err(|error| Box::new(compile_failure_stderr(format!("zccache: {error}"))))?;
     let strict_paths_mode = strict_paths_mode_from_client_env(client_env.as_deref())
-        .map_err(|err| compile_failure_stderr(format!("zccache: {err}")))?;
+        .map_err(|err| Box::new(compile_failure_stderr(format!("zccache: {err}"))))?;
     crate::compiler::strict_paths::validate_args(&expanded_args, strict_paths_mode).map_err(
         |err| {
             let compiler = compiler_path.display().to_string();
-            compile_failure_stderr(err.diagnostic(&compiler, &expanded_args))
+            Box::new(compile_failure_stderr(
+                err.diagnostic(&compiler, &expanded_args),
+            ))
         },
     )?;
     let dependency_mode = DependencyDiscoveryMode::from_client_env(client_env.as_deref())
-        .map_err(|err| compile_failure_stderr(format!("zccache: {err}")))?;
+        .map_err(|err| Box::new(compile_failure_stderr(format!("zccache: {err}"))))?;
     let worktree_root = compile_worktree_root(state, &sid, cwd, client_env.as_deref());
     let worktree_root = build_script_out_dir_root(
         compiler_path,
@@ -101,7 +103,7 @@ pub(super) async fn prepare_request_arguments(
     )
     .await
     {
-        return Err(response);
+        return Err(Box::new(response));
     }
     let request_cache_key_root =
         request_key_root(compiler_path, &effective_args, worktree_root.as_ref());
@@ -117,7 +119,7 @@ pub(super) async fn prepare_request_arguments(
     )
     .await
     {
-        return Err(response);
+        return Err(Box::new(response));
     }
 
     Ok(ParsedRequestArguments {
@@ -322,7 +324,7 @@ pub(super) async fn discover_request_system_includes(
     cwd: &Path,
     client_env: &Option<Vec<(String, String)>>,
     stdin: &[u8],
-) -> Result<SystemIncludesOutcome, Response> {
+) -> Result<SystemIncludesOutcome, Box<Response>> {
     let compiler_priority = CompilePriority::from_client_env(client_env.as_deref());
     let outcome = discover_system_includes(
         state,
@@ -351,18 +353,20 @@ pub(super) async fn discover_request_system_includes(
         "non-cacheable: system include discovery returned zero paths",
     );
     record_passthrough_reason("system include discovery returned zero paths".into());
-    Err(run_compiler_direct(
-        state,
-        compiler,
-        raw_args,
-        cwd,
-        &state.sessions,
-        sid,
-        client_env,
-        stdin,
-        state.depfile_tmpdir.as_path(),
-    )
-    .await)
+    Err(Box::new(
+        run_compiler_direct(
+            state,
+            compiler,
+            raw_args,
+            cwd,
+            &state.sessions,
+            sid,
+            client_env,
+            stdin,
+            state.depfile_tmpdir.as_path(),
+        )
+        .await,
+    ))
 }
 
 pub(super) struct ParsedSingleRequest {
@@ -392,7 +396,7 @@ pub(super) async fn parse_single_compile_request(
     stdin: Vec<u8>,
     compile_start: std::time::Instant,
     dependency_mode: DependencyDiscoveryMode,
-) -> Result<ParsedSingleRequest, Response> {
+) -> Result<ParsedSingleRequest, Box<Response>> {
     let t0 = std::time::Instant::now();
     let compiler_str = compiler.to_str().unwrap_or("");
     let parsed = crate::compiler::parse_invocation_with_admission(
@@ -428,7 +432,8 @@ pub(super) async fn parse_single_compile_request(
                     &compilations,
                     effective_args,
                     &cwd_path,
-                )?;
+                )
+                .map_err(Box::new)?;
             }
             let response = run_compiler_direct(
                 state,
@@ -449,7 +454,7 @@ pub(super) async fn parse_single_compile_request(
                     cwd,
                 );
             }
-            return Err(response);
+            return Err(Box::new(response));
         }
         crate::compiler::ParsedInvocation::MultiFile {
             compilations,
@@ -459,22 +464,24 @@ pub(super) async fn parse_single_compile_request(
             wait_for_startup_depgraph_load(state, sid).await;
             // Keep the staged batch's nested admission waits off the
             // single-request future's stack.
-            return Err(Box::pin(handle_compile_multi(
-                Arc::clone(state_arc),
-                *sid,
-                compiler.clone(),
-                compilations,
-                original_args,
-                source_indices,
-                cwd.into(),
-                worktree_root.cloned(),
-                system_includes,
-                client_env,
-                stdin,
-                compile_start,
-                dependency_mode,
-            ))
-            .await);
+            return Err(Box::new(
+                Box::pin(handle_compile_multi(
+                    Arc::clone(state_arc),
+                    *sid,
+                    compiler.clone(),
+                    compilations,
+                    original_args,
+                    source_indices,
+                    cwd.into(),
+                    worktree_root.cloned(),
+                    system_includes,
+                    client_env,
+                    stdin,
+                    compile_start,
+                    dependency_mode,
+                ))
+                .await,
+            ));
         }
     };
     let parse_args_ns = t0.elapsed().as_nanos() as u64;
@@ -542,18 +549,20 @@ pub(super) async fn parse_single_compile_request(
         record_session_stat(&state.sessions, sid, |tracker| {
             tracker.record_non_cacheable()
         });
-        return Err(run_compiler_direct(
-            state,
-            compiler,
-            raw_args,
-            cwd,
-            &state.sessions,
-            sid,
-            &client_env,
-            &stdin,
-            state.depfile_tmpdir.as_path(),
-        )
-        .await);
+        return Err(Box::new(
+            run_compiler_direct(
+                state,
+                compiler,
+                raw_args,
+                cwd,
+                &state.sessions,
+                sid,
+                &client_env,
+                &stdin,
+                state.depfile_tmpdir.as_path(),
+            )
+            .await,
+        ));
     }
 
     Ok(ParsedSingleRequest {

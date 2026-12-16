@@ -289,7 +289,7 @@ fn link_resumes(
         .find_map(|(value, block)| (*value == 0).then_some(*block))
         .ok_or("coroutine has no unresumed entry")?;
     body.basic_blocks.as_mut()[dispatcher].terminator_mut().kind =
-        mir::TerminatorKind::Goto { target: initial };
+        mir::TerminatorKind::goto(initial);
     for (block, data) in body.basic_blocks.as_mut().iter_enumerated_mut() {
         if !matches!(data.terminator().kind, mir::TerminatorKind::Return) {
             continue;
@@ -314,7 +314,7 @@ fn link_resumes(
                 .find_map(|(value, block)| (*value == u128::from(state.as_u32())).then_some(*block))
                 .ok_or("coroutine suspension has no matching continuation")?;
             suspensions.push(block);
-            data.terminator_mut().kind = mir::TerminatorKind::Goto { target };
+            data.terminator_mut().kind = mir::TerminatorKind::goto(target);
         }
     }
     Ok(())

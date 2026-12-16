@@ -130,7 +130,12 @@ pub(super) fn contains<'tcx>(
             }
             if definition.did().is_local() {
                 definition.all_fields().any(|field| {
-                    contains(cx, field.ty(cx.tcx, arguments).skip_norm_wip(), scope, seen)
+                    contains(
+                        cx,
+                        field.ty(cx.tcx, *arguments).skip_norm_wip(),
+                        scope,
+                        seen,
+                    )
                 })
             } else {
                 arguments
@@ -184,7 +189,7 @@ pub(super) fn borrowed<'tcx>(
             if definition.did().is_local() {
                 definition
                     .all_fields()
-                    .any(|field| borrowed(cx, field.ty(cx.tcx, args).skip_norm_wip(), scope, seen))
+                    .any(|field| borrowed(cx, field.ty(cx.tcx, *args).skip_norm_wip(), scope, seen))
             } else {
                 args.types().any(|value| borrowed(cx, value, scope, seen))
             }

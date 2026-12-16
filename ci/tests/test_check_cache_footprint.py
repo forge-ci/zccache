@@ -27,7 +27,7 @@ def _job(
     return (
         f"  {name}:\n    runs-on: {os}\n    steps:\n"
         f"      - uses: zackees/setup-soldr@{ref}\n        with:\n"
-        f"          toolchain: 1.95.0\n{lines}"
+        f"          toolchain: 1.100.1\n{lines}"
     )
 
 
