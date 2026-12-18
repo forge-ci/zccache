@@ -152,7 +152,7 @@ async fn spawn_with_slot(
     wait: AdaptiveWaitConfig,
 ) -> Result<(), String> {
     let meta = crate::core::lifecycle::client_meta(crate::core::VERSION);
-    if spawn_slot.is_some() {
+    let mut spawned_child = if spawn_slot.is_some() {
         // Record *why* the CLI is about to spawn a daemon. Pairs with the
         // daemon-side "spawn" event so an operator can correlate each CLI
         // decision with the resulting daemon PID by parsing the single
@@ -173,7 +173,7 @@ async fn spawn_with_slot(
                 "client_binary_path": meta["client_binary_path"],
             }),
         );
-        spawn_daemon(endpoint)?;
+        Some(deploy::spawn_daemon_child(endpoint)?)
     } else {
         crate::core::lifecycle::write_event(
             crate::core::lifecycle::EVENT_SPAWN_PARKED,
@@ -185,13 +185,42 @@ async fn spawn_with_slot(
                 "client_version": meta["client_version"],
             }),
         );
-    }
+        None
+    };
 
     // The slot guard must survive until the daemon is READY: releasing
     // right after spawn would let a late-arriving client win a second
     // slot before the daemon binds its lockfile.
-    let wait_result = if spawn_slot.is_some() {
-        wait_for_daemon_ready_with(endpoint, crate::ipc::check_running_daemon_for, wait).await
+    let wait_result = if let Some(ref mut child) = spawned_child {
+        let slot_ref = spawn_slot.as_ref();
+        let child_pid = child.id();
+        let res = wait_for_daemon_ready_for_spawn(
+            endpoint,
+            crate::ipc::check_running_daemon_for,
+            || match child.try_wait() {
+                Ok(Some(code)) => SpawnChildState::Exited {
+                    pid: child_pid,
+                    code: Some(code),
+                },
+                Ok(None) => SpawnChildState::Alive(child_pid),
+                Err(_) => SpawnChildState::Unknown,
+            },
+            || {
+                if let Some(slot) = slot_ref {
+                    slot.reassert();
+                }
+            },
+            wait,
+        )
+        .await;
+        if res.is_err() {
+            // Reap the unready spawned child before releasing the spawn slot so
+            // slow or wedged spawns never pile up as orphan daemons competing
+            // on the same endpoint socket.
+            let _ = child.kill();
+            let _ = child.wait_within(std::time::Duration::from_millis(500));
+        }
+        res
     } else {
         // #1976: a parked client has no spawn of its own to declare failed. It
         // waits for as long as the winner is working, bounded by the slot's age.
@@ -464,6 +493,94 @@ pub(crate) async fn wait_for_daemon_ready_while(
                 ));
             }
             WaitTick::NoDaemonGracePassed if spawn_in_flight() => continue,
+            WaitTick::NoDaemonGracePassed => {
+                return Err(format!(
+                    "no daemon lockfile observed within {}s of spawn (spawn likely failed)",
+                    cfg.no_daemon_grace.as_secs()
+                ));
+            }
+            WaitTick::DaemonExited { pid } => {
+                return Err(format!(
+                    "daemon process {pid} exited before accepting connections"
+                ));
+            }
+        }
+    }
+}
+
+/// Observed state of the `zccache-daemon` child process spawned by this client.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SpawnChildState {
+    /// Child process is still running (has not exited yet).
+    Alive(u32),
+    /// Child process exited before the daemon became ready.
+    Exited { pid: u32, code: Option<i32> },
+    /// Process state could not be inspected; fall back to lockfile-only logic.
+    Unknown,
+}
+
+/// Readiness wait for the client that actually spawned `zccache-daemon`:
+/// - Fails immediately if the spawned child exits before accepting connections
+///   (instead of burning `no_daemon_grace`).
+/// - Keeps waiting past `no_daemon_grace` (up to `hard_ceiling`) while the
+///   spawned child is verified alive, periodically refreshing the spawn slot
+///   mtime via `on_heartbeat` so parked peers stay parked instead of spawning
+///   duplicate daemons under high load or `nice -n19`/`ionice -c3`.
+pub(crate) async fn wait_for_daemon_ready_for_spawn(
+    endpoint: &str,
+    daemon_alive_check: impl Fn(&str) -> Option<u32>,
+    mut child_state: impl FnMut() -> SpawnChildState,
+    mut on_heartbeat: impl FnMut(),
+    cfg: AdaptiveWaitConfig,
+) -> Result<(), String> {
+    let start = std::time::Instant::now();
+    let mut last_heartbeat = start;
+    let mut last_observed_pid: Option<u32> = None;
+    loop {
+        tokio::time::sleep(cfg.poll_interval).await;
+        if daemon_answers_status(endpoint).await {
+            return Ok(());
+        }
+        let elapsed = start.elapsed();
+        let lock_pid = daemon_alive_check(endpoint);
+        let effective_pid = match child_state() {
+            SpawnChildState::Exited { pid, code } => {
+                // If another winner already bound and wrote the lockfile, let
+                // that live daemon finish coming up; otherwise fail fast.
+                if let Some(other_pid) = lock_pid {
+                    Some(other_pid)
+                } else {
+                    let detail = code
+                        .map(|c| format!(" (exit code {c})"))
+                        .unwrap_or_default();
+                    return Err(format!(
+                        "daemon process {pid} exited before accepting connections{detail}"
+                    ));
+                }
+            }
+            SpawnChildState::Alive(pid) => {
+                if last_heartbeat.elapsed() >= std::time::Duration::from_secs(5) {
+                    on_heartbeat();
+                    last_heartbeat = std::time::Instant::now();
+                }
+                lock_pid.or(Some(pid))
+            }
+            SpawnChildState::Unknown => lock_pid,
+        };
+        if effective_pid.is_some() {
+            last_observed_pid = effective_pid;
+        }
+        match classify_wait_tick(elapsed, effective_pid, last_observed_pid, &cfg) {
+            WaitTick::Pending => continue,
+            WaitTick::HardCeilingHit { observed_pid } => {
+                let pid_str = observed_pid
+                    .map(|p| p.to_string())
+                    .unwrap_or_else(|| "<unknown>".to_string());
+                return Err(format!(
+                    "daemon process {pid_str} still not accepting connections after {}s (hard cap)",
+                    cfg.hard_ceiling.as_secs()
+                ));
+            }
             WaitTick::NoDaemonGracePassed => {
                 return Err(format!(
                     "no daemon lockfile observed within {}s of spawn (spawn likely failed)",

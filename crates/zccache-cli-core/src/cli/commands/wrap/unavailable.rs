@@ -25,6 +25,29 @@ use std::process::ExitCode;
 /// failure this reports is *not* a compile error.
 pub(super) const DAEMON_UNAVAILABLE_EXIT_CODE: u8 = 125;
 
+pub(super) fn record_daemon_unavailable_event(
+    endpoint: &str,
+    tool: &Path,
+    cwd: &Path,
+    reason: &str,
+    phase: &str,
+    fallback: bool,
+) {
+    crate::core::lifecycle::write_event(
+        crate::core::lifecycle::EVENT_WRAPPER_DAEMON_UNAVAILABLE,
+        serde_json::json!({
+            "tool": tool.to_string_lossy(),
+            "cwd": cwd.to_string_lossy(),
+            "endpoint": endpoint,
+            "reason": reason,
+            "phase": phase,
+            "route": "wrapper",
+            "fallback": fallback,
+            "exit_code": if fallback { 0 } else { DAEMON_UNAVAILABLE_EXIT_CODE },
+        }),
+    );
+}
+
 /// Refuse to run `tool` because the daemon was unreachable before dispatch.
 ///
 /// Loud on three surfaces, per the burn-down's forensics rule: the process
@@ -38,18 +61,7 @@ pub(super) fn refuse_uncached_run(
     cwd: &Path,
     reason: &str,
 ) -> ExitCode {
-    crate::core::lifecycle::write_event(
-        crate::core::lifecycle::EVENT_WRAPPER_DAEMON_UNAVAILABLE,
-        serde_json::json!({
-            "tool": tool.to_string_lossy(),
-            "cwd": cwd.to_string_lossy(),
-            "endpoint": endpoint,
-            "reason": reason,
-            "phase": "pre-dispatch",
-            "route": "wrapper",
-            "exit_code": DAEMON_UNAVAILABLE_EXIT_CODE,
-        }),
-    );
+    record_daemon_unavailable_event(endpoint, tool, cwd, reason, "pre-dispatch", false);
     eprintln!(
         "zccache[err][D]: daemon unavailable at {endpoint} ({reason}); refusing to run {} \
          uncached. Run 'zccache status'; set ZCCACHE_DISABLE=1 to compile without the daemon.",

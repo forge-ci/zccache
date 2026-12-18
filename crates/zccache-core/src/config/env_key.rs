@@ -165,6 +165,7 @@ env_keys! {
     ZccacheDaemonStateDir = "ZCCACHE_DAEMON_STATE_DIR",
     ZccacheDaemonWire = "ZCCACHE_DAEMON_WIRE",
     ZccacheDiagCwd = "ZCCACHE_DIAG_CWD",
+    ZccacheDirectFallback = "ZCCACHE_DIRECT_FALLBACK",
     ZccacheDisable = "ZCCACHE_DISABLE",
     ZccacheDisableLinkRetry = "ZCCACHE_DISABLE_LINK_RETRY",
     ZccacheDisableMtimeFloor = "ZCCACHE_DISABLE_MTIME_FLOOR",
