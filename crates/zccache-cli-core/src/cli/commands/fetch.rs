@@ -155,10 +155,7 @@ fn save_record(store: &zccache_artifact::kv::KvStore, url: &str, record: &UrlRec
 /// status, returns `Ok(false)` so the caller falls through to a real
 /// download — revalidation is an optimization and must never be the reason a
 /// fetch fails.
-async fn is_still_fresh(url: &str, record: &UrlRecord) -> bool {
-    let Some(client) = revalidation_client() else {
-        return false;
-    };
+async fn is_still_fresh(client: &http::HttpClient, url: &str, record: &UrlRecord) -> bool {
     let request = client.get(url, http::CONTROL);
     let request = if let Some(etag) = &record.etag {
         request.header(http::header::IF_NONE_MATCH, etag)
@@ -170,31 +167,14 @@ async fn is_still_fresh(url: &str, record: &UrlRecord) -> bool {
     matches!(request.send(&http::uncancelled()).await, Ok(response) if response.status() == http::StatusCode::NOT_MODIFIED)
 }
 
-fn revalidation_client() -> Option<http::HttpClient> {
+/// One https-only client per `zccache fetch`: revalidation and the download
+/// share its connection pool, so a stale entry costs one TLS handshake, not
+/// two (zccache#2443). https-only also rejects an https->http redirect (#1172).
+fn fetch_client() -> Result<http::HttpClient, http::HttpError> {
     http::HttpClient::new(
         &format!("zccache-fetch/{}", zccache_core::VERSION),
         true,
         http::CONNECT_BUDGET,
-    )
-    .ok()
-}
-
-/// Read the validators an origin offers, for the next revalidation.
-async fn read_validators(url: &str) -> (Option<String>, Option<String>) {
-    let Some(client) = revalidation_client() else {
-        return (None, None);
-    };
-    let Ok(response) = client
-        .head(url, http::CONTROL)
-        .send(&http::uncancelled())
-        .await
-    else {
-        return (None, None);
-    };
-    let header = |name| response.header(name).map(str::to_owned);
-    (
-        header(http::header::ETAG),
-        header(http::header::LAST_MODIFIED),
     )
 }
 
@@ -222,11 +202,19 @@ pub(crate) async fn cmd_fetch(
         }
     };
 
+    let client = match fetch_client() {
+        Ok(client) => client,
+        Err(err) => {
+            eprintln!("zccache: cannot build HTTP client: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+
     // Layer 1: freshness. Only meaningful if the entry it points at is still
     // on disk -- a 304 about a CAS entry we no longer hold is not a hit.
     if let Some(record) = load_record(&store, url) {
         let cached = cas_path_for(&root, &record.digest);
-        if cached.is_file() && is_still_fresh(url, &record).await {
+        if cached.is_file() && is_still_fresh(&client, url, &record).await {
             // Layer 3 applies to a revalidated hit as well. Returning here
             // without checking the pin would mean `--expect` is enforced only
             // on a cold fetch -- i.e. bypassed for every warm one, which is
@@ -269,7 +257,10 @@ pub(crate) async fn cmd_fetch(
         Arc::new(|_downloaded, _total, _phase: DownloadPhase| {});
     let options = DownloadOptions::default();
 
-    if let Err(err) = crate::download::download_to_path(
+    // The probe inside the download reports the validators, so recording them
+    // for the next revalidation needs no extra request (zccache#2443).
+    let downloaded = match crate::download::download_with_client(
+        &client,
         url,
         &staged,
         &tmp_dir,
@@ -279,10 +270,13 @@ pub(crate) async fn cmd_fetch(
     )
     .await
     {
-        let _ = std::fs::remove_file(&staged);
-        eprintln!("zccache: fetch failed: {err}");
-        return ExitCode::FAILURE;
-    }
+        Ok(downloaded) => downloaded,
+        Err(err) => {
+            let _ = std::fs::remove_file(&staged);
+            eprintln!("zccache: fetch failed: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
 
     // Layer 2: identity. Hash what actually landed, not what was promised.
     let digest = match zccache_hash::hash_file(&staged) {
@@ -334,14 +328,13 @@ pub(crate) async fn cmd_fetch(
         FetchOutcome::DownloadedNew
     };
 
-    let (etag, last_modified) = read_validators(url).await;
     save_record(
         &store,
         url,
         &UrlRecord {
             digest: digest.clone(),
-            etag,
-            last_modified,
+            etag: downloaded.etag,
+            last_modified: downloaded.last_modified,
         },
     );
 

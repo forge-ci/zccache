@@ -84,7 +84,30 @@ pub struct DownloadAttachResult {
 struct Probe {
     total_bytes: Option<u64>,
     accept_ranges: bool,
-    validator: Option<String>,
+    etag: Option<String>,
+    last_modified: Option<String>,
+}
+
+impl Probe {
+    /// Strong-or-date validator for `If-Range` on segmented resumes.
+    fn if_range_validator(&self) -> Option<String> {
+        self.etag.clone().or_else(|| self.last_modified.clone())
+    }
+}
+
+/// A finished download plus the validators the origin reported for it.
+///
+/// The validators come from the engine's pre-download probe on the same
+/// client, so a caller recording them for later revalidation needs no extra
+/// request (zccache#2443). If the origin changes between the probe and the
+/// body, the recorded validators are the *older* ones: the next revalidation
+/// then misses and refetches, which is safe. Reading them after the download
+/// had the opposite race and could pin newer validators to older bytes.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Downloaded {
+    pub total_bytes: Option<u64>,
+    pub etag: Option<String>,
+    pub last_modified: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -184,6 +207,40 @@ pub async fn download_to_path(
         },
     )
     .await
+    .map(|downloaded| downloaded.total_bytes)
+}
+
+/// [`download_to_path`] on a caller-owned client, so a caller that already
+/// talked to the origin (revalidation) reuses that connection pool, and
+/// reporting the validators the probe saw.
+///
+/// The client decides the transport policy: `options.allow_insecure_http` is
+/// not consulted here, so build `client` https-only unless plaintext is
+/// intended (#1172).
+pub async fn download_with_client(
+    client: &HttpClient,
+    url: &str,
+    destination: &Path,
+    metadata_dir: &Path,
+    options: &DownloadOptions,
+    progress: ProgressCallback,
+    cancel_token: CancellationToken,
+) -> Result<Downloaded, DownloadError> {
+    download_via(
+        client,
+        url,
+        destination,
+        metadata_dir,
+        options,
+        progress,
+        cancel_token,
+        Budgets {
+            connect: http::CONNECT_BUDGET,
+            probe: http::CONTROL,
+            body: http::TRANSFER,
+        },
+    )
+    .await
 }
 
 async fn download_with_budgets(
@@ -194,7 +251,7 @@ async fn download_with_budgets(
     progress: ProgressCallback,
     cancel_token: CancellationToken,
     budgets: Budgets,
-) -> Result<Option<u64>, DownloadError> {
+) -> Result<Downloaded, DownloadError> {
     // #1172: https-only unless the caller explicitly opted out. This also
     // rejects an https→http redirect, which a URL check at the call site would
     // not catch.
@@ -203,8 +260,34 @@ async fn download_with_budgets(
         !options.allow_insecure_http,
         budgets.connect,
     )?;
+    download_via(
+        &client,
+        url,
+        destination,
+        metadata_dir,
+        options,
+        progress,
+        cancel_token,
+        budgets,
+    )
+    .await
+}
 
-    let probe = probe_remote(&client, url, budgets.probe, &cancel_token).await?;
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the public entry points' parameters plus the client and budgets"
+)]
+async fn download_via(
+    client: &HttpClient,
+    url: &str,
+    destination: &Path,
+    metadata_dir: &Path,
+    options: &DownloadOptions,
+    progress: ProgressCallback,
+    cancel_token: CancellationToken,
+    budgets: Budgets,
+) -> Result<Downloaded, DownloadError> {
+    let probe = probe_remote(client, url, budgets.probe, &cancel_token).await?;
     let total = probe.total_bytes;
     let engine = EngineConfig::default();
     let max_connections = options
@@ -247,7 +330,7 @@ async fn download_with_budgets(
         )]
         let total_bytes = total.expect("segment use requires total");
         download_segmented(SegmentedDownload {
-            client: &client,
+            client,
             url,
             policy: budgets.body,
             temp_path: &temp_path,
@@ -255,14 +338,14 @@ async fn download_with_budgets(
             total: total_bytes,
             max_connections,
             min_segment_size,
-            validator: probe.validator,
+            validator: probe.if_range_validator(),
             progress: progress.clone(),
             cancel_token: cancel_token.clone(),
         })
         .await
     } else {
         download_single(
-            &client,
+            client,
             url,
             budgets.body,
             &temp_path,
@@ -281,7 +364,11 @@ async fn download_with_budgets(
             }
             tokio::fs::rename(&temp_path, destination).await?;
             progress(bytes, total.or(Some(bytes)), DownloadPhase::Completed);
-            Ok(total.or(Some(bytes)))
+            Ok(Downloaded {
+                total_bytes: total.or(Some(bytes)),
+                etag: probe.etag,
+                last_modified: probe.last_modified,
+            })
         }
         Err(DownloadError::Cancelled) => {
             let _ = tokio::fs::remove_file(&temp_path).await;
@@ -332,14 +419,11 @@ async fn probe_remote(
             .header(ACCEPT_RANGES)
             .map(|v| v.eq_ignore_ascii_case("bytes"))
             .unwrap_or(false);
-        let validator = head
-            .header(ETAG)
-            .or_else(|| head.header(LAST_MODIFIED))
-            .map(ToOwned::to_owned);
         return Ok(Probe {
             total_bytes,
             accept_ranges,
-            validator,
+            etag: head.header(ETAG).map(ToOwned::to_owned),
+            last_modified: head.header(LAST_MODIFIED).map(ToOwned::to_owned),
         });
     }
 
@@ -351,14 +435,11 @@ async fn probe_remote(
         .await?;
     let total_bytes = get.content_length().map(|len| len.max(1));
     let accept_ranges = get.status() == StatusCode::PARTIAL_CONTENT;
-    let validator = get
-        .header(ETAG)
-        .or_else(|| get.header(LAST_MODIFIED))
-        .map(ToOwned::to_owned);
     Ok(Probe {
         total_bytes,
         accept_ranges,
-        validator,
+        etag: get.header(ETAG).map(ToOwned::to_owned),
+        last_modified: get.header(LAST_MODIFIED).map(ToOwned::to_owned),
     })
 }
 
