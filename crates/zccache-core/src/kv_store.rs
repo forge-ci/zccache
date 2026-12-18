@@ -12,9 +12,12 @@
 //! - `index_block_pinning_policy = PinningPolicy::all(false)` and
 //!   `filter_block_pinning_policy = PinningPolicy::all(false)` (`datalake-core#396`)
 //!   so all index/bloom memory stays strictly inside `cache_size`.
-//! - Hot-path writes use `PersistMode::Buffer` (0 hot-path `fsync`); durable
-//!   `PersistMode::SyncAll` runs only when `inflight_compiles == 0` or on
-//!   explicit checkpoint/snapshot export.
+//! - Hot-path writes use `PersistMode::Buffer` (0 hot-path `fsync`). The full
+//!   durable checkpoint (memtable rotation + `PersistMode::SyncAll`) runs when
+//!   `inflight_compiles == 0` or on explicit checkpoint/snapshot export. A host
+//!   that never goes idle still gets a journal-only `SyncAll` once the last
+//!   durable point is older than [`FjallStoreConfig::max_durable_lag`]
+//!   (zccache#2443), so its power-loss window is bounded.
 //! - Per-repo resident RAM shards keep active compiling repos 100% resident in
 //!   RAM while PSI pressure evicts the coldest non-active repo shard whole.
 
@@ -22,7 +25,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use dashmap::DashMap;
 use fjall::config::PinningPolicy;
@@ -56,6 +59,9 @@ pub const DEFAULT_MAX_JOURNAL_VALUE_BYTES: usize = 16 * 1024 * 1024;
 pub const DEFAULT_MAX_RESIDENT_REPOS: usize = 8;
 /// Default maximum hot resident bytes across per-repo RAM shards (64 MiB).
 pub const DEFAULT_MAX_RESIDENT_BYTES: u64 = 64 * 1024 * 1024;
+/// Default bound on how long buffered writes may wait for an `fsync` while
+/// compiles are continuously in flight (zccache#2443).
+pub const DEFAULT_MAX_DURABLE_LAG: Duration = Duration::from_secs(60);
 
 /// Configuration for [`FjallMetadataStore`].
 #[derive(Debug, Clone, Copy)]
@@ -64,6 +70,9 @@ pub struct FjallStoreConfig {
     pub max_journal_value_bytes: usize,
     pub max_resident_repos: usize,
     pub max_resident_bytes: u64,
+    /// Oldest a durable point may get before a busy checkpoint syncs the
+    /// journal anyway. `Duration::ZERO` syncs on every dirty busy checkpoint.
+    pub max_durable_lag: Duration,
 }
 
 impl Default for FjallStoreConfig {
@@ -73,6 +82,7 @@ impl Default for FjallStoreConfig {
             max_journal_value_bytes: DEFAULT_MAX_JOURNAL_VALUE_BYTES,
             max_resident_repos: DEFAULT_MAX_RESIDENT_REPOS,
             max_resident_bytes: DEFAULT_MAX_RESIDENT_BYTES,
+            max_durable_lag: DEFAULT_MAX_DURABLE_LAG,
         }
     }
 }
@@ -188,6 +198,11 @@ pub struct FjallMetadataStore {
     buffered_flushes: AtomicU64,
     sync_flushes: AtomicU64,
     dirty: AtomicBool,
+    /// Reference point for `last_durable_ns`; opening counts as durable
+    /// because recovery replays only what reached disk.
+    opened_at: Instant,
+    /// Nanoseconds after `opened_at` of the last `PersistMode::SyncAll`.
+    last_durable_ns: AtomicU64,
 }
 
 impl FjallMetadataStore {
@@ -219,6 +234,8 @@ impl FjallMetadataStore {
             buffered_flushes: AtomicU64::new(0),
             sync_flushes: AtomicU64::new(0),
             dirty: AtomicBool::new(false),
+            opened_at: Instant::now(),
+            last_durable_ns: AtomicU64::new(0),
         })
     }
 
@@ -270,6 +287,36 @@ impl FjallMetadataStore {
     #[must_use]
     pub fn journal_count(&self) -> usize {
         self.db.journal_count()
+    }
+
+    /// Bytes used by the active journal plus sealed journals awaiting flush.
+    pub fn journal_disk_space_bytes(&self) -> io::Result<u64> {
+        self.db.journal_disk_space().map_err(fjall_err)
+    }
+
+    /// Memtable flushes queued or running on fjall's worker.
+    #[must_use]
+    pub fn outstanding_flushes(&self) -> usize {
+        self.db.outstanding_flushes()
+    }
+
+    /// Time since the last durable `PersistMode::SyncAll` (or since open).
+    #[must_use]
+    pub fn durable_lag(&self) -> Duration {
+        let since_durable_ns = self
+            .elapsed_ns()
+            .saturating_sub(self.last_durable_ns.load(Ordering::Acquire));
+        Duration::from_nanos(since_durable_ns)
+    }
+
+    fn elapsed_ns(&self) -> u64 {
+        u64::try_from(self.opened_at.elapsed().as_nanos()).unwrap_or(u64::MAX)
+    }
+
+    fn mark_durable(&self) {
+        self.last_durable_ns
+            .fetch_max(self.elapsed_ns(), Ordering::AcqRel);
+        self.sync_flushes.fetch_add(1, Ordering::Relaxed);
     }
 
     /// Whether `repo_id`'s hot shard is currently resident in daemon RAM.
@@ -548,21 +595,38 @@ impl FjallMetadataStore {
         Ok(())
     }
 
-    /// Idle-gated checkpoint: while compiles are in flight, only flushes to
-    /// OS page cache (`PersistMode::Buffer`); when idle (`inflight_compiles == 0`),
-    /// rotates memtables into compressed LZ4 SSTables and syncs cleanly.
+    /// Idle-gated checkpoint. Returns whether a durable `SyncAll` ran.
+    ///
+    /// When idle (`inflight_compiles == 0`) it rotates memtables into
+    /// compressed LZ4 SSTables and syncs cleanly. While compiles are in flight
+    /// it flushes to the OS page cache (`PersistMode::Buffer`) and, once the
+    /// last durable point is older than `max_durable_lag`, also syncs the
+    /// journal (zccache#2443). That busy sync skips the rotation, which can wait
+    /// seconds for fjall's flush worker; the store stays dirty so the next idle
+    /// checkpoint still rotates.
     pub fn checkpoint_idle(&self, inflight_compiles: usize) -> io::Result<bool> {
-        if inflight_compiles > 0 {
-            if self.dirty.load(Ordering::Acquire) {
-                self.flush_buffered()?;
-            }
-            return Ok(false);
-        }
         if !self.dirty.load(Ordering::Acquire) {
             return Ok(false);
         }
-        self.sync_durable()?;
+        if inflight_compiles == 0 {
+            self.sync_durable()?;
+            return Ok(true);
+        }
+        self.flush_buffered()?;
+        if self.durable_lag() < self.config.max_durable_lag {
+            return Ok(false);
+        }
+        self.sync_journal()?;
         Ok(true)
+    }
+
+    /// Journal-only durable point: `PersistMode::SyncAll` without memtable
+    /// rotation. fjall holds its journal writer lock for the `fsync`, so
+    /// concurrent inserts wait for it; `max_durable_lag` bounds how often.
+    fn sync_journal(&self) -> io::Result<()> {
+        self.db.persist(PersistMode::SyncAll).map_err(fjall_err)?;
+        self.mark_durable();
+        Ok(())
     }
 
     /// Explicit durable checkpoint for shutdown or snapshot export: rotates
@@ -610,7 +674,7 @@ impl FjallMetadataStore {
         }
         self.db.persist(PersistMode::SyncAll).map_err(fjall_err)?;
         self.dirty.store(false, Ordering::Release);
-        self.sync_flushes.fetch_add(1, Ordering::Relaxed);
+        self.mark_durable();
         Ok(())
     }
 
@@ -825,3 +889,7 @@ fn now_unix_ms() -> u64 {
 #[cfg(test)]
 #[path = "kv_store_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "kv_store_durability_tests.rs"]
+mod durability_tests;

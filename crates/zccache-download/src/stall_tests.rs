@@ -100,6 +100,7 @@ async fn run(mode: Mode, cancel_after: Option<Duration>) -> Result<Option<u64>, 
     tokio::time::timeout(Duration::from_secs(30), download)
         .await
         .expect("the budget or cancellation did not fire")
+        .map(|downloaded| downloaded.total_bytes)
 }
 
 fn assert_expired(result: Result<Option<u64>, DownloadError>, phase: &str) {

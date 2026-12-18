@@ -15,6 +15,7 @@ struct TestServerConfig {
     chunk_size: usize,
     chunk_delay_ms: u64,
     etag: Option<String>,
+    last_modified: Option<String>,
 }
 
 struct TestServer {
@@ -115,6 +116,9 @@ async fn handle_test_connection(
     if let Some(etag) = &config.etag {
         headers.push_str(&format!("ETag: {etag}\r\n"));
     }
+    if let Some(modified) = &config.last_modified {
+        headers.push_str(&format!("Last-Modified: {modified}\r\n"));
+    }
 
     stream.write_all(status_line.as_bytes()).await?;
     stream.write_all(headers.as_bytes()).await?;
@@ -185,6 +189,7 @@ async fn download_single_stream_from_dummy_server() {
         chunk_size: 0,
         chunk_delay_ms: 0,
         etag: Some("\"single\"".to_string()),
+        last_modified: None,
     })
     .await;
 
@@ -232,6 +237,7 @@ async fn download_segmented_from_dummy_server_on_random_port() {
         chunk_size: 4096,
         chunk_delay_ms: 0,
         etag: Some("\"segmented\"".to_string()),
+        last_modified: None,
     })
     .await;
 
@@ -287,6 +293,7 @@ async fn download_without_content_length_still_completes() {
         chunk_size: 5,
         chunk_delay_ms: 0,
         etag: None,
+        last_modified: None,
     })
     .await;
 
@@ -326,6 +333,7 @@ async fn cancelling_download_removes_temp_file_and_metadata() {
         chunk_size: 1024,
         chunk_delay_ms: 10,
         etag: Some("\"cancel\"".to_string()),
+        last_modified: None,
     })
     .await;
 
@@ -408,6 +416,7 @@ async fn plaintext_http_is_refused_unless_explicitly_allowed() {
         chunk_size: 0,
         chunk_delay_ms: 0,
         etag: None,
+        last_modified: None,
     })
     .await;
     let dir = tempfile::tempdir().unwrap();
@@ -449,4 +458,54 @@ async fn plaintext_http_is_refused_unless_explicitly_allowed() {
     )
     .await;
     assert!(allowed.is_ok(), "explicit opt-in must still download");
+}
+
+/// zccache#2443: `zccache fetch` used to send a second HEAD on a fresh client
+/// after the download just to read the validators. The engine's probe already
+/// saw them, on the caller's client.
+#[tokio::test]
+async fn a_download_reports_the_probe_validators_through_the_callers_client() {
+    let body = b"validators ride on the probe".to_vec();
+    let len = body.len() as u64;
+    let server = TestServer::start(TestServerConfig {
+        body: Arc::new(body),
+        accept_ranges: false,
+        send_content_length: true,
+        chunk_size: 0,
+        chunk_delay_ms: 0,
+        etag: Some("\"v1\"".to_string()),
+        last_modified: Some("Wed, 21 Oct 2026 07:28:00 GMT".to_string()),
+    })
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let destination = dir.path().join("artifact.bin");
+    let (progress, _rx) = progress_recorder();
+    // Local test server has no certificate (#1172).
+    let client = http::HttpClient::new("zccache-test", false, http::CONNECT_BUDGET).unwrap();
+
+    let downloaded = download_with_client(
+        &client,
+        &server.url,
+        &destination,
+        &dir.path().join("metadata"),
+        &DownloadOptions {
+            max_connections: Some(1),
+            ..DownloadOptions::default()
+        },
+        progress,
+        CancellationSource::new().token(),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(downloaded.total_bytes, Some(len));
+    assert_eq!(downloaded.etag.as_deref(), Some("\"v1\""));
+    assert_eq!(
+        downloaded.last_modified.as_deref(),
+        Some("Wed, 21 Oct 2026 07:28:00 GMT")
+    );
+    assert_eq!(
+        tokio::fs::read(&destination).await.unwrap().len() as u64,
+        len
+    );
 }

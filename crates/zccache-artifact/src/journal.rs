@@ -9,6 +9,7 @@ use std::collections::HashSet;
 use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 use zccache_core::NormalizedPath;
 
@@ -107,6 +108,9 @@ pub struct Journal<'a> {
     checkpoints: String,
     chunks: String,
     state: &'a JournalState,
+    /// Opened on first use, on the blocking lane, then reused for every call
+    /// on this journal (zccache#2443).
+    kv: OnceLock<KvStore>,
 }
 
 impl<'a> Journal<'a> {
@@ -118,6 +122,7 @@ impl<'a> Journal<'a> {
             checkpoints: format!("{namespace}-base"),
             chunks: format!("{namespace}-chunks"),
             state,
+            kv: OnceLock::new(),
         }
     }
 
@@ -144,8 +149,12 @@ impl<'a> Journal<'a> {
         }
     }
 
-    fn kv(&self) -> io::Result<KvStore> {
-        KvStore::open(self.root.as_path()).map_err(kv_error)
+    fn kv(&self) -> io::Result<&KvStore> {
+        if let Some(kv) = self.kv.get() {
+            return Ok(kv);
+        }
+        let opened = KvStore::open(self.root.as_path()).map_err(kv_error)?;
+        Ok(self.kv.get_or_init(|| opened))
     }
 
     fn store_payload(
@@ -205,13 +214,13 @@ impl<'a> Journal<'a> {
     }
 
     pub fn has_checkpoint(&self) -> io::Result<bool> {
-        Ok(self.checkpoint_record(&self.kv()?)?.is_some())
+        Ok(self.checkpoint_record(self.kv()?)?.is_some())
     }
 
     /// Ordinary batches require one atomic publication for the entire batch.
     pub fn append(&self, bytes: &[u8]) -> io::Result<()> {
         let kv = self.kv()?;
-        let payload = self.store_payload(&kv, bytes, CHUNK_BYTES)?;
+        let payload = self.store_payload(kv, bytes, CHUNK_BYTES)?;
         let stamp = self.stamp();
         let key = Key::from_hash(kernal_api::hash::blake3_bytes(&encode_record(&stamp)?));
         kv.put(
@@ -274,10 +283,10 @@ impl<'a> Journal<'a> {
         }
         let kv = self.kv()?;
         for _ in 0..3 {
-            let before = self.checkpoint_record(&kv)?;
+            let before = self.checkpoint_record(kv)?;
             let covered = kv.namespace_keys(&self.records).map_err(kv_error)?;
-            let contents = self.read_contents(&kv, before.as_ref(), &covered);
-            let after = self.checkpoint_record(&kv)?;
+            let contents = self.read_contents(kv, before.as_ref(), &covered);
+            let after = self.checkpoint_record(kv)?;
             if before.as_ref().map(|value| value.revision)
                 == after.as_ref().map(|value| value.revision)
             {
@@ -314,7 +323,7 @@ impl<'a> Journal<'a> {
 
     fn write_checkpoint(&self, bytes: &[u8], covered: &[Key], reclaim: bool) -> io::Result<()> {
         let kv = self.kv()?;
-        let payload = self.store_payload(&kv, bytes, 64 * 1024)?;
+        let payload = self.store_payload(kv, bytes, 64 * 1024)?;
         let retained: HashSet<_> = match &payload {
             Payload::Inline(_) => HashSet::new(),
             Payload::Chunks { keys, .. } => keys.iter().copied().collect(),
