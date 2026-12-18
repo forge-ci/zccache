@@ -85,6 +85,19 @@ pub(super) async fn cmd_compile(
             crate::core::lifecycle::CAUSE_PIPE_CLOSED_MID_WRITE,
             &failure.message,
         );
+        if super::env::direct_fallback_enabled()
+            && daemon_confirmed_gone(endpoint, served_by.as_ref()).await
+        {
+            return run_direct_fallback(
+                endpoint,
+                compiler.as_path(),
+                &args,
+                &cwd,
+                &stdin_bytes,
+                &failure.message,
+                "send-failed-daemon-gone",
+            );
+        }
         eprintln!("zccache[err][S]: {}", failure.message);
         return ExitCode::FAILURE;
     }
@@ -94,22 +107,22 @@ pub(super) async fn cmd_compile(
         CompileRecvOutcome::Done(recv_result) => {
             // End of the daemon wait; everything after this is output work.
             super::profile::mark_response();
-            report_relay_outcome(endpoint, relay_compile_response_to_stdio(recv_result))
+            let relay = relay_compile_response_to_stdio(recv_result);
+            if should_fallback_on_relay(&relay) {
+                record_lost_request(endpoint, relay.lost_request());
+                return run_direct_fallback(
+                    endpoint,
+                    compiler.as_path(),
+                    &args,
+                    &cwd,
+                    &stdin_bytes,
+                    "daemon closed connection before returning a verdict",
+                    "closed-connection",
+                );
+            }
+            report_relay_outcome(endpoint, relay)
         }
         CompileRecvOutcome::Wedged => {
-            // Daemon went past the wedge budget for *this* request. Pre-#753
-            // we always killed it; #726 / FastLED/#3011 showed that under
-            // burst-link load the "wedge" is almost always the daemon
-            // being too busy with other workers' legitimate requests to
-            // service ours in time, and unconditional kill collapses the
-            // whole shared cohort.
-            //
-            // New behaviour (#753): probe the daemon with `Ping` on a
-            // fresh connection within `wedge_probe_budget()`. If it
-            // answers, preserve it but fail this invocation: the original
-            // request may still be queued or executing, so replaying it would
-            // duplicate work (#1417). If the probe itself fails or times out,
-            // run the pre-#753 kill+respawn recovery.
             drop(conn);
             match wedge_action(endpoint).await {
                 WedgeAction::DowngradeNoKill => {
@@ -121,23 +134,24 @@ pub(super) async fn cmd_compile(
                     ExitCode::FAILURE
                 }
                 WedgeAction::EscalateKill | WedgeAction::EscalateKillProbeError => {
-                    // The daemon is genuinely wedged: it missed the
-                    // per-request wedge budget AND failed the follow-up
-                    // responsiveness probe. Per the fail-fast policy (#955)
-                    // a *detected* wedge fails IMMEDIATELY — we do not mask
-                    // it with a slow uncached retry/fallback. Kill the
-                    // wedged daemon so the next invocation starts fresh,
-                    // then surface the failure now. (The root-cause daemon
-                    // fix keeps this path from triggering in normal builds.)
+                    let stopped = stop_wedged_daemon(endpoint, served_by.as_ref()).await;
+                    let lost = LostRequest::after_wedge_stop(stopped, crate::ipc::is_process_alive);
+                    record_lost_request(endpoint, lost);
+                    if super::env::direct_fallback_enabled() && lost.is_some() {
+                        return run_direct_fallback(
+                            endpoint,
+                            compiler.as_path(),
+                            &args,
+                            &cwd,
+                            &stdin_bytes,
+                            "daemon wedged and was stopped",
+                            "post-wedge-kill",
+                        );
+                    }
                     eprintln!(
                         "zccache[err][W]: daemon at {endpoint} is wedged \
                          (missed wedge budget + failed probe); killing it and \
                          failing immediately — issue #955"
-                    );
-                    let stopped = stop_wedged_daemon(endpoint, served_by.as_ref()).await;
-                    record_lost_request(
-                        endpoint,
-                        LostRequest::after_wedge_stop(stopped, crate::ipc::is_process_alive),
                     );
                     ExitCode::FAILURE
                 }
@@ -153,10 +167,68 @@ pub(super) async fn cmd_compile(
                 &msg.message,
             );
             record_lost_request(endpoint, msg.lost_request());
+            if super::env::direct_fallback_enabled()
+                && (msg.phase == FailurePhase::ClosedAfterDispatch
+                    || daemon_confirmed_gone(endpoint, served_by.as_ref()).await)
+            {
+                return run_direct_fallback(
+                    endpoint,
+                    compiler.as_path(),
+                    &args,
+                    &cwd,
+                    &stdin_bytes,
+                    &msg.message,
+                    "post-dispatch-disconnect",
+                );
+            }
             eprintln!("zccache[err][R]: {msg}");
             ExitCode::FAILURE
         }
     }
+}
+
+async fn daemon_confirmed_gone(
+    endpoint: &str,
+    served_by: Option<&kernal_api::daemon_identity::DaemonIdentity>,
+) -> bool {
+    if let Some(identity) = served_by {
+        if !crate::ipc::is_process_alive(identity.pid()) {
+            return true;
+        }
+    }
+    !crate::ipc::probe_existing_daemon(endpoint, std::time::Duration::from_millis(200)).await
+}
+
+fn should_fallback_on_relay(outcome: &RelayOutcome) -> bool {
+    super::env::direct_fallback_enabled()
+        && matches!(
+            outcome,
+            RelayOutcome::NoVerdict(RelayFailureDiagnostic {
+                cause: RelayFailureCause::ClosedConnection,
+                ..
+            })
+        )
+}
+
+fn run_direct_fallback(
+    endpoint: &str,
+    tool: &Path,
+    tool_args: &[String],
+    cwd: &Path,
+    stdin_bytes: &[u8],
+    reason: &str,
+    phase: &str,
+) -> ExitCode {
+    super::unavailable::record_daemon_unavailable_event(
+        endpoint, tool, cwd, reason, phase, true,
+    );
+    super::passthrough::run_passthrough_with_stdin(
+        tool,
+        tool_args,
+        Some(&format!("daemon fallback ({reason})")),
+        cwd,
+        stdin_bytes,
+    )
 }
 
 /// Decide what a wedge means before acting on it.
@@ -592,13 +664,22 @@ async fn cmd_compile_ephemeral_with_stdin(
         CompileRecvOutcome::Done(recv_result) => {
             // End of the daemon wait; everything after this is output work.
             super::profile::mark_response();
-            report_relay_outcome(endpoint, relay_compile_response_to_stdio(recv_result))
+            let relay = relay_compile_response_to_stdio(recv_result);
+            if should_fallback_on_relay(&relay) {
+                record_lost_request(endpoint, relay.lost_request());
+                return run_direct_fallback(
+                    endpoint,
+                    compiler,
+                    &args,
+                    &cwd,
+                    &stdin_bytes,
+                    "daemon closed connection before returning a verdict",
+                    "closed-connection",
+                );
+            }
+            report_relay_outcome(endpoint, relay)
         }
-        // #1170 change 2: this arm used to kill unconditionally. A busy
-        // daemon under a `-j16` burst looks identical to a hung one from a
-        // single client's timeout, and killing it takes down the daemon every
-        // other worker is waiting on. Classify first, exactly as the session
-        // arm has since #753.
+        // #1170 change 2: classify before killing, as in `cmd_compile`.
         CompileRecvOutcome::Wedged => match wedge_action(endpoint).await {
             WedgeAction::DowngradeNoKill => {
                 eprintln!(
@@ -609,28 +690,60 @@ async fn cmd_compile_ephemeral_with_stdin(
                 ExitCode::FAILURE
             }
             WedgeAction::EscalateKill | WedgeAction::EscalateKillProbeError => {
+                let stopped = stop_wedged_daemon(endpoint, served_by.as_ref()).await;
+                let lost = LostRequest::after_wedge_stop(stopped, crate::ipc::is_process_alive);
+                record_lost_request(endpoint, lost);
+                if super::env::direct_fallback_enabled() && lost.is_some() {
+                    return run_direct_fallback(
+                        endpoint,
+                        compiler,
+                        &args,
+                        &cwd,
+                        &stdin_bytes,
+                        "daemon wedged and was stopped",
+                        "post-wedge-kill",
+                    );
+                }
                 eprintln!(
                     "zccache[err][W]: daemon at {endpoint} stopped responding within \
                      the wedge budget and failed the follow-up probe; killing it so the \
                      next compile starts fresh — issue #666"
                 );
-                let stopped = stop_wedged_daemon(endpoint, served_by.as_ref()).await;
-                record_lost_request(
-                    endpoint,
-                    LostRequest::after_wedge_stop(stopped, crate::ipc::is_process_alive),
-                );
                 ExitCode::FAILURE
             }
         },
         CompileRecvOutcome::Failed(msg) => match msg.phase {
-            // #1170: this used to run the compiler directly, uncached, and
-            // mirror its exit code — so a daemon outage that compiled fine
-            // exited 0 and stayed invisible.
             FailurePhase::PreDispatch => {
-                super::unavailable::refuse_uncached_run(endpoint, compiler, &cwd, &msg.message)
+                if super::env::direct_fallback_enabled() {
+                    run_direct_fallback(
+                        endpoint,
+                        compiler,
+                        &args,
+                        &cwd,
+                        &stdin_bytes,
+                        &msg.message,
+                        "pre-dispatch",
+                    )
+                } else {
+                    super::unavailable::refuse_uncached_run(endpoint, compiler, &cwd, &msg.message)
+                }
             }
             FailurePhase::DeliveryUnknown | FailurePhase::ClosedAfterDispatch => {
                 record_lost_request(endpoint, msg.lost_request());
+                if super::env::direct_fallback_enabled()
+                    && (msg.phase == FailurePhase::ClosedAfterDispatch
+                        || daemon_confirmed_gone(endpoint, served_by.as_ref()).await)
+                {
+                    return run_direct_fallback(
+                        endpoint,
+                        compiler,
+                        &args,
+                        &cwd,
+                        &stdin_bytes,
+                        &msg.message,
+                        "post-dispatch-disconnect",
+                    );
+                }
                 eprintln!("zccache[err][R]: {msg}");
                 ExitCode::FAILURE
             }
@@ -646,13 +759,10 @@ pub(super) async fn cmd_link_ephemeral(
     cwd: NormalizedPath,
     client_env: Vec<(String, String)>,
 ) -> ExitCode {
-    // #1170 removed the local-fallback arm, which was the only consumer of
-    // the pre-move clones of `args`/`client_env` — nothing runs the tool
-    // locally any more, so nothing needs a second copy of its argv.
     let request = crate::protocol::Request::LinkEphemeral {
         client_pid: std::process::id(),
         tool: tool.into(),
-        args,
+        args: args.clone(),
         cwd: cwd.clone(),
         env: Some(client_env),
     };
@@ -672,7 +782,20 @@ pub(super) async fn cmd_link_ephemeral(
 
     match outcome {
         CompileRecvOutcome::Done(recv_result) => {
-            report_relay_outcome(endpoint, relay_link_response_to_stdio(recv_result))
+            let relay = relay_link_response_to_stdio(recv_result);
+            if should_fallback_on_relay(&relay) {
+                record_lost_request(endpoint, relay.lost_request());
+                return run_direct_fallback(
+                    endpoint,
+                    tool,
+                    &args,
+                    &cwd,
+                    &[],
+                    "daemon closed connection before returning a verdict",
+                    "closed-connection",
+                );
+            }
+            report_relay_outcome(endpoint, relay)
         }
         // #1170 change 2: classify before killing, as in `cmd_compile_ephemeral`.
         // Links are the requests most likely to be slow for legitimate reasons,
@@ -687,27 +810,60 @@ pub(super) async fn cmd_link_ephemeral(
                 ExitCode::FAILURE
             }
             WedgeAction::EscalateKill | WedgeAction::EscalateKillProbeError => {
+                let stopped = stop_wedged_daemon(endpoint, served_by.as_ref()).await;
+                let lost = LostRequest::after_wedge_stop(stopped, crate::ipc::is_process_alive);
+                record_lost_request(endpoint, lost);
+                if super::env::direct_fallback_enabled() && lost.is_some() {
+                    return run_direct_fallback(
+                        endpoint,
+                        tool,
+                        &args,
+                        &cwd,
+                        &[],
+                        "daemon wedged and was stopped",
+                        "post-wedge-kill",
+                    );
+                }
                 eprintln!(
                     "zccache[err][W]: daemon at {endpoint} stopped responding within \
                      the wedge budget on a Link and failed the follow-up probe; killing it \
                      so the next request starts fresh — issue #666"
                 );
-                let stopped = stop_wedged_daemon(endpoint, served_by.as_ref()).await;
-                record_lost_request(
-                    endpoint,
-                    LostRequest::after_wedge_stop(stopped, crate::ipc::is_process_alive),
-                );
                 ExitCode::FAILURE
             }
         },
         CompileRecvOutcome::Failed(msg) => match msg.phase {
-            // #1170: as in `cmd_compile_ephemeral` — a link/archive step is
-            // no more entitled to silently bypass the daemon than a compile.
             FailurePhase::PreDispatch => {
-                super::unavailable::refuse_uncached_run(endpoint, tool, &cwd, &msg.message)
+                if super::env::direct_fallback_enabled() {
+                    run_direct_fallback(
+                        endpoint,
+                        tool,
+                        &args,
+                        &cwd,
+                        &[],
+                        &msg.message,
+                        "pre-dispatch",
+                    )
+                } else {
+                    super::unavailable::refuse_uncached_run(endpoint, tool, &cwd, &msg.message)
+                }
             }
             FailurePhase::DeliveryUnknown | FailurePhase::ClosedAfterDispatch => {
                 record_lost_request(endpoint, msg.lost_request());
+                if super::env::direct_fallback_enabled()
+                    && (msg.phase == FailurePhase::ClosedAfterDispatch
+                        || daemon_confirmed_gone(endpoint, served_by.as_ref()).await)
+                {
+                    return run_direct_fallback(
+                        endpoint,
+                        tool,
+                        &args,
+                        &cwd,
+                        &[],
+                        &msg.message,
+                        "post-dispatch-disconnect",
+                    );
+                }
                 eprintln!("zccache[err][R]: {msg}");
                 ExitCode::FAILURE
             }

@@ -82,10 +82,11 @@ pub(crate) use env_policy::lock_watchdog_disabled_by;
 pub use env_policy::owned_env_flag_enabled;
 pub use env_policy::{
     cache_test_binaries_enabled, colocate_requested, daemon_spawn_disabled, diag_cwd_enabled,
-    link_retry_disabled, lock_watchdog_enabled, mtime_floor_disable_requested,
-    native_crash_capture_enabled, no_spawn_error, owned_flag_enabled, pack_artifacts_enabled,
-    probe_bypass_enabled, quiet_enabled, summary_verbose_enabled, zccache_disabled,
-    EnvironmentVariableDeclaration, EnvironmentVariableKind, PathSetting, CACHE_TEST_BINS_ENV,
+    direct_fallback_enabled, link_retry_disabled, lock_watchdog_enabled,
+    mtime_floor_disable_requested, native_crash_capture_enabled, no_spawn_error,
+    owned_flag_enabled, pack_artifacts_enabled, probe_bypass_enabled, quiet_enabled,
+    summary_verbose_enabled, zccache_disabled, EnvironmentVariableDeclaration,
+    EnvironmentVariableKind, PathSetting, CACHE_TEST_BINS_ENV, DIRECT_FALLBACK_ENV,
     ENVIRONMENT_VARIABLES, LOCK_WATCHDOG_ENV, NATIVE_CRASH_CAPTURE_ENV, NO_SPAWN_ENV,
     SOLDR_LOCK_WATCHDOG_ENV,
 };

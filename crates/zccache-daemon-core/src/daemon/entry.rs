@@ -699,9 +699,11 @@ fn run_server(args: Args) {
     }
 }
 
-/// Shorter than the client's 10 s no-daemon grace, so a retry that wins still
-/// has a client waiting for it.
-const EXIT_WINDOW_BIND_BUDGET: std::time::Duration = std::time::Duration::from_secs(8);
+/// Long enough to wait out a retiring predecessor's `shutdown_persistence`
+/// flush (up to ~12 s on large caches) while staying comfortably inside the
+/// client's 30 s recovery budget so handoff succeeds cleanly without tripping
+/// the spawn circuit breaker.
+const EXIT_WINDOW_BIND_BUDGET: std::time::Duration = std::time::Duration::from_secs(15);
 const EXIT_WINDOW_BIND_PAUSE: std::time::Duration = std::time::Duration::from_millis(50);
 
 fn init_tracing(level: &str) {
