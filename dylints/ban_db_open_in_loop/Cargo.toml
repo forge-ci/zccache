@@ -1,0 +1,22 @@
+[package]
+name = "ban_db_open_in_loop"
+version = "0.1.0"
+description = "Open a database handle once outside a loop and reuse it (#2443)"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# Match the dylint_linting pin used by the sibling dylints — same toolchain
+# (rust-toolchain.toml here), same upstream commit.
+dylint_linting = "=6.3.2"
+
+[dev-dependencies]
+dylint_testing = "=6.3.2"
+
+[package.metadata.rust-analyzer]
+rustc_private = true
+
+[workspace]
