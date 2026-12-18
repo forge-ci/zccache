@@ -21,8 +21,9 @@ Custom Rust lints used by this workspace.
 - `ban_resident_artifact_publication`: confines resident entries to the provisional owner (#1965).
 
 - `ban_sweep_under_exclusion`: confines raw tree deletion to approved cleanup owners (#1964; guard lifetime enforcement is in progress).
+- `ban_db_open_in_loop`: bans opening a `fjall::Database` / `FjallMetadataStore` / `rusqlite::Connection` inside a loop or iterator closure; open once and reuse (#2443).
 
-All seventeen libraries run under `cargo-dylint` / `dylint-link` 6.6.0 on the
+All eighteen libraries run under `cargo-dylint` / `dylint-link` 6.6.0 on the
 pinned `nightly-2026-11-13` toolchain (with `dylint_linting` / `dylint_testing`
 `=6.3.2` for `toml ^1.1` compatibility with `kernal-api`). Soldr downloads the
 published tools and driver. Each crate uses `dylint-link` to emit the

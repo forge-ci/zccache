@@ -1,0 +1,11 @@
+# Each non-empty, non-comment line is matched against the tail of each source
+# file path (slashes normalized). Entries are intentional per-iteration opens.
+#
+# DO NOT add an entry without a comment explaining why the handle cannot be
+# opened once outside the loop.
+
+# Daemon startup: `DaemonServer::bind` opens the Fjall store, and the #2106
+# loop retries the whole bind only while a previous daemon is still exiting
+# and holds the endpoint. Each failed attempt drops its server, so at most one
+# store is open; the loop is bounded by EXIT_WINDOW_BIND_BUDGET.
+crates/zccache-daemon-core/src/daemon/entry.rs

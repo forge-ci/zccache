@@ -1,0 +1,52 @@
+error: `fjall::Database::open` returns a freshly opened database handle, inside a loop body; open the handle once outside the loop and reuse it (zccache#2443)
+  --> $DIR/disallowed.rs:59:18
+   |
+LL |         let db = fjall::Database::open("kv");
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[deny(ban_db_open_in_loop)]` on by default
+
+error: `rusqlite::Connection::open` returns a freshly opened database handle, inside a loop body; open the handle once outside the loop and reuse it (zccache#2443)
+  --> $DIR/disallowed.rs:60:20
+   |
+LL |         let conn = rusqlite::Connection::open("state.db");
+   |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `MetadataStore::open` returns a freshly opened database handle, inside a loop body; open the handle once outside the loop and reuse it (zccache#2443)
+  --> $DIR/disallowed.rs:61:9
+   |
+LL |         MetadataStore::open("kv").unwrap().put(key);
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `index::record` opens a handle per call; call `index::record_in` with a handle opened once, inside a loop body; open the handle once outside the loop and reuse it (zccache#2443)
+  --> $DIR/disallowed.rs:62:9
+   |
+LL |         index::record("kv", key);
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `record_one` opens a database handle on every call (via `MetadataStore::open`), inside a loop body; open the handle once outside the loop and reuse it (zccache#2443)
+  --> $DIR/disallowed.rs:66:9
+   |
+LL |         record_one("kv", "k");
+   |         ^^^^^^^^^^^^^^^^^^^^^
+
+error: `record_through_two_helpers` opens a database handle on every call (via `record_one`), inside a loop body; open the handle once outside the loop and reuse it (zccache#2443)
+  --> $DIR/disallowed.rs:70:9
+   |
+LL |         record_through_two_helpers("kv", "k");
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `MetadataStore::open` returns a freshly opened database handle, inside an iterator closure; open the handle once outside the loop and reuse it (zccache#2443)
+  --> $DIR/disallowed.rs:73:32
+   |
+LL |     keys.iter().for_each(|key| MetadataStore::open("kv").unwrap().put(key));
+   |                                ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `fjall::Database::open` returns a freshly opened database handle, inside an iterator closure; open the handle once outside the loop and reuse it (zccache#2443)
+  --> $DIR/disallowed.rs:74:46
+   |
+LL |     let opened: Vec<_> = keys.iter().map(|_| fjall::Database::open("kv")).collect();
+   |                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: aborting due to 8 previous errors
+
