@@ -122,6 +122,7 @@ env_keys! {
     SoldrLockWatchdog = "SOLDR_LOCK_WATCHDOG",
     SoldrPorcelain = "SOLDR_PORCELAIN",
     SoldrRemoteGateHost = "SOLDR_REMOTE_GATE_HOST",
+    SoldrRemoteGateRef = "SOLDR_REMOTE_GATE_REF",
     SoldrRustcWrapper = "SOLDR_RUSTC_WRAPPER",
     SoldrSkipCargoRegistrySave = "SOLDR_SKIP_CARGO_REGISTRY_SAVE",
     SoldrTargetCacheTarThreads = "SOLDR_TARGET_CACHE_TAR_THREADS",
