@@ -562,6 +562,10 @@ mod perf_tests;
 mod json_tests;
 
 #[cfg(test)]
+#[path = "staged_paths_env_dep_tests.rs"]
+mod env_dep_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
