@@ -114,8 +114,8 @@ class SummaryNeedsEveryJobTest(unittest.TestCase):
         summary = jobs["ci-summary"]
         self.assertEqual(set(summary["needs"]), gated)
         self.assertEqual(summary["name"], "CI summary")
-        # The closing-PR run only cancels its queued siblings; it reports nothing.
-        self.assertEqual(summary["if"], "${{ always() && github.event.action != 'closed' }}")
+        # Survives upstream failure; skips only cancelled and closing-PR runs.
+        self.assertEqual(summary["if"], "${{ !cancelled() && github.event.action != 'closed' }}")
 
 
 class WorkflowOwnershipTest(unittest.TestCase):
