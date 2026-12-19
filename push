@@ -12,7 +12,14 @@ fleet (`remote-gate.py auto <repo> --prooft`), which verifies the returned
 commit before handing off to `prooft --push` (which sees HEAD is already
 attested and runs only the push and PR steps). On exit 75 (all Dells
 unreachable or draining), `./push` falls back to local `prooft --push`. Any
-other remote failure exits immediately without local fallback.
+other remote failure exits immediately without local fallback, naming the
+failure and `--local` on stderr.
+
+`remote-gate.py` runs from a cached snapshot of the gh-runner checkout's
+freshly fetched `origin/main`, never from its working tree: that checkout is
+often parked on an old agent branch whose retired fleet policy refuses every
+Dell. `SOLDR_REMOTE_GATE_REF=worktree` runs the working tree as-is (for
+developing remote-gate); any other value pins that ref.
 
 Set `SOLDR_PUSH_LOCAL=1` (or pass `--local`) to force local execution, or
 `SOLDR_REMOTE_GATE_HOST=<host>` to target a specific fleet host instead of
@@ -27,6 +34,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 
@@ -51,6 +59,105 @@ def find_remote_gate(
         if candidate.is_file():
             return candidate
     return None
+
+
+def _git_out(root: Path, *args: str, timeout: float = 30) -> str | None:
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(root), *args],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return proc.stdout.strip() if proc.returncode == 0 else None
+
+
+def _snapshot_cache(env: Mapping[str, str]) -> Path:
+    base = env.get("XDG_CACHE_HOME", "").strip() or str(
+        Path(env.get("HOME", "").strip() or Path.home()) / ".cache"
+    )
+    return Path(base) / "soldr-push" / "gh-runner"
+
+
+def fresh_remote_gate(
+    worktree_gate: Path,
+    env: Mapping[str, str],
+    git: Callable[..., str | None] = _git_out,
+) -> Path:
+    """Run remote-gate from a snapshot of gh-runner `origin/main`, not its working tree.
+
+    Port of forge-ci/soldr#5197; shares soldr's `~/.cache/soldr-push/gh-runner/<sha>`
+    snapshots. The sibling gh-runner checkout is often parked on an old agent
+    branch; running its working-tree `remote-gate.py` replays retired fleet
+    policy (a stale storage check refused every Dell after gh-runner#1538). Set
+    `SOLDR_REMOTE_GATE_REF=worktree` to run the checkout as-is, or another ref
+    to pin it. A non-git copy is used as-is.
+    """
+    root = worktree_gate.parent.parent
+    ref = env.get("SOLDR_REMOTE_GATE_REF", "").strip() or "origin/main"
+    if ref == "worktree" or git(root, "rev-parse", "--git-dir") is None:
+        return worktree_gate
+    if (
+        ref == "origin/main"
+        and git(root, "fetch", "--quiet", "origin", "main", timeout=60) is None
+    ):
+        print(
+            f"push: could not fetch {root} origin/main; using the last fetched one",
+            file=sys.stderr,
+        )
+    sha = git(root, "rev-parse", "--verify", f"{ref}^{{commit}}")
+    if not sha:
+        print(
+            f"push: cannot resolve {ref} in {root}; running its working tree as-is "
+            "(may be stale; set SOLDR_REMOTE_GATE_REF or use --local)",
+            file=sys.stderr,
+        )
+        return worktree_gate
+    cache = _snapshot_cache(env)
+    snapshot = cache / sha
+    gate = snapshot / "scripts" / "remote-gate.py"
+    if gate.is_file():
+        return gate
+    cache.mkdir(parents=True, exist_ok=True)
+    staging = cache / f".{sha}.{os.getpid()}"
+    shutil.rmtree(staging, ignore_errors=True)
+    staging.mkdir()
+    try:
+        archive = subprocess.run(
+            ["git", "-C", str(root), "archive", "--format=tar", sha],
+            capture_output=True,
+            timeout=120,
+            check=True,
+        )
+        subprocess.run(
+            ["tar", "-x", "-C", str(staging)],
+            input=archive.stdout,
+            timeout=120,
+            check=True,
+        )
+        staging.rename(snapshot)
+    except (OSError, subprocess.SubprocessError) as exc:
+        shutil.rmtree(staging, ignore_errors=True)
+        if not gate.is_file():
+            print(
+                f"push: cannot snapshot gh-runner {sha[:12]} ({exc}); "
+                f"running {root} working tree as-is",
+                file=sys.stderr,
+            )
+            return worktree_gate
+    for old in sorted(
+        (
+            p
+            for p in cache.iterdir()
+            if p.is_dir() and not p.name.startswith(".") and p != snapshot
+        ),
+        key=lambda p: p.stat().st_mtime,
+    )[:-2]:
+        shutil.rmtree(old, ignore_errors=True)
+    return gate
 
 
 def prooft_argv(forwarded: Sequence[str]) -> list[str]:
@@ -130,6 +237,7 @@ def main(
     if not should_bypass_remote(raw_argv, environ):
         remote_gate = find_remote_gate(root, environ)
         if remote_gate is not None:
+            remote_gate = fresh_remote_gate(remote_gate, environ)
             code = runner(remote_gate_argv(remote_gate, root, environ))
             if code == EX_TEMPFAIL:
                 print(
@@ -137,6 +245,11 @@ def main(
                     file=sys.stderr,
                 )
             elif code != 0:
+                print(
+                    f"push: remote gate failed (exit {code}); nothing was pushed. "
+                    "Fix the cause above, or attest locally with ./push --local.",
+                    file=sys.stderr,
+                )
                 return code
 
     return handoff(prooft_argv(forwarded))

@@ -154,7 +154,9 @@ def test_remote_offload_failure_propagates_without_local_fallback(
     assert code == remote_rc
     assert len(ran) == 1
     assert execed == []
-    assert capsys.readouterr().err == ""
+    err = capsys.readouterr().err
+    assert f"remote gate failed (exit {remote_rc}); nothing was pushed" in err
+    assert "./push --local" in err
 
 
 def test_local_flag_bypasses_remote_and_is_stripped(tmp_path: Path) -> None:
@@ -414,3 +416,79 @@ def test_soldr_is_paired_detects_registration_or_credential(tmp_path: Path) -> N
     cred.parent.mkdir(parents=True)
     cred.write_text("{}", encoding="utf-8")
     assert push.soldr_is_paired({"SOLDR_HOME": str(soldr_home)})
+
+
+def _git(cwd: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", "-C", str(cwd), *args],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+
+
+def _gh_runner_with_parked_branch(tmp_path: Path) -> tuple[Path, str]:
+    """A gh-runner clone parked on an old agent branch while `origin/main` carries
+    a newer remote-gate.py (the 2026-12-18 stale storage-policy regression,
+    forge-ci/soldr#5197). Returns the clone and the fresh `origin/main` SHA."""
+    upstream = tmp_path / "upstream"
+    upstream.mkdir()
+    _git(upstream, "init", "-q", "-b", "main")
+    _git(upstream, "config", "user.email", "t@example.com")
+    _git(upstream, "config", "user.name", "t")
+    _git(upstream, "config", "commit.gpgsign", "false")
+    gate = upstream / "scripts" / "remote-gate.py"
+    gate.parent.mkdir()
+    gate.write_text("# stale policy\n", encoding="utf-8")
+    _git(upstream, "add", "-A")
+    _git(upstream, "commit", "-q", "-m", "stale")
+    clone = tmp_path / "gh-runner"
+    _git(tmp_path, "clone", "-q", str(upstream), str(clone))
+    _git(clone, "checkout", "-q", "-b", "parked-agent-branch")
+    gate.write_text("# fresh policy\n", encoding="utf-8")
+    _git(upstream, "commit", "-q", "-am", "fresh")
+    return clone, _git(upstream, "rev-parse", "HEAD")
+
+
+def test_fresh_remote_gate_runs_origin_main_not_parked_worktree(
+    tmp_path: Path,
+) -> None:
+    push = _load_push()
+    clone, fresh_sha = _gh_runner_with_parked_branch(tmp_path)
+    worktree_gate = clone / "scripts" / "remote-gate.py"
+    env = {"XDG_CACHE_HOME": str(tmp_path / "cache")}
+
+    gate = push.fresh_remote_gate(worktree_gate, env)
+
+    cache = tmp_path / "cache" / "soldr-push" / "gh-runner"
+    assert gate == cache / fresh_sha / "scripts" / "remote-gate.py"
+    assert gate.read_text(encoding="utf-8") == "# fresh policy\n"
+    assert worktree_gate.read_text(encoding="utf-8") == "# stale policy\n"
+    assert push.fresh_remote_gate(worktree_gate, env) == gate
+
+
+def test_fresh_remote_gate_worktree_opt_out_and_non_git_copy(tmp_path: Path) -> None:
+    push = _load_push()
+    clone, _ = _gh_runner_with_parked_branch(tmp_path)
+    worktree_gate = clone / "scripts" / "remote-gate.py"
+    cache = str(tmp_path / "cache")
+    env = {"XDG_CACHE_HOME": cache, "SOLDR_REMOTE_GATE_REF": "worktree"}
+    assert push.fresh_remote_gate(worktree_gate, env) == worktree_gate
+
+    plain = _make_remote_gate(tmp_path / "plain-copy")
+    assert push.fresh_remote_gate(plain, {"XDG_CACHE_HOME": cache}) == plain
+
+
+def test_fresh_remote_gate_unresolvable_ref_warns_and_uses_worktree(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    push = _load_push()
+    clone, _ = _gh_runner_with_parked_branch(tmp_path)
+    worktree_gate = clone / "scripts" / "remote-gate.py"
+    env = {
+        "XDG_CACHE_HOME": str(tmp_path / "cache"),
+        "SOLDR_REMOTE_GATE_REF": "no-such-ref",
+    }
+
+    assert push.fresh_remote_gate(worktree_gate, env) == worktree_gate
+    assert "cannot resolve no-such-ref" in capsys.readouterr().err
