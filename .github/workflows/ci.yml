@@ -18,6 +18,7 @@ on:
 # run per group, so a shared group silently drops queued main-push SHAs.
 # PRs key on their number and also trigger on `closed`: a merged or closed PR
 # starts one run whose jobs all skip, which cancels its still-queued runs.
+# A merged PR's closing run may not carry the PR ref, so cancel keys on the event.
 # Workflow-level floor. The msrv job overrides this with its own block
 # (job-level permissions replace, not merge) because it needs
 # actions: write for cache eviction.
@@ -27,7 +28,7 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || (github.ref == 'refs/heads/main' && github.run_id || github.ref) }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref != 'refs/heads/main' }}
 
 env:
   CARGO_TERM_COLOR: always
