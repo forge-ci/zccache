@@ -2,6 +2,7 @@
 
 use super::*;
 
+mod codegen_backend;
 pub(super) mod library_inputs;
 mod library_inventory;
 pub(super) mod library_metadata;
@@ -156,6 +157,16 @@ pub(super) fn build_rustc_compile_context(
     let compiler_hash = compiler_hash_cache
         .get_or_hash_rustc_identity_with_env(compiler_identity_path.as_path(), client_env)
         .unwrap_or(COMPILER_HASH_UNAVAILABLE);
+    let backends = codegen_backend::plugin_paths(&rustc_args, cwd)
+        .into_iter()
+        .map(|(index, path)| {
+            (
+                index,
+                compiler_hash_cache.get_or_hash_codegen_backend(&path),
+            )
+        })
+        .collect::<Vec<_>>();
+    codegen_backend::key_by_content(&mut rustc_args, backends);
     if let Some(product) = link_key::linked_product(&rustc_args) {
         let linker_hash = rustc_args.linker.as_ref().map(|linker| {
             compiler_hash_cache
@@ -209,6 +220,16 @@ pub(super) async fn build_rustc_compile_context_async(
         .get_or_hash_rustc_identity_with_env_async(compiler_identity_path.as_path(), client_env)
         .await
         .unwrap_or(COMPILER_HASH_UNAVAILABLE);
+    let mut backends = Vec::new();
+    for (index, path) in codegen_backend::plugin_paths(&rustc_args, cwd) {
+        backends.push((
+            index,
+            compiler_hash_cache
+                .get_or_hash_codegen_backend_async(&path)
+                .await,
+        ));
+    }
+    codegen_backend::key_by_content(&mut rustc_args, backends);
     if let Some(product) = link_key::linked_product(&rustc_args) {
         let linker_hash = match rustc_args.linker.as_ref() {
             Some(linker) => Some(
