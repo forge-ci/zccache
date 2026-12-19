@@ -292,8 +292,8 @@ pub(in crate::daemon::server) fn rehydrate_rustc_out_dir_depfile(
             "rustc dep-info lacks an OUT_DIR env dependency",
         )
     })?;
-    let old_out_dir = std::str::from_utf8(old_out_dir)
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    let old_out_dir = decode_rustc_env_dep_value(old_out_dir)?;
+    let old_out_dir = old_out_dir.as_str();
     if !Path::new(old_out_dir).is_absolute() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -304,6 +304,7 @@ pub(in crate::daemon::server) fn rehydrate_rustc_out_dir_depfile(
     if old_out_dir == current {
         return Ok(());
     }
+    let current_escaped = escape_rustc_env_dep_value(&current);
     // A certificate names its one generated input; the root-relative rule
     // (zccache#1955) rebases every path beneath OUT_DIR, so match the
     // directory with a trailing separator.
@@ -328,7 +329,7 @@ pub(in crate::daemon::server) fn rehydrate_rustc_out_dir_depfile(
     for line in bytes.split_inclusive(|byte| *byte == b'\n') {
         if line.starts_with(PREFIX) {
             rewritten.extend_from_slice(PREFIX);
-            rewritten.extend_from_slice(current.as_bytes());
+            rewritten.extend_from_slice(current_escaped.as_bytes());
             if line.ends_with(b"\r\n") {
                 rewritten.extend_from_slice(b"\r\n");
             } else if line.ends_with(b"\n") {
@@ -388,8 +389,8 @@ pub(in crate::daemon::server) fn rehydrate_rustc_env_dep_depfile(
             format!("rustc dep-info lacks a {env_var} env dependency"),
         )
     })?;
-    let old_value = std::str::from_utf8(old_value)
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    let old_value = decode_rustc_env_dep_value(old_value)?;
+    let old_value = old_value.as_str();
     if !Path::new(old_value).is_absolute() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -400,6 +401,7 @@ pub(in crate::daemon::server) fn rehydrate_rustc_env_dep_depfile(
     if old_value == current {
         return Ok(());
     }
+    let current_escaped = escape_rustc_env_dep_value(&current);
     let mut replacements: Vec<(String, String)> = Vec::new();
     if is_dir {
         let sep = std::path::MAIN_SEPARATOR;
@@ -422,7 +424,7 @@ pub(in crate::daemon::server) fn rehydrate_rustc_env_dep_depfile(
     for line in bytes.split_inclusive(|byte| *byte == b'\n') {
         if line.starts_with(prefix_bytes) {
             rewritten.extend_from_slice(prefix_bytes);
-            rewritten.extend_from_slice(current.as_bytes());
+            rewritten.extend_from_slice(current_escaped.as_bytes());
             if line.ends_with(b"\r\n") {
                 rewritten.extend_from_slice(b"\r\n");
             } else if line.ends_with(b"\n") {
@@ -484,6 +486,54 @@ fn atomic_replace_bytes_with(
         let _ = detach();
     }
     replace_path(&temporary, path)
+}
+
+/// Decode the value of a rustc `# env-dep:NAME=value` line.
+///
+/// rustc writes `\\`, `\n` and `\r` for backslash, newline and carriage return
+/// (`rustc_interface::passes::escape_dep_env`), and Cargo rejects every other
+/// escape (forge-ci/soldr#5214). Every Windows path contains backslashes, so
+/// the recorded value must be decoded before it is compared with a native
+/// path or used to find Make prerequisites. A value Cargo could not parse is
+/// refused, which turns the hit into a soft miss.
+pub(in crate::daemon::server) fn decode_rustc_env_dep_value(raw: &[u8]) -> io::Result<String> {
+    let raw = std::str::from_utf8(raw)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    let mut decoded = String::with_capacity(raw.len());
+    let mut chars = raw.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            decoded.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('\\') => decoded.push('\\'),
+            Some('n') => decoded.push('\n'),
+            Some('r') => decoded.push('\r'),
+            other => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("rustc dep-info env-dep has an invalid escape: {other:?}"),
+                ))
+            }
+        }
+    }
+    Ok(decoded)
+}
+
+/// Encode a value for a rustc `# env-dep:NAME=value` line exactly as rustc
+/// does, so Cargo reads back the native path (forge-ci/soldr#5214).
+pub(in crate::daemon::server) fn escape_rustc_env_dep_value(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len());
+    for c in value.chars() {
+        match c {
+            '\n' => escaped.push_str("\\n"),
+            '\r' => escaped.push_str("\\r"),
+            '\\' => escaped.push_str("\\\\"),
+            _ => escaped.push(c),
+        }
+    }
+    escaped
 }
 
 /// Quote one path token using the Make depfile spelling emitted by Clang and
@@ -589,13 +639,16 @@ mod tests {
             "libsqlite3_sys.d: {}\n{}:\n# env-dep:OUT_DIR={}\n",
             String::from_utf8_lossy(&old_generated),
             String::from_utf8_lossy(&old_generated),
-            a_text
+            escape_rustc_env_dep_value(&a_text)
         );
         std::fs::write(&depfile, original).expect("dep-info fixture");
         rehydrate_rustc_out_dir_depfile(&depfile, &b, Some("bindgen.rs")).expect("rebase dep-info");
         let text = std::fs::read_to_string(&depfile).expect("rebased dep-info");
         assert!(text.contains(&String::from_utf8_lossy(&new_generated).into_owned()));
-        assert!(text.contains(&format!("# env-dep:OUT_DIR={b_text}")));
+        assert!(text.contains(&format!(
+            "# env-dep:OUT_DIR={}",
+            escape_rustc_env_dep_value(&b_text)
+        )));
         assert!(
             !text.contains(a_text.as_ref()),
             "no A path may leak into B dep-info"
@@ -608,8 +661,8 @@ mod tests {
         let depfile = temp.path().join("libsqlite3_sys.d");
         let a = temp.path().join("checkout/target/build/libsqlite3-sys/out");
         let b = a.join("child");
-        let a_text = a.to_string_lossy();
-        let b_text = b.to_string_lossy();
+        let a_text = escape_rustc_env_dep_value(&a.to_string_lossy());
+        let b_text = escape_rustc_env_dep_value(&b.to_string_lossy());
         let old_generated =
             quote_make_depfile_path(a.join("bindgen.rs").to_string_lossy().as_bytes());
         let new_generated =
@@ -642,7 +695,7 @@ mod tests {
         let b = temp.path().join("checkout-b/out");
         let original = format!(
             "libsqlite3_sys.d: src/lib.rs\n# env-dep:OUT_DIR={}\n",
-            a.display()
+            escape_rustc_env_dep_value(&a.to_string_lossy())
         );
         std::fs::write(&depfile, &original).expect("dep-info fixture");
         assert!(rehydrate_rustc_out_dir_depfile(&depfile, &b, Some("bindgen.rs")).is_err());
@@ -667,15 +720,19 @@ mod tests {
         std::fs::write(
             &depfile,
             format!(
-                "serde.d: {}\n# env-dep:OUT_DIR={a_text}\n",
-                String::from_utf8_lossy(&old_generated)
+                "serde.d: {}\n# env-dep:OUT_DIR={}\n",
+                String::from_utf8_lossy(&old_generated),
+                escape_rustc_env_dep_value(&a_text)
             ),
         )
         .expect("dep-info fixture");
         rehydrate_rustc_out_dir_depfile(&depfile, &b, Some("private.rs")).expect("rebase dep-info");
         let text = std::fs::read_to_string(&depfile).expect("rebased dep-info");
         assert!(text.contains(&String::from_utf8_lossy(&new_generated).into_owned()));
-        assert!(text.contains(&format!("# env-dep:OUT_DIR={b_text}")));
+        assert!(text.contains(&format!(
+            "# env-dep:OUT_DIR={}",
+            escape_rustc_env_dep_value(&b_text)
+        )));
         assert!(!text.contains(a_text.as_ref()));
     }
 
@@ -690,7 +747,7 @@ mod tests {
         let mut original = b"b.d: ".to_vec();
         original.extend_from_slice(&old_quoted);
         original.extend_from_slice(b"\r\n# env-dep:OUT_DIR=");
-        original.extend_from_slice(a.to_string_lossy().as_bytes());
+        original.extend_from_slice(escape_rustc_env_dep_value(&a.to_string_lossy()).as_bytes());
         original.extend_from_slice(b"\r\n");
         std::fs::write(&depfile, original).expect("dep-info fixture");
         rehydrate_rustc_out_dir_depfile(&depfile, &b, Some("bindgen.rs")).expect("rebase dep-info");
@@ -700,11 +757,11 @@ mod tests {
         assert!(bytes
             .windows(new_quoted.len())
             .any(|window| window == new_quoted));
-        let b_text = b.to_string_lossy();
+        let b_text = escape_rustc_env_dep_value(&b.to_string_lossy());
         assert!(bytes
             .windows(b_text.len())
             .any(|window| window == b_text.as_bytes()));
-        let a_text = a.to_string_lossy();
+        let a_text = escape_rustc_env_dep_value(&a.to_string_lossy());
         assert!(!bytes
             .windows(a_text.len())
             .any(|window| window == a_text.as_bytes()));

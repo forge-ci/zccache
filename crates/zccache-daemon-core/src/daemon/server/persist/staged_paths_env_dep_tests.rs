@@ -124,8 +124,13 @@ fn manifest_rebase_writes_rustc_escaped_env_deps_and_rebases_sources() {
 
     rehydrate_rustc_env_dep_depfile(&depfile, "CARGO_MANIFEST_DIR", &b, true)
         .expect("rebase CARGO_MANIFEST_DIR");
-    rehydrate_rustc_env_dep_depfile(&depfile, "CARGO_MANIFEST_PATH", &b.join("Cargo.toml"), false)
-        .expect("rebase CARGO_MANIFEST_PATH");
+    rehydrate_rustc_env_dep_depfile(
+        &depfile,
+        "CARGO_MANIFEST_PATH",
+        &b.join("Cargo.toml"),
+        false,
+    )
+    .expect("rebase CARGO_MANIFEST_PATH");
 
     let text = std::fs::read_to_string(&depfile).expect("rebased dep-info");
     assert_eq!(
