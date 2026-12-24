@@ -2,6 +2,7 @@
 
 use super::super::super::*;
 use super::super::error_cache::compile_failure_stderr;
+use super::passthrough::Passthrough;
 use super::system_includes::{discover_system_includes, SystemIncludesOutcome};
 use super::time_macros::{find_time_macro_use, warn_time_macro_uncacheable};
 use crate::daemon::compile_journal::record_passthrough_reason;
@@ -37,6 +38,8 @@ pub(super) struct ParsedRequestArguments {
     pub(super) dependency_mode: DependencyDiscoveryMode,
     pub(super) worktree_root: Option<NormalizedPath>,
     pub(super) effective_args: Vec<String>,
+    /// Flags `effective_compile_args` added to the expanded client arguments.
+    pub(super) injected_args: usize,
     pub(super) request_cache_key_root: Option<NormalizedPath>,
 }
 
@@ -83,6 +86,7 @@ pub(super) async fn prepare_request_arguments(
         worktree_root.as_ref(),
     )
     .or(worktree_root);
+    let expanded_len = expanded_args.len();
     let effective_args = effective_compile_args(
         expanded_args,
         compiler_path,
@@ -90,13 +94,14 @@ pub(super) async fn prepare_request_arguments(
         worktree_root.as_ref(),
         client_env.as_deref(),
     );
+    let injected_args = effective_args.len() - expanded_len;
 
     if let Some(response) = prepare_dylint_request(
         state,
         &sid,
         compiler_path,
         &effective_args,
-        raw_args,
+        Passthrough::new(raw_args, &effective_args, injected_args),
         cwd,
         &mut client_env,
         stdin,
@@ -128,6 +133,7 @@ pub(super) async fn prepare_request_arguments(
         dependency_mode,
         worktree_root,
         effective_args,
+        injected_args,
         request_cache_key_root,
     })
 }
@@ -138,7 +144,7 @@ pub(super) async fn prepare_dylint_request(
     sid: &SessionId,
     compiler_path: &Path,
     effective_args: &[String],
-    raw_args: &[String],
+    passthrough: Passthrough<'_>,
     cwd: &Path,
     client_env: &mut Option<Vec<(String, String)>>,
     stdin: &[u8],
@@ -231,18 +237,9 @@ pub(super) async fn prepare_dylint_request(
         &format!("non-cacheable: Dylint cache disabled: {reason}"),
     );
     record_passthrough_reason(reason);
-    let response = run_compiler_direct(
-        state,
-        &bypass_compiler,
-        raw_args,
-        cwd,
-        &state.sessions,
-        sid,
-        client_env,
-        stdin,
-        state.depfile_tmpdir.as_path(),
-    )
-    .await;
+    let response = passthrough
+        .run(state, &bypass_compiler, cwd, sid, client_env, stdin)
+        .await;
     Some(prepend_compile_stderr(response, diagnostic.as_bytes()))
 }
 
@@ -388,7 +385,7 @@ pub(super) async fn parse_single_compile_request(
     sid: &SessionId,
     compiler: &NormalizedPath,
     effective_args: &[String],
-    raw_args: &[String],
+    passthrough: Passthrough<'_>,
     cwd: &Path,
     worktree_root: Option<&NormalizedPath>,
     system_includes: Vec<NormalizedPath>,
@@ -435,18 +432,9 @@ pub(super) async fn parse_single_compile_request(
                 )
                 .map_err(Box::new)?;
             }
-            let response = run_compiler_direct(
-                state,
-                compiler,
-                raw_args,
-                cwd,
-                &state.sessions,
-                sid,
-                &client_env,
-                &stdin,
-                state.depfile_tmpdir.as_path(),
-            )
-            .await;
+            let response = passthrough
+                .run(state, compiler, cwd, sid, &client_env, &stdin)
+                .await;
             if refused_test_harness {
                 test_harness_admission::observe_skipped_harness_outputs(
                     compiler_str,
@@ -550,18 +538,9 @@ pub(super) async fn parse_single_compile_request(
             tracker.record_non_cacheable()
         });
         return Err(Box::new(
-            run_compiler_direct(
-                state,
-                compiler,
-                raw_args,
-                cwd,
-                &state.sessions,
-                sid,
-                &client_env,
-                &stdin,
-                state.depfile_tmpdir.as_path(),
-            )
-            .await,
+            passthrough
+                .run(state, compiler, cwd, sid, &client_env, &stdin)
+                .await,
         ));
     }
 
