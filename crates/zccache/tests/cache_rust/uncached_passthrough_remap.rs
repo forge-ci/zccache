@@ -259,7 +259,7 @@ fn compile(project: &Path, envs: &[(EnvKey, PathBuf)], args: &[&str], stdin: &st
         .env_remove_key(EnvKey::ZccacheDisable)
         .env_keys(envs)
         .env_key(EnvKey::ZccacheWorktreeRoot, project)
-        .env("OUT_DIR", project.join("out"))
+        .env_key(EnvKey::OutDir, project.join("out"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
