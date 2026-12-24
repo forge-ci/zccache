@@ -18,6 +18,31 @@ fn write(project: &Path, name: &str, contents: &str) {
         .expect("old fixture mtime");
 }
 
+/// Appended to every fixture build script. It drives the native toolchain
+/// directly so a fixture has no registry dependency: with `--offline`, `cc='1'`
+/// resolved only on a host that had already downloaded the newest version
+/// (#2466).
+const NATIVE_TOOLS: &str = r#"
+fn msvc() -> bool {
+    std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc")
+}
+
+fn run(command: &mut std::process::Command) {
+    let status = command.status().expect("native tool");
+    assert!(status.success(), "{command:?}: {status}");
+}
+
+fn compile(object: &std::path::Path, define: &[&str]) {
+    if msvc() {
+        let mut output = std::ffi::OsString::from("/Fo");
+        output.push(object);
+        run(std::process::Command::new("cl").args(["/nologo", "/c"]).args(define.iter().map(|d| format!("/D{d}"))).arg(output).arg("c/foo.c"));
+    } else {
+        run(std::process::Command::new("cc").args(["-c", "-fPIC"]).args(define.iter().map(|d| format!("-D{d}"))).arg("-o").arg(object).arg("c/foo.c"));
+    }
+}
+"#;
+
 fn outcomes(cache: &Path, crate_name: &str) -> Vec<String> {
     let mut result = Vec::new();
     for entry in std::fs::read_dir(cache).expect("cache directory") {
@@ -119,7 +144,11 @@ fn write_archive_workspace(project: &Path) {
         "rust-toolchain.toml",
         include_str!("../../../../rust-toolchain.toml"),
     );
-    write(project, "oracle-sys/Cargo.toml", "[package]\nname='oracle-sys'\nversion='0.0.0'\nedition='2021'\n[build-dependencies]\ncc='1'\n");
+    write(
+        project,
+        "oracle-sys/Cargo.toml",
+        "[package]\nname='oracle-sys'\nversion='0.0.0'\nedition='2021'\n",
+    );
     write(
         project,
         "oracle-sys/c/foo.c",
@@ -178,22 +207,32 @@ fn archive_fixture(library: &str, joined: bool, cross_checkout: bool) {
             // The outer Soldr test command may export the repository's root.
             build_envs.push((EnvKey::ZccacheWorktreeRoot, project.to_path_buf()));
         }
-        write(
-            project,
-            "oracle-sys/build.rs",
-            &format!(
-                r#"
+        let build_script = format!(
+            r#"
 fn main() {{
-    cc::Build::new().cargo_metadata(false).file("c/foo.c").define("ANSWER", "{answer}").compile("foo");
-    println!("cargo:rustc-link-search=native={{}}", std::env::var("OUT_DIR").unwrap());
+    let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    let object = out.join("foo.o");
+    compile(&object, &["ANSWER={answer}"]);
+    let archive = out.join(if msvc() {{ "foo.lib" }} else {{ "libfoo.a" }});
+    let _ = std::fs::remove_file(&archive);
+    if msvc() {{
+        let mut output = std::ffi::OsString::from("/OUT:");
+        output.push(&archive);
+        run(std::process::Command::new("lib").arg("/nologo").arg(output).arg(&object));
+    }} else {{
+        run(std::process::Command::new("ar").arg("rcs").arg(&archive).arg(&object));
+    }}
+    println!("cargo:rustc-link-search=native={{}}", out.display());
     println!("cargo:rustc-link-lib={library}");
-    let name = if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {{ "foo.lib" }} else {{ "libfoo.a" }};
-    let archive = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join(name);
     let old = std::fs::metadata("build.rs").unwrap().modified().unwrap();
     std::fs::File::options().write(true).open(archive).unwrap().set_modified(old).unwrap();
 }}
 "#
-            ),
+        );
+        write(
+            project,
+            "oracle-sys/build.rs",
+            &(build_script + NATIVE_TOOLS),
         );
         let clean = cargo(project, "clean", &target, &build_envs);
         assert!(clean.status.success(), "clean: {clean:?}");
@@ -245,26 +284,29 @@ fn link_arg_object_content_changes_invalidate_linked_binary() {
         "rust-toolchain.toml",
         include_str!("../../../../rust-toolchain.toml"),
     );
-    write(&project, "linkargbin/Cargo.toml", "[package]\nname='linkargbin'\nversion='0.0.0'\nedition='2021'\n[build-dependencies]\ncc='1'\n");
+    write(
+        &project,
+        "linkargbin/Cargo.toml",
+        "[package]\nname='linkargbin'\nversion='0.0.0'\nedition='2021'\n",
+    );
     write(
         &project,
         "linkargbin/build.rs",
-        r#"
+        &[
+            r#"
 fn main() {
     println!("cargo:rerun-if-changed=c/foo.c");
-    let objects = cc::Build::new().cargo_metadata(false).file("c/foo.c").compile_intermediates();
+    let linked = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("linked-0.o");
+    let _ = std::fs::remove_file(&linked);
+    compile(&linked, &[]);
     let old = std::fs::metadata("build.rs").unwrap().modified().unwrap();
-    // A C-cache hit may materialize the object read-only and shared with the
-    // store, so stamp a private copy rather than the cc-rs output itself.
-    for (index, object) in objects.into_iter().enumerate() {
-        let linked = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join(format!("linked-{index}.o"));
-        let _ = std::fs::remove_file(&linked);
-        std::fs::write(&linked, std::fs::read(&object).unwrap()).unwrap();
-        std::fs::File::options().write(true).open(&linked).unwrap().set_modified(old).unwrap();
-        println!("cargo:rustc-link-arg-bins={}", linked.display());
-    }
+    std::fs::File::options().write(true).open(&linked).unwrap().set_modified(old).unwrap();
+    println!("cargo:rustc-link-arg-bins={}", linked.display());
 }
 "#,
+            NATIVE_TOOLS,
+        ]
+        .concat(),
     );
     write(
         &project,
