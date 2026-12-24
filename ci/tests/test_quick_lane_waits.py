@@ -8,6 +8,8 @@ from pathlib import Path
 
 import yaml
 
+from ci import typed_env
+
 ROOT = Path(__file__).resolve().parents[2]
 SHA = "a" * 40
 # Leaves 30 s of the 120 s lane budget for job start and teardown.
@@ -33,16 +35,22 @@ def _run(tmp_path: Path, step: dict, stubs: dict[str, str], env: dict[str, str])
     log, output = tmp_path / "log", tmp_path / "output"
     log.touch()
     output.touch()
+    # Only PATH is inherited: a BASH_ENV or exported function could shadow a
+    # stub and reach the real `gh`.
+    path = typed_env.snapshot()["PATH"]
+    step_env = {k: v for k, v in step.get("env", {}).items() if "${{" not in str(v)}
     result = subprocess.run(
         ["bash", "-eo", "pipefail", "-c", step["run"]],
-        env={
-            "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
-            "LOG": str(log),
-            "GITHUB_OUTPUT": str(output),
-            "REPO": "forge-ci/zccache",
-            **{k: v for k, v in step.get("env", {}).items() if "${{" not in str(v)},
-            **env,
-        },
+        env=typed_env.child_env(
+            base={
+                "PATH": f"{bin_dir}{os.pathsep}{path}",
+                "LOG": str(log),
+                "GITHUB_OUTPUT": str(output),
+                "REPO": "forge-ci/zccache",
+                **step_env,
+                **env,
+            }
+        ),
         capture_output=True,
         text=True,
         timeout=30,
@@ -118,7 +126,12 @@ def _barrier(tmp_path: Path, rows: list[tuple[str, str, str, int]]):
     return outputs
 
 
-PRE_PRUNE = (".github/workflows/cache-pre-prune.yml", "Cache Pre-Prune", "completed", 600)
+PRE_PRUNE = (
+    ".github/workflows/cache-pre-prune.yml",
+    "Cache Pre-Prune",
+    "completed",
+    600,
+)
 CI = (".github/workflows/ci.yml", "CI", "completed", 600)
 
 

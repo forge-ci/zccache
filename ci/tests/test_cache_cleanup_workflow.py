@@ -39,7 +39,9 @@ def test_cache_cleanup_runs_daily_on_main_before_budget_check() -> None:
     assert "github.event.workflow_run.event == 'push'" in job["if"]
 
 
-def test_producer_completion_cleanup_follows_trailing_main_head_and_waits_for_quiescence() -> None:
+def test_producer_completion_cleanup_follows_trailing_main_head_and_waits_for_quiescence() -> (
+    None
+):
     workflow = yaml.safe_load(
         (ROOT / ".github/workflows/cache-cleanup.yml").read_text(encoding="utf-8")
     )
@@ -308,7 +310,9 @@ def test_measured_retired_cache_shapes_are_exact_and_main_only() -> None:
     assert {66, 67, 68}.isdisjoint(plan["stale"])
 
 
-def test_old_buildcache_fallback_is_pruned_only_after_exact_same_shape_replacement() -> None:
+def test_old_buildcache_fallback_is_pruned_only_after_exact_same_shape_replacement() -> (
+    None
+):
     caches = [
         {
             "id": 1,
