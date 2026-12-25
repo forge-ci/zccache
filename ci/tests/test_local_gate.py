@@ -146,6 +146,26 @@ def test_linux_check_lane_matches_hosted_commands(monkeypatch) -> None:
     assert all(dict(check.env)["RUSTFLAGS"] == "-D warnings" for check in checks)
 
 
+def test_ci_mode_checks_out_only_what_the_gate_reads() -> None:
+    """signal#363: CI mode has a 120 s budget on a shared forge-quick runner,
+    so it must not materialize the whole tree. `ci-lint local-gate verify` reads
+    root files (cone mode always includes them) and `.github`; history stays
+    full for the base-commit policy and the merge-base diff."""
+    mode = yaml.safe_load(_job_block("ci.yml", "ci-mode"))["ci-mode"]
+    own = [
+        step["with"]
+        for step in mode["steps"]
+        if step.get("uses", "").startswith("actions/checkout@")
+        and "repository" not in step["with"]
+    ]
+    assert len(own) == 1, own
+    assert own[0]["sparse-checkout"].split() == [".github"]
+    assert own[0].get("sparse-checkout-cone-mode", True) is True
+    assert own[0]["fetch-depth"] == 0
+    assert own[0]["filter"] == "blob:none"
+    assert own[0]["ref"] == "${{ github.event.pull_request.head.sha || github.sha }}"
+
+
 def test_skippable_jobs_consume_their_ci_mode_decision() -> None:
     block = _job_block("ci.yml", "lint")
     assert "needs.ci-mode.outputs.skip_lint != 'true'" in block
