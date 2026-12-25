@@ -19,12 +19,10 @@ use zccache_core::config::CommandEnvExt as _;
 use zccache::core::NormalizedPath;
 
 fn zccache_bin() -> NormalizedPath {
-    let mut path = std::env::current_exe()
-        .expect("current_exe")
+    // Cargo does not keep test executables beside the binaries it builds.
+    let mut path = std::path::Path::new(env!("CARGO_BIN_EXE_zccache"))
         .parent()
-        .expect("parent of test binary")
-        .parent()
-        .expect("target dir")
+        .expect("binary directory")
         .to_path_buf();
 
     if cfg!(windows) {

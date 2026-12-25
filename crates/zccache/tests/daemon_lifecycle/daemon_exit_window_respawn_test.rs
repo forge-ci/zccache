@@ -169,9 +169,11 @@ fn wait_bounded(child: &mut Child) -> ExitStatus {
 }
 
 fn shim() -> PathBuf {
-    let mut path = std::env::current_exe().unwrap();
-    path.pop();
-    path.pop();
+    // Cargo does not keep test executables beside the binaries it builds.
+    let mut path = std::path::Path::new(env!("CARGO_BIN_EXE_zccache"))
+        .parent()
+        .expect("binary directory")
+        .to_path_buf();
     path.push("echo_shim");
     path
 }

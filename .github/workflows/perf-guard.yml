@@ -136,9 +136,9 @@ jobs:
           # bench roughly doubled zccache's measured overhead per C miss.
           soldr cargo test -p zccache --test perf_bench_test --release --no-run
           soldr cargo build -p zccache --features ci-bin --bin zccache-ci
+          # Cargo 1.100 puts test executables under release/build/<pkg>/<hash>/out.
           bench_bin="$(
-            find target/release/deps \
-              -maxdepth 1 \
+            find target/release \
               -type f \
               -name 'perf_bench_test-*' \
               -perm -111 \

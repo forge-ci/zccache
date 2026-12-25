@@ -23,10 +23,11 @@ const SHUTDOWN_POLL_INTERVAL: Duration = Duration::from_millis(25);
 const TEST_DAEMON_NAMESPACE: &str = "wrapper-failure-boundaries";
 
 fn target_bin_dir() -> PathBuf {
-    let mut path = std::env::current_exe().expect("current executable");
-    path.pop();
-    path.pop();
-    path
+    // Cargo does not keep test executables beside the binaries it builds.
+    std::path::Path::new(env!("CARGO_BIN_EXE_zccache"))
+        .parent()
+        .expect("binary directory")
+        .to_path_buf()
 }
 
 fn binary_path(stem: &str) -> PathBuf {

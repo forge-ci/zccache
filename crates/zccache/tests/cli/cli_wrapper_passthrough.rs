@@ -37,10 +37,11 @@ const STDERR_MARKER: &[u8] = b"ZCCACHE_PASSTHROUGH_STDERR_MARKER\n";
 fn target_bin_dir() -> std::path::PathBuf {
     // Test binaries live at target/<profile>/deps/<name>-<hash>(.exe).
     // current_exe().parent() is `deps/`, parent of that is the profile dir.
-    let mut p = std::env::current_exe().expect("current_exe");
-    p.pop(); // deps/
-    p.pop(); // target/<profile>/
-    p
+    // Cargo does not keep test executables beside the binaries it builds.
+    std::path::Path::new(env!("CARGO_BIN_EXE_zccache"))
+        .parent()
+        .expect("binary directory")
+        .to_path_buf()
 }
 
 fn binary_path(stem: &str) -> std::path::PathBuf {

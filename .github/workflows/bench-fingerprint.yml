@@ -140,13 +140,13 @@ jobs:
       - name: "Snapshot: output file metadata after Build 2"
         run: |
           echo "=== .rlib files ==="
-          find target/debug/deps -name "*.rlib" -exec stat {} \; 2>/dev/null | head -20
+          find target/debug -name "*.rlib" -exec stat {} \; 2>/dev/null | head -20
           echo "=== .rmeta files ==="
-          find target/debug/deps -name "*.rmeta" -exec stat {} \; 2>/dev/null | head -20
+          find target/debug -name "*.rmeta" -exec stat {} \; 2>/dev/null | head -20
           echo "=== .d files ==="
-          find target/debug/deps -name "*.d" -exec stat {} \; 2>/dev/null | head -20
+          find target/debug -name "*.d" -exec stat {} \; 2>/dev/null | head -20
           echo "=== hardlink counts ==="
-          find target/debug/deps -name "*.rlib" -exec stat -c "%n links=%h inode=%i mtime=%Y" {} \; 2>/dev/null | head -20
+          find target/debug -name "*.rlib" -exec stat -c "%n links=%h inode=%i mtime=%Y" {} \; 2>/dev/null | head -20
           echo "=== cache file mtimes ==="
           find ~/.zccache -name "*_0" -exec stat -c "%n mtime=%Y" {} \; 2>/dev/null | head -10
 
@@ -332,9 +332,9 @@ jobs:
 
       - name: "Touch ONLY .rlib, .rmeta, .d files (not .fingerprint/)"
         run: |
-          find target/debug/deps -name "*.rlib" -exec touch {} + 2>/dev/null || true
-          find target/debug/deps -name "*.rmeta" -exec touch {} + 2>/dev/null || true
-          find target/debug/deps -name "*.d" -exec touch {} + 2>/dev/null || true
+          find target/debug -name "*.rlib" -exec touch {} + 2>/dev/null || true
+          find target/debug -name "*.rmeta" -exec touch {} + 2>/dev/null || true
+          find target/debug -name "*.d" -exec touch {} + 2>/dev/null || true
           echo "Touched output artifacts only"
 
       - name: "Build 3: no-op"
@@ -380,13 +380,13 @@ jobs:
 
       - name: "Break hardlinks: copy each file over itself"
         run: |
-          for f in $(find target/debug/deps -name "*.rlib" -o -name "*.rmeta" -o -name "*.d" 2>/dev/null); do
+          for f in $(find target/debug -name "*.rlib" -o -name "*.rmeta" -o -name "*.d" 2>/dev/null); do
             tmp="${f}.tmp"
             cp "$f" "$tmp"
             mv "$tmp" "$f"
           done
           echo "Hardlinks broken — all files now have unique inodes and fresh mtimes"
-          find target/debug/deps -name "*.rlib" -exec stat -c "%n links=%h mtime=%Y" {} \; 2>/dev/null | head -5
+          find target/debug -name "*.rlib" -exec stat -c "%n links=%h mtime=%Y" {} \; 2>/dev/null | head -5
 
       - name: "Build 3: no-op"
         run: |
