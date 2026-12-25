@@ -338,6 +338,47 @@ fn search_directories(
         .collect()
 }
 
+/// Inspect one `--extern`, reading the full metadata where rustc reads it.
+///
+/// For an rlib with only a metadata stub that is its `.rmeta`, which rustc
+/// demands as a second `--extern`. Requiring the same here also means its bytes
+/// are already in the cache key. Any doubt about the pair fails closed.
+fn inspect_extern(
+    external: &ExternCrate,
+    externs: &[ExternCrate],
+    compiler: &NormalizedPath,
+    compiler_hash: ContentHash,
+    files: &MetadataCache,
+    probe: ProbeContext<'_>,
+) -> Result<std::sync::Arc<library_metadata::Metadata>, &'static str> {
+    let library = &external.path;
+    if library.extension().is_some_and(|ext| ext == "rlib") {
+        let lookup = || {
+            files
+                .lookup_normalized(library)
+                .map_err(|_| "unreadable Rust library")
+        };
+        let digest = lookup()?;
+        let stub = super::library_stub::crate_hash(library.as_path())
+            .map_err(|_| "unreadable Rust library")?;
+        if let Some(hash) = stub {
+            let full: NormalizedPath = library.with_extension("rmeta").into();
+            if !externs.iter().any(|other| other.path == full) {
+                return Err("metadata stub without its full metadata");
+            }
+            let metadata = library_metadata::inspect(compiler, compiler_hash, &full, files, probe)?;
+            if metadata.hash != hash {
+                return Err("metadata stub and full metadata differ");
+            }
+            if lookup()? != digest {
+                return Err("Rust library changed during metadata inspection");
+            }
+            return Ok(metadata);
+        }
+    }
+    library_metadata::inspect(compiler, compiler_hash, library, files, probe)
+}
+
 fn named_inputs(
     externs: &[ExternCrate],
     dirs: &[NormalizedPath],
@@ -349,9 +390,7 @@ fn named_inputs(
     let mut resolved = Vec::new();
     let roots = externs
         .par_iter()
-        .map(|external| {
-            library_metadata::inspect(compiler, compiler_hash, &external.path, files, probe)
-        })
+        .map(|external| inspect_extern(external, externs, compiler, compiler_hash, files, probe))
         .collect::<Result<Vec<_>, _>>()?;
     let mut inspected = HashSet::new();
     let mut searches = std::collections::HashMap::new();
