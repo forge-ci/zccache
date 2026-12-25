@@ -311,6 +311,10 @@ pub fn normalize_for_key(path: &Path) -> String {
     }
 }
 
+/// Longest Unix socket path every supported host accepts: `sun_path` holds 104
+/// bytes on macOS and 108 on Linux. Longer endpoints need a compact path.
+pub const PORTABLE_SOCKET_PATH_MAX: usize = 100;
+
 /// Return a compact, stable identifier for a path.
 ///
 /// This is intended for filesystem-derived runtime names such as Windows named

@@ -29,9 +29,10 @@ const DAEMON_STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
 fn tokio_console_is_compiled_in_but_dormant_until_profile_start() {
     let daemon_bin = env!("CARGO_BIN_EXE_zccache-daemon");
     let tmp = tempfile::tempdir().expect("create tempdir");
+    let sockets = socket_dir();
 
     let dormant_bind = free_console_bind();
-    let mut dormant = spawn_daemon(daemon_bin, tmp.path(), "dormant", None);
+    let mut dormant = spawn_daemon(daemon_bin, tmp.path(), sockets.path(), "dormant", None);
     wait_for_log(
         &dormant.log_file,
         "listening for connections",
@@ -66,6 +67,7 @@ fn tokio_console_is_compiled_in_but_dormant_until_profile_start() {
     let mut active = spawn_daemon(
         daemon_bin,
         tmp.path(),
+        sockets.path(),
         "active",
         Some(active_bind.to_string()),
     );
@@ -137,6 +139,7 @@ impl Drop for DaemonProcess {
 fn spawn_daemon(
     daemon_bin: &str,
     root: &Path,
+    socket_dir: &Path,
     mode: &str,
     tokio_console_bind: Option<String>,
 ) -> DaemonProcess {
@@ -152,7 +155,7 @@ fn spawn_daemon(
     let log_file = root.join(format!("daemon-{nonce}.log"));
     std::fs::create_dir_all(&cache_dir).expect("create cache dir");
 
-    let endpoint = endpoint_for(&nonce, root);
+    let endpoint = endpoint_for(&nonce, socket_dir);
     let mut cmd = Command::new(daemon_bin);
     cmd.args([
         "--foreground",
@@ -192,6 +195,18 @@ fn endpoint_for(nonce: &str, root: &Path) -> String {
     root.join(format!("zccache-test-tokio-console-{nonce}.sock"))
         .to_string_lossy()
         .into_owned()
+}
+
+/// Where the sockets go. Not under the temp dir: a runner's TMPDIR is long
+/// enough to push a socket there past SUN_LEN (#2460).
+#[cfg(unix)]
+fn socket_dir() -> tempfile::TempDir {
+    tempfile::tempdir_in("/tmp").expect("create socket dir")
+}
+
+#[cfg(windows)]
+fn socket_dir() -> tempfile::TempDir {
+    tempfile::tempdir().expect("create socket dir")
 }
 
 fn free_console_bind() -> SocketAddr {

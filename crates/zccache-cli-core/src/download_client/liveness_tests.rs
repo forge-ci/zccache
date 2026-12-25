@@ -198,6 +198,9 @@ fn a_custom_endpoint_never_touches_the_default_lock_or_endpoint() {
         std::path::Path::new(&default_endpoint).exists(),
         "a custom-endpoint check unlinked the default endpoint's socket"
     );
+    // A long TMPDIR puts this socket in /tmp, outside the isolated root.
+    #[cfg(unix)]
+    let _ = std::fs::remove_file(&default_endpoint);
 }
 
 /// The live default daemon says nothing about a custom endpoint: reporting it

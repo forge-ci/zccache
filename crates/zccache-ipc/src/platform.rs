@@ -262,7 +262,8 @@ pub(crate) mod ipc {
         }
 
         pub(crate) fn file_path_is_portable(value: &str) -> bool {
-            kernal_api::platform::host::target_is_windows() || value.len() <= 100
+            kernal_api::platform::host::target_is_windows()
+                || value.len() <= zccache_core::PORTABLE_SOCKET_PATH_MAX
         }
 
         pub(crate) fn uses_file_path(&self) -> bool {

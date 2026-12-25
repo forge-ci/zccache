@@ -14,11 +14,15 @@ pub fn default_endpoint() -> String {
 }
 
 fn endpoint_for_cache_dir(cache_dir: &std::path::Path) -> String {
-    let file_path = cache_dir
+    let suffix = zccache_core::stable_path_id(cache_dir);
+    let mut file_path = cache_dir
         .join("download-daemon.sock")
         .to_string_lossy()
         .into_owned();
-    let suffix = zccache_core::stable_path_id(cache_dir);
+    // The daemon cannot bind a longer Unix socket path (#2460).
+    if file_path.len() > zccache_core::PORTABLE_SOCKET_PATH_MAX {
+        file_path = format!("/tmp/zccache-{suffix}-download.sock");
+    }
     select_endpoint(file_path, format!("zccache-download-{suffix}"))
 }
 
@@ -136,16 +140,17 @@ mod tests {
         let versioned = cache_dir.join(zccache_core::config::versioned_subdir());
 
         let endpoint = default_endpoint();
-        let expected = select_endpoint(
-            versioned
-                .join("download-daemon.sock")
-                .to_string_lossy()
-                .into_owned(),
-            format!(
-                "zccache-download-{}",
-                zccache_core::stable_path_id(&versioned)
-            ),
-        );
+        let suffix = zccache_core::stable_path_id(&versioned);
+        let direct = versioned
+            .join("download-daemon.sock")
+            .to_string_lossy()
+            .into_owned();
+        let file_path = if direct.len() <= zccache_core::PORTABLE_SOCKET_PATH_MAX {
+            direct
+        } else {
+            format!("/tmp/zccache-{suffix}-download.sock")
+        };
+        let expected = select_endpoint(file_path, format!("zccache-download-{suffix}"));
         assert_eq!(endpoint, expected);
 
         assert_eq!(lock_file_path(), versioned.join("download-daemon.lock"));
@@ -158,6 +163,21 @@ mod tests {
         let new = root.path().join("v2.0.0");
 
         assert_ne!(endpoint_for_cache_dir(&old), endpoint_for_cache_dir(&new));
+    }
+
+    /// A Unix socket path is limited to about 100 bytes, and runner cache roots
+    /// are longer than that (#2460).
+    #[test]
+    fn an_overlong_cache_root_still_gets_a_short_endpoint_of_its_own() {
+        if kernal_api::platform::host::target_is_windows() {
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let first = endpoint_for_cache_dir(&root.path().join("a".repeat(120)));
+        let second = endpoint_for_cache_dir(&root.path().join("b".repeat(120)));
+
+        assert!(first.len() <= 100, "cannot bind {first}");
+        assert_ne!(first, second);
     }
 
     #[test]
