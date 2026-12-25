@@ -126,6 +126,10 @@ jobs:
           # and diffs the PR from its merge base.
           fetch-depth: 0
           filter: blob:none
+          # signal#363: 120 s budget on a shared runner. The gate reads root
+          # files (cone mode always includes them) and the workflows; other
+          # committed blobs come through `git show` on demand.
+          sparse-checkout: .github
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: forge-ci/ci.yml
