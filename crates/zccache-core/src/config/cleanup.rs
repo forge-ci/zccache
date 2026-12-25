@@ -56,6 +56,14 @@ where
     sweep_depfile_dirs(depfile_dir().as_path(), is_alive, DEPFILE_DIR_MAX_AGE)
 }
 
+/// [`cleanup_stale_depfile_dirs`] for the depfile root of one cache.
+pub fn cleanup_stale_depfile_dirs_in<F>(base: &Path, is_alive: F) -> usize
+where
+    F: Fn(u32) -> bool,
+{
+    sweep_depfile_dirs(base, is_alive, DEPFILE_DIR_MAX_AGE)
+}
+
 /// [`cleanup_stale_depfile_dirs`] with an explicit base directory and age
 /// floor, so tests can exercise both sides of the gate without touching the
 /// process-global depfile root or sleeping for a week.

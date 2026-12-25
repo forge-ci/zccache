@@ -73,7 +73,9 @@ pub const COLOCATE_ENV: &str = "ZCCACHE_COLOCATE";
 // stable by re-exporting from each submodule here.
 // ---------------------------------------------------------------------------
 
-pub use cleanup::{cleanup_legacy_temp_root_state, cleanup_stale_depfile_dirs};
+pub use cleanup::{
+    cleanup_legacy_temp_root_state, cleanup_stale_depfile_dirs, cleanup_stale_depfile_dirs_in,
+};
 pub use env_child::{ui_build_env, DaemonConfig, DeclaredInputs};
 pub use env_key::{snapshot_vars, snapshot_vars_os, CommandEnvExt, EnvKey, SpawnSpecEnvExt};
 #[cfg(test)]
