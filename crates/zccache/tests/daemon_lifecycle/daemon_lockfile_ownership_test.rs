@@ -71,7 +71,10 @@ fn daemon_with_unwritable_lock_file_exits_instead_of_serving() {
         // Development binaries synthesize a hash namespace when this is
         // absent. Supply an explicit isolated identity so the parent and the
         // daemon agree on the ownership lockfile (#1404).
-        .env_key(zccache_core::config::EnvKey::ZccacheDaemonNamespace, TEST_DAEMON_NAMESPACE)
+        .env_key(
+            zccache_core::config::EnvKey::ZccacheDaemonNamespace,
+            TEST_DAEMON_NAMESPACE,
+        )
         .env_remove_key(zccache_core::config::EnvKey::ZccacheColocate)
         .env_key(zccache_core::config::EnvKey::ZccacheNoUnlock, "1");
     let mut child = TestChild::spawn(command).expect("spawn daemon");
