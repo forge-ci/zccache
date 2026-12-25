@@ -318,3 +318,14 @@ def test_hosted_test_jobs_do_not_depend_on_local_attestations() -> None:
         assert key not in gate["trust"]["skip"]
         assert key not in attestations["jobs"]
         assert f"skip_{job}" not in _job_block(workflow, job)
+
+
+def test_gate_image_installs_the_latest_soldr() -> None:
+    """A pinned soldr ages until it cannot parse Cargo.toml (#2487)."""
+    dockerfile = (ROOT / "ci/docker/gate/Dockerfile").read_text(encoding="utf-8")
+    instructions = "\n".join(
+        line for line in dockerfile.splitlines() if not line.lstrip().startswith("#")
+    )
+    assert re.search(r"uv tool install [^&]*\bsoldr(?=\s|$)", instructions)
+    pinned = r"SOLDR_(VERSION|SHA256)|\bsoldr\s*(\[[^]]*\])?\s*[=<>~!@]|soldr/releases/download"
+    assert not re.search(pinned, instructions)
