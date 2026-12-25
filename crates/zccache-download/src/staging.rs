@@ -5,20 +5,29 @@
 //! file inside the folder for as long as it uses it. A folder whose lock can
 //! be taken has no owner left (it crashed or was killed) and is removed by the
 //! next run that creates a folder beside it. Age is never consulted.
+//!
+//! Only the owner creates the lock file, and cleanup deletes it last, so a
+//! killed cleanup can be finished later and a claimed folder is never taken.
+//!
+//! Where the file system has no locks, staging goes on without one and nothing
+//! there is reaped. Where locks are local to one machine (some NFS mounts),
+//! two machines sharing a folder can reap each other's live staging.
 
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use kernal_api::platform::fs::{try_lock_exclusive_owned, OwnedFileLock};
+use kernal_api::platform::fs::{is_lock_conflict, try_lock_exclusive_owned, OwnedFileLock};
 use zccache_core::NormalizedPath;
 
 const PREFIX: &str = ".zccache-staging-";
 const LOCK_FILE: &str = "lock";
 /// A new folder is lost only to a reaper that saw it before it was locked.
 const CREATE_ATTEMPTS: usize = 16;
+
+type LockFn = fn(File) -> io::Result<OwnedFileLock>;
 
 /// A staging folder owned by this value. Dropping it removes the folder.
 #[derive(Debug)]
@@ -31,12 +40,18 @@ impl StagingDir {
     /// Create a new locked folder under `parent`, first removing abandoned
     /// ones there. Publish results out of it with a rename.
     pub fn create(parent: &Path) -> io::Result<Self> {
+        Self::create_with(parent, try_lock_exclusive_owned)
+    }
+
+    fn create_with(parent: &Path, lock: LockFn) -> io::Result<Self> {
         static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
         fs::create_dir_all(parent)?;
         reap_abandoned(parent);
         let mut last_error = io::Error::other("no staging folder could be claimed");
         for _ in 0..CREATE_ATTEMPTS {
+            // Another run may have removed an empty parent since the last turn.
+            fs::create_dir_all(parent)?;
             let nanos = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map(|since| since.as_nanos())
@@ -50,16 +65,12 @@ impl StagingDir {
                 last_error = error;
                 continue;
             }
-            match claim(&path) {
-                // A reaper may have removed the folder before the lock landed.
-                Ok(lock) if path.join(LOCK_FILE).is_file() => {
-                    return Ok(Self {
-                        path,
-                        lock: Some(lock),
-                    });
+            match adopt(&path, lock) {
+                Ok(lock) => return Ok(Self { path, lock }),
+                Err(error) => {
+                    remove(&path, None);
+                    last_error = error;
                 }
-                Ok(_) => {}
-                Err(error) => last_error = error,
             }
         }
         Err(last_error)
@@ -73,20 +84,52 @@ impl StagingDir {
 
 impl Drop for StagingDir {
     fn drop(&mut self) {
-        // Unlock first: Windows cannot remove a folder holding an open file.
-        drop(self.lock.take());
-        let _ = fs::remove_dir_all(&self.path);
+        remove(&self.path, self.lock.take());
     }
 }
 
-fn claim(dir: &Path) -> io::Result<OwnedFileLock> {
+/// Create and lock the lock file of a folder this run just made. `None` when
+/// the file system cannot lock: the name alone is still private.
+fn adopt(dir: &Path, lock: LockFn) -> io::Result<Option<OwnedFileLock>> {
+    let path = dir.join(LOCK_FILE);
     let file = OpenOptions::new()
         .read(true)
         .write(true)
-        .create(true)
-        .truncate(false)
-        .open(dir.join(LOCK_FILE))?;
-    try_lock_exclusive_owned(file)
+        .create_new(true)
+        .open(&path)?;
+    match lock(file) {
+        // A reaper may have removed the folder before the lock landed.
+        Ok(held) if path.is_file() => Ok(Some(held)),
+        Ok(_) => Err(io::ErrorKind::NotFound.into()),
+        Err(error) if is_lock_conflict(&error) => Err(error),
+        Err(_) => Ok(None),
+    }
+}
+
+/// Remove a staging folder, the lock file last and while still held. If
+/// anything else cannot be removed the lock file stays, for a later reaper.
+fn remove(dir: &Path, lock: Option<OwnedFileLock>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut emptied = true;
+    for entry in entries.flatten() {
+        if entry.file_name() == LOCK_FILE {
+            continue;
+        }
+        let removed = if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            fs::remove_dir_all(entry.path())
+        } else {
+            fs::remove_file(entry.path())
+        };
+        emptied &= removed.is_ok();
+    }
+    if emptied {
+        let _ = fs::remove_file(dir.join(LOCK_FILE));
+    }
+    // Windows keeps the folder until the lock handle closes.
+    drop(lock);
+    let _ = fs::remove_dir(dir);
 }
 
 /// Best effort: a folder that cannot be inspected or removed stays.
@@ -101,12 +144,19 @@ fn reap_abandoned(parent: &Path) {
             continue;
         }
         let path = entry.path();
-        if let Ok(lock) = claim(&path) {
-            // Held while removing, so a creator cannot adopt the folder.
-            let _ = fs::remove_dir_all(&path);
-            drop(lock);
-            // Windows leaves the folder until the lock handle closes.
-            let _ = fs::remove_dir(&path);
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path.join(LOCK_FILE));
+        match file.map(try_lock_exclusive_owned) {
+            Ok(Ok(held)) => remove(&path, Some(held)),
+            // Owned, or this file system cannot say.
+            Ok(Err(_)) => {}
+            // Never claimed, or half removed: only an empty folder may go.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                let _ = fs::remove_dir(&path);
+            }
+            Err(_) => {}
         }
     }
 }
@@ -138,5 +188,54 @@ mod tests {
         let live_path = live.path().to_path_buf();
         drop(live);
         assert!(!live_path.exists());
+    }
+
+    fn entries(parent: &Path) -> usize {
+        fs::read_dir(parent).unwrap().count()
+    }
+
+    #[test]
+    fn a_mount_without_lock_support_still_stages() {
+        let parent = tempfile::tempdir().unwrap();
+        let staging =
+            StagingDir::create_with(parent.path(), |_| Err(io::ErrorKind::Unsupported.into()))
+                .expect("a file system without locks must not fail a download");
+        fs::write(staging.path().join("payload"), b"bytes").unwrap();
+        drop(staging);
+        assert_eq!(entries(parent.path()), 0);
+    }
+
+    #[test]
+    fn a_lost_claim_leaves_no_folder_behind() {
+        let parent = tempfile::tempdir().unwrap();
+        // What this host reports when someone else holds the lock.
+        let held: LockFn = |_| {
+            Err([11, 33, 35]
+                .map(io::Error::from_raw_os_error)
+                .into_iter()
+                .find(is_lock_conflict)
+                .expect("a conflict code"))
+        };
+        StagingDir::create_with(parent.path(), held).expect_err("never claimed");
+        assert_eq!(entries(parent.path()), 0);
+    }
+
+    #[test]
+    fn a_folder_without_a_lock_is_removed_only_when_empty() {
+        let parent = tempfile::tempdir().unwrap();
+        let empty = parent.path().join(format!("{PREFIX}0-0-1"));
+        let full = parent.path().join(format!("{PREFIX}0-0-2"));
+        fs::create_dir(&empty).unwrap();
+        fs::create_dir(&full).unwrap();
+        fs::write(full.join("payload"), b"someone's").unwrap();
+
+        let _staging = StagingDir::create(parent.path()).unwrap();
+
+        assert!(!empty.exists(), "an empty leftover must go");
+        assert!(
+            full.join("payload").is_file(),
+            "only the owner creates `lock`"
+        );
+        assert!(!full.join(LOCK_FILE).exists());
     }
 }

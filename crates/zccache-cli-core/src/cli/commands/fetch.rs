@@ -233,8 +233,13 @@ async fn fetch_into_cas(
         std::fs::create_dir_all(parent)
             .map_err(|err| format!("cannot create CAS directory: {err}"))?;
     }
-    std::fs::rename(&staged, &cas).map_err(|err| format!("cannot publish fetched file: {err}"))?;
-    Ok((downloaded, digest, FetchOutcome::DownloadedNew))
+    match std::fs::rename(&staged, &cas) {
+        Ok(()) => Ok((downloaded, digest, FetchOutcome::DownloadedNew)),
+        // Another run published it first; on Windows its readers can block
+        // the replace.
+        Err(_) if cas.is_file() => Ok((downloaded, digest, FetchOutcome::DownloadedDuplicate)),
+        Err(err) => Err(format!("cannot publish fetched file: {err}")),
+    }
 }
 
 pub(crate) async fn cmd_fetch(
