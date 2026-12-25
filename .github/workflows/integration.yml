@@ -91,7 +91,7 @@ jobs:
           # Avoid the anonymous latest-release API lookup in isolated replay.
           version: "0.12.13"
       - id: soldr
-        uses: forge-ci/setup-soldr@8b802fd904bd0881985af22e9d19239249f3145e # setup-soldr#746
+        uses: forge-ci/setup-soldr@b2adb4d556f6a3d73664602d0ea29a8ccaf1da61 # setup-soldr#746
         with:
           s3-bucket: forge-ci-cache # setup-soldr#629 S3 remote build cache
           s3-endpoint: sfo3.digitaloceanspaces.com
@@ -150,7 +150,7 @@ jobs:
           soldr cargo test --workspace --features "$ZCCACHE_INTEGRATION_FEATURES" --no-fail-fast --no-run
           soldr cargo build -p zccache --features ci-bin --bin zccache-ci
       - name: Stop setup-soldr builder cache before tests
-        uses: forge-ci/setup-soldr/cleanup@8b802fd904bd0881985af22e9d19239249f3145e # setup-soldr#746
+        uses: forge-ci/setup-soldr/cleanup@b2adb4d556f6a3d73664602d0ea29a8ccaf1da61 # setup-soldr#746
       - name: Remove seeded runtime journals before tests
         shell: bash
         env:

@@ -75,7 +75,7 @@ jobs:
       - uses: actions/checkout@v6
       - name: Wait for current-main cache pre-prune
         uses: ./.github/actions/wait-cache-pre-prune
-      - uses: forge-ci/setup-soldr@8b802fd904bd0881985af22e9d19239249f3145e # setup-soldr#746
+      - uses: forge-ci/setup-soldr@b2adb4d556f6a3d73664602d0ea29a8ccaf1da61 # setup-soldr#746
         env:
           # This job installs Rust components after setup. Use writable Rustup.
           RUSTUP_TOOLCHAIN: "nightly-2026-11-13"
@@ -108,7 +108,7 @@ jobs:
       - name: Install cargo-llvm-cov
         uses: taiki-e/install-action@cargo-llvm-cov
       - name: Stop setup-soldr builder cache before coverage tests
-        uses: forge-ci/setup-soldr/cleanup@8b802fd904bd0881985af22e9d19239249f3145e # setup-soldr#753
+        uses: forge-ci/setup-soldr/cleanup@b2adb4d556f6a3d73664602d0ea29a8ccaf1da61 # setup-soldr#753
         with:
           # Cold cook (e.g. after a Cargo.lock bump) can flush hundreds of
           # misses and exceed the 30s default before exiting cleanly (#2335).

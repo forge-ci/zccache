@@ -14,7 +14,7 @@ def test_single_soldr_lint_job_replaces_sharded_dylint_and_clippy_jobs():
     assert "name: Lint (soldr lint)" in job
     assert "fromJSON(needs.pool-lint.outputs.runs-on)" in job  # zccache#2360 leased runner
     assert "needs.ci-mode.outputs.skip_lint != 'true'" in job
-    assert "forge-ci/setup-soldr@8b802fd904bd0881985af22e9d19239249f3145e" in job
+    assert "forge-ci/setup-soldr@b2adb4d556f6a3d73664602d0ea29a8ccaf1da61" in job
     assert "soldr dylint prepare" in job
     assert "soldr lint rust --check --host-only" in job
     for retired in (
@@ -363,7 +363,7 @@ def test_lint_job_uses_pinned_forge_ci_setup_soldr():
     workflow = (lint.SCRIPT_DIR / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     start = workflow.split("\n  lint:\n", 1)[1]
     block = re.split(r"\n  \S", start, maxsplit=1)[0]
-    assert "forge-ci/setup-soldr@8b802fd904bd0881985af22e9d19239249f3145e" in block
+    assert "forge-ci/setup-soldr@b2adb4d556f6a3d73664602d0ea29a8ccaf1da61" in block
     assert "soldr lint rust --check --host-only" in block
 
 
