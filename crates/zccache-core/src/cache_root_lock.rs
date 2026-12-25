@@ -6,6 +6,8 @@ use std::time::Duration;
 
 /// Lock file naming the single live writer of a cache root (#1162).
 const CACHE_ROOT_WRITER_LOCK_FILE: &str = ".writer.lock";
+/// How often to retry when the root is renamed away while being locked.
+const LOCK_ATTEMPTS: u32 = 5;
 /// Exclusive claim on a cache root, held for as long as the daemon writes to
 /// it (#1162 finding 1).
 ///
@@ -58,14 +60,62 @@ impl CacheRootWriterLock {
     pub fn acquire(cache_dir: &Path) -> std::io::Result<Self> {
         use std::io::Write;
 
-        std::fs::create_dir_all(cache_dir)?;
-        let file = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(cache_dir.join(CACHE_ROOT_WRITER_LOCK_FILE))?;
-        let Ok(lock) = kernal_api::platform::fs::try_lock_exclusive_owned(file) else {
+        let lock_path = cache_dir.join(CACHE_ROOT_WRITER_LOCK_FILE);
+        let lock = Self::lock_current_file(cache_dir, &lock_path)?;
+        // Best-effort provenance for whoever inspects the lock file; the lock
+        // itself is what enforces exclusion, so a failed write is not fatal.
+        let _ = lock.file().set_len(0);
+        let _ = writeln!(lock.file(), "{}", std::process::id());
+        // #1673: stamp the store as in use on daemon start so an older-version
+        // daemon's retired-store sweep leaves it alone. Never fails acquire.
+        if let Err(error) = crate::config::touch_store_activity_marker(cache_dir) {
+            tracing::debug!(%error, cache_root = %cache_dir.display(), "failed to stamp store activity marker");
+        }
+        Ok(Self {
+            lock: crate::blocking_sync::Mutex::new(Some(Arc::new(lock))),
+        })
+    }
+
+    /// Lock the file that `lock_path` names *now*.
+    ///
+    /// A store cleanup renames the whole root aside (#2509), so the file
+    /// opened here can stop being the root's lock file before it is locked,
+    /// and the root can vanish between `create_dir_all` and `open`.
+    fn lock_current_file(
+        cache_dir: &Path,
+        lock_path: &Path,
+    ) -> std::io::Result<kernal_api::platform::fs::OwnedFileLock> {
+        let mut last_error = None;
+        for _ in 0..LOCK_ATTEMPTS {
+            std::fs::create_dir_all(cache_dir)?;
+            let file = match std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(lock_path)
+            {
+                Ok(file) => file,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    last_error = Some(error);
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
+            let opened = kernal_api::platform::fs::file_identity(&file)?;
+            #[cfg(test)]
+            crate::config::store_reclaim::hook::fire(lock_path);
+            let locked = kernal_api::platform::fs::try_lock_exclusive_owned(file);
+            let moved = match kernal_api::platform::fs::path_identity(lock_path) {
+                Ok(current) => current != opened,
+                Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+            };
+            if moved {
+                continue;
+            }
+            if let Ok(lock) = locked {
+                return Ok(lock);
+            }
             crate::lifecycle::write_event_in_cache_root(
                 cache_dir,
                 "daemon_cache_root_contended",
@@ -83,19 +133,10 @@ impl CacheRootWriterLock {
                 std::io::ErrorKind::WouldBlock,
                 "another live daemon already holds this cache root as its writer",
             ));
-        };
-        // Best-effort provenance for whoever inspects the lock file; the lock
-        // itself is what enforces exclusion, so a failed write is not fatal.
-        let _ = lock.file().set_len(0);
-        let _ = writeln!(lock.file(), "{}", std::process::id());
-        // #1673: stamp the store as in use on daemon start so an older-version
-        // daemon's retired-store sweep leaves it alone. Never fails acquire.
-        if let Err(error) = crate::config::touch_store_activity_marker(cache_dir) {
-            tracing::debug!(%error, cache_root = %cache_dir.display(), "failed to stamp store activity marker");
         }
-        Ok(Self {
-            lock: crate::blocking_sync::Mutex::new(Some(Arc::new(lock))),
-        })
+        Err(last_error.unwrap_or_else(|| {
+            std::io::Error::other("cache root kept moving while its writer lock was taken")
+        }))
     }
 
     /// Retain an active writer claim within an explicit acquisition budget.

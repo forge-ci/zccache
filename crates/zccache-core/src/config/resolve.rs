@@ -278,19 +278,18 @@ pub fn is_version_dir_name(name: &str) -> bool {
 pub struct PruneReport {
     /// Version dirs successfully removed.
     pub removed: Vec<String>,
-    /// Version dirs left in place (removal failed — most often a live daemon
-    /// on Windows holds its `zccache-daemon.exe` open; retried next prune).
+    /// Version dirs left in place: in use, not provably unused, or the
+    /// removal failed. Retried by the next prune.
     pub skipped: Vec<String>,
 }
 
 /// Prune stale sibling `v<VERSION>` cache dirs under the top-level root,
 /// keeping the CURRENT version's dir.
 ///
-/// Conservative + best-effort (issue #1005): a dir whose removal fails — the
-/// signal that a live daemon of that version still holds its
-/// `zccache-daemon.exe` open (Windows) — is **skipped**, not force-displaced,
-/// so `zccache clear` never nukes a running daemon's state and never fails.
-/// The skipped dir is reclaimed on a later prune once that daemon exits.
+/// Conservative + best-effort (issues #1005, #2509): a dir with a held
+/// `.writer.lock` or a recently used `fetch/` cache is **skipped**, so
+/// `zccache clear` never removes a store somebody is using and never fails.
+/// See [`super::store_reclaim`] for how the removal itself is made safe.
 pub fn prune_stale_version_dirs() -> PruneReport {
     prune_stale_version_dirs_in(
         resolve_cache_root_top_level().0.as_path(),
@@ -300,7 +299,10 @@ pub fn prune_stale_version_dirs() -> PruneReport {
 
 /// Test seam for [`prune_stale_version_dirs`].
 pub fn prune_stale_version_dirs_in(top_level: &std::path::Path, keep: &str) -> PruneReport {
+    use super::store_reclaim::{remove_leftovers, remove_unused_store, Removal};
+
     let mut report = PruneReport::default();
+    remove_leftovers(top_level);
     let entries = match std::fs::read_dir(top_level) {
         Ok(e) => e,
         Err(_) => return report,
@@ -313,9 +315,9 @@ pub fn prune_stale_version_dirs_in(top_level: &std::path::Path, keep: &str) -> P
         if name == keep || !is_version_dir_name(&name) {
             continue;
         }
-        match std::fs::remove_dir_all(entry.path()) {
-            Ok(()) => report.removed.push(name),
-            Err(_) => report.skipped.push(name),
+        match remove_unused_store(top_level, &entry.path()) {
+            Removal::Removed => report.removed.push(name),
+            Removal::InUse | Removal::Failed => report.skipped.push(name),
         }
     }
     report

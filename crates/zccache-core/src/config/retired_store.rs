@@ -15,9 +15,13 @@
 //! cache (issue #1673).
 //!
 //! Liveness is layered:
-//! - `.writer.lock` (the same file + lock primitive
-//!   `crates/zccache-daemon-core/src/daemon/server/state.rs`'s
-//!   `CacheRootWriterLock` uses): a store whose lock is held is untouched.
+//! - `.writer.lock` (the same file + lock primitive as
+//!   [`crate::cache_root_lock::CacheRootWriterLock`]), in the store root and
+//!   in each `scopes/<id>/`: a store with a held lock is untouched. Missing
+//!   lock files are created and held, so no daemon can start mid-sweep.
+//! - `fetch/`: used by the CLI alone. It is kept while its marker is recent,
+//!   and also when it has no marker, because that cannot be told apart from
+//!   use by an older CLI (#2509). `zccache clear` still removes it.
 //! - `.last-active` ([`LAST_ACTIVE_MARKER_FILE`]): the owning daemon stamps
 //!   it via [`touch_store_activity_marker`]. In [`RetiredSweepMode::Routine`]
 //!   a marker younger than `max_age` skips the whole store
@@ -31,7 +35,8 @@
 //!   are removed eagerly; shared/unknown-count files still need the age gate.
 //!
 //! The store directory itself is removed once only `.writer.lock` /
-//! `.last-active` remain.
+//! `.last-active` remain, through [`super::store_reclaim`]: renamed aside,
+//! checked again, then deleted.
 //!
 //! Link-count and no-follow-symlink queries go through
 //! `kernal_api::platform::fs` (`hard_link_count`, `classify`) rather than a
@@ -42,17 +47,22 @@
 
 use std::fs::Metadata;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use kernal_api::platform::fs::LinkKind;
+
+use super::store_reclaim::{
+    fetch_in_use, is_root_marker, marker_in_use, remove_aside, remove_leftovers, store_roots,
+    ClaimError, Removal, StoreLocks, FETCH_DIR_NAME,
+};
 
 /// Name of the lock file a live daemon holds for as long as it writes to a
 /// cache root. Matches
 /// `zccache-daemon-core`'s `CACHE_ROOT_WRITER_LOCK_FILE`; kept as a literal
 /// here rather than a shared constant because `zccache-core` has no
 /// dependency on the daemon crate (dependency direction is the other way).
-const WRITER_LOCK_FILE_NAME: &str = ".writer.lock";
+pub(super) const WRITER_LOCK_FILE_NAME: &str = ".writer.lock";
 
 /// Name of the activity marker the owning daemon stamps in its own store.
 /// Its mtime is the store's "last used" time for the routine sweep gate.
@@ -223,13 +233,12 @@ pub fn file_link_count(path: &Path) -> Option<u64> {
 /// See the module docs for the overall contract. In order:
 /// 1. Refuse (bump `failed`, touch nothing) if `store` is a symlink/reparse
 ///    point or is not a directory.
-/// 2. Claim `<store>/.writer.lock` (if present) with a non-blocking
-///    exclusive lock, held for the whole pass. Another live holder makes
-///    this store `stores_live` and untouched; a missing lock file means no
-///    daemon has ever written here (or none survived), so the sweep
-///    proceeds without one.
-/// 3. `Routine` mode only: if `<store>/.last-active` exists and is younger
-///    than `max_age`, the store is in recent use — count it in
+/// 2. Claim `.writer.lock` in the store root and in every `scopes/<id>/`
+///    (creating missing files) with non-blocking exclusive locks, held for
+///    the whole pass. Another live holder makes this store `stores_live` and
+///    untouched.
+/// 3. `Routine` mode only: if any `.last-active` is younger than `max_age`
+///    (or unreadable), the store is in recent use — count it in
 ///    `stores_recently_active` and touch nothing. A missing marker is a
 ///    legacy, inactive store. `Pressure` mode skips this gate.
 /// 4. Walk the tree without following symlinks/reparse points; any such
@@ -243,10 +252,11 @@ pub fn file_link_count(path: &Path) -> Option<u64> {
 ///    removal provably frees space: `nlink == 1` and
 ///    `kernal_api::platform::fs::extent_sharing` reports `Exclusive` (a
 ///    reflinked or snapshot-shared file frees nothing).
-/// 6. Directories that end up empty are removed bottom-up. If nothing but
-///    `.writer.lock` / `.last-active` remains in the store root, the whole
-///    store directory is removed (lock released first, since an open handle
-///    to it can block deletion on Windows).
+/// 6. `fetch/` is skipped by the walk and reclaimed as a whole once its
+///    marker is older than `max_age`.
+/// 7. Directories that end up empty are removed bottom-up. If nothing but
+///    `.writer.lock` / `.last-active` remains in the store roots, the whole
+///    store directory is renamed aside, checked again and removed.
 #[must_use]
 pub fn sweep_retired_version_store_with_mode(
     store: &Path,
@@ -274,54 +284,131 @@ pub fn sweep_retired_version_store_with_mode(
         }
     }
 
-    let lock_guard = match acquire_store_lock(store) {
-        Ok(guard) => guard,
-        Err(LockAcquireOutcome::HeldByLiveWriter) => {
+    let Some(top) = store.parent() else {
+        report.failed += 1;
+        return report;
+    };
+    let mut locks = StoreLocks::default();
+    match locks.claim(store) {
+        Ok(()) => {}
+        Err(ClaimError::Held) => {
             report.stores_live += 1;
             return report;
         }
-        Err(LockAcquireOutcome::Failed) => {
+        Err(ClaimError::Unknown) => {
             report.failed += 1;
             return report;
         }
+    }
+    let Ok(roots) = store_roots(store) else {
+        report.failed += 1;
+        return report;
     };
 
-    if mode == RetiredSweepMode::Routine {
-        let marker_recent = std::fs::metadata(store.join(LAST_ACTIVE_MARKER_FILE))
-            .is_ok_and(|metadata| !is_older_than(&metadata, now, max_age));
-        if marker_recent {
-            report.stores_recently_active += 1;
-            return report;
-        }
+    if mode == RetiredSweepMode::Routine && recently_active(&roots, now, max_age) {
+        report.stores_recently_active += 1;
+        return report;
     }
 
-    sweep_directory_contents(store, store, now, max_age, mode, &mut report);
+    sweep_directory_contents(store, &roots, now, max_age, mode, &mut report);
+    for root in &roots {
+        sweep_fetch_cache(top, root, now, max_age, &mut report);
+    }
 
-    let only_markers_remain = std::fs::read_dir(store)
-        .map(|entries| {
-            entries
-                .flatten()
-                .all(|entry| is_root_marker(&entry.file_name()))
-        })
-        .unwrap_or(false);
-
-    // Release before removal: an open handle to `.writer.lock` can block
-    // deleting the file (and so the directory) on Windows. On Unix this is a
-    // no-op beyond dropping the fd.
-    drop(lock_guard);
-
-    if only_markers_remain {
-        match std::fs::remove_dir_all(store) {
-            Ok(()) => report.stores_removed += 1,
-            // Best-effort, mirroring `prune_stale_version_dirs_in`: a
-            // removal that fails here (most often a lingering Windows
-            // handle) is retried on the next pass rather than treated as
-            // fatal.
-            Err(_) => report.failed += 1,
+    if only_markers_remain(store) {
+        let removal = remove_aside(
+            top,
+            store,
+            Some(&mut locks),
+            |aside| {
+                only_markers_remain(aside)
+                    && (mode == RetiredSweepMode::Pressure
+                        || store_roots(aside)
+                            .is_ok_and(|roots| !recently_active(&roots, now, max_age)))
+            },
+            |_| {},
+        );
+        match removal {
+            Removal::Removed => report.stores_removed += 1,
+            Removal::InUse => report.stores_live += 1,
+            // Most often a lingering Windows handle; retried next pass.
+            Removal::Failed => report.failed += 1,
         }
     }
 
     report
+}
+
+fn recently_active(roots: &[PathBuf], now: SystemTime, max_age: Duration) -> bool {
+    roots
+        .iter()
+        .any(|root| marker_in_use(&root.join(LAST_ACTIVE_MARKER_FILE), now, max_age, false))
+}
+
+/// Whether the store at `store` holds nothing but the markers of its roots.
+fn only_markers_remain(store: &Path) -> bool {
+    fn only_markers(dir: &Path, roots: &[PathBuf]) -> bool {
+        std::fs::read_dir(dir).is_ok_and(|entries| {
+            entries.into_iter().all(|entry| {
+                entry.is_ok_and(|entry| {
+                    let path = entry.path();
+                    if roots.iter().any(|root| root == dir) && is_root_marker(&entry.file_name()) {
+                        return true;
+                    }
+                    // Only the directories leading to another root may stay.
+                    entry.file_type().is_ok_and(|kind| kind.is_dir())
+                        && roots.iter().any(|root| root.starts_with(&path))
+                        && only_markers(&path, roots)
+                })
+            })
+        })
+    }
+    store_roots(store).is_ok_and(|roots| only_markers(store, &roots))
+}
+
+/// Reclaim the CLI-only `fetch/` cache of one store root once it is idle.
+fn sweep_fetch_cache(
+    top: &Path,
+    root: &Path,
+    now: SystemTime,
+    max_age: Duration,
+    report: &mut RetiredStoreSweepReport,
+) {
+    let fetch = root.join(FETCH_DIR_NAME);
+    if !matches!(
+        kernal_api::platform::fs::classify(&fetch),
+        Ok(LinkKind::Regular)
+    ) || fetch_in_use(root, now, max_age, true)
+    {
+        return;
+    }
+    let removal = remove_aside(
+        top,
+        &fetch,
+        None,
+        |aside| {
+            !marker_in_use(
+                &aside.join(super::store_reclaim::FETCH_LAST_USED_MARKER_FILE),
+                now,
+                max_age,
+                true,
+            )
+        },
+        // Count what goes. The marker is stale, so everything is idle.
+        |aside| {
+            sweep_directory_contents(
+                aside,
+                &[],
+                now,
+                Duration::ZERO,
+                RetiredSweepMode::Pressure,
+                report,
+            );
+        },
+    );
+    if removal == Removal::Failed {
+        report.failed += 1;
+    }
 }
 
 /// Sweep every `v<X.Y.Z>` child of `top_level` strictly older than `keep`.
@@ -339,6 +426,7 @@ pub fn sweep_retired_version_stores_in_with_mode(
     mode: RetiredSweepMode,
 ) -> RetiredStoreSweepReport {
     let mut report = RetiredStoreSweepReport::default();
+    remove_leftovers(top_level);
     let entries = match std::fs::read_dir(top_level) {
         Ok(entries) => entries,
         Err(_) => return report,
@@ -361,53 +449,12 @@ pub fn sweep_retired_version_stores_in_with_mode(
     report
 }
 
-enum LockAcquireOutcome {
-    HeldByLiveWriter,
-    Failed,
-}
-
-/// Claim `<store>/.writer.lock` for the duration of one sweep pass.
-///
-/// `Ok(None)` means no lock file exists yet (no daemon has ever bound this
-/// root, or a prior sweep already removed it) — the sweep proceeds without
-/// holding anything. The lock primitive is the exact one
-/// `CacheRootWriterLock` in `zccache-daemon-core` uses, so a live daemon's
-/// claim on this store is observed the same way the daemon itself would
-/// refuse a second writer.
-fn acquire_store_lock(
-    store: &Path,
-) -> Result<Option<kernal_api::platform::fs::OwnedFileLock>, LockAcquireOutcome> {
-    let lock_path = store.join(WRITER_LOCK_FILE_NAME);
-    let file = match std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(&lock_path)
-    {
-        Ok(file) => file,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(_) => return Err(LockAcquireOutcome::Failed),
-    };
-    match kernal_api::platform::fs::try_lock_exclusive_owned(file) {
-        Ok(guard) => Ok(Some(guard)),
-        Err(error) if kernal_api::platform::fs::is_lock_conflict(&error) => {
-            Err(LockAcquireOutcome::HeldByLiveWriter)
-        }
-        Err(_) => Err(LockAcquireOutcome::Failed),
-    }
-}
-
-fn is_root_marker(name: &std::ffi::OsStr) -> bool {
-    name == WRITER_LOCK_FILE_NAME || name == LAST_ACTIVE_MARKER_FILE
-}
-
-/// Recursively sweep `dir`'s entries. `store_root` is passed through so the
-/// `.writer.lock` / `.last-active` exemption applies only at the store's top level (nested
-/// directories cannot contain the store's own lock file, but comparing
-/// explicitly keeps the exemption from ever applying by name collision
-/// alone).
+/// Recursively sweep `dir`'s entries. The `.writer.lock` / `.last-active`
+/// exemption and the `fetch/` skip apply only directly inside one of the
+/// store `roots`, never by name collision deeper down.
 fn sweep_directory_contents(
     dir: &Path,
-    store_root: &Path,
+    roots: &[PathBuf],
     now: SystemTime,
     max_age: Duration,
     mode: RetiredSweepMode,
@@ -428,7 +475,9 @@ fn sweep_directory_contents(
                 continue;
             }
         };
-        if dir == store_root && is_root_marker(&entry.file_name()) {
+        let name = entry.file_name();
+        if roots.iter().any(|root| root == dir) && (is_root_marker(&name) || name == FETCH_DIR_NAME)
+        {
             continue;
         }
         let path = entry.path();
@@ -453,7 +502,7 @@ fn sweep_directory_contents(
             }
         };
         if is_dir {
-            sweep_directory_contents(&path, store_root, now, max_age, mode, report);
+            sweep_directory_contents(&path, roots, now, max_age, mode, report);
             if is_dir_empty(&path) {
                 let _ = std::fs::remove_dir(&path);
             }
@@ -513,6 +562,8 @@ fn sweep_regular_file(
     if !should_delete {
         return;
     }
+    #[cfg(test)]
+    super::store_reclaim::hook::fire(path);
     match std::fs::remove_file(path) {
         Ok(()) => {
             report.files_removed += 1;
