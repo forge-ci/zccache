@@ -1,5 +1,6 @@
 //! Plan-driven Rust target artifact save/restore.
 
+mod bundle_lock;
 #[cfg(feature = "gha")]
 mod gha;
 mod local;

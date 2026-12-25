@@ -7,6 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rayon::prelude::*;
 use zccache_core::{normalize_for_key, NormalizedPath};
 
+use super::bundle_lock::{lock_bundle_for_read, lock_bundle_for_write};
 use super::manifest::{
     read_bundle_manifest, safe_join, validate_manifest, write_bundle_manifest,
     RustArtifactBundleLayerKind, RustArtifactBundleManifest, RustBundledArtifact, BUNDLE_FILES_DIR,
@@ -86,6 +87,7 @@ pub fn save_rust_plan_local(
 
     let selected = select_artifacts(plan, candidates, &mut summary);
 
+    let _writing = lock_bundle_for_write(&bundle_dir)?;
     if bundle_dir.exists() {
         remove_bundle_dir(&bundle_dir)?;
     }
@@ -214,6 +216,7 @@ pub fn restore_rust_plan_local(
         plan.journal_log_path.clone(),
     );
 
+    let _reading = lock_bundle_for_read(&bundle_dir)?;
     if !bundle_dir.exists() {
         summary.skip("<bundle>", "artifact_absent_from_restored_plan");
         summary.refresh_effectiveness(0);
@@ -477,6 +480,8 @@ pub fn save_rust_plan_delta_local(
         plan.journal_log_path.clone(),
     );
 
+    // Released before the delta's writer lock: the two may be one bundle.
+    let reading_base = lock_bundle_for_read(&base_bundle_dir)?;
     let base_manifest = if base_bundle_dir.exists() {
         let manifest = read_bundle_manifest(&base_bundle_dir)?;
         if validate_manifest(plan, &cache_key, &manifest, &mut summary)? {
@@ -498,11 +503,13 @@ pub fn save_rust_plan_delta_local(
                 .collect()
         })
         .unwrap_or_default();
+    drop(reading_base);
 
     let mut candidates = resolve_cargo_artifacts(plan)?;
     candidates.sort();
     let selected = select_artifacts(plan, candidates, &mut summary);
 
+    let _writing = lock_bundle_for_write(&delta_bundle_dir)?;
     if delta_bundle_dir.exists() {
         remove_bundle_dir(&delta_bundle_dir)?;
     }
@@ -580,6 +587,8 @@ pub fn restore_rust_plan_layered_local(
     );
 
     let mut eligible = 0_u64;
+    let _reading_base = lock_bundle_for_read(&base_bundle_dir)?;
+    let _reading_delta = lock_bundle_for_read(&delta_bundle_dir)?;
     if base_bundle_dir.exists() {
         let manifest = read_bundle_manifest(&base_bundle_dir)?;
         if validate_manifest(plan, &cache_key, &manifest, &mut summary)? {

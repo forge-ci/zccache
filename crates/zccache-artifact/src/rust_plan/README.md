@@ -11,6 +11,7 @@ computes a stable cache key, and saves/restores them against a backend.
 - `schema` — `RustArtifactPlanV1` and related plan/config types; schema versions.
 - `selection` — classify and select which target-dir files belong in a bundle.
 - `manifest` — bundle manifest (`RustArtifactBundleManifest`) read/write + safe join.
+- `bundle_lock` — per-bundle reader/writer lock (`rust-plan/<key>.lock`).
 - `local` — local, delta, and layered save/restore execution + cache-key/identity hashing.
 - `summary` — `RustPlanSummary` operation result (counts, backend identity, skips).
 - `threads` — tar thread-count resolution for bundling.
