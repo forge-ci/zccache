@@ -98,11 +98,8 @@ impl Daemon {
         let depgraph_path =
             zccache_daemon_core::core::config::depgraph_dir_from_cache_dir(&cache_root)
                 .join("depgraph.bin");
-        let depgraph_load = zccache_daemon_core::depgraph::classify_load(&depgraph_path);
-        if let zccache_daemon_core::depgraph::DepGraphLoadOutcome::Loaded { graph } = depgraph_load
-        {
-            server.set_dep_graph(graph);
-        }
+        server.dep_graph_setter().load_from_cache(&depgraph_path);
+        server.artifact_store_loader().load_and_install();
         let shutdown = server.shutdown_handle();
         let maintenance = server.disk_maintenance_progress();
         let task = kernal_api::async_engine::launch(async move {
