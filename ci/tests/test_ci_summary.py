@@ -95,6 +95,11 @@ class BlockingJobsTest(unittest.TestCase):
         # pending sweep and does the same work itself.
         self.assertEqual(blocking_jobs([job("Cache janitor", "cancelled")]), [])
 
+    def test_unfinished_janitor_does_not_block(self):
+        jobs = [{**job("Cache janitor", None), "status": status}
+                for status in ("queued", "pending", "waiting", "in_progress")]
+        self.assertEqual(blocking_jobs(jobs), [])
+
     def test_displaced_janitor_exempts_nothing_else(self):
         jobs = [job("Cache janitor", "cancelled"), job("MSRV (1.100.1)", "cancelled")]
         self.assertEqual(blocking_jobs(jobs), [("MSRV (1.100.1)", "cancelled")])
@@ -113,7 +118,7 @@ class BlockingJobsTest(unittest.TestCase):
 
 
 class SummaryNeedsEveryJobTest(unittest.TestCase):
-    """The gate must wait for every non-maintenance job, or it can pass early."""
+    """The gate must wait for every job but the janitor, or it can pass early."""
 
     def test_needs_lists_every_gated_job(self):
         wf = pathlib.Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml"
@@ -121,13 +126,40 @@ class SummaryNeedsEveryJobTest(unittest.TestCase):
         gated = {
             key
             for key, job in jobs.items()
-            if key != "ci-summary" and not job.get("name", "").startswith(EXEMPT_PREFIXES)
+            if key not in {"ci-summary", "cache-janitor"}
+            and not job.get("name", "").startswith(EXEMPT_PREFIXES)
         }
         summary = jobs["ci-summary"]
         self.assertEqual(set(summary["needs"]), gated)
         self.assertEqual(summary["name"], "CI summary")
         # Survives upstream failure; skips only cancelled and closing-PR runs.
         self.assertEqual(summary["if"], "${{ !cancelled() && github.event.action != 'closed' }}")
+
+
+class JanitorOrderTest(unittest.TestCase):
+    """The merge never waits for the repo-wide janitor group (#2489)."""
+
+    def setUp(self):
+        wf = pathlib.Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml"
+        self.jobs = yaml.safe_load(wf.read_text())["jobs"]
+
+    def test_janitor_runs_after_the_gate_and_every_other_job(self):
+        # GEN-022: transitively after everything, so the gate cannot need it.
+        seen, todo = set(), list(self.jobs["cache-janitor"]["needs"])
+        while todo:
+            key = todo.pop()
+            if key in seen:
+                continue
+            seen.add(key)
+            needs = self.jobs[key].get("needs", [])
+            todo.extend([needs] if isinstance(needs, str) else needs)
+        self.assertIn("ci-summary", self.jobs["cache-janitor"]["needs"])
+        self.assertEqual(seen, set(self.jobs) - {"cache-janitor"})
+
+    def test_cancelled_run_does_not_sweep(self):
+        # A dead queue attempt must not hold the janitor group.
+        self.assertEqual(self.jobs["cache-janitor"]["if"],
+                         "always() && !cancelled() && github.event_name != 'pull_request'")
 
 
 class WorkflowOwnershipTest(unittest.TestCase):

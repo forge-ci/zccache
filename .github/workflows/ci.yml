@@ -566,16 +566,17 @@ jobs:
             msvc_cl_ --ignored --test-threads=1 --nocapture
 
   # GEN-022 (forge-ci/ci.yml#405): every queue run and main push ends with the
-  # ci-lint cache janitor. It runs after every other job, even failed ones, so
-  # the repository stays under [cache].budget by our LRU order instead of
-  # GitHub's, which can evict a seed a required job restores. The queue
-  # serializes default-branch cache writes; the non-cancelling group keeps one
-  # sweep at a time across runs. A newer run displaces a pending sweep, which
-  # then ends `cancelled`; ci/ci_summary.py does not block on that (#2489).
+  # ci-lint cache janitor. It runs after every other job, CI summary included,
+  # even failed ones, so the repository stays under [cache].budget by our LRU
+  # order instead of GitHub's, which can evict a seed a required job restores.
+  # The queue serializes default-branch cache writes; the non-cancelling group
+  # keeps one sweep at a time across runs. The merge never waits for it (#2489):
+  # the group keeps one pending job, and a newer run displaces that one. A
+  # cancelled run does not sweep, so a dead queue attempt cannot hold the group.
   cache-janitor:
     name: Cache janitor
-    needs: [cancel-superseded, select-pool, linux, python-tests, ci-mode, cache-pre-prune, lint, dylint-libraries, msrv, reflink-e2e, miss-overhead, msvc-cl-cache]
-    if: always() && github.event_name != 'pull_request'
+    needs: [cancel-superseded, select-pool, linux, python-tests, ci-mode, cache-pre-prune, lint, dylint-libraries, msrv, reflink-e2e, miss-overhead, msvc-cl-cache, ci-summary]
+    if: always() && !cancelled() && github.event_name != 'pull_request'
     runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && needs.cache-pre-prune.outputs.pool-unavailable != 'true' && fromJSON(needs.select-pool.outputs.priority || vars.FORGE_POOL_LABELS) || 'ubuntu-24.04' }}
     timeout-minutes: 5
     concurrency:
@@ -608,7 +609,7 @@ jobs:
   # Adding or renaming a CI job needs no ruleset edit; list it in `needs`.
   ci-summary:
     name: CI summary
-    needs: [cancel-superseded, select-pool, pool-lint, pool-dylint-libraries, cache-janitor, linux, python-tests, ci-mode, cache-pre-prune, lint, dylint-libraries, msrv, reflink-e2e, miss-overhead, msvc-cl-cache]
+    needs: [cancel-superseded, select-pool, pool-lint, pool-dylint-libraries, linux, python-tests, ci-mode, cache-pre-prune, lint, dylint-libraries, msrv, reflink-e2e, miss-overhead, msvc-cl-cache]
     # !cancelled(), not always(): a cancelled run (superseded push, merged PR)
     # has nobody to report to, and its summary would still queue for a Dell
     # runner and pin the PR's concurrency group (gh-runner#1674).

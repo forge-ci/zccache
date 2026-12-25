@@ -32,9 +32,9 @@ BLOCKING = frozenset(
 )
 # Only the running aggregate itself is outside the verdict.
 EXEMPT_PREFIXES = ("CI summary",)
-# Housekeeping whose `cancelled` does not block (#2489). Its repo-wide
-# concurrency group keeps one pending job, so a newer run cancels this one and
-# does the same sweep. Any other conclusion of it still blocks.
+# Housekeeping whose `cancelled` does not block (#2489). It runs after this
+# gate, but a re-run attempt can still list an earlier sweep that a newer run
+# displaced from the repo-wide concurrency group.
 CANCEL_EXEMPT_JOBS = frozenset({"Cache janitor"})
 # #2202 / #622: keep 20% headroom under each lint/Dylint job's hang bound.
 DYLINT_JOBS = frozenset({"Lint (soldr lint)", "Dylint library tests"})
