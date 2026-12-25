@@ -25,6 +25,15 @@ type ClientConn = crate::ipc::IpcConnection;
 #[cfg(windows)]
 type ClientConn = crate::ipc::IpcClientConnection;
 
+/// Smallest per-TU allowance, for hosts whose compiler runs fast.
+const BUDGET_FLOOR: Duration = Duration::from_millis(12);
+/// Per-TU allowance as a fraction of the compiler's own time. Healthy CI
+/// hosts measure 0.10-0.13, and a contended one up to 0.25 (zccache#2468).
+const BUDGET_PER_COMPILER_TIME: (u32, u32) = (2, 5);
+
+/// Daemon session log, printed when a compile is not recorded as a miss.
+const SESSION_LOG: &str = "session.log";
+
 /// How the daemon learns a miss's dependencies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DependencySource {
@@ -64,7 +73,30 @@ impl MissOverheadSample {
     /// Mean overhead per compile.
     #[must_use]
     pub fn overhead_per_compile(&self) -> Duration {
-        self.overhead() / u32::try_from(self.compiles.max(1)).unwrap_or(u32::MAX)
+        self.overhead() / self.divisor()
+    }
+
+    /// Allowed overhead per compile. It follows the compiler time of the same
+    /// batch, so host load that slows both does not read as a regression.
+    #[must_use]
+    pub fn budget_per_compile(&self) -> Duration {
+        let (numerator, denominator) = BUDGET_PER_COMPILER_TIME;
+        BUDGET_FLOOR.max(self.compiler_process / self.divisor() * numerator / denominator)
+    }
+
+    #[must_use]
+    pub fn within_budget(&self) -> bool {
+        self.overhead_per_compile() <= self.budget_per_compile()
+    }
+
+    /// Overhead as a fraction of the allowance; lower is better.
+    #[must_use]
+    pub fn budget_used(&self) -> f64 {
+        self.overhead_per_compile().as_secs_f64() / self.budget_per_compile().as_secs_f64()
+    }
+
+    fn divisor(&self) -> u32 {
+        u32::try_from(self.compiles.max(1)).unwrap_or(u32::MAX)
     }
 }
 
@@ -105,7 +137,7 @@ impl MissOverheadFixture {
             .send(&Request::SessionStart {
                 client_pid: std::process::id(),
                 working_dir: work.path().into(),
-                log_file: None,
+                log_file: Some(work.path().join(SESSION_LOG).into()),
                 track_stats: true,
                 journal_path: None,
                 profile: false,
@@ -132,11 +164,16 @@ impl MissOverheadFixture {
         })
     }
 
-    /// Compile `compiles` never-seen translation units back to back.
-    ///
-    /// Sources are written before the clock starts, so the sample holds
-    /// only request handling and the compiler run.
-    pub async fn measure(&mut self, compiles: u64) -> MissOverheadSample {
+    /// Compile `compiles` units without judging them. The first compiles of a
+    /// daemon probe the toolchain, and on a slow host that probe can come back
+    /// empty, which makes the daemon run the compile uncached (zccache#2468).
+    pub async fn warm_up(&mut self, compiles: u64) {
+        for unit in self.write_units(compiles) {
+            self.compile(unit).await;
+        }
+    }
+
+    fn write_units(&mut self, compiles: u64) -> Vec<u64> {
         let units: Vec<u64> = (0..compiles)
             .map(|_| {
                 self.next_unit += 1;
@@ -150,6 +187,15 @@ impl MissOverheadFixture {
             )
             .expect("write source");
         }
+        units
+    }
+
+    /// Compile `compiles` never-seen translation units back to back.
+    ///
+    /// Sources are written before the clock starts, so the sample holds
+    /// only request handling and the compiler run.
+    pub async fn measure(&mut self, compiles: u64) -> MissOverheadSample {
+        let units = self.write_units(compiles);
 
         self.profile.reset();
         let scans_before = crate::depgraph::scanner::scan_includes_calls();
@@ -159,7 +205,14 @@ impl MissOverheadFixture {
         }
         let wall = start.elapsed();
         let profile = self.profile.snapshot();
-        assert_eq!(profile.miss_count, compiles, "every compile must miss");
+        if profile.miss_count != compiles {
+            let log = std::fs::read_to_string(self.work.path().join(SESSION_LOG));
+            panic!(
+                "every compile must miss: {} of {compiles} recorded\n{}",
+                profile.miss_count,
+                log.unwrap_or_default()
+            );
+        }
         if self.source == DependencySource::IncludeScan {
             // Each new unit's own source is parsed at least once.
             let scans = crate::depgraph::scanner::scan_includes_calls() - scans_before;
@@ -257,5 +310,37 @@ fn write_header_tree(dir: &Path) {
             "// Accessor for block {id}.\nunsigned char read_block_{id}(unsigned char offset);\n#endif\n"
         ));
         std::fs::write(dir.join(format!("h_{id}.h")), body).expect("write header");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A one-compile sample with these per-TU times, in microseconds.
+    fn sample(compiler_us: u64, overhead_us: u64) -> MissOverheadSample {
+        MissOverheadSample {
+            compiles: 1,
+            wall: Duration::from_micros(compiler_us + overhead_us),
+            compiler_process: Duration::from_micros(compiler_us),
+        }
+    }
+
+    /// zccache#2468: values CI measured on a contended host, where the
+    /// compiler itself ran three times slower than usual.
+    #[test]
+    fn contention_that_also_slows_the_compiler_is_within_budget() {
+        for (compiler_us, overhead_us) in [(151_694, 37_727), (162_847, 34_995)] {
+            assert!(sample(compiler_us, overhead_us).within_budget());
+        }
+    }
+
+    #[test]
+    fn overhead_the_compiler_time_does_not_explain_exceeds_the_budget() {
+        // The same overhead beside a normally fast compiler.
+        assert!(!sample(54_000, 35_000).within_budget());
+        // A fast host gets the floor, not a fraction of its compiler time.
+        assert!(sample(23_000, 5_000).within_budget());
+        assert!(!sample(23_000, 13_000).within_budget());
     }
 }
