@@ -14,8 +14,9 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 use zccache_core::config::EnvKey;
 
-const STABLE: &str = "[toolchain]\nchannel = \"1.100.1\"\nprofile = \"minimal\"\n";
-const NIGHTLY: &str = include_str!("../../../../dylints/ban_std_pathbuf/rust-toolchain.toml");
+pub(super) const STABLE: &str = "[toolchain]\nchannel = \"1.100.1\"\nprofile = \"minimal\"\n";
+pub(super) const NIGHTLY: &str =
+    include_str!("../../../../dylints/ban_std_pathbuf/rust-toolchain.toml");
 
 const LOW: &str = "pub trait T { fn n(&self) -> u32; }\n\
     #[derive(Clone, Copy)]\npub struct G<X>(pub X);\n\
@@ -33,7 +34,7 @@ const TOP: &str = "use low::T;\n\
 
 type Row = (String, bool, String);
 
-fn channel(toolchain: &str) -> &str {
+pub(super) fn channel(toolchain: &str) -> &str {
     toolchain
         .split_once("channel = \"")
         .and_then(|(_, rest)| rest.split_once('"'))

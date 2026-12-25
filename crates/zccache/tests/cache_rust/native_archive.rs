@@ -1,7 +1,11 @@
 //! Bundled native inputs must invalidate an rlib even at the same path (#1945),
 //! and build-script link-arg objects must invalidate a linked binary (#2212).
+//!
+//! Each test runs on the MSRV compiler and on the nightly: only nightly Cargo
+//! passes `-Zembed-metadata=no`, which leaves a metadata stub in every rlib.
 #![allow(clippy::expect_used, clippy::panic)]
 
+use super::check_from_build::{channel, NIGHTLY, STABLE};
 use super::false_green_check::{cargo, Daemon};
 use std::path::{Path, PathBuf};
 use zccache_core::config::{CommandEnvExt as _, EnvKey};
@@ -43,12 +47,12 @@ fn compile(object: &std::path::Path, define: &[&str]) {
 }
 "#;
 
-fn outcomes(cache: &Path, crate_name: &str) -> Vec<String> {
+fn outcomes(cache: &Path, crate_name: &str, channel: &str) -> Vec<String> {
     let mut result = Vec::new();
     for entry in std::fs::read_dir(cache).expect("cache directory") {
         let entry = entry.expect("cache entry");
         if entry.path().is_dir() {
-            result.extend(outcomes(&entry.path(), crate_name));
+            result.extend(outcomes(&entry.path(), crate_name, channel));
             continue;
         }
         if entry.file_name() != "compile_journal.jsonl" {
@@ -65,6 +69,8 @@ fn outcomes(cache: &Path, crate_name: &str) -> Vec<String> {
                         .any(|pair| pair[0] == "--crate-name" && pair[1] == crate_name)
                 }) {
                     eprintln!("native archive journal: {line}");
+                    let compiler = row["compiler"].as_str().expect("compiler");
+                    assert!(compiler.contains(channel), "{channel}: ran {compiler}");
                     result.push(row["outcome"].as_str().expect("outcome").into());
                 }
             }
@@ -76,9 +82,11 @@ fn outcomes(cache: &Path, crate_name: &str) -> Vec<String> {
 #[test]
 #[ignore = "integration: real Soldr/Cargo and native compiler"]
 fn bundled_archive_content_changes_invalidate_rlib() {
-    for joined in [true, false] {
-        for library in ["static=foo", "foo"] {
-            archive_fixture(library, joined, false);
+    for toolchain in [STABLE, NIGHTLY] {
+        for joined in [true, false] {
+            for library in ["static=foo", "foo"] {
+                archive_fixture(toolchain, library, joined, false);
+            }
         }
     }
 }
@@ -130,20 +138,18 @@ fn main() {{
 #[test]
 #[ignore = "integration: real Soldr/Cargo and native compiler"]
 fn build_script_native_search_hits_across_checkouts_and_tracks_archive_bytes() {
-    archive_fixture("static=foo", false, true);
+    for toolchain in [STABLE, NIGHTLY] {
+        archive_fixture(toolchain, "static=foo", false, true);
+    }
 }
 
-fn write_archive_workspace(project: &Path) {
+fn write_archive_workspace(project: &Path, toolchain: &str) {
     write(
         project,
         "Cargo.toml",
         "[workspace]\nmembers=['oracle-sys','consumer']\nresolver='2'\n",
     );
-    write(
-        project,
-        "rust-toolchain.toml",
-        include_str!("../../../../rust-toolchain.toml"),
-    );
+    write(project, "rust-toolchain.toml", toolchain);
     write(
         project,
         "oracle-sys/Cargo.toml",
@@ -163,13 +169,13 @@ fn write_archive_workspace(project: &Path) {
     );
 }
 
-fn archive_fixture(library: &str, joined: bool, cross_checkout: bool) {
+fn archive_fixture(toolchain: &str, library: &str, joined: bool, cross_checkout: bool) {
     let fixture = tempfile::tempdir().expect("fixture");
     let project = fixture.path().join("project");
     let sibling = fixture.path().join("sibling");
-    write_archive_workspace(&project);
+    write_archive_workspace(&project, toolchain);
     if cross_checkout {
-        write_archive_workspace(&sibling);
+        write_archive_workspace(&sibling, toolchain);
         for root in [&project, &sibling] {
             std::fs::create_dir(root.join(".git")).expect("fixture root marker");
         }
@@ -181,6 +187,9 @@ fn archive_fixture(library: &str, joined: bool, cross_checkout: bool) {
         PathBuf::from(env!("CARGO_BIN_EXE_zccache"))
     };
     let mut envs = vec![
+        // The outer `soldr cargo test` exports its own toolchain, which would
+        // override the fixture's file.
+        (EnvKey::RustupToolchain, PathBuf::from(channel(toolchain))),
         (EnvKey::CargoNetOffline, PathBuf::from("true")),
         (EnvKey::SoldrRustcWrapper, wrapper),
         (EnvKey::ZccacheCacheDir, cache.clone()),
@@ -245,13 +254,13 @@ fn main() {{
         )
         .output()
         .expect("consumer");
-        let journal = outcomes(&cache, "oracle_sys");
+        let journal = outcomes(&cache, "oracle_sys", channel(toolchain));
         assert_eq!(
             String::from_utf8_lossy(&output.stdout).trim(),
             answer.to_string(),
             "iteration {iteration}; journal={journal:?}"
         );
-        let linked = outcomes(&cache, "consumer");
+        let linked = outcomes(&cache, "consumer", channel(toolchain));
         assert_eq!(
             linked.last().map(String::as_str),
             Some(if iteration == 1 { "hit" } else { "miss" }),
@@ -272,6 +281,12 @@ fn main() {{
 #[test]
 #[ignore = "integration: real Soldr/Cargo and native compiler"]
 fn link_arg_object_content_changes_invalidate_linked_binary() {
+    for toolchain in [STABLE, NIGHTLY] {
+        link_arg_fixture(toolchain);
+    }
+}
+
+fn link_arg_fixture(toolchain: &str) {
     let fixture = tempfile::tempdir().expect("fixture");
     let project = fixture.path().join("project");
     write(
@@ -279,11 +294,7 @@ fn link_arg_object_content_changes_invalidate_linked_binary() {
         "Cargo.toml",
         "[workspace]\nmembers=['linkargbin']\nresolver='2'\n",
     );
-    write(
-        &project,
-        "rust-toolchain.toml",
-        include_str!("../../../../rust-toolchain.toml"),
-    );
+    write(&project, "rust-toolchain.toml", toolchain);
     write(
         &project,
         "linkargbin/Cargo.toml",
@@ -316,6 +327,9 @@ fn main() {
     let cache = fixture.path().join("cache");
     let target = project.join("target");
     let envs = [
+        // The outer `soldr cargo test` exports its own toolchain, which would
+        // override the fixture's file.
+        (EnvKey::RustupToolchain, PathBuf::from(channel(toolchain))),
         (EnvKey::CargoNetOffline, PathBuf::from("true")),
         (
             EnvKey::SoldrRustcWrapper,
@@ -345,7 +359,7 @@ fn main() {
         )
         .output()
         .expect("linked binary");
-        let linked = outcomes(&cache, "linkargbin");
+        let linked = outcomes(&cache, "linkargbin", channel(toolchain));
         assert_eq!(
             String::from_utf8_lossy(&output.stdout).trim(),
             answer.to_string(),
