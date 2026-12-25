@@ -33,6 +33,7 @@ threshold, so its `#1659`/`#1673`/`#1687` retired-store and reflink-eviction
 cases live in `disk_maintenance_retired_stores.rs`, declared there with an
 explicit `#[path]` (this directory's modules are resolved from `tests/mod.rs`,
 so a plain `mod` would look in the wrong place).
+`disk_maintenance_budget.rs` (same wiring) pins where a budget pass stops (#2458).
 `staged_env.rs` lets C/C++ staged-lane tests opt into
 `ZCCACHE_STAGED_ARTIFACTS=c-cpp` under that same lock, settle deferred
 publication, and detect native change markers (multi-source publication
