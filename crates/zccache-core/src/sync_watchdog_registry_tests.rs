@@ -136,32 +136,41 @@ fn lock_watchdog_kill_switch_values() {
 
 #[test]
 fn wait_facades_register_and_unregister_in_watchdog() {
+    // The registry is process-wide, so count only the entries owned by this
+    // test's receiver. The bystander is a second `recv_for` waiter, as the
+    // durability flush thread is when other tests run beside this one.
+    let (bystander_tx, bystander_rx) = std::sync::mpsc::channel::<()>();
     let (tx, rx) = std::sync::mpsc::sync_channel::<u8>(1);
-    let (entered_tx, entered_rx) = std::sync::mpsc::channel::<()>();
-    let rx_ptr = std::ptr::from_ref(&rx) as usize;
-    let waiter = std::thread::spawn(move || {
-        let _ = entered_tx.send(());
-        let _ = crate::wait::recv_for(&rx, Duration::from_millis(250));
+    // Boxed: a receiver keeps its address when its box moves into a thread.
+    let (bystander_rx, rx) = (Box::new(bystander_rx), Box::new(rx));
+    let bystander_owner = std::ptr::from_ref(&*bystander_rx) as usize;
+    let owner = std::ptr::from_ref(&*rx) as usize;
+    let waiting = |owner: usize| {
+        with_entries(|entries| {
+            entries
+                .iter()
+                .filter(|e| e.kind == "wait::recv_for" && e.owner == owner)
+                .count()
+        })
+    };
+    let bystander = std::thread::spawn(move || {
+        let _ = crate::wait::recv_for(&bystander_rx, Duration::from_secs(30));
     });
-    entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
-    let deadline = Instant::now() + Duration::from_millis(200);
-    let mut observed = false;
-    while Instant::now() < deadline {
-        if with_entries(|entries| entries.iter().any(|e| e.kind == "wait::recv_for")) {
-            observed = true;
-            break;
-        }
+    let waiter = std::thread::spawn(move || {
+        let _ = crate::wait::recv_for(&rx, Duration::from_secs(10));
+    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while (waiting(owner) == 0 || waiting(bystander_owner) == 0) && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(5));
     }
-    let _ = tx.try_send(1);
-    let _ = rx_ptr;
+    let observed = waiting(owner);
+    tx.send(1).unwrap();
     waiter.join().unwrap();
-    assert!(
-        observed,
-        "wait::recv_for must register an active waiter in sync_watchdog"
-    );
-    assert!(
-        with_entries(|entries| !entries.iter().any(|e| e.kind == "wait::recv_for")),
-        "wait::recv_for must unregister cleanly once the wait finishes"
-    );
+    let left = waiting(owner);
+    let beside = waiting(bystander_owner);
+    bystander_tx.send(()).unwrap();
+    bystander.join().unwrap();
+    assert_eq!(observed, 1, "wait::recv_for must register an active waiter");
+    assert_eq!(left, 0, "wait::recv_for must unregister once the wait ends");
+    assert_eq!(beside, 1, "the second waiter must still be waiting");
 }

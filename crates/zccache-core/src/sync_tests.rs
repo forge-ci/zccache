@@ -221,3 +221,37 @@ async fn gate_permit_keeps_weak_pool_owner_alive() {
         "an idle gate must still be reclaimable"
     );
 }
+
+/// A blocking acquisition made from inside an async task must not depend on the
+/// task's cooperative budget. The budget refills only when the task yields, and
+/// the blocking wait never yields, so a spent budget parked the thread for good
+/// on a lock nobody held.
+#[test]
+fn blocking_acquisition_ignores_a_spent_cooperative_budget() {
+    let (done, finished) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("runtime");
+        runtime.block_on(async {
+            let state = State::new(0_u32);
+            let barrier = crate::sync_barrier::Barrier::new();
+            // Far more free acquisitions than one poll's budget, with no await.
+            for _ in 0..1_000 {
+                state.with_blocking_for(STATE_TIMEOUT, |value| *value += 1);
+                drop(barrier.blocking_read_for(STATE_TIMEOUT));
+                drop(barrier.blocking_write_for(STATE_TIMEOUT));
+                state
+                    .try_with_blocking_for(STATE_TIMEOUT, |value| *value += 1)
+                    .expect("free state");
+            }
+            done.send(state.with_blocking_for(STATE_TIMEOUT, |value| *value))
+                .expect("test is waiting");
+        });
+    });
+    assert_eq!(
+        finished.recv_timeout(std::time::Duration::from_secs(60)),
+        Ok(2_000),
+        "a blocking acquisition of a free lock never returned"
+    );
+}

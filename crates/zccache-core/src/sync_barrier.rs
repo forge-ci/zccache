@@ -159,10 +159,16 @@ fn poll_blocking<F: std::future::Future, E>(
     let started = Instant::now();
     let waker = std::task::Waker::from(Arc::new(ThreadWake(std::thread::current())));
     let mut context = std::task::Context::from_waker(&waker);
-    let mut future = std::pin::pin!(future);
+    // Without `unconstrained`, a Tokio primitive polled inside an async task
+    // whose cooperative budget is spent answers Pending even when it is free.
+    // The budget refills only when the task yields, which this loop never does,
+    // so the thread parked for good, with every lock it already held.
+    let mut future = std::pin::pin!(tokio::task::unconstrained(future));
     let mut reported = false;
     loop {
-        if let std::task::Poll::Ready(value) = future.as_mut().poll(&mut context) {
+        if let std::task::Poll::Ready(value) =
+            std::future::Future::poll(future.as_mut(), &mut context)
+        {
             return Ok(value);
         }
         if reported {
