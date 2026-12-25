@@ -35,7 +35,7 @@
 //!   are removed eagerly; shared/unknown-count files still need the age gate.
 //!
 //! The store directory itself is removed once only `.writer.lock` /
-//! `.last-active` remain, through [`super::store_reclaim`]: renamed aside,
+//! `.last-active` remain, through `store_reclaim`: renamed aside,
 //! checked again, then deleted.
 //!
 //! Link-count and no-follow-symlink queries go through
@@ -47,10 +47,12 @@
 
 use std::fs::Metadata;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 use kernal_api::platform::fs::LinkKind;
+
+use crate::NormalizedPath;
 
 use super::store_reclaim::{
     fetch_in_use, is_root_marker, marker_in_use, remove_aside, remove_leftovers, store_roots,
@@ -339,7 +341,7 @@ pub fn sweep_retired_version_store_with_mode(
     report
 }
 
-fn recently_active(roots: &[PathBuf], now: SystemTime, max_age: Duration) -> bool {
+fn recently_active(roots: &[NormalizedPath], now: SystemTime, max_age: Duration) -> bool {
     roots
         .iter()
         .any(|root| marker_in_use(&root.join(LAST_ACTIVE_MARKER_FILE), now, max_age, false))
@@ -347,17 +349,20 @@ fn recently_active(roots: &[PathBuf], now: SystemTime, max_age: Duration) -> boo
 
 /// Whether the store at `store` holds nothing but the markers of its roots.
 fn only_markers_remain(store: &Path) -> bool {
-    fn only_markers(dir: &Path, roots: &[PathBuf]) -> bool {
+    fn only_markers(dir: &Path, roots: &[NormalizedPath]) -> bool {
         std::fs::read_dir(dir).is_ok_and(|entries| {
             entries.into_iter().all(|entry| {
                 entry.is_ok_and(|entry| {
                     let path = entry.path();
-                    if roots.iter().any(|root| root == dir) && is_root_marker(&entry.file_name()) {
+                    if roots.iter().any(|root| *root == *dir) && is_root_marker(&entry.file_name())
+                    {
                         return true;
                     }
                     // Only the directories leading to another root may stay.
                     entry.file_type().is_ok_and(|kind| kind.is_dir())
-                        && roots.iter().any(|root| root.starts_with(&path))
+                        && roots
+                            .iter()
+                            .any(|root| root.starts_with(NormalizedPath::new(&path)))
                         && only_markers(&path, roots)
                 })
             })
@@ -454,7 +459,7 @@ pub fn sweep_retired_version_stores_in_with_mode(
 /// store `roots`, never by name collision deeper down.
 fn sweep_directory_contents(
     dir: &Path,
-    roots: &[PathBuf],
+    roots: &[NormalizedPath],
     now: SystemTime,
     max_age: Duration,
     mode: RetiredSweepMode,
@@ -476,7 +481,8 @@ fn sweep_directory_contents(
             }
         };
         let name = entry.file_name();
-        if roots.iter().any(|root| root == dir) && (is_root_marker(&name) || name == FETCH_DIR_NAME)
+        if roots.iter().any(|root| *root == *dir)
+            && (is_root_marker(&name) || name == FETCH_DIR_NAME)
         {
             continue;
         }

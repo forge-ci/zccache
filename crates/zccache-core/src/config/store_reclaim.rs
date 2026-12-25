@@ -19,9 +19,10 @@
 //! and deletions happen under `<top>/.reclaim.lock`, which the OS releases
 //! with its holder, so the next cleaner that takes it owns any leftover.
 
+use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
@@ -29,6 +30,7 @@ use kernal_api::platform::fs::{LinkKind, OwnedFileLock};
 
 use super::retired_store::{LAST_ACTIVE_MARKER_FILE, WRITER_LOCK_FILE_NAME};
 use super::scope::SCOPES_DIR;
+use crate::NormalizedPath;
 
 /// Directory of the CLI-only `zccache fetch` cache inside a store root.
 pub(super) const FETCH_DIR_NAME: &str = "fetch";
@@ -100,8 +102,8 @@ pub(super) fn fetch_in_use(
 
 /// The directories of `store` that can each have their own user: the store
 /// itself and every `scopes/<id>`.
-pub(super) fn store_roots(store: &Path) -> io::Result<Vec<PathBuf>> {
-    let mut roots = vec![store.to_path_buf()];
+pub(super) fn store_roots(store: &Path) -> io::Result<Vec<NormalizedPath>> {
+    let mut roots = vec![NormalizedPath::new(store)];
     let scopes = store.join(SCOPES_DIR);
     match kernal_api::platform::fs::classify(&scopes) {
         Ok(LinkKind::Regular) => {}
@@ -112,7 +114,7 @@ pub(super) fn store_roots(store: &Path) -> io::Result<Vec<PathBuf>> {
     for entry in std::fs::read_dir(&scopes)? {
         let entry = entry?;
         if entry.file_type()?.is_dir() {
-            roots.push(entry.path());
+            roots.push(entry.path().into());
         }
     }
     Ok(roots)
@@ -130,22 +132,22 @@ pub(super) enum ClaimError {
 /// Exclusive writer locks on every root of one store.
 #[derive(Default)]
 pub(super) struct StoreLocks {
-    held: Vec<(PathBuf, OwnedFileLock)>,
+    /// Keyed by scope id; `None` is the store root itself.
+    held: Vec<(Option<OsString>, OwnedFileLock)>,
 }
 
 impl StoreLocks {
     /// Claim every root of the store at `base` that is not yet claimed.
     pub(super) fn claim(&mut self, base: &Path) -> Result<(), ClaimError> {
         for root in store_roots(base).map_err(|_| ClaimError::Unknown)? {
-            let relative = root
-                .strip_prefix(base)
-                .map_err(|_| ClaimError::Unknown)?
-                .to_path_buf();
-            if self.held.iter().any(|(held, _)| *held == relative) {
+            let scope = (root.as_path() != base)
+                .then(|| root.file_name().map(OsStr::to_os_string))
+                .flatten();
+            if self.held.iter().any(|(held, _)| *held == scope) {
                 continue;
             }
             let lock = try_lock_file(&root.join(WRITER_LOCK_FILE_NAME))?;
-            self.held.push((relative, lock));
+            self.held.push((scope, lock));
         }
         Ok(())
     }
@@ -236,7 +238,7 @@ pub(super) fn remove_leftovers(top: &Path) {
     let Ok(entries) = std::fs::read_dir(top) else {
         return;
     };
-    let leftovers: Vec<PathBuf> = entries
+    let leftovers: Vec<NormalizedPath> = entries
         .flatten()
         .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
         .filter(|entry| {
@@ -245,7 +247,7 @@ pub(super) fn remove_leftovers(top: &Path) {
                 .to_string_lossy()
                 .starts_with(LEFTOVER_PREFIX)
         })
-        .map(|entry| entry.path())
+        .map(|entry| entry.path().into())
         .collect();
     if leftovers.is_empty() {
         return;
@@ -293,7 +295,7 @@ fn any_fetch_in_use(store: &Path) -> bool {
 }
 
 /// Whether `name` is a store-root file that is not cached content.
-pub(super) fn is_root_marker(name: &std::ffi::OsStr) -> bool {
+pub(super) fn is_root_marker(name: &OsStr) -> bool {
     name == WRITER_LOCK_FILE_NAME || name == LAST_ACTIVE_MARKER_FILE
 }
 

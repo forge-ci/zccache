@@ -289,7 +289,7 @@ pub struct PruneReport {
 /// Conservative + best-effort (issues #1005, #2509): a dir with a held
 /// `.writer.lock` or a recently used `fetch/` cache is **skipped**, so
 /// `zccache clear` never removes a store somebody is using and never fails.
-/// See [`super::store_reclaim`] for how the removal itself is made safe.
+/// See `config::store_reclaim` for how the removal itself is made safe.
 pub fn prune_stale_version_dirs() -> PruneReport {
     prune_stale_version_dirs_in(
         resolve_cache_root_top_level().0.as_path(),
