@@ -159,6 +159,11 @@ fn write_path_sensitive_lib(root: &std::path::Path, value: i32) -> std::path::Pa
     src
 }
 
+/// rustc writes a backslash as `\\` in `# env-dep:` values (soldr#5214).
+fn rustc_env_dep_escaped(path: &std::path::Path) -> String {
+    path.to_string_lossy().replace('\\', "\\\\")
+}
+
 fn bytes_contain_path(bytes: &[u8], path: &std::path::Path) -> bool {
     let haystack = String::from_utf8_lossy(bytes);
     let path = path.to_string_lossy();
@@ -485,7 +490,10 @@ async fn test_rustc_include_only_out_dir_hits_across_sibling_git_roots() {
             let depinfo =
                 std::fs::read_to_string(root_b.join(format!("target/{crate_name}.d"))).unwrap();
             assert!(
-                depinfo.contains(&format!("# env-dep:OUT_DIR={}", out_b.display())),
+                depinfo.contains(&format!(
+                    "# env-dep:OUT_DIR={}",
+                    rustc_env_dep_escaped(&out_b)
+                )),
                 "{crate_name}: B's dep-info must name B's OUT_DIR:\n{depinfo}"
             );
             assert!(
@@ -609,7 +617,10 @@ async fn test_registry_build_script_crate_hits_across_checkouts() {
             "the same registry build-script unit must hit in a second checkout"
         );
         assert!(
-            depinfo_b.contains(&format!("# env-dep:OUT_DIR={}", out_b.display())),
+            depinfo_b.contains(&format!(
+                "# env-dep:OUT_DIR={}",
+                rustc_env_dep_escaped(out_b)
+            )),
             "B's dep-info must name B's OUT_DIR:\n{depinfo_b}"
         );
         assert!(
