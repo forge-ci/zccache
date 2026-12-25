@@ -167,7 +167,9 @@ jobs:
     needs: [select-pool, cache-pre-prune, ci-mode]
     if: ${{ !cancelled() && github.event.action != 'closed' }}
     runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-24.04' }}
-    timeout-minutes: 2
+    # pool-select may wait 114 s for the leased runner; a 2 minute limit
+    # cancelled the job before it could fall back (#2505).
+    timeout-minutes: 5
     permissions:
       id-token: write
     outputs:
@@ -177,6 +179,7 @@ jobs:
         id: select
         if: ${{ vars.FORGE_POOL_LABELS != '' && vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LEASE_CLASS != '' && needs.cache-pre-prune.outputs.pool-unavailable != 'true' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
         continue-on-error: true
+        timeout-minutes: 3
         uses: forge-ci/ci.yml/actions/pool-select@837ae7f3ed55d1aaa74044601a62842845400d67
         with:
           labels: ${{ vars.FORGE_POOL_LABELS }}
@@ -281,7 +284,9 @@ jobs:
     needs: [select-pool, cache-pre-prune, ci-mode]
     if: ${{ !cancelled() && github.event.action != 'closed' }}
     runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-24.04' }}
-    timeout-minutes: 2
+    # pool-select may wait 114 s for the leased runner; a 2 minute limit
+    # cancelled the job before it could fall back (#2505).
+    timeout-minutes: 5
     permissions:
       id-token: write
     outputs:
@@ -291,6 +296,7 @@ jobs:
         id: select
         if: ${{ vars.FORGE_POOL_LABELS != '' && vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LEASE_CLASS != '' && needs.cache-pre-prune.outputs.pool-unavailable != 'true' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
         continue-on-error: true
+        timeout-minutes: 3
         uses: forge-ci/ci.yml/actions/pool-select@837ae7f3ed55d1aaa74044601a62842845400d67
         with:
           labels: ${{ vars.FORGE_POOL_LABELS }}
