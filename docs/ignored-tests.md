@@ -153,6 +153,9 @@ Paths are relative to the repository root. Each row names one ignored test.
 | crates/zccache/tests/cache_native/link_bundle_integration_test.rs | real_dsymutil_bundle_miss_delete_hit | Manual-only |
 | crates/zccache/tests/cache_native/link_bundle_integration_test.rs | real_lld_semantic_outputs_miss_delete_hit | Scheduled integration |
 | crates/zccache/tests/cache_native/link_bundle_integration_test.rs | real_msvc_ltcg_output_miss_delete_hit | Manual-only |
+| crates/zccache/tests/cache_rust/check_from_build.rs | build_after_check_compiles_on_stable_and_nightly | MSRV (Cargo cache batch) |
+| crates/zccache/tests/cache_rust/check_from_build.rs | check_after_build_stays_correct_on_nightly | MSRV (Cargo cache batch) |
+| crates/zccache/tests/cache_rust/check_from_build.rs | check_after_build_stays_correct_on_stable | MSRV (Cargo cache batch) |
 | crates/zccache/tests/cache_rust/cow_mediated_contracts.rs | cc_and_cxx_preserve_argv_exit_and_streams | Scheduled integration |
 | crates/zccache/tests/cache_rust/cow_readonly_cargo.rs | readonly_cache_hit_survives_cargo_clean | MSRV (Cargo cache batch) |
 | crates/zccache/tests/cache_rust/daemon_dylint_cache_test.rs | dylint_metadata_compat_hit_uses_current_cargo_destination | MSRV (nested Dylint) |

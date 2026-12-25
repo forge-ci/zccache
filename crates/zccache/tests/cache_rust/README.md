@@ -24,6 +24,7 @@ cargo nextest run --test cache_rust -E 'test(/^<file_stem>::/)'
 
 ## Modules
 
+- `check_from_build` — a check served from an earlier build across a crate chain, on stable and nightly
 - `cow_mediated_contracts`
 - `cow_readonly_cargo`
 - `false_green_check`
