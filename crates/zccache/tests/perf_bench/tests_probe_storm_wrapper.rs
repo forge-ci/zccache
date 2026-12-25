@@ -44,18 +44,11 @@ use super::common::{fmt_dur, fmt_ratio, median, WARM_TRIALS};
 /// the per-probe delta clearly while keeping bench wall-time low.
 const PROBE_COUNT: usize = 20;
 
-/// Locate the `zccache` binary built alongside this test binary.
-/// Mirrors the pattern used by `tests/cli_kv.rs`: walk from
-/// `current_exe()` (the perf_bench_test binary) up to the per-target
-/// `deps/` directory, then up one more level to the build profile
-/// directory containing `zccache.exe`.
+/// Locate the `zccache` binary Cargo built for this package.
 fn zccache_bin() -> PathBuf {
-    let mut path = std::env::current_exe()
-        .expect("current_exe")
+    let mut path = std::path::Path::new(env!("CARGO_BIN_EXE_zccache"))
         .parent()
-        .expect("parent of test binary")
-        .parent()
-        .expect("target dir")
+        .expect("binary directory")
         .to_path_buf();
     if cfg!(windows) {
         path.push("zccache.exe");

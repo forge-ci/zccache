@@ -54,12 +54,10 @@ const ENDPOINT_SCOPE_NAMESPACE: &str = "endpoint-scope";
 /// this module is `#[ignore]`-gated and not every environment builds the
 /// multi-call binary first.
 fn zccache_bin() -> Option<PathBuf> {
-    let mut path = std::env::current_exe()
-        .expect("current_exe")
+    // Cargo does not keep test executables beside the binaries it builds.
+    let mut path = std::path::Path::new(env!("CARGO_BIN_EXE_zccache"))
         .parent()
-        .expect("parent of test binary")
-        .parent()
-        .expect("target dir")
+        .expect("binary directory")
         .to_path_buf();
 
     path.push(if cfg!(windows) {

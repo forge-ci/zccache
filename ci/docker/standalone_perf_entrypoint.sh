@@ -40,7 +40,7 @@ case "${command}" in
         soldr cargo test -p zccache --test perf_bench_test --release --no-run
         soldr cargo build -p zccache --features ci-bin --bin zccache-ci --release
         benchmark="$({
-            find /target/release/deps -maxdepth 1 -type f \
+            find /target/release -type f \
                 -name 'perf_bench_test-*' -perm /111 -printf '%T@ %p\n'
         } | sort -nr | head -n 1 | cut -d' ' -f2-)"
         if [[ -z "${benchmark}" || ! -x "${benchmark}" ]]; then

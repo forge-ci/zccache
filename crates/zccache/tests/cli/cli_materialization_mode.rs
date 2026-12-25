@@ -11,9 +11,11 @@ use std::process::{Command, Stdio};
 use zccache_core::config::CommandEnvExt as _;
 
 fn binary_path(stem: &str) -> PathBuf {
-    let mut path = std::env::current_exe().expect("current executable");
-    path.pop();
-    path.pop();
+    // Cargo does not keep test executables beside the binaries it builds.
+    let mut path = std::path::Path::new(env!("CARGO_BIN_EXE_zccache"))
+        .parent()
+        .expect("binary directory")
+        .to_path_buf();
     path.push(if cfg!(windows) {
         format!("{stem}.exe")
     } else {

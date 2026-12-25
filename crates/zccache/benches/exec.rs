@@ -38,10 +38,11 @@ type ClientConn = zccache::ipc::IpcConnection;
 type ClientConn = zccache::ipc::IpcClientConnection;
 
 fn target_bin_dir() -> PathBuf {
-    let mut p = std::env::current_exe().expect("current_exe");
-    p.pop();
-    p.pop();
-    p
+    // Cargo does not keep test executables beside the binaries it builds.
+    std::path::Path::new(env!("CARGO_BIN_EXE_zccache"))
+        .parent()
+        .expect("binary directory")
+        .to_path_buf()
 }
 
 fn binary_path(stem: &str) -> PathBuf {

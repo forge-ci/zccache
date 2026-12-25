@@ -30,7 +30,7 @@ seed_soldr_home() {
 }
 
 find_benchmark() {
-    find /target/release/deps -maxdepth 1 -type f \
+    find /target/release -type f \
         -name 'perf_bench_test-*' -perm /111 -printf '%T@ %p\n' \
         | sort -nr | head -n 1 | cut -d' ' -f2-
 }

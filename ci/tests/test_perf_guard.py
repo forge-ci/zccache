@@ -1288,8 +1288,8 @@ def test_hosted_benchmarks_time_the_release_built_daemon():
     perf_guard = (root / ".github/workflows/perf-guard.yml").read_text(encoding="utf-8")
     standalone = (root / "ci/docker/standalone_perf_entrypoint.sh").read_text(encoding="utf-8")
     assert "perf_bench_test --release --no-run" in perf_guard
-    assert "find target/release/deps" in perf_guard
-    assert "find target/debug/deps" not in perf_guard
+    assert "find target/release \\" in perf_guard
+    assert "find target/debug" not in perf_guard
     assert "perf_bench_test --release --no-run" in standalone
     assert "--release" in benchmark_stats.BENCHMARK_BASE_COMMAND
 

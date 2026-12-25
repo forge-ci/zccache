@@ -288,24 +288,24 @@ jobs:
           ls -la target/ 2>/dev/null || echo "NO target/"
           echo ""
           echo "=== .fingerprint count ==="
-          if [ -d target/debug/.fingerprint ]; then
-            COUNT=$(find target/debug/.fingerprint -type f | wc -l)
+          if [ -d target/debug/build ]; then
+            COUNT=$(find target/debug/build -type f -path '*/fingerprint/*' | wc -l)
             echo "Fingerprint files: $COUNT"
           else
-            echo "NO .fingerprint/"
+            echo "NO build/"
           fi
           echo ""
-          echo "=== deps/ file counts ==="
+          echo "=== artifact file counts ==="
           for ext in rlib rmeta d so dylib; do
-            COUNT=$(find target/debug/deps -name "*.$ext" 2>/dev/null | wc -l)
+            COUNT=$(find target/debug -name "*.$ext" 2>/dev/null | wc -l)
             echo "  .$ext: $COUNT files"
           done
           echo ""
           echo "=== build/ dirs ==="
           ls target/debug/build/ 2>/dev/null | head -10 || echo "NO build/"
           echo ""
-          echo "=== deps/*.rlib mtimes (first 5) ==="
-          find target/debug/deps -name "*.rlib" -exec stat -c "%n mtime=%Y" {} \; 2>/dev/null | head -5
+          echo "=== *.rlib mtimes (first 5) ==="
+          find target/debug -name "*.rlib" -exec stat -c "%n mtime=%Y" {} \; 2>/dev/null | head -5
           echo ""
           echo "=== source file mtimes ==="
           stat -c "%n mtime=%Y" crates/zccache/src/*.rs 2>/dev/null | head -5

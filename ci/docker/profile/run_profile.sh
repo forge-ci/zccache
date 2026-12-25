@@ -48,8 +48,8 @@ log "==> compiling perf_bench_test (debug + frame-pointers) ..."
 # Pin worker threads low so the on-CPU profile isn't drowned by build noise.
 cargo test --no-run -p zccache --test perf_bench_test 2>&1 \
     | tee -a "${OUT_DIR}/workload.log" | tail -5
-TEST_BIN=$(ls -t /tmp/zccache-target/debug/deps/perf_bench_test-* \
-    | grep -v '\.d$' | grep -v '\.json$' | head -1)
+TEST_BIN=$(find /tmp/zccache-target/debug -type f -name 'perf_bench_test-*' \
+    -perm /111 -printf '%T@ %p\n' | sort -nr | head -n 1 | cut -d' ' -f2-)
 log "test binary  : ${TEST_BIN}"
 
 # Locate rustc on PATH for the bench (it auto-discovers).
