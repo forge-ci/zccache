@@ -28,7 +28,10 @@ pub mod version;
 pub mod wait;
 
 pub use error::{Error, Result};
-pub use path::{normalize, normalize_for_key, normalize_msys_path, stable_path_id, NormalizedPath};
+pub use path::{
+    normalize, normalize_for_key, normalize_msys_path, stable_path_id, NormalizedPath,
+    PORTABLE_SOCKET_PATH_MAX,
+};
 
 /// The version string from Cargo.toml (workspace version).
 ///
