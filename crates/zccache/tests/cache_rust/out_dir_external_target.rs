@@ -9,6 +9,7 @@
 
 #![allow(clippy::expect_used, clippy::panic)]
 
+use super::check_from_build::{channel, NIGHTLY, STABLE};
 use super::false_green_check::{cargo, Daemon};
 use std::path::{Path, PathBuf};
 use zccache_core::config::EnvKey;
@@ -25,17 +26,13 @@ fn write(project: &Path, name: &str, contents: &str) {
 /// file into `OUT_DIR` which the library `include!`s (the generated code also
 /// carries a warning so diagnostics name the generated file); `outdirapp`
 /// depends on it.
-fn write_workspace(project: &Path) {
+fn write_workspace(project: &Path, toolchain: &str) {
     write(
         project,
         "Cargo.toml",
         "[workspace]\nmembers=['outdirgen','outdirapp']\nresolver='2'\n",
     );
-    write(
-        project,
-        "rust-toolchain.toml",
-        include_str!("../../../../rust-toolchain.toml"),
-    );
+    write(project, "rust-toolchain.toml", toolchain);
     write(
         project,
         "outdirgen/Cargo.toml",
@@ -75,11 +72,11 @@ fn main() {
 }
 
 /// `(crate name, outcome)` for every journalled compile of a fixture unit.
-fn journal(dir: &Path, found: &mut Vec<(String, String)>) {
+fn journal(dir: &Path, channel: &str, found: &mut Vec<(String, String)>) {
     for entry in std::fs::read_dir(dir).expect("cache directory") {
         let path = entry.expect("cache entry").path();
         if path.is_dir() {
-            journal(&path, found);
+            journal(&path, channel, found);
             continue;
         }
         if path
@@ -98,6 +95,8 @@ fn journal(dir: &Path, found: &mut Vec<(String, String)>) {
                 .find(|pair| pair[0] == "--crate-name")
                 .and_then(|pair| pair[1].as_str());
             if let Some(name) = name.filter(|name| UNITS.contains(name)) {
+                let compiler = row["compiler"].as_str().expect("compiler");
+                assert!(compiler.contains(channel), "{channel}: ran {compiler}");
                 let outcome = row["outcome"].as_str().expect("outcome");
                 found.push((name.to_owned(), outcome.to_owned()));
             }
@@ -108,9 +107,20 @@ fn journal(dir: &Path, found: &mut Vec<(String, String)>) {
 #[test]
 #[ignore = "integration: real Soldr/Cargo through RUSTC_WRAPPER"]
 fn external_target_out_dir_include_hits_every_unit_in_sibling_checkout() {
+    // Only nightly Cargo passes `-Zembed-metadata=no`, so `outdirapp` links an
+    // rlib whose metadata is a stub.
+    for toolchain in [STABLE, NIGHTLY] {
+        external_target_fixture(toolchain);
+    }
+}
+
+fn external_target_fixture(toolchain: &str) {
     let fixture = tempfile::tempdir().expect("fixture");
     let cache = fixture.path().join("cache");
     let envs = [
+        // The outer `soldr cargo test` exports its own toolchain, which would
+        // override the fixture's file.
+        (EnvKey::RustupToolchain, PathBuf::from(channel(toolchain))),
         (EnvKey::CargoNetOffline, PathBuf::from("true")),
         (
             EnvKey::SoldrRustcWrapper,
@@ -130,7 +140,7 @@ fn external_target_out_dir_include_hits_every_unit_in_sibling_checkout() {
         let project = fixture.path().join(format!("checkout-{name}"));
         // Target dirs live beside the checkouts, never inside them.
         let target = fixture.path().join(format!("target-{name}"));
-        write_workspace(&project);
+        write_workspace(&project, toolchain);
         let mut build_envs = envs.to_vec();
         // The outer Soldr test command may export the repository's root.
         build_envs.push((EnvKey::ZccacheWorktreeRoot, project.clone()));
@@ -145,7 +155,7 @@ fn external_target_out_dir_include_hits_every_unit_in_sibling_checkout() {
         .expect("fixture binary");
         assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "42");
         let mut rows = Vec::new();
-        journal(&cache, &mut rows);
+        journal(&cache, channel(toolchain), &mut rows);
         outputs.push((target, build, rows));
     }
 

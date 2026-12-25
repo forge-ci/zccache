@@ -495,3 +495,66 @@ fn rustup_proxy_metadata_and_identity_probes_forward_client_toolchain_env() {
         "unrecognized rustc library metadata"
     );
 }
+
+/// Nightly Cargo passes `-Zembed-metadata=no`, so the rlib holds only a stub and
+/// the unit names both files. Reusing the pair needs proof that they match.
+#[test]
+fn stub_rlib_is_inspected_through_its_own_full_metadata() {
+    use zccache_core::config::{CommandEnvExt as _, EnvKey};
+
+    let compiler = crate::test_support::find_rustc().expect("real rustc required");
+    let fixture = tempfile::tempdir().unwrap();
+    let build = |dir: &str, source: &str| {
+        let dir = fixture.path().join(dir);
+        std::fs::create_dir(&dir).unwrap();
+        let input = dir.join("value.rs");
+        std::fs::write(&input, source).unwrap();
+        let output = std::process::Command::new(&compiler)
+            .env_key(EnvKey::RustcBootstrap, "1")
+            .args(["--crate-name=value", "--crate-type=lib"])
+            .args(["--emit=metadata,link", "-Zembed-metadata=no"])
+            .args(["-Cmetadata=same", "-Cextra-filename=-same", "--out-dir"])
+            .args([&dir, &input])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let extern_for = |extension: &str| ExternCrate {
+            name: "value".into(),
+            path: dir.join(format!("libvalue-same.{extension}")).into(),
+        };
+        [extern_for("rlib"), extern_for("rmeta")]
+    };
+    let ours = build("ours", "pub fn value() -> u32 { 17 }");
+    let other = build("other", "pub fn value() -> u64 { 18 }");
+    assert!(
+        super::super::library_stub::crate_hash(ours[0].path.as_path())
+            .unwrap()
+            .is_some(),
+        "this compiler's stub layout must be recognized"
+    );
+
+    let resolve = |externs: &[ExternCrate]| {
+        inputs(
+            externs,
+            &[],
+            &compiler,
+            crate::hash::hash_bytes(b"stub rlib"),
+            &MetadataCache::new(),
+            ProbeContext::for_dir(fixture.path()),
+        )
+        .map(|_| ())
+    };
+    assert_eq!(resolve(&ours), Ok(()));
+    assert_eq!(
+        resolve(&ours[..1]),
+        Err("metadata stub without its full metadata")
+    );
+    // Same file name and `-Cmetadata`, different code.
+    std::fs::copy(&other[1].path, &ours[1].path).unwrap();
+    assert_eq!(
+        resolve(&ours),
+        Err("metadata stub and full metadata differ")
+    );
+    std::fs::remove_file(&ours[1].path).unwrap();
+    assert!(resolve(&ours).is_err());
+}
