@@ -54,7 +54,7 @@ jobs:
           save-cache: auto
           save-cache-remote: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && env.ZCCACHE_CACHE_WRITES == 'true' && 'auto' || 'false' }}
           zccache-seed-strict: true
-          toolchain: 1.100.1
+          toolchain: nightly-2026-11-13
           cache: true
           solo-toolchain-cache: false # #1677 retires the standalone toolchain archive.
           # The filesystem contract test had 245 compiler misses and no hits;
@@ -71,7 +71,7 @@ jobs:
           save-cache: auto
           save-cache-remote: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && env.ZCCACHE_CACHE_WRITES == 'true' && 'auto' || 'false' }}
           zccache-seed-strict: true
-          toolchain: 1.100.1
+          toolchain: nightly-2026-11-13
           cache: true
           solo-toolchain-cache: false # #1677 retires the standalone toolchain archive.
           # Windows Test/CI already maintains this reusable debug-profile base.
@@ -164,7 +164,7 @@ jobs:
           save-cache: auto
           save-cache-remote: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && env.ZCCACHE_CACHE_WRITES == 'true' && 'auto' || 'false' }}
           zccache-seed-strict: true
-          toolchain: 1.100.1
+          toolchain: nightly-2026-11-13
           cache: true
           solo-toolchain-cache: false # #1677 retires the standalone toolchain archive.
           # Cook bases run on Linux only (zackees/ci.yml#5 RUST-010, #1758).

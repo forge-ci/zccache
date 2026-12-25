@@ -360,7 +360,7 @@ def test_release_workflow_dry_run_builds_without_publishing() -> None:
 def test_build_target_forces_msvc_host_toolchain_for_windows() -> None:
     action = _repo_text(".github/actions/build-target/action.yml")
 
-    assert "1.100.1-x86_64-pc-windows-msvc" in action
+    assert "nightly-2026-11-13-x86_64-pc-windows-msvc" in action
     assert 'info="$(soldr rustc -vV)"' in action
     assert "HOST_TARGET=$(soldr rustc -vV" in action
     assert "Windows release builds must use the MSVC host toolchain" in action

@@ -71,7 +71,7 @@ jobs:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: 1.100.1
+          toolchain: nightly-2026-11-13
 
       - name: "Cold build"
         id: cold
@@ -137,7 +137,7 @@ jobs:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: 1.100.1
+          toolchain: nightly-2026-11-13
       - uses: mozilla-actions/sccache-action@v0.0.10
 
       - name: "Cold build"
@@ -202,7 +202,7 @@ jobs:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: 1.100.1
+          toolchain: nightly-2026-11-13
 
       - uses: ./
         with:
@@ -272,7 +272,7 @@ jobs:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: 1.100.1
+          toolchain: nightly-2026-11-13
 
       # Setup zccache — this should restore target/ from the previous job's save
       - uses: ./

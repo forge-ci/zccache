@@ -163,7 +163,7 @@ jobs:
 
       - uses: forge-ci/setup-soldr@8b802fd904bd0881985af22e9d19239249f3145e # Match the setup-soldr ref on main.
         with:
-          toolchain: 1.100.1
+          toolchain: nightly-2026-11-13
           job-status: ${{ job.status }}
           cache: "false"
           save-cache: "false"
@@ -206,7 +206,7 @@ jobs:
 
       - uses: forge-ci/setup-soldr@8b802fd904bd0881985af22e9d19239249f3145e # Match the setup-soldr ref on main.
         with:
-          toolchain: 1.100.1
+          toolchain: nightly-2026-11-13
           job-status: ${{ job.status }}
           cache: "false"
           save-cache: "false"
@@ -489,7 +489,7 @@ jobs:
       - uses: forge-ci/setup-soldr@8b802fd904bd0881985af22e9d19239249f3145e
         # Read-only builds still wait for the common main-push cache barrier.
         with:
-          toolchain: 1.100.1
+          toolchain: nightly-2026-11-13
           job-status: ${{ job.status }}
           cache: "false"
           save-cache: "false"
@@ -763,7 +763,7 @@ jobs:
 
       - uses: forge-ci/setup-soldr@8b802fd904bd0881985af22e9d19239249f3145e # Match the setup-soldr ref on main.
         with:
-          toolchain: 1.100.1
+          toolchain: nightly-2026-11-13
           job-status: ${{ job.status }}
           cache: "false"
           save-cache: "false"

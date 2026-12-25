@@ -78,7 +78,7 @@ jobs:
       - uses: forge-ci/setup-soldr@8b802fd904bd0881985af22e9d19239249f3145e # setup-soldr#746
         env:
           # This job installs Rust components after setup. Use writable Rustup.
-          RUSTUP_TOOLCHAIN: "1.100.1"
+          RUSTUP_TOOLCHAIN: "nightly-2026-11-13"
         with:
           s3-bucket: forge-ci-cache # setup-soldr#629 S3 remote build cache
           s3-endpoint: sfo3.digitaloceanspaces.com
@@ -89,7 +89,7 @@ jobs:
           save-cache: auto
           save-cache-remote: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && env.ZCCACHE_CACHE_WRITES == 'true' && 'auto' || 'false' }}
           zccache-seed-strict: true
-          toolchain: 1.100.1
+          toolchain: nightly-2026-11-13
           cache: true
           linker: fast
           prebuild-deps: ${{ startsWith(matrix.os, 'ubuntu') && 'soldr-cook' || 'none' }}

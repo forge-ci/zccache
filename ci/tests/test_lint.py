@@ -306,6 +306,8 @@ def test_clippy_hosted_runs_hosted_features_and_spawn_ownership(monkeypatch):
             "--features",
             "test-support",
             "--",
+            "-D",
+            "warnings",
             "-A",
             "clippy::all",
             "-D",
@@ -316,6 +318,25 @@ def test_clippy_hosted_runs_hosted_features_and_spawn_ownership(monkeypatch):
     assert "/base/target" in target_dirs
     assert any("lint-targets" in td and "clippy-hosted-spawn-ownership" in td for td in target_dirs)
     assert not (lint.SCRIPT_DIR / ".github/workflows/clippy.yml").exists()
+
+
+@pytest.mark.parametrize("workers", [1, 2])
+def test_clippy_hosted_and_dylint_give_dependencies_the_same_rustflags(monkeypatch, workers):
+    """Cargo hashes RUSTFLAGS into every dependency; Dylint drops it, so Clippy must too."""
+    monkeypatch.setattr(lint, "resolve_lint_parallelism", lambda _jobs: workers)
+    monkeypatch.setattr(lint, "self_build_env", lambda: {"RUSTFLAGS": "-D warnings", "CARGO_TARGET_DIR": "/t"})
+    envs = []
+
+    def fake_run(command, **kwargs):
+        envs.append(kwargs["env"])
+        assert ["-D", "warnings"] == command[command.index("--") + 1 :][:2]
+        return SimpleNamespace(returncode=0, stdout="")
+
+    monkeypatch.setattr(lint.subprocess, "run", fake_run)
+    assert lint.lint_clippy_hosted() == 0
+    assert len(envs) == 2
+    assert all("RUSTFLAGS" not in env for env in envs)
+    assert "RUSTFLAGS" not in lint.dylint_tool_env()
 
 
 def test_dylint_fixture_requires_a_finding_for_every_os(monkeypatch):

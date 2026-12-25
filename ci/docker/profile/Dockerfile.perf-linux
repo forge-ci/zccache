@@ -70,6 +70,9 @@ RUN git clone --depth=1 https://github.com/brendangregg/FlameGraph.git /opt/Flam
 # which exposes it as `/usr/bin/perf` on bookworm).
 RUN which perf && perf --version
 
+# rust-toolchain.toml in the mounted source selects this nightly.
+RUN rustup toolchain install nightly-2026-11-13 --profile minimal
+
 WORKDIR /work
 
 COPY ci/docker/profile/run_profile.sh /usr/local/bin/run_profile.sh
