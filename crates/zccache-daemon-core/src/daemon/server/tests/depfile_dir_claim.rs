@@ -1,6 +1,6 @@
 //! A live daemon's depfile directory survives the stale-directory sweep (#2510).
 
-use super::*;
+use super::super::*;
 
 fn test_state(cache_dir: &crate::core::NormalizedPath) -> Arc<SharedState> {
     let endpoint = crate::ipc::unique_test_endpoint();
@@ -20,6 +20,7 @@ async fn an_idle_live_daemon_keeps_its_depfile_dir() {
     let state = test_state(&cache_dir);
     let own = state.depfile_tmpdir.clone();
     let idle_since = std::time::SystemTime::now() - Duration::from_secs(8 * 24 * 60 * 60);
+    let idle_since = kernal_api::platform::fs::FileTime::from_system_time(idle_since);
     kernal_api::platform::fs::set_file_mtime(own.as_path(), idle_since).unwrap();
 
     crate::core::config::cleanup_stale_depfile_dirs_in(

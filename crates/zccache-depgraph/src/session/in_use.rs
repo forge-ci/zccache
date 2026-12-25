@@ -42,7 +42,7 @@ impl SessionManager {
             if session.last_activity >= cutoff || self.in_flight.contains_key(id) {
                 return true;
             }
-            let within_cap = cap.map_or(true, |cap| session.last_activity >= cap);
+            let within_cap = cap.is_none_or(|cap| session.last_activity >= cap);
             let mut pids = session.owner_pids.iter().chain([&session.client_pid]);
             // PID 0 names no client, and unix reports it alive.
             if within_cap && pids.any(|&pid| pid != 0 && is_alive(pid)) {
