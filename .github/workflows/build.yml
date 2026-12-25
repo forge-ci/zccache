@@ -34,7 +34,7 @@ jobs:
       runs-on: ${{ steps.pool.outputs.runs-on }}
     steps:
       - id: pool
-        uses: forge-ci/ci.yml/actions/pool-select@f8fc3b6771d6fb9ca5444d86e7a88ef04a3057b7
+        uses: forge-ci/ci.yml/actions/pool-select@ac7e6e6bf3c631a54578aad287584611188fd0be
         with:
           labels: ${{ vars.FORGE_POOL_LABELS }}
           fallback: ubuntu-24.04

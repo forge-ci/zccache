@@ -39,7 +39,7 @@ import subprocess
 import sys
 
 PROOFT = (
-    "git+https://github.com/forge-ci/prooft@a129070b29dfc05fddd4efe39fb151e584c03451"
+    "git+https://github.com/forge-ci/prooft@1a869b3b1afafdad73b5661acc7eb3a1611ebc29"
 )
 EX_TEMPFAIL = 75
 BYPASS_FLAGS = frozenset({"-h", "--help", "--dry-run"})
