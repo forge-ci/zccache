@@ -237,26 +237,6 @@ where
     removed
 }
 
-/// Lets a test put a daemon between the sweep's checks and its deletion.
-#[cfg(test)]
-pub(super) mod before_removal {
-    use std::cell::RefCell;
-    use std::path::Path;
-
-    type Hook = Box<dyn FnOnce(&Path)>;
-    thread_local!(static HOOK: RefCell<Option<Hook>> = const { RefCell::new(None) });
-
-    pub(crate) fn set(hook: impl FnOnce(&Path) + 'static) {
-        HOOK.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
-    }
-
-    pub(crate) fn fire(path: &Path) {
-        if let Some(hook) = HOOK.with(|slot| slot.borrow_mut().take()) {
-            hook(path);
-        }
-    }
-}
-
 /// Is this directory old enough that a live-looking PID can only mean reuse?
 ///
 /// Errs toward "no": an unreadable mtime, or a clock that makes the directory
@@ -371,4 +351,24 @@ fn path_is_or_contains(parent: &Path, child: &Path) -> bool {
     std::fs::canonicalize(child)
         .map(|child| child.starts_with(parent))
         .unwrap_or(false)
+}
+
+/// Lets a test put a daemon between the sweep's checks and its deletion.
+#[cfg(test)]
+pub(super) mod before_removal {
+    use std::cell::RefCell;
+    use std::path::Path;
+
+    type Hook = Box<dyn FnOnce(&Path)>;
+    thread_local!(static HOOK: RefCell<Option<Hook>> = const { RefCell::new(None) });
+
+    pub(crate) fn set(hook: impl FnOnce(&Path) + 'static) {
+        HOOK.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
+    }
+
+    pub(crate) fn fire(path: &Path) {
+        if let Some(hook) = HOOK.with(|slot| slot.borrow_mut().take()) {
+            hook(path);
+        }
+    }
 }
