@@ -37,3 +37,21 @@ fn a_save_arriving_during_a_restore_waits_for_it() {
     let restored = restored.expect("the bundle stays whole while it is read");
     assert_eq!(restored.restored_file_count, saved.saved_file_count);
 }
+
+/// A remover killed part way must not leave its debris for ever.
+#[test]
+fn the_next_save_removes_what_a_killed_remover_left() {
+    let dir = tempfile::tempdir().unwrap();
+    synthetic_target(dir.path());
+    let plan = sample_plan(dir.path(), RustPlanMode::Thin);
+    let cache = dir.path().join("cache");
+    let bundle = rust_plan_bundle_dir(&cache, &rust_plan_cache_key(&plan));
+    let mut leftover = bundle.as_os_str().to_os_string();
+    leftover.push(".removing");
+    let leftover = std::path::PathBuf::from(leftover);
+    super::write(&leftover.join("files/old.rlib"), b"old");
+
+    save_rust_plan_local(&plan, &cache).unwrap();
+
+    assert!(!leftover.exists());
+}

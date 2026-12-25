@@ -88,9 +88,7 @@ pub fn save_rust_plan_local(
     let selected = select_artifacts(plan, candidates, &mut summary);
 
     let _writing = lock_bundle_for_write(&bundle_dir)?;
-    if bundle_dir.exists() {
-        remove_bundle_dir(&bundle_dir)?;
-    }
+    remove_bundle_dir(&bundle_dir)?;
     std::fs::create_dir_all(&files_dir)?;
 
     let artifacts = bundle_selected_artifacts(&selected, &files_dir)?;
@@ -510,9 +508,7 @@ pub fn save_rust_plan_delta_local(
     let selected = select_artifacts(plan, candidates, &mut summary);
 
     let _writing = lock_bundle_for_write(&delta_bundle_dir)?;
-    if delta_bundle_dir.exists() {
-        remove_bundle_dir(&delta_bundle_dir)?;
-    }
+    remove_bundle_dir(&delta_bundle_dir)?;
     std::fs::create_dir_all(&delta_files_dir)?;
 
     let mut current_paths = BTreeSet::new();
@@ -683,7 +679,24 @@ fn make_bundle_file_writable(path: &Path) -> std::io::Result<()> {
     }
 }
 
-fn remove_bundle_dir(path: &Path) -> std::io::Result<()> {
+/// Remove a bundle, if there is one. The caller holds its writer lock. It is
+/// renamed aside first, so a killed remover leaves no half a bundle behind.
+pub(super) fn remove_bundle_dir(path: &Path) -> std::io::Result<()> {
+    let mut aside = path.as_os_str().to_os_string();
+    aside.push(".removing");
+    let aside = NormalizedPath::new(aside);
+    remove_tree(&aside)?; // left by a killed remover
+    if path.exists() {
+        std::fs::rename(path, &aside)?;
+        remove_tree(&aside)?;
+    }
+    Ok(())
+}
+
+fn remove_tree(path: &Path) -> std::io::Result<()> {
+    if !path.exists() {
+        return Ok(());
+    }
     // Windows `remove_dir_all` refuses to delete read-only files, so the tree
     // is pre-cleared of the read-only attribute before removal (historically
     // a windows-only walk). The walk is now portable: on unix `make_writable`

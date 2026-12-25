@@ -14,7 +14,8 @@ use zccache_gha::{GhaCache, GhaError};
 
 use super::bundle_lock::{lock_bundle_for_read, lock_bundle_for_write};
 use super::local::{
-    restore_rust_plan_local, rust_plan_bundle_dir, rust_plan_cache_key, save_rust_plan_local,
+    remove_bundle_dir, restore_rust_plan_local, rust_plan_bundle_dir, rust_plan_cache_key,
+    save_rust_plan_local,
 };
 use super::schema::RustArtifactPlanV1;
 use super::summary::RustPlanSummary;
@@ -115,9 +116,7 @@ pub async fn restore_rust_plan_gha(
     run_rust_plan_backend_blocking(move || {
         let bundle_dir = rust_plan_bundle_dir(&cache_dir, &cache_key);
         let writing = lock_bundle_for_write(&bundle_dir).map_err(|err| err.to_string())?;
-        if bundle_dir.exists() {
-            std::fs::remove_dir_all(&bundle_dir).map_err(|err| err.to_string())?;
-        }
+        remove_bundle_dir(&bundle_dir).map_err(|err| err.to_string())?;
         let bundle_parent = bundle_dir
             .parent()
             .ok_or_else(|| "invalid rust-plan bundle path".to_string())?;
