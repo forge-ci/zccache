@@ -179,6 +179,7 @@ fn links(path: &Path) -> u64 {
 }
 
 /// Cache files whose bytes equal `bytes` (the stored blob for an output).
+/// Skips `staging/`: its private copies vanish while the caller reads them.
 fn cache_copies_of(cache_root: &Path, bytes: &[u8]) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let mut stack = vec![cache_root.to_path_buf()];
@@ -186,7 +187,9 @@ fn cache_copies_of(cache_root: &Path, bytes: &[u8]) -> Vec<PathBuf> {
         for entry in std::fs::read_dir(&dir).unwrap().flatten() {
             let path = entry.path();
             if path.is_dir() {
-                stack.push(path);
+                if entry.file_name() != "staging" {
+                    stack.push(path);
+                }
             } else if std::fs::metadata(&path).is_ok_and(|m| m.len() == bytes.len() as u64)
                 && std::fs::read(&path).is_ok_and(|content| content == bytes)
             {
@@ -195,6 +198,23 @@ fn cache_copies_of(cache_root: &Path, bytes: &[u8]) -> Vec<PathBuf> {
         }
     }
     found
+}
+
+/// On a reflink volume a compile leaves its private output under `staging/`,
+/// and the daemon's sweeper thread deletes it after shutdown, unawaited.
+#[test]
+fn cache_copies_ignore_private_staging_outputs() {
+    let root = tempfile::tempdir().unwrap();
+    let store = root.path().join("v1/artifacts/.staged-v2/key/generation");
+    let private = root.path().join("v1/staging/1-1-1/.trash/.compile-1-1-1");
+    for (dir, name) in [(&store, "output-0"), (&private, "libe2ecrate.rlib")] {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join(name), b"rlib").unwrap();
+    }
+    assert_eq!(
+        cache_copies_of(root.path(), b"rlib"),
+        [store.join("output-0")]
+    );
 }
 
 #[test]
