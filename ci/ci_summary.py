@@ -36,6 +36,16 @@ EXEMPT_PREFIXES = ("CI summary",)
 # gate, but a re-run attempt can still list an earlier sweep that a newer run
 # displaced from the repo-wide concurrency group.
 CANCEL_EXEMPT_JOBS = frozenset({"Cache janitor"})
+# #2505: each runner selector and the jobs that take their `runs-on` from it.
+# Losing a selector is harmless once all of those succeeded. An empty tuple is
+# never forgiven: `Select runner pool` feeds jobs that are skipped without it.
+# ci/tests/test_ci_summary_selectors.py holds this to ci.yml.
+SELECTOR_JOBS: dict[str, tuple[str, ...]] = {
+    "Select runner pool": (),
+    "Select Lint runner": ("Lint (soldr lint)",),
+    "Select Dylint library tests runner": ("Dylint library tests",),
+}
+SELECTOR_LOST = frozenset({"cancelled", "timed_out"})
 # #2202 / #622: keep 20% headroom under each lint/Dylint job's hang bound.
 DYLINT_JOBS = frozenset({"Lint (soldr lint)", "Dylint library tests"})
 DYLINT_RUNTIME_BUDGET_NS = 20 * 60 * 1_000_000_000
@@ -45,6 +55,18 @@ JOB_RUNTIME_BUDGET_MINUTES: dict[str, tuple[int, int]] = {
 }
 
 
+def lost_selector_is_harmless(job: dict, jobs: list[dict]) -> bool:
+    selected = SELECTOR_JOBS.get(job["name"], ())
+    return (
+        job.get("conclusion") in SELECTOR_LOST
+        and bool(selected)
+        and all(
+            [j.get("conclusion") for j in jobs if j["name"] == name] == ["success"]
+            for name in selected
+        )
+    )
+
+
 def blocking_jobs(jobs: list[dict]) -> list[tuple[str, str]]:
     return [
         (j["name"], j["conclusion"])
@@ -52,6 +74,7 @@ def blocking_jobs(jobs: list[dict]) -> list[tuple[str, str]]:
         if j.get("conclusion") in BLOCKING
         and not j["name"].startswith(EXEMPT_PREFIXES)
         and not (j["conclusion"] == "cancelled" and j["name"] in CANCEL_EXEMPT_JOBS)
+        and not lost_selector_is_harmless(j, jobs)
     ]
 
 
