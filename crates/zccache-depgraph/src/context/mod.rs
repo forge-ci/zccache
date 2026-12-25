@@ -927,7 +927,17 @@ impl RustcCompileContext {
         }
 
         hasher.update(b"unknown\0");
-        for flag in &self.unknown_flags {
+        // Nightly Cargo passes this to build units but not to check units. It
+        // only drops the metadata copy inside the `.rlib`, which this alias
+        // never serves; the `.rmeta` stays complete.
+        let emits_link = self.emit_types.iter().any(|emit| emit == "link");
+        for flag in self.unknown_flags.iter().filter(|flag| {
+            !(emits_link
+                && matches!(
+                    flag.as_str(),
+                    "-Z embed-metadata=no" | "-Zembed-metadata=no"
+                ))
+        }) {
             hasher.update(flag.as_bytes());
             hasher.update(b"\0");
         }

@@ -289,6 +289,42 @@ fn rustc_check_metadata_compat_key_matches_build_emit_superset() {
     );
 }
 
+/// Nightly Cargo passes `-Z embed-metadata=no` to build units only. It thins
+/// the `.rlib`; the `.rmeta` a check reads stays complete.
+#[test]
+fn rustc_check_metadata_compat_key_ignores_only_the_build_embed_metadata_flag() {
+    let mut check = make_rustc_context("/src/lib.rs", "2021");
+    check.emit_types = vec!["dep-info".to_string(), "metadata".to_string()];
+    let mut build = check.clone();
+    build.emit_types.push("link".to_string());
+    let with_flag = |ctx: &RustcCompileContext, flag: &str| {
+        let mut ctx = ctx.clone();
+        ctx.unknown_flags = vec![flag.to_string()];
+        ctx
+    };
+    let alias = |ctx: &RustcCompileContext| ctx.check_metadata_compat_key_with_root(None);
+
+    for flag in ["-Z embed-metadata=no", "-Zembed-metadata=no"] {
+        let thin = with_flag(&build, flag);
+        assert_eq!(alias(&check), alias(&thin), "{flag}");
+        // The build's own key still sees it: the two `.rlib`s differ.
+        assert_ne!(thin.context_key(), build.context_key(), "{flag}");
+        // Cargo never passes it to a check, so nothing is assumed there.
+        assert_ne!(alias(&check), alias(&with_flag(&check, flag)), "{flag}");
+    }
+    for flag in [
+        "-Z embed-metadata=yes",
+        "-Z embed-metadata",
+        "-Z embed-metadata=no,macro-backtrace",
+        "-Zembed-metadata=yes",
+        "-Z macro-backtrace",
+        "-Zmacro-backtrace",
+        "embed-metadata=no",
+    ] {
+        assert_ne!(alias(&check), alias(&with_flag(&build, flag)), "{flag}");
+    }
+}
+
 #[test]
 fn rustc_check_metadata_compat_key_rejects_non_metadata_shapes() {
     let mut ctx = make_rustc_context("/src/lib.rs", "2021");

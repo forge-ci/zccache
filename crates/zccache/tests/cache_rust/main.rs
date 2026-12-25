@@ -10,6 +10,7 @@
 //! attributes at the top of each file, so nothing is widened to a
 //! common denominator.
 
+mod check_from_build;
 mod cow_mediated_contracts;
 mod cow_readonly_cargo;
 mod daemon_dylint_cache_test;
