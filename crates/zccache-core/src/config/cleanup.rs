@@ -4,9 +4,17 @@
 //!   under `%TEMP%`. We remove those exact-match legacy paths when they're safe
 //!   (i.e. not the current cache dir and not its ancestor).
 //! * [`cleanup_stale_depfile_dirs`] — sweep `{pid}-{instance}` subdirs in the
-//!   current depfile dir; remove ones whose PID is no longer alive.
+//!   current depfile dir; remove the ones nobody owns.
+//!
+//! A daemon owns its subdir through a lock on the sibling `{name}.lock`
+//! ([`claim_depfile_dir`]). A held lock keeps the dir however old it is; a free
+//! one that a daemon wrote to means the owner is gone. Without such a file the
+//! PID and age decide, as for dirs of builds that took no lock.
 
 use super::paths::depfile_dir;
+use crate::NormalizedPath;
+use kernal_api::platform::fs::{file_identity, path_identity, OwnedFileLock};
+use std::io::{self, Write};
 use std::path::Path;
 use std::time::Duration;
 
@@ -24,6 +32,75 @@ use std::time::Duration;
 /// a live daemon's directory breaks a build, while leaving debris a few days
 /// longer costs only disk.
 const DEPFILE_DIR_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+
+/// How long a daemon waits for a sweep to let go of its new lock file.
+const DEPFILE_CLAIM_WAIT: Duration = Duration::from_secs(10);
+const LOCK_SUFFIX: &str = ".lock";
+
+/// Ownership of one depfile directory, held for as long as its daemon lives.
+#[derive(Debug)]
+pub struct DepfileDirClaim {
+    _lock: OwnedFileLock,
+}
+
+/// Create `dir` and mark it as owned by the caller until the claim is dropped.
+///
+/// # Errors
+///
+/// Fails when the lock file cannot be opened, locked or written, or the
+/// directory cannot be created.
+pub fn claim_depfile_dir(dir: &Path) -> io::Result<DepfileDirClaim> {
+    let lock_path = lock_path_of(dir);
+    if let Some(parent) = lock_path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    // A sweep may remove the file between our open and our lock.
+    for _ in 0..5 {
+        let lock = crate::wait::lock_exclusive_owned_for(
+            || open_lock_file(lock_path.as_path()),
+            DEPFILE_CLAIM_WAIT,
+        )?;
+        if !is_current(&lock, lock_path.as_path()) {
+            continue;
+        }
+        writeln!(lock.file(), "{}", std::process::id())?;
+        std::fs::create_dir_all(dir)?;
+        return Ok(DepfileDirClaim { _lock: lock });
+    }
+    Err(io::Error::other("depfile lock file kept being replaced"))
+}
+
+fn lock_path_of(dir: &Path) -> NormalizedPath {
+    let mut name = dir.as_os_str().to_os_string();
+    name.push(LOCK_SUFFIX);
+    NormalizedPath::new(name)
+}
+
+fn open_lock_file(path: &Path) -> io::Result<std::fs::File> {
+    std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+}
+
+/// Is the locked file still the one at `path`?
+fn is_current(lock: &OwnedFileLock, path: &Path) -> bool {
+    matches!(
+        (file_identity(lock.file()), path_identity(path)),
+        (Ok(Some(held)), Ok(Some(named))) if held == named
+    )
+}
+
+/// Lock the file of `dir` without waiting. `None` means somebody holds it or
+/// it cannot be told, so the directory counts as in use.
+fn try_lock_dir(dir: &Path) -> Option<(OwnedFileLock, NormalizedPath)> {
+    let lock_path = lock_path_of(dir);
+    let file = open_lock_file(lock_path.as_path()).ok()?;
+    let lock = kernal_api::platform::fs::try_lock_exclusive_owned(file).ok()?;
+    is_current(&lock, lock_path.as_path()).then_some((lock, lock_path))
+}
 
 /// Remove legacy zccache state left directly under the OS temp directory.
 ///
@@ -47,7 +124,7 @@ where
 /// Remove stale depfile directories from previous (dead) daemon instances.
 ///
 /// Scans [`depfile_dir()`] for subdirectories matching `{pid}-{instance}`.
-/// If the PID is no longer alive (per `is_alive`), removes the directory.
+/// Removes those whose owner is gone (see the module documentation).
 /// Returns the number of directories cleaned up.
 pub fn cleanup_stale_depfile_dirs<F>(is_alive: F) -> usize
 where
@@ -77,42 +154,107 @@ where
     };
 
     let mut cleaned = 0;
+    let mut lock_files = Vec::new();
     for entry in entries.flatten() {
-        let path = entry.path();
+        let path = NormalizedPath::new(entry.path());
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let Some(pid) = owner_pid(name) else {
+            continue;
+        };
         if !path.is_dir() {
+            if let Some(dir_name) = name.strip_suffix(LOCK_SUFFIX) {
+                lock_files.push(NormalizedPath::new(base.join(dir_name)));
+            }
             continue;
         }
-        let name = match path.file_name().and_then(|n| n.to_str()) {
-            Some(n) => n,
-            None => continue,
-        };
-        let pid: u32 = match name.split('-').next().and_then(|s| s.parse().ok()) {
-            Some(p) => p,
-            None => continue,
-        };
-        // #1165: a reused PID would otherwise pin this directory forever, so
-        // age reclaims it regardless of what currently holds that number.
-        let expired = dir_is_older_than(&path, max_age);
-        if !is_alive(pid) || expired {
-            match std::fs::remove_dir_all(&path) {
-                Ok(()) => {
-                    cleaned += 1;
-                    tracing::info!(
-                        path = %path.display(),
-                        reason = if expired { "age" } else { "dead_pid" },
-                        "removed stale depfile dir"
-                    );
-                }
-                Err(e) => {
-                    tracing::warn!(
-                        path = %path.display(),
-                        "failed to remove stale depfile dir: {e}"
-                    );
-                }
+        if sweep_one_depfile_dir(path.as_path(), pid, &is_alive, max_age) {
+            cleaned += 1;
+        }
+    }
+    // Lock files whose directory went away with a clean shutdown.
+    for dir in lock_files {
+        if dir.exists() {
+            continue;
+        }
+        if let Some((_lock, lock_path)) = try_lock_dir(dir.as_path()) {
+            if !dir.exists() {
+                let _ = std::fs::remove_file(lock_path.as_path());
             }
         }
     }
     cleaned
+}
+
+fn owner_pid(name: &str) -> Option<u32> {
+    name.split('-').next()?.parse().ok()
+}
+
+/// Remove one depfile directory if nobody owns it. The lock stays held over
+/// the check and the deletion, so a daemon cannot move in between them.
+fn sweep_one_depfile_dir<F>(path: &Path, pid: u32, is_alive: &F, max_age: Duration) -> bool
+where
+    F: Fn(u32) -> bool,
+{
+    let Some((lock, lock_path)) = try_lock_dir(path) else {
+        return false;
+    };
+    // Only a claim writes into the file; an empty one is ours, just made.
+    let Ok(metadata) = lock.file().metadata() else {
+        return false;
+    };
+    let claimed = metadata.len() > 0;
+    // #1165: without a claim a reused PID would pin the directory forever, so
+    // age reclaims it regardless of what currently holds that number.
+    let expired = !claimed && dir_is_older_than(path, max_age);
+    let dead = claimed || !is_alive(pid) || expired;
+    let mut removed = false;
+    if dead {
+        #[cfg(test)]
+        before_removal::fire(path);
+        match std::fs::remove_dir_all(path) {
+            Ok(()) => {
+                removed = true;
+                let reason = if claimed {
+                    "owner_gone"
+                } else if expired {
+                    "age"
+                } else {
+                    "dead_pid"
+                };
+                tracing::info!(path = %path.display(), reason, "removed stale depfile dir");
+            }
+            Err(e) => {
+                tracing::warn!(path = %path.display(), "failed to remove stale depfile dir: {e}");
+            }
+        }
+    }
+    // A claimed file stays while its directory does, so the next sweep knows.
+    if removed || !claimed {
+        let _ = std::fs::remove_file(lock_path.as_path());
+    }
+    removed
+}
+
+/// Lets a test put a daemon between the sweep's checks and its deletion.
+#[cfg(test)]
+pub(super) mod before_removal {
+    use std::cell::RefCell;
+    use std::path::Path;
+
+    type Hook = Box<dyn FnOnce(&Path)>;
+    thread_local!(static HOOK: RefCell<Option<Hook>> = const { RefCell::new(None) });
+
+    pub(crate) fn set(hook: impl FnOnce(&Path) + 'static) {
+        HOOK.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
+    }
+
+    pub(crate) fn fire(path: &Path) {
+        if let Some(hook) = HOOK.with(|slot| slot.borrow_mut().take()) {
+            hook(path);
+        }
+    }
 }
 
 /// Is this directory old enough that a live-looking PID can only mean reuse?
