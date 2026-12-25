@@ -7,6 +7,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+use crate::protocol::Response;
 use kernal_api::async_engine::{Receiver, Sender};
 
 const DEFAULT_CAPTURE_LIMIT: usize = 1024 * 1024;
@@ -51,8 +52,16 @@ impl OutputContext {
         }
     }
 
-    /// This context with `rewrite` applied to every live line it emits.
+    /// This context with `rewrite` applied to every live line it emits,
+    /// before any rewrite the context already carries.
     pub(crate) fn with_rewrite(&self, rewrite: OutputRewrite) -> Self {
+        let rewrite = match self.rewrite.clone() {
+            None => rewrite,
+            Some(outer) => Arc::new(move |bytes: &[u8]| {
+                let inner = rewrite(bytes);
+                outer(inner.as_deref().unwrap_or(bytes)).or(inner)
+            }) as OutputRewrite,
+        };
         Self {
             rewrite: Some(rewrite),
             ..self.clone()
@@ -144,6 +153,26 @@ kernal_api::task_local! {
 
 pub(crate) async fn scope<F: Future>(context: OutputContext, future: F) -> F::Output {
     OUTPUT_CONTEXT.scope(context, future).await
+}
+
+/// Run a compile with `rewrite` applied to its live output and to the output
+/// its response carries.
+pub(crate) async fn with_output_rewrite(
+    rewrite: OutputRewrite,
+    compile: impl Future<Output = Response>,
+) -> Response {
+    let mut response = match current() {
+        Some(context) => scope(context.with_rewrite(Arc::clone(&rewrite)), compile).await,
+        None => compile.await,
+    };
+    if let Response::CompileResult { stdout, stderr, .. } = &mut response {
+        for stream in [stdout, stderr] {
+            if let Some(bytes) = rewrite(stream) {
+                *stream = Arc::new(bytes);
+            }
+        }
+    }
+    response
 }
 
 pub(crate) fn current() -> Option<OutputContext> {

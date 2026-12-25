@@ -299,31 +299,53 @@ pub(super) fn out_dir_remap_key_value(value: &str) -> Option<String> {
         .then(|| format!("\0zccache-out-dir-remap={new}"))
 }
 
-/// Replace the `OUT_DIR` remap destination with the physical `OUT_DIR` in
-/// compiler output, line by line. JSON diagnostic lines get a JSON-escaped
-/// replacement so Windows separators stay valid. `None` when nothing matched.
-pub(super) fn unmap_out_dir_destination(
-    bytes: &[u8],
-    destination: &str,
-    physical: &str,
-) -> Option<Vec<u8>> {
-    let finder = memchr::memmem::Finder::new(destination.as_bytes());
-    finder.find(bytes)?;
-    let json_physical = serde_json::to_string(physical).ok()?;
-    let json_physical = &json_physical[1..json_physical.len() - 1];
+/// Replace a remapped path prefix (the `OUT_DIR` remap destination, or an
+/// in-root `OUT_DIR` under the root remap) with the physical path in compiler
+/// output, line by line. JSON diagnostic lines match and get the JSON-escaped
+/// spelling so Windows separators stay valid. Only whole path components
+/// match: `./sub` is not found in `../sub` or `./subway`. `None` when nothing
+/// matched.
+pub(super) fn unmap_path_prefix(bytes: &[u8], mapped: &str, physical: &str) -> Option<Vec<u8>> {
+    let json_escaped = |text: &str| {
+        serde_json::to_string(text)
+            .ok()
+            .map(|quoted| quoted[1..quoted.len() - 1].to_owned())
+    };
+    let (json_mapped, json_physical) = (json_escaped(mapped)?, json_escaped(physical)?);
+    let text_finder = memchr::memmem::Finder::new(mapped.as_bytes());
+    let json_finder = memchr::memmem::Finder::new(json_mapped.as_bytes());
+    if text_finder.find(bytes).is_none() && json_finder.find(bytes).is_none() {
+        return None;
+    }
+    let mut replaced = false;
     let mut out = Vec::with_capacity(bytes.len() + physical.len());
     for line in bytes.split_inclusive(|byte| *byte == b'\n') {
         let json = line.iter().find(|byte| !byte.is_ascii_whitespace()) == Some(&b'{');
-        let replacement = if json { json_physical } else { physical };
+        let (finder, replacement) = if json {
+            (&json_finder, json_physical.as_str())
+        } else {
+            (&text_finder, physical)
+        };
         let mut cursor = 0;
         for at in finder.find_iter(line) {
+            let end = at + finder.needle().len();
+            let mid_path = at
+                .checked_sub(1)
+                .is_some_and(|before| matches!(line[before], b'.' | b'/' | b'\\'));
+            let mid_name = line.get(end).is_some_and(|next| {
+                next.is_ascii_alphanumeric() || matches!(next, b'_' | b'-' | b'.')
+            });
+            if mid_path || mid_name {
+                continue;
+            }
             out.extend_from_slice(&line[cursor..at]);
             out.extend_from_slice(replacement.as_bytes());
-            cursor = at + destination.len();
+            cursor = end;
+            replaced = true;
         }
         out.extend_from_slice(&line[cursor..]);
     }
-    Some(out)
+    replaced.then_some(out)
 }
 
 /// Map a recorded dependency path beneath another checkout's `OUT_DIR` for

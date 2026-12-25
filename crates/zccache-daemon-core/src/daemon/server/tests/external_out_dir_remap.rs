@@ -172,8 +172,8 @@ fn unmap_restores_physical_out_dir_in_text_and_json_diagnostics() {
     let input = format!(
         "warning: unused\n --> {destination}/generated.rs:1:1\n{{\"file_name\":\"{destination}\\\\generated.rs\"}}\n"
     );
-    let output = unmap_out_dir_destination(input.as_bytes(), destination, physical)
-        .expect("destination present");
+    let output =
+        unmap_path_prefix(input.as_bytes(), destination, physical).expect("destination present");
     let output = String::from_utf8(output).expect("utf8");
     assert_eq!(
         output,
@@ -183,7 +183,38 @@ fn unmap_restores_physical_out_dir_in_text_and_json_diagnostics() {
     serde_json::from_str::<serde_json::Value>(output.lines().nth(2).expect("json line"))
         .expect("JSON diagnostics stay valid");
     assert_eq!(
-        unmap_out_dir_destination(b"no match\n", destination, physical),
+        unmap_path_prefix(b"no match\n", destination, physical),
         None
+    );
+}
+
+#[test]
+fn unmap_matches_whole_components_only() {
+    let unmap = |text: &str| {
+        unmap_path_prefix(text.as_bytes(), "./target/out", "/w/target/out")
+            .map(|bytes| String::from_utf8(bytes).expect("utf8"))
+    };
+    assert_eq!(
+        unmap("\x1b[0m./target/out/g.rs:1:1\n{\"file_name\":\"./target/out/g.rs\"}\n").as_deref(),
+        Some("\x1b[0m/w/target/out/g.rs:1:1\n{\"file_name\":\"/w/target/out/g.rs\"}\n")
+    );
+    for other in [
+        "../target/out/g.rs",
+        "./target/outer/g.rs",
+        "a/./target/out",
+    ] {
+        assert_eq!(unmap(other), None, "{other}");
+    }
+    // Windows separators are escaped in JSON and plain in text.
+    let (mapped, physical) = (r".\target\out", r"C:\w\target\out");
+    let output = unmap_path_prefix(
+        b" --> .\\target\\out\\g.rs\n{\"file_name\":\".\\\\target\\\\out\\\\g.rs\"}\n",
+        mapped,
+        physical,
+    )
+    .expect("both spellings");
+    assert_eq!(
+        String::from_utf8(output).expect("utf8"),
+        " --> C:\\w\\target\\out\\g.rs\n{\"file_name\":\"C:\\\\w\\\\target\\\\out\\\\g.rs\"}\n"
     );
 }

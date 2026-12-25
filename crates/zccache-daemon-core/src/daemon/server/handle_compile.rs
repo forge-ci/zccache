@@ -62,23 +62,9 @@ pub(super) async fn handle_compile(
     let Some((destination, physical)) = out_dir_unmap else {
         return request.await;
     };
-    let unmap = {
-        let (destination, physical) = (destination.clone(), physical.clone());
-        move |bytes: &[u8]| unmap_out_dir_destination(bytes, &destination, &physical)
-    };
-    let mut response = match crate::daemon::compile_output::current() {
-        Some(context) => {
-            let context = context.with_rewrite(Arc::new(unmap));
-            crate::daemon::compile_output::scope(context, request).await
-        }
-        None => request.await,
-    };
-    if let Response::CompileResult { stdout, stderr, .. } = &mut response {
-        for stream in [stdout, stderr] {
-            if let Some(bytes) = unmap_out_dir_destination(stream, &destination, &physical) {
-                *stream = Arc::new(bytes);
-            }
-        }
-    }
-    response
+    crate::daemon::compile_output::with_output_rewrite(
+        Arc::new(move |bytes: &[u8]| unmap_path_prefix(bytes, &destination, &physical)),
+        request,
+    )
+    .await
 }
