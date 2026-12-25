@@ -44,6 +44,9 @@ pub struct LookupOutcomes {
     pub depgraph_hit_artifact_hit: u64,
     pub depgraph_hit_artifact_miss: u64,
     pub depgraph_cold_skip: u64,
+    /// #2462: the `depgraph_cold_skip` lookups whose context was already in
+    /// the graph when the session started.
+    pub depgraph_cold_skip_known: u64,
     pub depgraph_other_miss: BTreeMap<String, u64>,
 }
 
@@ -54,6 +57,7 @@ impl LookupOutcomes {
             depgraph_hit_artifact_hit: 0,
             depgraph_hit_artifact_miss: 0,
             depgraph_cold_skip: 0,
+            depgraph_cold_skip_known: 0,
             depgraph_other_miss: BTreeMap::new(),
         }
     }
@@ -115,6 +119,8 @@ pub struct SessionStatsTracker {
     pub bytes_written: u64,
     /// Depgraph/artifact lookup outcome breakdown.
     pub lookup_outcomes: LookupOutcomes,
+    /// `DepGraph::registration_mark` at session start, when the daemon took it.
+    pub depgraph_mark: Option<u64>,
 }
 
 /// Finalized session statistics (plain data, no sets).
@@ -150,6 +156,7 @@ impl SessionStatsTracker {
             bytes_read: 0,
             bytes_written: 0,
             lookup_outcomes: LookupOutcomes::new(),
+            depgraph_mark: None,
         }
     }
 
@@ -200,6 +207,11 @@ impl SessionStatsTracker {
     /// Record a depgraph cold-skip classifier miss.
     pub fn record_depgraph_cold_skip(&mut self) {
         self.lookup_outcomes.depgraph_cold_skip += 1;
+    }
+
+    /// Count a cold skip whose context predates this session.
+    pub fn record_depgraph_cold_skip_known(&mut self) {
+        self.lookup_outcomes.depgraph_cold_skip_known += 1;
     }
 
     /// Record any other depgraph miss reason.

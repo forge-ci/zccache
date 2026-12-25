@@ -459,16 +459,13 @@ pub(crate) fn session_summary_warnings(
         }
     }
 
-    if depgraph_exists {
-        if let Some(pct) = percentage(outcomes.depgraph_cold_skip, total_lookups) {
-            if pct > COLD_SKIP_WARN_PCT {
-                warnings.push(SessionSummaryWarning::new(format!(
-                    "{pct:.1}% of lookups returned cold_skip despite a populated depgraph \
-                     on disk; the warm-cache classifier may be regressed (see #320 / #796 SI-2)"
-                )));
-            }
-        }
+    // #2462: only skips of contexts that predate the session point at the
+    // classifier. A first build creates the graph file before this runs.
+    if let Some(warning) = cold_skip_warning(outcomes, total_lookups, depgraph_exists) {
+        warnings.push(SessionSummaryWarning::new(warning));
+    }
 
+    if depgraph_exists {
         let cacheable = stats.hits.saturating_add(stats.misses);
         if verbose && stats.compilations > CATASTROPHIC_MIN_COMPILATIONS && cacheable > 0 {
             let hit_rate = stats.hits as f64 / cacheable as f64 * 100.0;
@@ -483,6 +480,33 @@ pub(crate) fn session_summary_warnings(
     }
 
     warnings
+}
+
+fn cold_skip_warning(
+    outcomes: &crate::protocol::LookupOutcomes,
+    total_lookups: u64,
+    depgraph_exists: bool,
+) -> Option<String> {
+    use crate::protocol::DepgraphStart;
+    let skipped = match outcomes.depgraph_start {
+        DepgraphStart::Empty => return None,
+        DepgraphStart::Populated => outcomes.depgraph_cold_skip_known,
+        DepgraphStart::Unknown if depgraph_exists => outcomes.depgraph_cold_skip,
+        DepgraphStart::Unknown => return None,
+    };
+    let pct = percentage(skipped, total_lookups).filter(|pct| *pct > COLD_SKIP_WARN_PCT)?;
+    Some(if outcomes.depgraph_start == DepgraphStart::Populated {
+        format!(
+            "{pct:.1}% of lookups returned cold_skip for contexts already in the depgraph \
+             at session start; the warm-cache classifier may be regressed (see #320 / #796 SI-2)"
+        )
+    } else {
+        format!(
+            "{pct:.1}% of lookups returned cold_skip; the depgraph state at session start is \
+             unknown, and new contexts do this too, so this does not by itself show a \
+             warm-cache regression (see #2462)"
+        )
+    })
 }
 
 fn percentage(part: u64, total: u64) -> Option<f64> {

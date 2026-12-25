@@ -235,6 +235,8 @@ mod full_family {
             bytes_read: 10,
             bytes_written: 11,
             lookup_outcomes: LookupOutcomes {
+                depgraph_cold_skip_known: 1,
+                depgraph_start: zccache::protocol::DepgraphStart::Populated,
                 depgraph_hit_artifact_hit: 12,
                 depgraph_hit_artifact_miss: 13,
                 depgraph_cold_skip: 14,
