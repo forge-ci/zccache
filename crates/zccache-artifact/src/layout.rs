@@ -524,7 +524,8 @@ fn load_manifest(
 fn digest_file(path: &Path) -> io::Result<(u64, String)> {
     let mut file = fs::File::open(path)?;
     let mut hasher = kernal_api::hash::Blake3Hasher::new();
-    let mut buffer = [0_u8; 1024 * 1024];
+    // On the heap: callers reach this deep inside daemon worker stacks (#2440).
+    let mut buffer = vec![0_u8; 1024 * 1024];
     let mut size = 0_u64;
     loop {
         let read = file.read(&mut buffer)?;
@@ -844,5 +845,26 @@ mod tests {
                 .expect("resolve")
                 .is_none()
         );
+    }
+
+    /// Callers hash from deep inside daemon worker stacks, so the read buffer
+    /// must not live on the stack (#2440).
+    #[test]
+    fn digest_file_runs_on_a_small_stack() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let path = root.path().join("blob");
+        fs::write(&path, b"payload").expect("write blob");
+
+        let (size, digest) = std::thread::Builder::new()
+            .stack_size(256 * 1024)
+            .spawn(move || digest_file(&path).expect("digest"))
+            .expect("spawn")
+            .join()
+            .expect("join");
+
+        let mut hasher = kernal_api::hash::Blake3Hasher::new();
+        hasher.update(b"payload");
+        assert_eq!(size, 7);
+        assert_eq!(digest, hasher.finalize().to_hex().to_string());
     }
 }

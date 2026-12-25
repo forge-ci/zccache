@@ -399,7 +399,8 @@ fn digest_file(path: &Path) -> io::Result<(u64, String, [u8; 32])> {
     perf_counters::record_hash();
     let mut file = File::open(path)?;
     let mut hasher = kernal_api::hash::Blake3Hasher::new();
-    let mut buffer = [0_u8; 1024 * 1024];
+    // On the heap: callers reach this deep inside daemon worker stacks (#2440).
+    let mut buffer = vec![0_u8; 1024 * 1024];
     let mut size = 0_u64;
     loop {
         let read = file.read(&mut buffer)?;
