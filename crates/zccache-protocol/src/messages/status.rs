@@ -171,6 +171,18 @@ pub struct SessionStats {
     pub phase_profile: Option<PhaseProfileSummary>,
 }
 
+/// #2462: what the depgraph held when the session started.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum DepgraphStart {
+    /// Not reported (older daemon), or the persisted graph was still loading.
+    #[default]
+    Unknown,
+    /// No contexts: the graph is new in this session.
+    Empty,
+    Populated,
+}
+
 /// Per-session depgraph/artifact lookup outcome counters.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct LookupOutcomes {
@@ -179,6 +191,12 @@ pub struct LookupOutcomes {
     pub depgraph_cold_skip: u64,
     #[serde(default)]
     pub depgraph_other_miss: BTreeMap<String, u64>,
+    /// The `depgraph_cold_skip` lookups whose context was already in the graph
+    /// at session start; the rest were never seen before.
+    #[serde(default)]
+    pub depgraph_cold_skip_known: u64,
+    #[serde(default)]
+    pub depgraph_start: DepgraphStart,
 }
 
 impl From<zccache_depgraph::LookupOutcomes> for LookupOutcomes {
@@ -188,6 +206,8 @@ impl From<zccache_depgraph::LookupOutcomes> for LookupOutcomes {
             depgraph_hit_artifact_miss: outcomes.depgraph_hit_artifact_miss,
             depgraph_cold_skip: outcomes.depgraph_cold_skip,
             depgraph_other_miss: outcomes.depgraph_other_miss,
+            depgraph_cold_skip_known: outcomes.depgraph_cold_skip_known,
+            depgraph_start: DepgraphStart::Unknown,
         }
     }
 }

@@ -3,6 +3,7 @@
 //! Carved out of `mod.rs` to keep each file under the 1k-LOC guard.
 
 use std::path::Path;
+use std::sync::atomic::Ordering;
 
 use zccache_core::NormalizedPath;
 
@@ -180,6 +181,10 @@ impl DepGraph {
         }
 
         let candidate = self.best_equivalent_candidate(&key);
+        // #2462: a copy of another checkout's context is as old as its source.
+        let inherited_birth = candidate
+            .as_ref()
+            .map(|(source, _)| self.indexes.births.get(source).map(|birth| *birth));
         let rebased_from_equivalent_root = candidate.as_ref().is_some_and(|(_, entry)| {
             entry.key_root.is_some() && key_root.is_some() && entry.key_root != key_root
         });
@@ -223,6 +228,19 @@ impl DepGraph {
         let state = match self.contexts.entry(instance_key) {
             dashmap::mapref::entry::Entry::Occupied(existing) => existing.get().state,
             dashmap::mapref::entry::Entry::Vacant(slot) => {
+                // Recorded before the entry is visible to other sessions.
+                match inherited_birth {
+                    None => {
+                        let birth = self.indexes.next_birth.fetch_add(1, Ordering::Relaxed);
+                        self.indexes.births.insert(instance_key, birth);
+                    }
+                    Some(Some(birth)) => {
+                        self.indexes.births.insert(instance_key, birth);
+                    }
+                    Some(None) => {
+                        self.indexes.births.remove(&instance_key);
+                    }
+                }
                 let inserted = slot.insert(entry);
                 self.indexes
                     .add_artifact_reference(instance_key, inserted.artifact_key);
@@ -301,6 +319,34 @@ impl DepGraph {
         self.contexts
             .get(&best_key)
             .map(|entry| (best_key, entry.clone()))
+    }
+
+    /// #2462: taken at session start to tell older contexts from new ones.
+    #[must_use]
+    pub fn registration_mark(&self) -> u64 {
+        self.indexes.next_birth.load(Ordering::Relaxed)
+    }
+
+    /// Whether `key` is in the graph and was there when `mark` was taken.
+    #[must_use]
+    pub fn registered_before(&self, key: &ContextKey, mark: u64) -> bool {
+        self.resolve_instance_key(key)
+            .is_some_and(|key| self.contexts.contains_key(&key) && self.born_before(&key, mark))
+    }
+
+    /// Whether the graph held any context when `mark` was taken.
+    #[must_use]
+    pub fn had_contexts_before(&self, mark: u64) -> bool {
+        self.contexts
+            .iter()
+            .any(|entry| self.born_before(entry.key(), mark))
+    }
+
+    fn born_before(&self, key: &ContextKey, mark: u64) -> bool {
+        self.indexes
+            .births
+            .get(key)
+            .is_none_or(|birth| *birth < mark)
     }
 
     /// Used by the server to skip pre-compile hashing on cold contexts where

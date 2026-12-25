@@ -240,6 +240,10 @@ pub(super) struct GraphIndexes {
     artifact_contexts: DashMap<String, HashSet<ContextKey>>,
     pub(super) equivalent_contexts: DashMap<ContextKey, Vec<ContextKey>>,
     pub(super) path_key_cache: DashMap<PathKeyCacheKey, Arc<str>>,
+    /// #2462: birth order of the contexts first registered by this process.
+    /// A context without an entry was loaded from disk. Not persisted.
+    pub(super) births: DashMap<ContextKey, u64>,
+    pub(super) next_birth: AtomicU64,
 }
 
 impl GraphIndexes {
@@ -248,6 +252,8 @@ impl GraphIndexes {
             artifact_contexts: DashMap::new(),
             equivalent_contexts: DashMap::new(),
             path_key_cache: DashMap::new(),
+            births: DashMap::new(),
+            next_birth: AtomicU64::new(0),
         }
     }
 }
@@ -560,6 +566,9 @@ mod extern_drift_tests;
 #[cfg(test)]
 #[path = "tests/hash_precedence.rs"]
 mod hash_precedence_tests;
+#[cfg(test)]
+#[path = "tests/session_marks.rs"]
+mod session_marks_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

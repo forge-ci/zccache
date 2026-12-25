@@ -16,7 +16,7 @@ pub use artifact::{
 };
 pub use exec::{ExecCachePolicy, ExecOutputStreams};
 pub use status::{
-    DaemonStatus, LookupOutcomes, MaterializationStatus, PhaseProfileSummary,
+    DaemonStatus, DepgraphStart, LookupOutcomes, MaterializationStatus, PhaseProfileSummary,
     PrivateDaemonOwnerStatus, PrivateDaemonStatus, SessionStats, StagedProfileSummary,
 };
 

@@ -269,6 +269,10 @@ pub(super) async fn dispatch_request(
                     if let Some(session) = state.sessions.get(&sid) {
                         let stats = session.stats_tracker.as_ref().map(|tracker| {
                             let f = tracker.finalize(session.created_at);
+                            let mut lookup_outcomes =
+                                crate::protocol::LookupOutcomes::from(f.lookup_outcomes);
+                            lookup_outcomes.depgraph_start =
+                                depgraph_start(state, tracker.depgraph_mark);
                             crate::protocol::SessionStats {
                                 duration_ms: f.duration_ms,
                                 compilations: f.compilations,
@@ -281,7 +285,7 @@ pub(super) async fn dispatch_request(
                                 unique_sources: f.unique_sources,
                                 bytes_read: f.bytes_read,
                                 bytes_written: f.bytes_written,
-                                lookup_outcomes: f.lookup_outcomes.into(),
+                                lookup_outcomes,
                                 // Legacy phase fields remain daemon-wide;
                                 // staged telemetry is request/session-owned.
                                 phase_profile: Some(session_phase_profile(state, &sid)),
@@ -320,6 +324,10 @@ pub(super) async fn dispatch_request(
                         }
                         let stats = session.stats_tracker.map(|tracker| {
                             let f = tracker.finalize(session.created_at);
+                            let mut lookup_outcomes =
+                                crate::protocol::LookupOutcomes::from(f.lookup_outcomes);
+                            lookup_outcomes.depgraph_start =
+                                depgraph_start(state, tracker.depgraph_mark);
                             crate::protocol::SessionStats {
                                 duration_ms: f.duration_ms,
                                 compilations: f.compilations,
@@ -332,7 +340,7 @@ pub(super) async fn dispatch_request(
                                 unique_sources: f.unique_sources,
                                 bytes_read: f.bytes_read,
                                 bytes_written: f.bytes_written,
-                                lookup_outcomes: f.lookup_outcomes.into(),
+                                lookup_outcomes,
                                 phase_profile: Some(ended_phase_profile),
                             }
                         });

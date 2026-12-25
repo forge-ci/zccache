@@ -567,6 +567,12 @@ pub(in crate::daemon::server::handle_compile) async fn handle_compile_request(
             record_session_stat(&state.sessions, &sid, |t| {
                 if diag_reason == "cold_skip" {
                     t.record_depgraph_cold_skip();
+                    // #2462: was this context there before the session?
+                    if t.depgraph_mark.is_some_and(|mark| {
+                        state.dep_graph.load().registered_before(&context_key, mark)
+                    }) {
+                        t.record_depgraph_cold_skip_known();
+                    }
                 } else {
                     t.record_depgraph_other_miss(&diag_reason);
                 }

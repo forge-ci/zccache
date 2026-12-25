@@ -70,6 +70,10 @@ pub(super) async fn handle_session_start(
     };
 
     let session_id = state.sessions.create(session_config);
+    let depgraph_mark = state.dep_graph.load().registration_mark();
+    record_session_stat(&state.sessions, &session_id, |tracker| {
+        tracker.depgraph_mark = Some(depgraph_mark);
+    });
     if args.track_stats {
         state.session_staged_profiles.insert(
             session_id,
@@ -167,6 +171,25 @@ pub(super) fn redact_session_private_env_for_journal(
 }
 
 /// Apply a mutation to the session's stats tracker (if tracking is enabled).
+/// #2462: what the depgraph held when the session took `mark`. A graph that is
+/// still loading cannot say.
+pub(super) fn depgraph_start(
+    state: &SharedState,
+    mark: Option<u64>,
+) -> crate::protocol::DepgraphStart {
+    use crate::protocol::DepgraphStart;
+    match mark {
+        Some(mark) if state.dep_graph_load_complete.load(Ordering::Acquire) => {
+            if state.dep_graph.load().had_contexts_before(mark) {
+                DepgraphStart::Populated
+            } else {
+                DepgraphStart::Empty
+            }
+        }
+        _ => DepgraphStart::Unknown,
+    }
+}
+
 pub(super) fn record_session_stat(
     sessions: &SessionManager,
     session_id: &SessionId,

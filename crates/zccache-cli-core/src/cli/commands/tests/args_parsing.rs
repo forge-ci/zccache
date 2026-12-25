@@ -181,6 +181,8 @@ fn rust_plan_session_stats_json_separates_compile_cache_stats() {
             depgraph_hit_artifact_hit: 7,
             depgraph_hit_artifact_miss: 2,
             depgraph_cold_skip: 3,
+            depgraph_cold_skip_known: 1,
+            depgraph_start: crate::protocol::DepgraphStart::Populated,
             depgraph_other_miss: [("headers_changed".to_string(), 1)].into_iter().collect(),
         },
         phase_profile: Some(phase_profile),
@@ -195,6 +197,8 @@ fn rust_plan_session_stats_json_separates_compile_cache_stats() {
     assert_eq!(json["lookup_outcomes"]["depgraph_hit_artifact_hit"], 7);
     assert_eq!(json["lookup_outcomes"]["depgraph_hit_artifact_miss"], 2);
     assert_eq!(json["lookup_outcomes"]["depgraph_cold_skip"], 3);
+    assert_eq!(json["lookup_outcomes"]["depgraph_cold_skip_known"], 1);
+    assert_eq!(json["lookup_outcomes"]["depgraph_start"], "populated");
     assert_eq!(
         json["lookup_outcomes"]["depgraph_other_miss"]["headers_changed"],
         1
@@ -231,6 +235,8 @@ fn session_summary_warning_thresholds_detect_cold_skip_with_depgraph() {
     let mut stats = session_stats_fixture();
     stats.lookup_outcomes.depgraph_hit_artifact_hit = 10;
     stats.lookup_outcomes.depgraph_cold_skip = 60;
+    stats.lookup_outcomes.depgraph_cold_skip_known = 60;
+    stats.lookup_outcomes.depgraph_start = crate::protocol::DepgraphStart::Populated;
     stats.lookup_outcomes.depgraph_other_miss =
         [("headers_changed".to_string(), 10)].into_iter().collect();
 
@@ -240,6 +246,7 @@ fn session_summary_warning_thresholds_detect_cold_skip_with_depgraph() {
     assert!(rendered.starts_with("WARNING: 75.0% of lookups returned cold_skip"));
     assert!(rendered.contains("#320 / #796 SI-2"));
 
+    stats.lookup_outcomes.depgraph_start = crate::protocol::DepgraphStart::Unknown;
     assert!(
         session_summary_warnings(&stats, false, false).is_empty(),
         "cold_skip warning requires a populated depgraph on disk"

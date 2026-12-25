@@ -85,6 +85,9 @@ DaemonStatus	30	index_writer_gone	bool
 DaemonStatus	31	bincode_requests_by_type	map<string, uint64>
 DaemonStatus	32	bincode_request_telemetry_available	bool
 DaemonStatus	33	materialization	MaterializationStatus
+DepgraphStart	0	DEPGRAPH_START_UNKNOWN	<enum>
+DepgraphStart	1	DEPGRAPH_START_EMPTY	<enum>
+DepgraphStart	2	DEPGRAPH_START_POPULATED	<enum>
 EnvVar	1	name	string
 EnvVar	2	value	string
 Error	1	message	string
@@ -155,6 +158,8 @@ LookupOutcomes	1	depgraph_hit_artifact_hit	uint64
 LookupOutcomes	2	depgraph_hit_artifact_miss	uint64
 LookupOutcomes	3	depgraph_cold_skip	uint64
 LookupOutcomes	4	depgraph_other_miss	map<string, uint64>
+LookupOutcomes	5	depgraph_cold_skip_known	uint64
+LookupOutcomes	6	depgraph_start	DepgraphStart
 LookupResult	1	hit	ArtifactData
 LookupResult	2	miss	Empty
 MaterializationStatus	1	mode	string

@@ -308,11 +308,25 @@ fn lookup_outcomes_to_prost(outcomes: &crate::LookupOutcomes) -> zccache_v1::Loo
         depgraph_hit_artifact_miss: outcomes.depgraph_hit_artifact_miss,
         depgraph_cold_skip: outcomes.depgraph_cold_skip,
         depgraph_other_miss: outcomes.depgraph_other_miss.clone().into_iter().collect(),
+        depgraph_cold_skip_known: outcomes.depgraph_cold_skip_known,
+        depgraph_start: match outcomes.depgraph_start {
+            crate::DepgraphStart::Unknown => zccache_v1::DepgraphStart::Unknown,
+            crate::DepgraphStart::Empty => zccache_v1::DepgraphStart::Empty,
+            crate::DepgraphStart::Populated => zccache_v1::DepgraphStart::Populated,
+        }
+        .into(),
     }
 }
 
 fn lookup_outcomes_from_prost(outcomes: zccache_v1::LookupOutcomes) -> crate::LookupOutcomes {
+    let depgraph_start = match outcomes.depgraph_start() {
+        zccache_v1::DepgraphStart::Unknown => crate::DepgraphStart::Unknown,
+        zccache_v1::DepgraphStart::Empty => crate::DepgraphStart::Empty,
+        zccache_v1::DepgraphStart::Populated => crate::DepgraphStart::Populated,
+    };
     crate::LookupOutcomes {
+        depgraph_start,
+        depgraph_cold_skip_known: outcomes.depgraph_cold_skip_known,
         depgraph_hit_artifact_hit: outcomes.depgraph_hit_artifact_hit,
         depgraph_hit_artifact_miss: outcomes.depgraph_hit_artifact_miss,
         depgraph_cold_skip: outcomes.depgraph_cold_skip,

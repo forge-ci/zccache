@@ -62,6 +62,8 @@ mod rustc_codegen_backend_key;
 mod rustc_depinfo;
 mod rustc_link_key;
 mod server_ipc;
+#[cfg(target_os = "linux")]
+mod session_cold_skip_origin;
 mod session_errors;
 mod session_staged_attribution;
 mod shutdown_dirty_state;
