@@ -323,6 +323,8 @@ def test_clippy_hosted_runs_hosted_features_and_spawn_ownership(monkeypatch):
 @pytest.mark.parametrize("workers", [1, 2])
 def test_clippy_hosted_and_dylint_give_dependencies_the_same_rustflags(monkeypatch, workers):
     """Cargo hashes RUSTFLAGS into every dependency; Dylint drops it, so Clippy must too."""
+    # Hermetic: the ci/tests runner has no soldr on PATH.
+    monkeypatch.setattr(lint, "cargo_command", lambda *args: ["soldr", "cargo", *args])
     monkeypatch.setattr(lint, "resolve_lint_parallelism", lambda _jobs: workers)
     monkeypatch.setattr(lint, "self_build_env", lambda: {"RUSTFLAGS": "-D warnings", "CARGO_TARGET_DIR": "/t"})
     envs = []
