@@ -692,20 +692,14 @@ async fn perf_dylint_tests_tree_cdylib_restores_primary_and_toolchain_sidecar() 
 /// artifact *and* the toolchain sidecar. Parameterized on the output tree
 /// because the tree is exactly what must no longer matter (soldr#3044).
 async fn dylint_cdylib_restores_primary_and_toolchain_sidecar(out_dir_rel: &str) {
-    // The synthetic RUSTUP_TOOLCHAIN below names the linker's sidecar.
-    // Use the concrete compiler to keep that value away from the rustup proxy.
-    let probe = kernal_api::async_engine::launch_blocking(|| {
-        zccache::core::wait::output_for(
-            kernal_api::SpawnSpec::new("soldr").args(["rustc", "--print", "sysroot"]),
-            zccache::core::wait::PROBE,
-        )
-    })
-    .await
-    .expect("join sysroot probe")
-    .expect("resolve the pinned Rust sysroot");
-    assert_eq!(probe.exit.raw_code(), 0, "sysroot probe: {probe:?}");
-    let sysroot = std::str::from_utf8(&probe.stdout).expect("UTF-8 Rust sysroot");
-    let rustc = NormalizedPath::new(sysroot.trim()).join("bin/rustc");
+    // The synthetic RUSTUP_TOOLCHAIN below names the linker's sidecar, so use
+    // the concrete compiler to keep that value away from the rustup proxy.
+    // It sits beside the cargo that built this test. Do not probe for it:
+    // `soldr rustc --print sysroot` overran 30 s on Dell runners (#2468).
+    let rustc = NormalizedPath::new(
+        std::path::Path::new(env!("CARGO"))
+            .with_file_name(format!("rustc{}", std::env::consts::EXE_SUFFIX)),
+    );
     assert!(rustc.as_path().is_file(), "missing compiler: {rustc:?}");
     let out_dir_rel = out_dir_rel.to_string();
 
