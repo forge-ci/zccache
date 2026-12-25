@@ -384,6 +384,11 @@ async fn cancelling_download_removes_temp_file_and_metadata() {
             .is_err(),
         "final destination should not exist after cancellation"
     );
+    assert_eq!(
+        std::fs::read_dir(dir.path()).unwrap().count(),
+        0,
+        "cancellation must leave no staging behind"
+    );
     assert!(
         tokio::fs::metadata(dir.path().join("cancel-meta"))
             .await
@@ -508,4 +513,105 @@ async fn a_download_reports_the_probe_validators_through_the_callers_client() {
         tokio::fs::read(&destination).await.unwrap().len() as u64,
         len
     );
+}
+
+/// zccache#2508: `zccache fetch` passes one folder both as the parent of the
+/// result file and as `metadata_dir`. A split download must not remove it.
+#[tokio::test]
+async fn a_segmented_download_keeps_its_result_and_its_neighbours_in_a_shared_staging_dir() {
+    // Twice the default minimum segment size, so the default options split it.
+    let body: Vec<u8> = (0..17 * 1024 * 1024u32).map(|i| (i % 251) as u8).collect();
+    let server = TestServer::start(TestServerConfig {
+        body: Arc::new(body.clone()),
+        accept_ranges: true,
+        send_content_length: true,
+        chunk_size: 0,
+        chunk_delay_ms: 0,
+        etag: Some("\"big\"".to_string()),
+        last_modified: None,
+    })
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let shared = dir.path().join("tmp");
+    let neighbour = shared.join("another-fetch.part");
+    tokio::fs::create_dir_all(&shared).await.unwrap();
+    tokio::fs::write(&neighbour, b"in flight").await.unwrap();
+    let destination = shared.join("key.part");
+    let client = http::HttpClient::new("zccache-test", false, http::CONNECT_BUDGET).unwrap();
+
+    download_with_client(
+        &client,
+        &server.url,
+        &destination,
+        &shared,
+        &DownloadOptions::default(),
+        Arc::new(|_, _, _| {}),
+        CancellationSource::new().token(),
+    )
+    .await
+    .expect("a split download into a shared staging dir must succeed");
+
+    assert!(tokio::fs::read(&destination).await.unwrap() == body);
+    assert!(
+        neighbour.exists(),
+        "another fetch's staging file was removed"
+    );
+}
+
+/// zccache#2508: two downloads share `fetch/tmp`; cancelling one must not
+/// remove anything the other holds.
+#[tokio::test]
+async fn a_cancelled_download_leaves_a_concurrent_one_alone() {
+    let body: Vec<u8> = (0..256 * 1024u32).map(|i| (i % 251) as u8).collect();
+    let config = TestServerConfig {
+        body: Arc::new(body.clone()),
+        accept_ranges: true,
+        send_content_length: true,
+        chunk_size: 1024,
+        chunk_delay_ms: 5,
+        etag: None,
+        last_modified: None,
+    };
+    let server = TestServer::start(config).await;
+    let dir = tempfile::tempdir().unwrap();
+    let client = http::HttpClient::new("zccache-test", false, http::CONNECT_BUDGET).unwrap();
+    let options = DownloadOptions {
+        max_connections: Some(4),
+        min_segment_size: Some(4096),
+        ..DownloadOptions::default()
+    };
+    let cancel = CancellationSource::new();
+    let token = cancel.token();
+    let kept = dir.path().join("kept.part");
+    let dropped = dir.path().join("dropped.part");
+
+    let (kept_result, dropped_result) = tokio::join!(
+        download_with_client(
+            &client,
+            &server.url,
+            &kept,
+            dir.path(),
+            &options,
+            Arc::new(|_, _, _| {}),
+            CancellationSource::new().token(),
+        ),
+        download_with_client(
+            &client,
+            &server.url,
+            &dropped,
+            dir.path(),
+            &options,
+            Arc::new(move |downloaded, _, _| {
+                if downloaded > 0 {
+                    cancel.cancel();
+                }
+            }),
+            token,
+        ),
+    );
+
+    assert!(matches!(dropped_result, Err(DownloadError::Cancelled)));
+    kept_result.expect("the other download must be unaffected");
+    assert!(tokio::fs::read(&kept).await.unwrap() == body);
+    assert!(!dropped.exists());
 }

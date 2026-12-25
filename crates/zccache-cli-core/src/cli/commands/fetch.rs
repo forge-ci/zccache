@@ -24,6 +24,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use zccache_download::http;
+use zccache_download::staging::StagingDir;
 
 use crate::download::{DownloadOptions, DownloadPhase};
 use crate::download_client::ArchiveFormat;
@@ -178,6 +179,64 @@ fn fetch_client() -> Result<http::HttpClient, http::HttpError> {
     )
 }
 
+/// Download `url` and publish it into the CAS under its digest.
+///
+/// Everything in flight lives in a folder private to this call, so concurrent
+/// fetches cannot touch each other's bytes: what gets hashed is what gets
+/// published (zccache#2508).
+async fn fetch_into_cas(
+    root: &Path,
+    client: &http::HttpClient,
+    url: &str,
+    expect: Option<&str>,
+) -> Result<(crate::download::Downloaded, String, FetchOutcome), String> {
+    let staging = StagingDir::create(&root.join(FETCH_DIR).join(TMP_DIR))
+        .map_err(|e| format!("cannot create fetch staging dir: {e}"))?;
+    let staged = staging.path().join("payload");
+    let progress: crate::download::ProgressCallback =
+        Arc::new(|_downloaded, _total, _phase: DownloadPhase| {});
+
+    // The probe inside the download reports the validators, so recording them
+    // for the next revalidation needs no extra request (zccache#2443).
+    let downloaded = crate::download::download_with_client(
+        client,
+        url,
+        &staged,
+        staging.path(),
+        &DownloadOptions::default(),
+        progress,
+        kernal_api::async_engine::CancellationSource::new().token(),
+    )
+    .await
+    .map_err(|err| format!("fetch failed: {err}"))?;
+
+    // Layer 2: identity. Hash what actually landed, not what was promised.
+    let digest = zccache_hash::hash_file(&staged)
+        .map_err(|err| format!("cannot hash fetched file: {err}"))?
+        .to_hex();
+
+    // Layer 3: pinning, checked while the bytes are still in staging so a
+    // mismatched artifact is never reachable through the CAS.
+    if let Some(pin) = expect {
+        if !pin_matches(pin, &digest)? {
+            return Err(format!("digest mismatch: expected {pin}, got {digest}"));
+        }
+    }
+
+    let cas = cas_path_for(root, &digest);
+    // Same bytes already present -- a different URL, a re-upload, or a changed
+    // validator. The duplicate goes away with the staging folder.
+    if cas.is_file() {
+        return Ok((downloaded, digest, FetchOutcome::DownloadedDuplicate));
+    }
+    if let Some(parent) = cas.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|err| format!("cannot create CAS directory: {err}"))?;
+    }
+    std::fs::rename(&staged, &cas).map_err(|err| format!("cannot publish fetched file: {err}"))?;
+    Ok((downloaded, digest, FetchOutcome::DownloadedNew))
+}
+
 pub(crate) async fn cmd_fetch(
     url: &str,
     expect: Option<&str>,
@@ -247,86 +306,14 @@ pub(crate) async fn cmd_fetch(
         }
     }
 
-    let tmp_dir = root.join(FETCH_DIR).join(TMP_DIR);
-    if let Err(err) = std::fs::create_dir_all(&tmp_dir) {
-        eprintln!("zccache: cannot create fetch staging dir: {err}");
-        return ExitCode::FAILURE;
-    }
-    let staged = tmp_dir.join(format!("{}.part", url_key(url).to_hex()));
-    let progress: crate::download::ProgressCallback =
-        Arc::new(|_downloaded, _total, _phase: DownloadPhase| {});
-    let options = DownloadOptions::default();
-
-    // The probe inside the download reports the validators, so recording them
-    // for the next revalidation needs no extra request (zccache#2443).
-    let downloaded = match crate::download::download_with_client(
-        &client,
-        url,
-        &staged,
-        &tmp_dir,
-        &options,
-        progress,
-        kernal_api::async_engine::CancellationSource::new().token(),
-    )
-    .await
-    {
-        Ok(downloaded) => downloaded,
+    let (downloaded, digest, outcome) = match fetch_into_cas(&root, &client, url, expect).await {
+        Ok(fetched) => fetched,
         Err(err) => {
-            let _ = std::fs::remove_file(&staged);
-            eprintln!("zccache: fetch failed: {err}");
+            eprintln!("zccache: {err}");
             return ExitCode::FAILURE;
         }
     };
-
-    // Layer 2: identity. Hash what actually landed, not what was promised.
-    let digest = match zccache_hash::hash_file(&staged) {
-        Ok(hash) => hash.to_hex(),
-        Err(err) => {
-            let _ = std::fs::remove_file(&staged);
-            eprintln!("zccache: cannot hash fetched file: {err}");
-            return ExitCode::FAILURE;
-        }
-    };
-
-    // Layer 3: pinning, checked while the bytes are still in staging so a
-    // mismatched artifact is never reachable through the CAS.
-    if let Some(pin) = expect {
-        match pin_matches(pin, &digest) {
-            Ok(true) => {}
-            Ok(false) => {
-                let _ = std::fs::remove_file(&staged);
-                eprintln!("zccache: digest mismatch: expected {pin}, got {digest}");
-                return ExitCode::FAILURE;
-            }
-            Err(err) => {
-                let _ = std::fs::remove_file(&staged);
-                eprintln!("zccache: {err}");
-                return ExitCode::FAILURE;
-            }
-        }
-    }
-
     let cas = cas_path_for(&root, &digest);
-    let outcome = if cas.is_file() {
-        // Same bytes already present -- a different URL, a re-upload, or a
-        // changed validator. Drop the duplicate rather than rewriting it.
-        let _ = std::fs::remove_file(&staged);
-        FetchOutcome::DownloadedDuplicate
-    } else {
-        if let Some(parent) = cas.parent() {
-            if let Err(err) = std::fs::create_dir_all(parent) {
-                let _ = std::fs::remove_file(&staged);
-                eprintln!("zccache: cannot create CAS directory: {err}");
-                return ExitCode::FAILURE;
-            }
-        }
-        if let Err(err) = std::fs::rename(&staged, &cas) {
-            let _ = std::fs::remove_file(&staged);
-            eprintln!("zccache: cannot publish fetched file: {err}");
-            return ExitCode::FAILURE;
-        }
-        FetchOutcome::DownloadedNew
-    };
 
     save_record(
         &store,
@@ -458,18 +445,14 @@ fn ensure_extracted(
         return Ok((final_path, ExtractOutcome::Cached));
     }
 
-    let tmp_root = root.join(FETCH_DIR).join(TMP_DIR);
-    std::fs::create_dir_all(&tmp_root)
+    // Private to this run: a shared name let one run clear the tree another
+    // was unpacking (zccache#2508). Dropping it removes whatever is left.
+    let staging_dir = StagingDir::create(&root.join(FETCH_DIR).join(TMP_DIR))
         .map_err(|e| format!("cannot create extraction staging dir: {e}"))?;
-    let staging = tmp_root.join(format!("{key}.tree"));
-    // Debris from an interrupted earlier run must not be extracted over.
-    let _ = std::fs::remove_dir_all(&staging);
+    let staging = staging_dir.path().join("tree");
 
     crate::download_client::artifact::archive::extract_archive_at(archive, format, &staging)
-        .map_err(|e| {
-            let _ = std::fs::remove_dir_all(&staging);
-            format!("extraction failed: {e}")
-        })?;
+        .map_err(|e| format!("extraction failed: {e}"))?;
 
     if let Some(parent) = final_path.parent() {
         std::fs::create_dir_all(parent)
@@ -479,14 +462,8 @@ fn ensure_extracted(
         Ok(()) => Ok((final_path, ExtractOutcome::Extracted)),
         // Another process published the same tree while we were extracting.
         // Its bytes are ours by construction (same key), so ours is redundant.
-        Err(_) if final_path.is_dir() => {
-            let _ = std::fs::remove_dir_all(&staging);
-            Ok((final_path, ExtractOutcome::Cached))
-        }
-        Err(err) => {
-            let _ = std::fs::remove_dir_all(&staging);
-            Err(format!("cannot publish extracted tree: {err}"))
-        }
+        Err(_) if final_path.is_dir() => Ok((final_path, ExtractOutcome::Cached)),
+        Err(err) => Err(format!("cannot publish extracted tree: {err}")),
     }
 }
 
@@ -811,6 +788,134 @@ mod tests {
             !tree.join("bin/truncated").exists(),
             "debris from the interrupted run leaked into the published tree"
         );
+    }
+
+    #[test]
+    fn concurrent_extractions_always_publish_a_complete_tree() {
+        // zccache#2508: a shared staging name let one run clear the tree
+        // another was unpacking, which then published it partial.
+        let temp = tempfile::tempdir().expect("tempdir");
+        let archive = temp.path().join("payload.tar.gz");
+        let names: Vec<String> = (0..400).map(|i| format!("lib/file-{i:03}")).collect();
+        let body = vec![7u8; 4096];
+        let entries: Vec<(&str, &[u8])> = names
+            .iter()
+            .map(|name| (name.as_str(), body.as_slice()))
+            .collect();
+        write_targz(&archive, &entries);
+        let digest = "33".repeat(32);
+
+        for round in 0..5 {
+            let root = temp.path().join(format!("root-{round}"));
+            let barrier = std::sync::Barrier::new(4);
+            std::thread::scope(|scope| {
+                let runs: Vec<_> = (0..4u64)
+                    .map(|i| {
+                        let (root, archive, digest, barrier) = (&root, &archive, &digest, &barrier);
+                        scope.spawn(move || {
+                            barrier.wait();
+                            // Stagger the starts so a late run finds an earlier
+                            // one in the middle of unpacking.
+                            std::thread::sleep(std::time::Duration::from_millis(i * 3));
+                            let (tree, _) =
+                                ensure_extracted(root, archive, digest, ArchiveFormat::TarGz)?;
+                            let count = std::fs::read_dir(tree.join("lib"))
+                                .map_err(|e| e.to_string())?
+                                .count();
+                            Ok::<usize, String>(count)
+                        })
+                    })
+                    .collect();
+                for run in runs {
+                    let count = run.join().expect("join").expect("extract");
+                    assert_eq!(count, 400, "round {round}: partial tree published");
+                }
+            });
+        }
+    }
+
+    #[tokio::test]
+    async fn concurrent_fetches_of_split_files_each_publish_their_own_bytes() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let root = temp.path();
+        // Twice the default minimum segment size, so each fetch is split.
+        let bodies = [vec![1u8; 17 * 1024 * 1024], vec![2u8; 17 * 1024 * 1024]];
+        let first_url = range_server(bodies[0].clone()).await;
+        let second_url = range_server(bodies[1].clone()).await;
+        // Local test server has no certificate (#1172).
+        let client =
+            http::HttpClient::new("zccache-test", false, http::CONNECT_BUDGET).expect("client");
+
+        let (first, same, second) = tokio::join!(
+            fetch_into_cas(root, &client, &first_url, None),
+            fetch_into_cas(root, &client, &first_url, None),
+            fetch_into_cas(root, &client, &second_url, None),
+        );
+
+        for (fetched, body) in [
+            (first, &bodies[0]),
+            (same, &bodies[0]),
+            (second, &bodies[1]),
+        ] {
+            let (_, digest, _) = fetched.expect("fetch");
+            let stored = std::fs::read(cas_path_for(root, &digest)).expect("cas entry");
+            assert!(&stored == body, "published bytes are not the fetched ones");
+        }
+        let left = std::fs::read_dir(root.join(FETCH_DIR).join(TMP_DIR))
+            .expect("tmp")
+            .count();
+        assert_eq!(left, 0, "staging was left behind");
+    }
+
+    /// A plaintext origin that honours `Range`, enough to make a fetch split.
+    async fn range_server(body: Vec<u8>) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let url = format!(
+            "http://{}/payload.bin",
+            listener.local_addr().expect("addr")
+        );
+        let body = Arc::new(body);
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let body = Arc::clone(&body);
+                tokio::spawn(async move {
+                    let mut request = Vec::new();
+                    let mut buf = [0u8; 4096];
+                    while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                        match stream.read(&mut buf).await {
+                            Ok(0) | Err(_) => return,
+                            Ok(n) => request.extend_from_slice(&buf[..n]),
+                        }
+                    }
+                    let request = String::from_utf8_lossy(&request).to_ascii_lowercase();
+                    let range = request
+                        .lines()
+                        .find_map(|line| line.strip_prefix("range: bytes="))
+                        .and_then(|range| range.trim().split_once('-'))
+                        .and_then(|(start, end)| {
+                            Some((start.parse::<usize>().ok()?, end.parse::<usize>().ok()?))
+                        });
+                    let (status, part) = match range {
+                        Some((start, end)) => ("206 Partial Content", &body[start..=end]),
+                        None => ("200 OK", body.as_slice()),
+                    };
+                    let head = format!(
+                        "HTTP/1.1 {status}\r\nConnection: close\r\nAccept-Ranges: bytes\r\n\
+                         Content-Length: {}\r\n\r\n",
+                        part.len()
+                    );
+                    let _ = stream.write_all(head.as_bytes()).await;
+                    if !request.starts_with("head ") {
+                        let _ = stream.write_all(part).await;
+                    }
+                });
+            }
+        });
+        url
     }
 
     #[test]
