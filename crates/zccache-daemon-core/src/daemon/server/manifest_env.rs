@@ -451,14 +451,18 @@ mod tests {
              {a_data}:\n\
              {a_toml}:\n\
              # env-dep:CARGO_MANIFEST_DIR={a_dir}\n\
-             # env-dep:CARGO_MANIFEST_PATH={a_toml}\n\
+             # env-dep:CARGO_MANIFEST_PATH={a_toml_env}\n\
              # env-dep:OUT_DIR={a_out}\n",
             out = worktree_b.join("target/libdemo.rlib").display(),
             a_src = worktree_a.join("src/lib.rs").display(),
             a_data = worktree_a.join("data.txt").display(),
             a_toml = worktree_a.join("Cargo.toml").display(),
-            a_dir = worktree_a.display(),
-            a_out = worktree_a.join("target/build/demo/out").display(),
+            a_toml_env =
+                escape_rustc_env_dep_value(&worktree_a.join("Cargo.toml").to_string_lossy()),
+            a_dir = escape_rustc_env_dep_value(&worktree_a.to_string_lossy()),
+            a_out = escape_rustc_env_dep_value(
+                &worktree_a.join("target/build/demo/out").to_string_lossy()
+            ),
         );
         std::fs::write(&depfile, &original).expect("write depfile");
 
@@ -467,17 +471,17 @@ mod tests {
         let after_dir = std::fs::read_to_string(&depfile).expect("read depfile");
         assert!(after_dir.contains(&format!(
             "# env-dep:CARGO_MANIFEST_DIR={}",
-            worktree_b.display()
+            escape_rustc_env_dep_value(&worktree_b.to_string_lossy())
         )));
         assert!(after_dir.contains(&worktree_b.join("data.txt").to_string_lossy().into_owned()));
         // Other `# env-dep:` comment lines must not be mutated by CARGO_MANIFEST_DIR rebase.
         assert!(after_dir.contains(&format!(
             "# env-dep:CARGO_MANIFEST_PATH={}",
-            worktree_a.join("Cargo.toml").display()
+            escape_rustc_env_dep_value(&worktree_a.join("Cargo.toml").to_string_lossy())
         )));
         assert!(after_dir.contains(&format!(
             "# env-dep:OUT_DIR={}",
-            worktree_a.join("target/build/demo/out").display()
+            escape_rustc_env_dep_value(&worktree_a.join("target/build/demo/out").to_string_lossy())
         )));
 
         rehydrate_rustc_env_dep_depfile(
@@ -490,7 +494,7 @@ mod tests {
         let after_both = std::fs::read_to_string(&depfile).expect("read depfile");
         assert!(after_both.contains(&format!(
             "# env-dep:CARGO_MANIFEST_PATH={}",
-            worktree_b.join("Cargo.toml").display()
+            escape_rustc_env_dep_value(&worktree_b.join("Cargo.toml").to_string_lossy())
         )));
     }
 }

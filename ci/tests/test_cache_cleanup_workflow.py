@@ -39,7 +39,9 @@ def test_cache_cleanup_runs_daily_on_main_before_budget_check() -> None:
     assert "github.event.workflow_run.event == 'push'" in job["if"]
 
 
-def test_producer_completion_cleanup_follows_trailing_main_head_and_waits_for_quiescence() -> None:
+def test_producer_completion_cleanup_follows_trailing_main_head_and_waits_for_quiescence() -> (
+    None
+):
     workflow = yaml.safe_load(
         (ROOT / ".github/workflows/cache-cleanup.yml").read_text(encoding="utf-8")
     )
@@ -48,32 +50,15 @@ def test_producer_completion_cleanup_follows_trailing_main_head_and_waits_for_qu
     barrier = next(
         step for step in wait_job["steps"] if step.get("id") == "producer-barrier"
     )
-    script = barrier["with"]["script"]
-    assert "listWorkflowRunsForRepo" in script
-    assert 'workflow_id: "cache-pre-prune.yml"' in script
-    assert "prePruneReady" in script
-    # #1875: a pre-prune that failed closed settles the barrier; refusing
-    # here deadlocked main because this cleanup is what shrinks the inventory.
-    assert 'const prePruneReady = prePrune?.status === "completed";' in script
-    assert "failed; refusing cleanup" not in script
-    assert "MAIN_CACHE_WRITER_WORKFLOW_NAMES" in script
-    assert 'run.head_branch === "main"' in script
-    assert "run.head_sha === expectedSha" in script
-    assert 'run.event === "push"' in script
-    assert 'run.status !== "completed"' in script
-    assert "quietSince && Date.now() - quietSince >= 120_000" in script
-    assert "Workflow-run delivery can lag" in script
-    # #2410: bounded 15-minute wait, success-with-skip on timeout.
-    assert "Date.now() + 15 * 60_000" in script
-    assert "maxAttempts" not in script
-    assert 'core.setOutput("ready", "false")' in script
-    assert "throw new Error" not in script.split("did not settle")[-1]
-    assert "head !== expectedSha" in script
-    assert "syncCheckout(expectedSha)" in script
-    assert "branchHead() !== expectedSha" in script
+    script = barrier["run"]
+    # Release, hold and time bounds are exercised in test_quick_lane_waits.py.
+    assert ".github/workflows/cache-pre-prune.yml" in script
+    assert "head_sha=${sha}" in script
+    assert "event=push" in script
+    assert "branch=main" in script
+    assert '[ "$(main_head)" != "$sha" ]' in script
     assert "expected-main-sha" in script
-    assert "skipping this stale inventory" not in script
-    assert '"Cache Cleanup"' not in script
+    assert "Cache Cleanup" not in barrier["env"]["PRODUCERS"]
     assert not any(step.get("id") == "producer-barrier" for step in steps)
     for step_id in ("gate", "count-prune", "hard-cap"):
         step = next(step for step in steps if step.get("id") == step_id)
@@ -325,7 +310,9 @@ def test_measured_retired_cache_shapes_are_exact_and_main_only() -> None:
     assert {66, 67, 68}.isdisjoint(plan["stale"])
 
 
-def test_old_buildcache_fallback_is_pruned_only_after_exact_same_shape_replacement() -> None:
+def test_old_buildcache_fallback_is_pruned_only_after_exact_same_shape_replacement() -> (
+    None
+):
     caches = [
         {
             "id": 1,

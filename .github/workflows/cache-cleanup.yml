@@ -12,9 +12,10 @@ name: Cache Cleanup
 # pruning. A code push is handled after Integration completes. That delayed
 # delivery follows the current main head (not the triggering SHA), waits for
 # its exact pre-prune and producer cycle, and restarts if main advances. That
-# wait runs in a separate quick-label job bounded to 15 minutes (#2410); on
-# timeout it exits successfully and the next trigger retries. The prune job
-# runs on the Dell pool only once the wait job reports a ready SHA.
+# check runs in a separate quick-label job (#2410) that fits the lane's 120 s
+# budget (#2457); if main has not settled it exits successfully and the next
+# trigger retries. The prune job runs on the Dell pool only once the wait job
+# reports a ready SHA.
 #
 # Strategy: keep the newest entry for each distinct reusable cache shape and
 # retire older generations. Shapes retain platform, architecture, target and
@@ -71,9 +72,11 @@ jobs:
             || echo '::warning::Dell dispatcher status unknown; queueing on forge-pool'
 
   # #2410: the producer-cycle wait runs on the quick/hosted label so it never
-  # holds a Dell pool slot (which blocks host drains). It is bounded to 15
-  # minutes; on timeout it succeeds without `ready` and the next trigger
-  # handles cleanup.
+  # holds a Dell pool slot (which blocks host drains). #2457: the forge-quick
+  # lane allows 120 s and 256 MiB, so this is a few `gh api` calls with no
+  # checkout and no node action. Worst case: 3 checks x 3 calls x 5 s, plus
+  # 2 x 15 s of sleep, is 75 s. When main is not settled it succeeds without
+  # `ready` and the next trigger (Integration completion, schedule) retries.
   wait-for-main-settled:
     name: Wait for current main producer cycle
     if: >-
@@ -82,7 +85,7 @@ jobs:
        (github.event.workflow_run.head_branch == 'main' &&
         github.event.workflow_run.event == 'push'))
     runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-24.04' }}
-    timeout-minutes: 20
+    timeout-minutes: 2
     permissions:
       actions: read
       contents: read
@@ -90,123 +93,68 @@ jobs:
       ready: ${{ steps.producer-barrier.outputs.ready }}
       expected-main-sha: ${{ steps.producer-barrier.outputs.expected-main-sha }}
     steps:
-      - uses: actions/checkout@v6
-        with:
-          ref: main
-
-      - name: Follow current main until its producer cycle settles
+      # The barrier only orders cleanup after this SHA's pre-prune and
+      # producers. A pre-prune that failed closed released no producer, so it
+      # is settled too: refusing there deadlocked main whenever the inventory
+      # alone was over the forecast target (#1875), because this cleanup is
+      # the run that shrinks it. The 30 s quiet window covers run updates that
+      # lag the Integration completion event.
+      - name: Check that current main's producer cycle has settled
         id: producer-barrier
-        uses: actions/github-script@v7
-        with:
-          # #1785: retry transient GitHub API errors (5xx) with backoff;
-          # 404 and other 4xx are exempt and keep their explicit handling.
-          retries: 5
-          script: |
-            const repo = context.repo;
-            const branchHead = async () => (await github.rest.repos.getBranch({
-              ...repo,
-              branch: "main",
-            })).data.commit.sha;
-            const { MAIN_CACHE_WRITER_WORKFLOW_NAMES } = require(
-              `${process.env.GITHUB_WORKSPACE}/ci/cache_cleanup_plan.js`,
-            );
-            const producerNames = new Set(MAIN_CACHE_WRITER_WORKFLOW_NAMES);
-            const childProcess = require("node:child_process");
-            const syncCheckout = async (sha) => {
-              childProcess.execFileSync("git", ["fetch", "origin", "main", "--quiet"]);
-              if (await branchHead() !== sha) return false;
-              childProcess.execFileSync("git", ["checkout", "--quiet", "--detach", sha]);
-              return true;
-            };
-            const prePruneFor = async (sha) => {
-              const response = await github.rest.actions.listWorkflowRuns({
-                ...repo,
-                workflow_id: "cache-pre-prune.yml",
-                branch: "main",
-                head_sha: sha,
-                per_page: 100,
-              });
-              return response.data.workflow_runs
-                .filter((run) => run.event === "push" && run.head_branch === "main")
-                .sort((a, b) =>
-                  (b.run_attempt || 1) - (a.run_attempt || 1) ||
-                  Date.parse(b.created_at) - Date.parse(a.created_at),
-                )[0];
-            };
-            const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-            let priorRunIds = "";
-            let quietSince = 0;
-            let expectedSha = "";
-            // Bounded wait: this job holds a quick/hosted slot, never a Dell
-            // pool slot (#2410). On timeout it succeeds with ready=false and
-            // the next trigger (Integration completion, schedule) retries.
-            const deadline = Date.now() + 15 * 60_000;
-            for (let attempt = 0; Date.now() < deadline; attempt += 1) {
-              const head = await branchHead();
-              if (head !== expectedSha) {
-                expectedSha = head;
-                if (!(await syncCheckout(expectedSha))) {
-                  expectedSha = "";
-                  continue;
-                }
-                core.info(`Following current main ${expectedSha} (attempt ${attempt + 1}).`);
-                priorRunIds = "";
-                quietSince = 0;
-              }
-              const prePrune = await prePruneFor(expectedSha);
-              // The barrier only orders cleanup after this SHA's pre-prune
-              // and producers. A pre-prune that failed closed released no
-              // producer, so it is settled too: refusing here deadlocked main
-              // whenever the inventory alone was over the forecast target
-              // (#1875; #1758/#1842/#1850/#1854), because this cleanup is the
-              // run that shrinks it.
-              const prePruneReady = prePrune?.status === "completed";
-              if (prePruneReady && prePrune.conclusion !== "success") {
-                core.warning(
-                  `current-main pre-prune ${prePrune.id} concluded ${prePrune.conclusion}; ` +
-                  "cleaning up anyway so the next pre-prune can pass",
-                );
-              }
-              const runs = await github.paginate(
-                github.rest.actions.listWorkflowRunsForRepo,
-                { ...repo, branch: "main", per_page: 100 },
-              );
-              const producers = runs.filter((run) =>
-                run.head_branch === "main" &&
-                run.head_sha === expectedSha &&
-                run.event === "push" &&
-                producerNames.has(run.name),
-              );
-              const active = producers.filter((run) => run.status !== "completed");
-              const runIds = producers.map((run) => run.id).sort((a, b) => a - b).join(",");
-              const allSettled = active.length === 0 && prePruneReady;
-              if (!allSettled || runIds !== priorRunIds) {
-                quietSince = 0;
-              } else if (!quietSince) {
-                quietSince = Date.now();
-              }
-              priorRunIds = runIds;
-              // Workflow-run delivery can lag the Integration completion
-              // event. Require a two-minute quiet window after the latest
-              // main-SHA pre-prune and every visible producer has completed.
-              if (allSettled && quietSince && Date.now() - quietSince >= 120_000) {
-                if (await branchHead() !== expectedSha) {
-                  priorRunIds = "";
-                  quietSince = 0;
-                  continue;
-                }
-                core.info(`Current main producer barrier settled for ${expectedSha}: ${producers.length} runs.`);
-                core.setOutput("expected-main-sha", expectedSha);
-                core.setOutput("ready", "true");
-                return;
-              }
-              await sleep(Math.min(30_000, Math.max(0, deadline - Date.now())));
-            }
-            core.notice(
-              "current main did not settle within 15 minutes; skipping this cleanup " +
-              "so the next trigger can handle it",
-            );
-            core.setOutput("ready", "false");
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          # MAIN_CACHE_WRITER_WORKFLOW_NAMES in ci/cache_cleanup_plan.js.
+          PRODUCERS: |
+            CI
+            Linux
+            Integration
+            Coverage
+            Python Tests
+            Perf Guard
+            Soldr Broker Stress
+            Auto-Release
+        shell: bash
+        run: |
+          set +e
+          set -uo pipefail
+          api() { timeout -k 1 4 gh api "$@" 2>/dev/null; }
+          main_head() { api "repos/${REPO}/branches/main" --jq .commit.sha; }
+          for attempt in 1 2 3; do
+            blocked="GitHub API error"
+            if sha="$(main_head)" &&
+              rows="$(api "repos/${REPO}/actions/runs?branch=main&event=push&head_sha=${sha}&per_page=100" \
+                --jq '.workflow_runs[] | [.path, .name, .status, .conclusion // "none", (now - (.updated_at | fromdateiso8601) | floor)] | @tsv')"; then
+              blocked=""
+              pre_prune=""
+              while IFS=$'\t' read -r path name status conclusion age; do
+                if [ "$path" = ".github/workflows/cache-pre-prune.yml" ]; then
+                  pre_prune="$conclusion"
+                elif ! grep -qxF -- "$name" <<<"$PRODUCERS"; then
+                  continue
+                fi
+                if [ "$status" != "completed" ] || [ "$age" -lt 30 ]; then
+                  blocked="${name} is ${status}, updated ${age}s ago"
+                fi
+              done <<<"$rows"
+              [ -n "$pre_prune" ] || blocked="no pre-prune run yet"
+              if [ -z "$blocked" ] && [ "$(main_head)" != "$sha" ]; then
+                blocked="main advanced"
+              fi
+              if [ -z "$blocked" ]; then
+                [ "$pre_prune" = "success" ] ||
+                  echo "::warning::current-main pre-prune concluded ${pre_prune}; cleaning up anyway so the next one can pass"
+                echo "Current main producer barrier settled for ${sha}."
+                echo "expected-main-sha=${sha}" >>"$GITHUB_OUTPUT"
+                echo "ready=true" >>"$GITHUB_OUTPUT"
+                exit 0
+              fi
+            fi
+            echo "Check ${attempt}: ${blocked}."
+            if [ "$attempt" -lt 3 ]; then sleep 15; fi
+          done
+          echo "::notice::current main has not settled; skipping this cleanup so the next trigger can handle it"
+          echo "ready=false" >>"$GITHUB_OUTPUT"
 
   prune-per-commit-caches:
     needs: [pool-status, wait-for-main-settled]

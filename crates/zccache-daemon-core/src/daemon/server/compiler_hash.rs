@@ -154,6 +154,8 @@ pub(super) enum CompilerIdentityFlavor {
     Generic,
     RustcVv,
     RustcLinker,
+    /// A `-Zcodegen-backend` plugin, identified by its bytes (soldr#5172).
+    CodegenBackend,
 }
 
 type CompilerHashKey = (NormalizedPath, CompilerIdentityFlavor);
@@ -351,6 +353,75 @@ impl CompilerHashCache {
 
         self.entries.insert(
             key,
+            CompilerHashEntry {
+                stamp,
+                hash,
+                reusable: true,
+            },
+        );
+        self.mark_dirty();
+        Some(hash)
+    }
+
+    /// Content identity of a `-Zcodegen-backend` plugin (soldr#5172).
+    ///
+    /// The plugin is loaded into rustc and generates the code, so its bytes,
+    /// not its install path, select the output. The hash is cached per
+    /// path and file stamp like a compiler identity, so the plugin is read
+    /// once per daemon (and persisted across restarts), not per unit.
+    pub(super) fn get_or_hash_codegen_backend(&self, path: &Path) -> Option<ContentHash> {
+        let stamp = CompilerFileStamp::read(path)?;
+        if let Some(hash) = self.cached_codegen_backend(path, stamp) {
+            return Some(hash);
+        }
+        let hash = crate::hash::hash_file(path).ok()?;
+        self.store_codegen_backend(path, stamp, hash)
+    }
+
+    /// Async sibling of [`Self::get_or_hash_codegen_backend`]: the first
+    /// read of a plugin runs off the async worker.
+    pub(super) async fn get_or_hash_codegen_backend_async(
+        &self,
+        path: &Path,
+    ) -> Option<ContentHash> {
+        let stamp = CompilerFileStamp::read(path)?;
+        if let Some(hash) = self.cached_codegen_backend(path, stamp) {
+            return Some(hash);
+        }
+        let owned = path.to_path_buf();
+        let hash = tokio::task::spawn_blocking(move || crate::hash::hash_file(&owned).ok())
+            .await
+            .ok()
+            .flatten()?;
+        self.store_codegen_backend(path, stamp, hash)
+    }
+
+    fn cached_codegen_backend(&self, path: &Path, stamp: CompilerFileStamp) -> Option<ContentHash> {
+        let key = (
+            NormalizedPath::new(path),
+            CompilerIdentityFlavor::CodegenBackend,
+        );
+        self.entries
+            .get(&key)
+            .filter(|entry| entry.stamp == stamp)
+            .map(|entry| entry.hash)
+    }
+
+    fn store_codegen_backend(
+        &self,
+        path: &Path,
+        stamp: CompilerFileStamp,
+        hash: ContentHash,
+    ) -> Option<ContentHash> {
+        // A plugin replaced while it was read keys only this request.
+        if CompilerFileStamp::read(path)? != stamp {
+            return Some(hash);
+        }
+        self.entries.insert(
+            (
+                NormalizedPath::new(path),
+                CompilerIdentityFlavor::CodegenBackend,
+            ),
             CompilerHashEntry {
                 stamp,
                 hash,

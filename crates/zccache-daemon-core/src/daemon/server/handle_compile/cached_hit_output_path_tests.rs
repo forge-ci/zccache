@@ -139,7 +139,7 @@ async fn perf_rustc_out_dir_hit_materializes_b_depinfo_without_a_paths() {
         "{}: {}\n# env-dep:OUT_DIR={}\n",
         depfile_dest.display(),
         String::from_utf8_lossy(&old_generated),
-        a_out.display(),
+        crate::daemon::server::persist::escape_rustc_env_dep_value(&a_out.to_string_lossy()),
     );
     let archive = state.artifact_dir.join("out-dir-key_0");
     let depfile = state.artifact_dir.join("out-dir-key_1");
@@ -210,7 +210,10 @@ async fn perf_rustc_out_dir_hit_materializes_b_depinfo_without_a_paths() {
         new_generated.to_string_lossy().as_bytes(),
     );
     assert!(rebased.contains(&String::from_utf8_lossy(&new_generated).into_owned()));
-    assert!(rebased.contains(&format!("# env-dep:OUT_DIR={}", b_out.display())));
+    assert!(rebased.contains(&format!(
+        "# env-dep:OUT_DIR={}",
+        crate::daemon::server::persist::escape_rustc_env_dep_value(&b_out.to_string_lossy())
+    )));
     assert!(!rebased.contains(&a_out.to_string_lossy().into_owned()));
     assert_eq!(
         std::fs::read(&depfile).expect("cached dep-info"),

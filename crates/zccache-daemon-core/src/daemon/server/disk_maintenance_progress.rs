@@ -61,6 +61,7 @@ mod tests {
             expired_artifacts_removed: 0,
             pending_write_bytes: 0,
             retired_bytes_reclaimed: 0,
+            protected_bytes: 0,
         }
     }
 

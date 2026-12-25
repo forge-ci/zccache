@@ -22,8 +22,8 @@ jobs:
     # decides ZCCACHE_CACHE_WRITES. This job used to poll on a hosted slot for
     # up to 6 hours. On the free plan (about 20 hosted slots) that deadlocked:
     # waiters held the slots that the older runs they waited on needed
-    # (Auto-Release run 46289417856). Now it checks for about 90 seconds,
-    # then exits successfully. It runs on forge-quick through the RUN-004
+    # (Auto-Release run 46289417856). Now it checks for at most 63 seconds
+    # (#2457: 4 calls x 6 s plus 3 x 13 s of sleep), then exits successfully. It runs on forge-quick through the RUN-004
     # kill switch (soldr#4373 pattern). It has no checkout, only `gh api`,
     # to stay inside the 256 MiB quick budget. Fork PRs and an unset
     # FORGE_QUICK_LABELS stay on hosted runners.
@@ -39,15 +39,15 @@ jobs:
         shell: bash
         run: |
           set -uo pipefail
-          for attempt in 1 2 3 4 5 6 7; do
-            status="$(gh api "repos/${REPO}/actions/workflows/cache-pre-prune.yml/runs?branch=main&event=push&head_sha=${SHA}&per_page=1" \
+          for attempt in 1 2 3 4; do
+            status="$(timeout -k 1 5 gh api "repos/${REPO}/actions/workflows/cache-pre-prune.yml/runs?branch=main&event=push&head_sha=${SHA}&per_page=1" \
               --jq '.workflow_runs[0].status // "missing"' 2>/dev/null || echo api-error)"
             if [ "$status" = "completed" ]; then
               echo "Cache pre-prune for ${SHA} completed (check ${attempt})."
               exit 0
             fi
             echo "Cache pre-prune for ${SHA}: ${status} (check ${attempt})."
-            [ "$attempt" -lt 7 ] && sleep 13
+            [ "$attempt" -lt 4 ] && sleep 13
           done
           echo "::notice::Cache pre-prune for ${SHA} is not done yet. Releasing anyway: each writer's own bounded wait step gates cache writes."
 
