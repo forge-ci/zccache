@@ -56,6 +56,11 @@ pub const LOCK_WATCHDOG_ENV: &str = "ZCCACHE_LOCK_WATCHDOG";
 /// soldr-facing alias of [`LOCK_WATCHDOG_ENV`] so one runner environment
 /// configures soldr's embedded zccache.
 pub const SOLDR_LOCK_WATCHDOG_ENV: &str = "SOLDR_LOCK_WATCHDOG";
+/// Set this to `1` or `true` to opt into direct uncached compiler fallback
+/// (with a yellow warning and durable lifecycle event) when the daemon is
+/// unavailable pre-dispatch or confirmed gone after a lost request/wedge kill.
+/// Preserves #1170's strict-refusal default when unset.
+pub const DIRECT_FALLBACK_ENV: &str = "ZCCACHE_DIRECT_FALLBACK";
 
 /// The complete registry for zccache-owned boolean switches.
 ///
@@ -133,6 +138,11 @@ pub const ENVIRONMENT_VARIABLES: &[EnvironmentVariableDeclaration] = &[
         kind: EnvironmentVariableKind::DefaultOnBoolean,
         help: "soldr alias of ZCCACHE_LOCK_WATCHDOG.",
     },
+    EnvironmentVariableDeclaration {
+        name: DIRECT_FALLBACK_ENV,
+        kind: EnvironmentVariableKind::OwnedBoolean,
+        help: "Opt into direct uncached compiler fallback on daemon outage or confirmed daemon death.",
+    },
 ];
 
 #[derive(Debug, Clone, Copy)]
@@ -148,9 +158,10 @@ enum OwnedBoolean {
     DiagCwd,
     SummaryVerbose,
     LinkRetryDisable,
+    DirectFallback,
 }
 
-const OWNED_BOOLEAN_COUNT: usize = 11;
+const OWNED_BOOLEAN_COUNT: usize = 12;
 
 /// One flag per [`OwnedBoolean`], so a polled switch warns once per process.
 static WARNED: [AtomicBool; OWNED_BOOLEAN_COUNT] =
@@ -170,6 +181,7 @@ impl OwnedBoolean {
             Self::DiagCwd => DIAG_CWD_ENV,
             Self::SummaryVerbose => SUMMARY_VERBOSE_ENV,
             Self::LinkRetryDisable => LINK_RETRY_DISABLE_ENV,
+            Self::DirectFallback => DIRECT_FALLBACK_ENV,
         }
     }
 
@@ -327,6 +339,14 @@ pub fn link_retry_disabled() -> bool {
     OwnedBoolean::LinkRetryDisable.enabled()
 }
 
+/// True when `ZCCACHE_DIRECT_FALLBACK` opts into direct uncached compiler
+/// fallback (with a warning and lifecycle event) on daemon outage or confirmed
+/// daemon death. Default off, preserving #1170's strict refusal contract.
+#[must_use]
+pub fn direct_fallback_enabled() -> bool {
+    OwnedBoolean::DirectFallback.enabled()
+}
+
 /// True unless `ZCCACHE_NATIVE_CRASH_CAPTURE=0` temporarily opts the daemon
 /// out of native crash capture for one zccache release after re-enablement.
 #[must_use]
@@ -430,6 +450,7 @@ mod tests {
             OwnedBoolean::DiagCwd,
             OwnedBoolean::SummaryVerbose,
             OwnedBoolean::LinkRetryDisable,
+            OwnedBoolean::DirectFallback,
         ];
         assert_eq!(accessors.len(), OWNED_BOOLEAN_COUNT);
         for accessor in accessors {

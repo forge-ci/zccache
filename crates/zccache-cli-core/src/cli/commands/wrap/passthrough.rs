@@ -1,7 +1,8 @@
 //! Direct execution paths used when wrapper caching is disabled or unsupported.
 
+use std::io::Write;
 use std::path::Path;
-use std::process::ExitCode;
+use std::process::{ExitCode, Stdio};
 
 use super::super::util::exit_code_from_i32;
 use super::tool_resolution::resolve_compiler_path;
@@ -101,10 +102,71 @@ pub(super) fn run_passthrough(args: &[String], reason: Option<&str>, child_cwd: 
     }
 }
 
-/// Run the wrapped tool directly after a daemon failure that is known to have
-/// happened before request dispatch. The caller must not use this for a
-/// transport failure after a request may have reached the daemon: that would
-/// allow two compiler processes to write the same outputs.
+/// Run an already-resolved compiler/tool directly without caching, optionally
+/// replaying `stdin_bytes` that the wrapper already slurped for an IPC attempt.
+///
+/// Used when the daemon is unavailable before dispatch or confirmed gone after
+/// a lost request/wedge kill, so builds stay green while still emitting a loud
+/// yellow warning and durable lifecycle event.
+pub(super) fn run_passthrough_with_stdin(
+    resolved: &Path,
+    tool_args: &[String],
+    reason: Option<&str>,
+    child_cwd: &Path,
+    stdin_bytes: &[u8],
+) -> ExitCode {
+    if reason.is_some() && super::detach_outputs::is_rustc(resolved) {
+        super::detach_outputs::detach_readonly_rustc_outputs(tool_args);
+    }
+
+    if let Some(reason) = reason {
+        let warning = format!(
+            "zccache[warn][F]: {reason}; running {} directly, uncached\n",
+            resolved.display(),
+        );
+        let _ = super::write_wrapper_warning_line(
+            &mut std::io::stderr(),
+            warning.as_bytes(),
+            super::wrapper_stderr_color_enabled(),
+        );
+    }
+
+    let mut cmd = std::process::Command::new(resolved);
+    cmd.args(tool_args);
+    if stdin_bytes.is_empty() {
+        return match run_with_released_cwd(&mut cmd, child_cwd) {
+            Ok(code) => exit_code_from_i32(code),
+            Err(e) => {
+                eprintln!("zccache: failed to run {}: {e}", resolved.display());
+                ExitCode::FAILURE
+            }
+        };
+    }
+
+    if !child_cwd.as_os_str().is_empty() {
+        release_cwd_for_command(&mut cmd, child_cwd);
+    }
+    cmd.stdin(Stdio::piped());
+    match cmd.spawn() {
+        Ok(mut child) => {
+            if let Some(mut stdin) = child.stdin.take() {
+                let _ = stdin.write_all(stdin_bytes);
+            }
+            match child.wait() {
+                Ok(status) => exit_code_from_i32(status.code().unwrap_or(1)),
+                Err(e) => {
+                    eprintln!("zccache: failed waiting for {}: {e}", resolved.display());
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Err(e) => {
+            eprintln!("zccache: failed to run {}: {e}", resolved.display());
+            ExitCode::FAILURE
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -243,5 +305,30 @@ mod tests {
         if let Some(cwd) = original_cwd {
             let _ = std::env::set_current_dir(cwd);
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_passthrough_with_stdin_replays_piped_input_in_child_cwd() {
+        let _guard = CWD_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let original_cwd = std::env::current_dir().ok();
+        let build_dir = tempfile::tempdir().unwrap();
+        let canonical_build_dir = std::fs::canonicalize(build_dir.path()).unwrap();
+
+        let code = run_passthrough_with_stdin(
+            Path::new("/bin/sh"),
+            &["-c".to_string(), "cat > stdin-replay.txt".to_string()],
+            None,
+            &canonical_build_dir,
+            b"fn main() {}\n",
+        );
+
+        if let Some(cwd) = original_cwd {
+            let _ = std::env::set_current_dir(cwd);
+        }
+
+        assert_eq!(code, ExitCode::SUCCESS);
+        let written = std::fs::read_to_string(canonical_build_dir.join("stdin-replay.txt")).unwrap();
+        assert_eq!(written, "fn main() {}\n");
     }
 }

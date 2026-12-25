@@ -188,6 +188,55 @@ async fn probe_receives_the_endpoint_it_was_asked_about() {
     );
 }
 
+#[tokio::test(flavor = "current_thread")]
+async fn alive_spawned_child_extends_past_no_daemon_grace_to_hard_ceiling() {
+    // Under heavy load or nice -n19, the spawned daemon child is alive even
+    // before it writes its lockfile. It must NOT falsely trip no_daemon_grace;
+    // it should keep waiting until hard_ceiling and report the child's PID.
+    let c = cfg(50, 200, 20);
+    let err = wait_for_daemon_ready_for_spawn(
+        dead_endpoint(),
+        |_| None,
+        || SpawnChildState::Alive(42_424),
+        || {},
+        c,
+    )
+    .await
+    .expect_err("must eventually hit hard ceiling");
+    assert!(
+        err.contains("hard cap") && err.contains("42424"),
+        "expected hard cap with child PID, got: {err}"
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn exited_spawned_child_fails_immediately_without_burning_grace() {
+    // If the spawned child crashes right away, fail on the first poll with its
+    // exit code instead of stalling for the full 10s no_daemon_grace.
+    let c = cfg(10_000, 60_000, 20);
+    let start = std::time::Instant::now();
+    let err = wait_for_daemon_ready_for_spawn(
+        dead_endpoint(),
+        |_| None,
+        || SpawnChildState::Exited {
+            pid: 77_777,
+            code: Some(42),
+        },
+        || {},
+        c,
+    )
+    .await
+    .expect_err("exited child must fail immediately");
+    assert!(
+        start.elapsed() < std::time::Duration::from_secs(2),
+        "early exit should not burn grace window"
+    );
+    assert!(
+        err.contains("77777") && err.contains("exit code 42"),
+        "wrong error: {err}"
+    );
+}
+
 // ---------------------------------------------------------------------
 // #1161 leg 2 — probe before kill
 // ---------------------------------------------------------------------

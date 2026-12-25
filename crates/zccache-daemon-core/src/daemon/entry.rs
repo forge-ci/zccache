@@ -153,6 +153,7 @@ pub fn run_with(args: Args) {
             Some(path) => crate::daemon::trampoline::redirect_stdio_to_log(path),
             None => crate::daemon::trampoline::detach_stdio(),
         }
+        crate::daemon::trampoline::restore_io_priority();
         init_tracing(&args.log_level);
         // Long-lived process: release exe-file lock and cwd handle so
         // `pip install --upgrade zccache` and `rm -rf <project>` can
@@ -690,9 +691,11 @@ fn run_server(args: Args) {
     }
 }
 
-/// Shorter than the client's 10 s no-daemon grace, so a retry that wins still
-/// has a client waiting for it.
-const EXIT_WINDOW_BIND_BUDGET: std::time::Duration = std::time::Duration::from_secs(8);
+/// Long enough to wait out a retiring predecessor's `shutdown_persistence`
+/// flush (up to ~12 s on large caches) while staying comfortably inside the
+/// client's 30 s recovery budget so handoff succeeds cleanly without tripping
+/// the spawn circuit breaker.
+const EXIT_WINDOW_BIND_BUDGET: std::time::Duration = std::time::Duration::from_secs(15);
 const EXIT_WINDOW_BIND_PAUSE: std::time::Duration = std::time::Duration::from_millis(50);
 
 fn init_tracing(level: &str) {

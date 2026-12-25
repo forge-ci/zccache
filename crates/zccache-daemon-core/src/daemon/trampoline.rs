@@ -163,6 +163,33 @@ pub fn redirect_stdio_to_log(log_path: &Path) {
     }
 }
 
+/// Restore the daemon's I/O scheduling class from `IOPRIO_CLASS_IDLE`
+/// (`ionice -c3`) back to normal best-effort (`IOPRIO_CLASS_BE`, level 4) on
+/// Linux. When a user runs a background build under `nice -n19 ionice -c3`,
+/// the shared long-lived daemon inherits idle I/O priority and can stall for
+/// minutes opening its index/socket under load. Unprivileged Linux processes
+/// are always allowed to move from `IDLE` back to `BE/4`. Best-effort no-op
+/// on other platforms or if the kernel refuses.
+pub fn restore_io_priority() {
+    #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+    {
+        #[cfg(target_arch = "x86_64")]
+        const SYS_IOPRIO_SET: isize = 251;
+        #[cfg(target_arch = "aarch64")]
+        const SYS_IOPRIO_SET: isize = 30;
+        const IOPRIO_WHO_PROCESS: isize = 1;
+        // IOPRIO_CLASS_BE (2) << 13 | prio 4 (default best-effort priority).
+        const IOPRIO_BE_NORMAL: isize = (2 << 13) | 4;
+
+        unsafe extern "C" {
+            fn syscall(num: isize, ...) -> isize;
+        }
+        unsafe {
+            let _ = syscall(SYS_IOPRIO_SET, IOPRIO_WHO_PROCESS, 0isize, IOPRIO_BE_NORMAL);
+        }
+    }
+}
+
 /// True if `exe` is the daemon binary the CLI deployed under the versioned
 /// cache dir (`<global_cache_dir>/zccache-daemon[.exe]`, issue #999) — i.e. we
 /// are already running from the relocated copy, not the install path, so no

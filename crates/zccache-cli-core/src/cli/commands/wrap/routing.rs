@@ -42,11 +42,50 @@ pub(super) fn classify_invocation(
         return WrapperRoute::LinkOrArchive;
     }
 
+    if is_rustc_probe_query(tool, tool_args) {
+        return WrapperRoute::ProbeBypass;
+    }
+
     if probe_bypass_enabled() && is_probe_shape(tool_args, cwd) {
         return WrapperRoute::ProbeBypass;
     }
 
     WrapperRoute::Compile
+}
+
+/// Returns `true` for non-compiling `rustc` metadata/version/help probes
+/// (`rustc -vV`, `--version`, `--help`, `--explain`, and Cargo's
+/// `rustc - --crate-name ___ --print=...` queries when no `--emit` is present).
+///
+/// These never produce cacheable build artifacts and are invoked by Cargo on
+/// every command; routing them directly avoids unnecessary daemon IPC and keeps
+/// `cargo metadata` / probe phases resilient even during a daemon restart.
+fn is_rustc_probe_query(tool: &str, tool_args: &[String]) -> bool {
+    if !matches!(
+        crate::compiler::detect_family(tool),
+        crate::compiler::CompilerFamily::Rustc
+    ) {
+        return false;
+    }
+
+    let mut has_print = false;
+    let mut has_emit = false;
+    for arg in tool_args {
+        if matches!(
+            arg.as_str(),
+            "-vV" | "-V" | "--version" | "--help" | "-h" | "--explain"
+        ) {
+            return true;
+        }
+        if arg == "--print" || arg.starts_with("--print=") {
+            has_print = true;
+        }
+        if arg == "--emit" || arg.starts_with("--emit=") {
+            has_emit = true;
+        }
+    }
+
+    has_print && !has_emit
 }
 
 /// Read `ZCCACHE_PROBE_BYPASS` at classify time. Cheap (one syscall on
@@ -256,6 +295,58 @@ mod tests {
             ),
             WrapperRoute::Compile
         );
+    }
+
+    #[test]
+    fn routes_rustc_metadata_probes_to_probe_bypass_without_env() {
+        with_bypass_unset(|| {
+            let cwd = std::path::Path::new(".");
+            assert_eq!(
+                classify_invocation("rustc", &args(&["-vV"]), cwd),
+                WrapperRoute::ProbeBypass
+            );
+            assert_eq!(
+                classify_invocation("/usr/bin/rustc", &args(&["--version"]), cwd),
+                WrapperRoute::ProbeBypass
+            );
+            assert_eq!(
+                classify_invocation(
+                    "rustc",
+                    &args(&[
+                        "-",
+                        "--crate-name",
+                        "___",
+                        "--print=file-names",
+                        "--crate-type",
+                        "bin",
+                        "--crate-type",
+                        "rlib",
+                    ]),
+                    cwd
+                ),
+                WrapperRoute::ProbeBypass
+            );
+            assert_eq!(
+                classify_invocation("rustc", &args(&["--print", "cfg"]), cwd),
+                WrapperRoute::ProbeBypass
+            );
+            // A real compile that also asks for --print alongside --emit still
+            // goes through the compiler cache route.
+            assert_eq!(
+                classify_invocation(
+                    "rustc",
+                    &args(&[
+                        "--crate-name",
+                        "demo",
+                        "--emit=dep-info,link",
+                        "--print=file-names",
+                        "src/lib.rs",
+                    ]),
+                    cwd
+                ),
+                WrapperRoute::Compile
+            );
+        });
     }
 
     // ── ProbeBypass heuristic ──────────────────────────────────────

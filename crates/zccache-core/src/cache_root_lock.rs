@@ -1,11 +1,34 @@
 //! Exclusive cache-root writer ownership shared by daemons and offline operations.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Lock file naming the single live writer of a cache root (#1162).
 const CACHE_ROOT_WRITER_LOCK_FILE: &str = ".writer.lock";
+/// Minimum interval between repeated `daemon_cache_root_contended` log rows
+/// emitted by a single process retrying bind during a predecessor's shutdown.
+const CONTENTION_LOG_INTERVAL_MS: u64 = 1_000;
+static LAST_CONTENTION_LOG_UNIX_MS: AtomicU64 = AtomicU64::new(0);
+
+fn should_emit_contention_log() -> bool {
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64);
+    loop {
+        let last = LAST_CONTENTION_LOG_UNIX_MS.load(Ordering::Relaxed);
+        if last != 0 && now_ms.saturating_sub(last) < CONTENTION_LOG_INTERVAL_MS {
+            return false;
+        }
+        if LAST_CONTENTION_LOG_UNIX_MS
+            .compare_exchange(last, now_ms.max(1), Ordering::Relaxed, Ordering::Relaxed)
+            .is_ok()
+        {
+            return true;
+        }
+    }
+}
 /// Exclusive claim on a cache root, held for as long as the daemon writes to
 /// it (#1162 finding 1).
 ///
@@ -66,19 +89,21 @@ impl CacheRootWriterLock {
             .truncate(false)
             .open(cache_dir.join(CACHE_ROOT_WRITER_LOCK_FILE))?;
         let Ok(lock) = kernal_api::platform::fs::try_lock_exclusive_owned(file) else {
-            crate::lifecycle::write_event_in_cache_root(
-                cache_dir,
-                "daemon_cache_root_contended",
-                serde_json::json!({
-                    "cache_root": cache_dir.display().to_string(),
-                    "pid": std::process::id(),
-                }),
-            );
-            tracing::warn!(
-                cache_root = %cache_dir.display(),
-                pid = std::process::id(),
-                "cache root already has a live writer; refusing to start a second one"
-            );
+            if should_emit_contention_log() {
+                crate::lifecycle::write_event_in_cache_root(
+                    cache_dir,
+                    "daemon_cache_root_contended",
+                    serde_json::json!({
+                        "cache_root": cache_dir.display().to_string(),
+                        "pid": std::process::id(),
+                    }),
+                );
+                tracing::warn!(
+                    cache_root = %cache_dir.display(),
+                    pid = std::process::id(),
+                    "cache root already has a live writer; refusing to start a second one"
+                );
+            }
             return Err(std::io::Error::new(
                 std::io::ErrorKind::WouldBlock,
                 "another live daemon already holds this cache root as its writer",

@@ -154,6 +154,10 @@ pub(super) fn wrapper_disabled() -> bool {
     crate::core::config::zccache_disabled()
 }
 
+pub(super) fn direct_fallback_enabled() -> bool {
+    crate::core::config::direct_fallback_enabled()
+}
+
 fn set_client_env(env: &mut Vec<(String, String)>, key: &str, value: String) {
     if let Some((_, existing)) = env.iter_mut().find(|(env_key, _)| env_key == key) {
         *existing = value;

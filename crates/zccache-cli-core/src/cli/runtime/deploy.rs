@@ -395,6 +395,16 @@ where
 }
 
 pub fn spawn_daemon(endpoint: &str) -> Result<(), String> {
+    spawn_daemon_child(endpoint).map(|_| ())
+}
+
+/// Spawn `zccache-daemon` and return its [`kernal_api::platform::process::DaemonChild`]
+/// handle so the caller can monitor child liveness, fail fast on early exit,
+/// and reap the child if readiness exceeds the hard ceiling (preventing orphan
+/// daemon pileups under high host load or `nice -n19`/`ionice -c3` builds).
+pub(crate) fn spawn_daemon_child(
+    endpoint: &str,
+) -> Result<kernal_api::platform::process::DaemonChild, String> {
     // Issue #982: backstop for the host no-spawn guard — refuse before
     // `materialize_daemon_exe` copies anything, so a guarded run leaves zero
     // daemon artifacts on disk.
@@ -468,7 +478,6 @@ pub fn spawn_daemon(endpoint: &str) -> Result<(), String> {
         kernal_api::platform::process::SyncEnvironment::UserBaseline,
         false,
     )
-    .map(|_child| ())
     .map_err(|e| format!("failed to spawn daemon (sanitized): {e}"))
 }
 
