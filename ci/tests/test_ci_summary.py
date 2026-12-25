@@ -90,6 +90,18 @@ class BlockingJobsTest(unittest.TestCase):
         for c in ("failure", "cancelled", "timed_out", "startup_failure", "action_required"):
             self.assertEqual(blocking_jobs([job(name, c)]), [(name, c)])
 
+    def test_displaced_janitor_sweep_does_not_block(self):
+        # A newer request for the repo-wide `cache-janitor` group cancels the
+        # pending sweep and does the same work itself.
+        self.assertEqual(blocking_jobs([job("Cache janitor", "cancelled")]), [])
+
+    def test_displaced_janitor_exempts_nothing_else(self):
+        jobs = [job("Cache janitor", "cancelled"), job("MSRV (1.100.1)", "cancelled")]
+        self.assertEqual(blocking_jobs(jobs), [("MSRV (1.100.1)", "cancelled")])
+        for conclusion in ("failure", "timed_out", "startup_failure", "action_required"):
+            self.assertEqual(blocking_jobs([job("Cache janitor", conclusion)]),
+                             [("Cache janitor", conclusion)])
+
     def test_exempt_and_in_progress_ignored(self):
         jobs = [
             job("CI summary", None),

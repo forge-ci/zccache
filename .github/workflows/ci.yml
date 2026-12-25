@@ -570,7 +570,8 @@ jobs:
   # the repository stays under [cache].budget by our LRU order instead of
   # GitHub's, which can evict a seed a required job restores. The queue
   # serializes default-branch cache writes; the non-cancelling group keeps one
-  # sweep at a time across runs.
+  # sweep at a time across runs. A newer run displaces a pending sweep, which
+  # then ends `cancelled`; ci/ci_summary.py does not block on that (#2489).
   cache-janitor:
     name: Cache janitor
     needs: [cancel-superseded, select-pool, linux, python-tests, ci-mode, cache-pre-prune, lint, dylint-libraries, msrv, reflink-e2e, miss-overhead, msvc-cl-cache]
