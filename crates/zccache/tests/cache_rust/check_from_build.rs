@@ -124,8 +124,11 @@ fn journal(dir: &Path, channel: &str, found: &mut Vec<Row>) {
                 if !args.contains(&"--test") {
                     let compiler = row["compiler"].as_str().expect("compiler");
                     assert!(compiler.contains(channel), "{channel}: ran {compiler}");
-                    let outcome = row["outcome"].as_str().expect("outcome");
-                    found.push((name.into(), emit.contains("link"), outcome.into()));
+                    let mut outcome = row["outcome"].as_str().expect("outcome").to_owned();
+                    if let Some(reason) = row["passthrough_reason"].as_str() {
+                        outcome = format!("{outcome}: {reason}");
+                    }
+                    found.push((name.into(), emit.contains("link"), outcome));
                 }
             }
         }

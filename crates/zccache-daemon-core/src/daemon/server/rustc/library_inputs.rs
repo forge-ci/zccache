@@ -33,12 +33,31 @@ struct DirectoryInventory {
 
 type SearchDirectory = (NormalizedPath, Option<DirectoryInventory>);
 
+impl DirectoryInventory {
+    /// Whether a membership change is certain to show in the stamp. An image
+    /// built with fixed timestamps (`mkfs.erofs -T0`) reports a zero ctime.
+    fn stamp_tracks_changes(&self) -> bool {
+        self.stamp.identity.file_id != 0 && self.stamp.identity.change_ns != 0
+    }
+
+    /// Whether `directory`, now stamped `fresh`, still holds the same names.
+    fn is_current(&self, directory: &NormalizedPath, fresh: &FileMetadata) -> bool {
+        // Listings of directories without a usable stamp are never memoized,
+        // so comparing them reads the directory again.
+        self.stamp.same_stamp(fresh)
+            && (self.stamp_tracks_changes()
+                || super::library_inventory::directory(directory)
+                    .is_ok_and(|paths| paths.is_some_and(|paths| paths == self.paths)))
+    }
+}
+
 fn indexed_names(path: &NormalizedPath) -> Option<DirectoryInventory> {
     // Preserve direct lookup on directories that cannot be traversed.
     let stamp = MetadataCache::stat_file(&path.as_path().join(".")).ok()?;
-    if stamp.identity.file_id == 0 || stamp.identity.change_ns == 0 {
-        return None;
-    }
+    index_directory(path, stamp)
+}
+
+fn index_directory(path: &NormalizedPath, stamp: FileMetadata) -> Option<DirectoryInventory> {
     let paths = super::library_inventory::directory(path).ok()??;
     let names = paths
         .iter()
@@ -59,7 +78,7 @@ fn verify_directory_inventories(search: &[SearchDirectory]) -> Result<(), &'stat
         if let Some(inventory) = inventory {
             let fresh = MetadataCache::stat_file(&directory.as_path().join("."))
                 .map_err(|_| "Rust search directory disappeared after inventory")?;
-            if !inventory.stamp.same_stamp(&fresh) {
+            if !inventory.is_current(directory, &fresh) {
                 return Err("Rust search directory changed after inventory");
             }
         }

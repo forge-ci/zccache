@@ -366,6 +366,24 @@ fn unrelated_sibling_publication_keeps_resolution_cacheable() {
     reverify_lookups(&search, lookups.iter()).unwrap();
 }
 
+/// A shared toolchain image built with fixed timestamps reports ctime 0. Its
+/// listing must still rule names out, or one such directory (the sysroot)
+/// makes every relocated dependency uncacheable.
+#[test]
+#[cfg(target_os = "linux")]
+fn directory_without_change_time_is_indexed_and_compared_by_listing() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root: NormalizedPath = fixture.path().into();
+    std::fs::write(root.join("libchoice-exact.rmeta"), b"dep").unwrap();
+    let mut stamp = MetadataCache::stat_file(&root.join(".")).unwrap();
+    stamp.identity.change_ns = 0;
+    let inventory = index_directory(&root, stamp.clone()).expect("indexed without a change time");
+    assert!(inventory.is_current(&root, &stamp));
+    // The stamp still matches, as it would without change times.
+    std::fs::write(root.join("libchoice-other.rmeta"), b"published").unwrap();
+    assert!(!inventory.is_current(&root, &stamp));
+}
+
 #[test]
 #[cfg(target_os = "linux")]
 fn preferred_name_published_after_relocation_is_still_refused() {
