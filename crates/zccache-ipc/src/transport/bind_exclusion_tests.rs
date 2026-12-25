@@ -6,9 +6,51 @@ use std::os::unix::net::UnixListener as RawListener;
 use std::path::Path;
 use std::time::Duration;
 
+use zccache_core::config::{CommandEnvExt as _, EnvKey};
+
 use super::*;
 
 const ACCEPT_BUDGET: Duration = Duration::from_secs(5);
+const LEFTOVER: EnvKey = EnvKey::ZccacheTest2472LeftoverSocket;
+
+/// Run one of the helper tests below in its own process and wait for it to die,
+/// leaving its socket file behind.
+///
+/// A listener dropped in this process is not reliably dead (#2472): a test that
+/// spawns a child forks, and until that child execs it holds a copy of every
+/// descriptor, close-on-exec ones included. The listener then still accepts, so
+/// a bind rightly refuses the path. The helper spawns nothing, so its listener
+/// is gone once it is reaped.
+fn leave_socket_of_dead_process(helper: &str, endpoint: &str) {
+    let module = module_path!().split_once("::").unwrap().1;
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", &format!("{module}::{helper}"), "--ignored"])
+        .env_key(LEFTOVER, endpoint)
+        .stdout(std::process::Stdio::null())
+        .status()
+        .unwrap();
+    assert!(status.success(), "{helper} failed: {status}");
+    assert!(
+        Path::new(endpoint).exists(),
+        "the fixture needs a leftover socket file"
+    );
+}
+
+#[test]
+#[ignore = "helper process for the #2472 tests"]
+fn leave_a_raw_listener_behind() {
+    if let Ok(endpoint) = LEFTOVER.var() {
+        drop(RawListener::bind(endpoint).unwrap());
+    }
+}
+
+#[tokio::test]
+#[ignore = "helper process for the #2472 tests"]
+async fn leave_an_ipc_listener_behind() {
+    if let Ok(endpoint) = LEFTOVER.var() {
+        drop(IpcListener::bind(&endpoint).unwrap());
+    }
+}
 
 fn private_parent(endpoint: &str) {
     std::fs::create_dir_all(Path::new(endpoint).parent().unwrap()).unwrap();
@@ -43,11 +85,7 @@ async fn second_bind_is_refused_and_does_not_orphan_the_first_listener() {
 #[tokio::test]
 async fn bind_reclaims_the_socket_a_dead_listener_left_behind() {
     let endpoint = unique_test_endpoint();
-    drop(IpcListener::bind(&endpoint).unwrap());
-    assert!(
-        Path::new(&endpoint).exists(),
-        "the fixture needs a leftover socket file"
-    );
+    leave_socket_of_dead_process("leave_an_ipc_listener_behind", &endpoint);
 
     let mut next = IpcListener::bind(&endpoint).expect("reclaim the leftover");
 
@@ -59,7 +97,7 @@ async fn bind_reclaims_the_socket_a_dead_listener_left_behind() {
 async fn bind_reclaims_a_stale_socket_that_has_no_bind_lock() {
     let endpoint = unique_test_endpoint();
     private_parent(&endpoint);
-    drop(RawListener::bind(&endpoint).unwrap());
+    leave_socket_of_dead_process("leave_a_raw_listener_behind", &endpoint);
 
     let mut next = IpcListener::bind(&endpoint).expect("reclaim the leftover");
 

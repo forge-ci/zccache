@@ -246,6 +246,7 @@ env_keys! {
     ZccacheSummaryVerbose = "ZCCACHE_SUMMARY_VERBOSE",
     ZccacheTest1976HoldPid = "ZCCACHE_TEST_1976_HOLD_PID",
     ZccacheTest2090HoldPid = "ZCCACHE_TEST_2090_HOLD_PID",
+    ZccacheTest2472LeftoverSocket = "ZCCACHE_TEST_2472_LEFTOVER_SOCKET",
     ZccacheTestCargoRegistryEnvRestore = "ZCCACHE_TEST_CARGO_REGISTRY_ENV_RESTORE",
     ZccacheTestChildPidFile = "ZCCACHE_TEST_CHILD_PID_FILE",
     ZccacheTestChildRole = "ZCCACHE_TEST_CHILD_ROLE",
