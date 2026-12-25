@@ -480,7 +480,14 @@ per hour, preserving recent use across restarts without a write per hit.
 |---|---|---|---|
 | None | Usage below 85% and free space healthy | A full pass still expires entries older than 30 days | No pressure eviction |
 | Soft | Usage at least 85% of budget | LRU entries older than 4 days | 70% of budget |
-| Hard | Usage at least 100%, or free space below `min(capacity, max(5%, 20 GiB))` | LRU regardless of age | 80% of budget and `min(capacity / 2, max(8%, 30 GiB))` free where feasible |
+| Hard | Usage at least 100%, or free space below the critical floor (`max(1%, 5 GiB)`) | LRU regardless of age | 80% of budget and `min(capacity / 2, max(8%, 30 GiB))` free where feasible |
+
+The free-space target takes entries younger than 4 days only while the disk is
+below the critical floor; otherwise a budget pass stops at 80% of the budget,
+overshooting by at most one artifact. A hard pass never takes a result published
+within the last five minutes, dated by the staged files and not by the index's
+hit checkpoint. When that keeps usage above the target, the pass logs
+`protected_bytes` and a later pass takes them (zccache#2458).
 
 The daemon runs a pressure pass at startup and every five minutes. A full age
 pass is due every 24 hours. Successful full passes write

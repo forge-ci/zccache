@@ -45,6 +45,7 @@ fn perf_loaded_staged_reference_refresh_is_bounded() {
             };
             let mut entry = artifact(&key, 4096, now, Duration::ZERO);
             entry.staged = true;
+            entry.published_mtime = now;
             entry
         })
         .collect();

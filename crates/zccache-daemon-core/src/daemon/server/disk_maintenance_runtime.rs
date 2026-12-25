@@ -100,6 +100,7 @@ pub(in crate::daemon::server) async fn maintain_state_disk(
         artifacts_removed = report.artifacts_removed,
         expired_artifacts_removed = report.expired_artifacts_removed,
         pending_write_bytes = report.pending_write_bytes,
+        protected_bytes = report.protected_bytes,
         cache_root = %cache_dir.display(),
         "disk maintenance pass complete"
     );

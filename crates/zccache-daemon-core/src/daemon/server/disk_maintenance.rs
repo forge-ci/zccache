@@ -7,6 +7,9 @@ use super::*;
 #[path = "disk_maintenance_accounting.rs"]
 mod accounting;
 use accounting::add_tree_for as add_tree;
+#[path = "disk_maintenance_protection.rs"]
+mod protection;
+use protection::{held_as_fresh_publication, refresh_artifact_access, report_protected_bytes};
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::Path;
@@ -247,6 +250,9 @@ pub(crate) struct DiskMaintenanceReport {
     /// Bytes freed by reclaiming retired sibling `v<VERSION>` stores during
     /// this pass (already included in `bytes_reclaimed`).
     pub(crate) retired_bytes_reclaimed: u64,
+    /// Bytes of fresh publications that kept a hard pass above its target;
+    /// a later pass takes them. Zero when the target was reached.
+    pub(crate) protected_bytes: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -261,6 +267,9 @@ struct DiskArtifact {
     reclaimable_bytes: u64,
     last_access: SystemTime,
     recently_published: bool,
+    /// Newest mtime of the staged generation itself: when it was published.
+    /// Unlike `last_access`, a cache hit never moves it.
+    published_mtime: SystemTime,
     legacy_files: Vec<NormalizedPath>,
     staged: bool,
     staged_generation: Option<String>,
@@ -387,8 +396,8 @@ fn plan_maintenance_at_least(
     let projected_usage = usage.saturating_sub(reclaimed);
     let projected_free = space.free_bytes.saturating_add(freed);
     let space_low = projected_free < low_space_bytes(space.capacity_bytes);
-    let hard =
-        projected_usage >= budget || projected_free < critical_space_bytes(space.capacity_bytes);
+    let critical = projected_free < critical_space_bytes(space.capacity_bytes);
+    let hard = projected_usage >= budget || critical;
     let soft = !hard && (space_low || projected_usage >= budget.saturating_mul(85) / 100);
     let detected_pressure = if hard {
         MaintenancePressure::Hard
@@ -433,7 +442,7 @@ fn plan_maintenance_at_least(
                 let artifact_age = age(now, artifact.last_access);
                 artifact.stale_exclusive_checkout
                     || (pressure == MaintenancePressure::Hard
-                        && (!artifact.recently_published || artifact_age > HARD_PRESSURE_MIN_AGE))
+                        && !held_as_fresh_publication(artifact, now))
                     || artifact_age > SOFT_AGE
             })
             .collect();
@@ -455,8 +464,16 @@ fn plan_maintenance_at_least(
         let mut usage_reclaimed = 0_u64;
         let mut free_reclaimed = 0_u64;
         for artifact in candidates {
-            if usage_reclaimed >= usage_need && free_reclaimed >= free_need {
-                break;
+            let wants_usage = usage_reclaimed < usage_need;
+            // zccache#2458: a budget pass on a disk that is low but not
+            // critical must not chase the free-space reserve with live
+            // entries, or one pass empties the store far below its target.
+            let wants_free = free_reclaimed < free_need
+                && (critical
+                    || artifact.stale_exclusive_checkout
+                    || age(now, artifact.last_access) > SOFT_AGE);
+            if !wants_usage && !wants_free {
+                continue;
             }
             // Once only fully shared entries remain, evicting them frees no
             // disk space. Soft pressure stops there. Hard pressure keeps
@@ -467,7 +484,7 @@ fn plan_maintenance_at_least(
             // entry is never evicted just to chase a free-space shortfall it
             // cannot help with.
             if artifact.reclaimable_bytes == 0
-                && (pressure != MaintenancePressure::Hard || usage_reclaimed >= usage_need)
+                && (pressure != MaintenancePressure::Hard || !wants_usage)
             {
                 break;
             }
@@ -616,6 +633,7 @@ fn scan_artifact_usage(artifact_dir: &Path) -> io::Result<(Vec<DiskArtifact>, u6
                 reclaimable_bytes: 0,
                 last_access: SystemTime::UNIX_EPOCH,
                 recently_published: false,
+                published_mtime: SystemTime::UNIX_EPOCH,
                 legacy_files: Vec::new(),
                 staged: false,
                 staged_generation: None,
@@ -642,6 +660,7 @@ fn scan_artifact_usage(artifact_dir: &Path) -> io::Result<(Vec<DiskArtifact>, u6
             reclaimable_bytes: 0,
             last_access: SystemTime::UNIX_EPOCH,
             recently_published: false,
+            published_mtime: SystemTime::UNIX_EPOCH,
             legacy_files: Vec::new(),
             staged: true,
             staged_generation: None,
@@ -649,6 +668,7 @@ fn scan_artifact_usage(artifact_dir: &Path) -> io::Result<(Vec<DiskArtifact>, u6
         });
         artifact.staged = true;
         artifact.staged_generation = staged.generation;
+        artifact.published_mtime = staged.mtime;
         artifact.last_access = artifact.last_access.max(staged.mtime);
         add_tree(
             &staged_root.join(&key),
@@ -672,6 +692,7 @@ fn scan_artifact_usage(artifact_dir: &Path) -> io::Result<(Vec<DiskArtifact>, u6
         reclaimable_bytes: 0,
         last_access: SystemTime::UNIX_EPOCH,
         recently_published: false,
+        published_mtime: SystemTime::UNIX_EPOCH,
         legacy_files: Vec::new(),
         staged: false,
         staged_generation: None,
@@ -759,43 +780,6 @@ fn mark_stale_exclusive_checkouts(
             exists
         };
         artifact.stale_exclusive_checkout = !exists;
-    }
-}
-
-fn refresh_artifact_access(
-    artifact: &mut DiskArtifact,
-    artifacts: &DashMap<String, CachedArtifact>,
-    dep_graph: &DepGraph,
-    now: SystemTime,
-) -> Option<Instant> {
-    // A staged generation carries its own durable publication mtime. Use
-    // it before index hydration has populated `artifacts`, otherwise a
-    // low-space startup pass can evict the generation during the narrow
-    // interval before its metadata is visible.
-    artifact.recently_published = artifact.staged
-        && age(now, artifact.last_access) <= HARD_PRESSURE_MIN_AGE
-        && dep_graph.references_artifact_key(&artifact.key);
-    if let Some(cached) = artifacts.get(&artifact.key) {
-        let access = cached.access_snapshot();
-        let live_last_use = if access.used_in_process {
-            now.checked_sub(access.last_used.elapsed()).unwrap_or(now)
-        } else {
-            access.last_used_wall.min(now)
-        };
-        artifact.last_access = artifact.last_access.max(live_last_use);
-        let published_at = SystemTime::UNIX_EPOCH
-            .checked_add(Duration::from_secs(cached.meta.stored_at_secs))
-            .unwrap_or(SystemTime::UNIX_EPOCH);
-        // A staged artifact's durable generation may be restored by a
-        // new daemon before its first lookup. Retain its short
-        // publication grace window across that restart so low-space
-        // startup maintenance cannot evict it before depgraph load.
-        // Legacy artifacts keep the existing in-process-only behavior.
-        artifact.recently_published |= access.published_in_process
-            || (artifact.staged && age(now, published_at) <= HARD_PRESSURE_MIN_AGE);
-        access.used_in_process.then_some(access.last_used)
-    } else {
-        None
     }
 }
 
@@ -943,10 +927,14 @@ fn maintain_disk_artifacts_with_barrier(
         })
         .saturating_add(retired_bytes)
         .saturating_add(pending_trash_bytes);
+    let budget_bytes = policy.budget_bytes(initial_space.capacity_bytes);
+    let protected_bytes =
+        report_protected_bytes(pressure, budget_bytes, usage_after, &scanned, now);
     Ok(DiskMaintenanceReport {
         kind,
         pressure,
-        budget_bytes: policy.budget_bytes(initial_space.capacity_bytes),
+        budget_bytes,
+        protected_bytes,
         usage_before_bytes: usage_before,
         usage_after_bytes: usage_after,
         // Only bytes whose last link was removed: an entry hard-linked into
