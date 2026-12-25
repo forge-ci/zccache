@@ -108,11 +108,23 @@ pub struct DepGraphSetter {
 }
 
 impl DepGraphSetter {
-    /// Borrow the daemon's Fjall KV store (if open) so startup loading prefers
-    /// Fjall before falling back to legacy `depgraph.bin`.
-    #[allow(dead_code)]
-    pub(crate) fn kv_store(&self) -> Option<Arc<crate::core::kv_store::FjallMetadataStore>> {
-        self.state.kv_store_if_open()
+    /// The daemon's startup load: the Fjall KV store when it holds a graph,
+    /// else the legacy snapshot at `legacy_path`. Installs the result and
+    /// returns how many loaded contexts carry an artifact key, or `None` for a
+    /// cold start. Blocking.
+    pub fn load_from_cache(self, legacy_path: &std::path::Path) -> Option<usize> {
+        let kv = self.state.kv_store_if_open();
+        let load =
+            crate::daemon::depgraph_load::load_for_startup_with_kv(legacy_path, kv.as_deref());
+        if let Some(ref warning) = load.warning {
+            eprintln!("{warning}");
+        }
+        let restored = load
+            .graph
+            .as_ref()
+            .map(crate::depgraph::DepGraph::contexts_with_artifact_key);
+        self.install(load.graph, load.warning);
+        restored
     }
 
     /// Atomically install a loaded depgraph (and optional warning).

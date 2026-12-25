@@ -23,11 +23,7 @@ async fn start_daemon(cache: &Path) -> Daemon {
     let endpoint = zccache::ipc::unique_test_endpoint();
     let mut server = DaemonServer::bind_with_cache_dir(&endpoint, &cache_dir).unwrap();
     let path = zccache::core::config::depgraph_dir_from_cache_dir(&cache_dir).join("depgraph.bin");
-    if let zccache::depgraph::DepGraphLoadOutcome::Loaded { graph } =
-        zccache::depgraph::classify_load(path.as_path())
-    {
-        server.set_dep_graph(graph);
-    }
+    server.dep_graph_setter().load_from_cache(path.as_path());
     server.artifact_store_loader().load_and_install();
     server.metadata_cache_loader().load_and_install();
     server.compiler_hash_cache_loader().load_and_install();

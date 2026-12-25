@@ -175,18 +175,14 @@ async fn preloaded_graph_reports_persisted() {
     handle.await.unwrap();
 }
 
-/// Full lifecycle: daemon-with-graph → graceful shutdown (flushes snapshot)
-/// → snapshot file on disk → new daemon with the same cache_dir loads it
+/// Full lifecycle: daemon-with-graph → graceful shutdown (flushes the graph)
+/// → a new daemon on the same cache_dir loads it the way the daemon entry does
 /// → reports `dep_graph_persisted = true` and the graph contents survive.
-///
-/// We use a *separate* cache_dir for the second daemon and copy the snapshot
-/// file across to avoid redb index lock contention on Windows when the first
-/// daemon's background tasks haven't fully drained.
 #[tokio::test]
 #[ignore]
 async fn shutdown_save_restore_roundtrip() {
     // ── Phase 1: daemon with preloaded graph, then shutdown ─────────
-    let guard1 = CacheDirGuard::new();
+    let _guard = CacheDirGuard::new();
     let graph = DepGraph::new();
     let _ = graph.register(make_ctx("/src/foo.cpp"));
     let _ = graph.register(make_ctx("/src/bar.cpp"));
@@ -202,32 +198,19 @@ async fn shutdown_save_restore_roundtrip() {
         "preloaded daemon should already report persisted=true",
     );
 
-    let saved_path = zccache::depgraph::depgraph_file_path();
     shutdown1.notify_one();
     handle1.await.unwrap();
 
-    assert!(
-        saved_path.exists(),
-        "shutdown should have flushed depgraph to {}",
-        saved_path.display(),
-    );
-    let saved_bytes = std::fs::read(&saved_path).unwrap();
-    drop(guard1); // Release ZCCACHE_CACHE_DIR before the next phase claims it.
-
-    // ── Phase 2: brand-new cache_dir, plant the saved snapshot, start a
-    //    completely fresh daemon → load_from_file → report persisted. ───
-    let guard2 = CacheDirGuard::new();
-    let new_path = zccache::depgraph::depgraph_file_path();
-    if let Some(parent) = new_path.parent() {
-        std::fs::create_dir_all(parent).unwrap();
-    }
-    std::fs::write(&new_path, &saved_bytes).unwrap();
-
-    let loaded = zccache::depgraph::load_from_file(&new_path).unwrap();
-    assert_eq!(loaded.stats().context_count, 2, "loaded graph survived");
-
+    // ── Phase 2: a completely fresh daemon on the same cache ────────
     let endpoint2 = zccache::ipc::unique_test_endpoint();
-    let (handle2, shutdown2) = start_daemon_with_preloaded_graph(&endpoint2, loaded).await;
+    let mut server = DaemonServer::bind(&endpoint2).unwrap();
+    server
+        .dep_graph_setter()
+        .load_from_cache(&zccache::depgraph::depgraph_file_path());
+    let shutdown2 = server.shutdown_handle();
+    let handle2 = tokio::spawn(async move {
+        server.run(0).await.unwrap();
+    });
     let status2 = get_status(&endpoint2).await;
 
     assert!(
@@ -242,9 +225,7 @@ async fn shutdown_save_restore_roundtrip() {
     assert_eq!(status2.cache_hits, 0);
     assert_eq!(status2.cache_misses, 0);
     assert_eq!(status2.non_cacheable, 0);
-    assert!(status2.dep_graph_disk_size > 0);
 
     shutdown2.notify_one();
     handle2.await.unwrap();
-    drop(guard2);
 }
