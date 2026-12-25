@@ -6,58 +6,60 @@
 //! `soldr cargo test -p zccache-daemon-core --features test-support --lib
 //! miss_overhead_budget -- --ignored --nocapture`.
 
-use std::time::Duration;
+use crate::test_support::miss_overhead::{
+    DependencySource, MissOverheadFixture, MissOverheadSample,
+};
 
-use crate::test_support::miss_overhead::{DependencySource, MissOverheadFixture};
-
-/// Warm-up compiles (daemon caches, system-include probe) before measuring.
+/// Unjudged compiles (daemon caches, system-include probe) before measuring.
 const WARMUP: u64 = 3;
 /// Compiles per measured batch; the fastest of `BATCHES` is checked.
 const PER_BATCH: u64 = 12;
 const BATCHES: usize = 3;
-/// Per-TU overhead ceiling for this unoptimized test build on a hosted
-/// runner. Measured ~5 ms/TU locally (clang++ itself ~23 ms/TU); the
-/// headroom absorbs slower CI machines while still catching a miss-path
-/// regression like FastLED/fbuild#1464, which cost tens of ms per TU.
-const MISS_OVERHEAD_BUDGET: Duration = Duration::from_millis(20);
-
-async fn best_overhead(source: DependencySource) -> Option<Duration> {
+async fn best_sample(source: DependencySource) -> Option<MissOverheadSample> {
     let mut fixture = MissOverheadFixture::start(source).await?;
-    fixture.measure(WARMUP).await;
-    let mut best = Duration::MAX;
+    fixture.warm_up(WARMUP).await;
+    let mut best: Option<MissOverheadSample> = None;
     for _ in 0..BATCHES {
         let sample = fixture.measure(PER_BATCH).await;
         eprintln!(
-            "{source:?}: wall {:?} compiler {:?} overhead/TU {:?}",
+            "{source:?}: wall {:?} compiler {:?} overhead/TU {:?} budget/TU {:?}",
             sample.wall / PER_BATCH as u32,
             sample.compiler_process / PER_BATCH as u32,
-            sample.overhead_per_compile()
+            sample.overhead_per_compile(),
+            sample.budget_per_compile()
         );
-        best = best.min(sample.overhead_per_compile());
+        if best.is_none_or(|best| sample.budget_used() < best.budget_used()) {
+            best = Some(sample);
+        }
     }
     fixture.shutdown().await;
-    Some(best)
+    best
 }
 
-async fn assert_budget(source: DependencySource, budget: Duration) {
-    let Some(overhead) = best_overhead(source).await else {
+/// The budget is `MissOverheadSample::budget_per_compile`: it catches a
+/// miss-path regression like FastLED/fbuild#1464 (tens of ms per TU) without
+/// reading a loaded runner as one.
+async fn assert_budget(source: DependencySource) {
+    let Some(sample) = best_sample(source).await else {
         eprintln!("clang++ not found; skipping {source:?} miss-overhead budget");
         return;
     };
     assert!(
-        overhead <= budget,
-        "{source:?} miss overhead {overhead:?}/TU exceeds the {budget:?} budget"
+        sample.within_budget(),
+        "{source:?} miss overhead {:?}/TU exceeds the {:?} budget",
+        sample.overhead_per_compile(),
+        sample.budget_per_compile()
     );
 }
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs clang++; run by the ci.yml miss-overhead job (zccache#1670)"]
 async fn miss_overhead_budget_include_scan() {
-    assert_budget(DependencySource::IncludeScan, MISS_OVERHEAD_BUDGET).await;
+    assert_budget(DependencySource::IncludeScan).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs clang++; run by the ci.yml miss-overhead job (zccache#1670)"]
 async fn miss_overhead_budget_depfile() {
-    assert_budget(DependencySource::Depfile, MISS_OVERHEAD_BUDGET).await;
+    assert_budget(DependencySource::Depfile).await;
 }
