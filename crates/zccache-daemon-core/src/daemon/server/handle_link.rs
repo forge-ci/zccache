@@ -23,6 +23,13 @@ pub(super) async fn handle_link_ephemeral(
         return response;
     }
     let _active_request = state.begin_cache_request();
+    // #2510: a link names its session only in the environment. Holding it
+    // keeps a long link from being the session's last, silent, request.
+    let sid = env.as_deref().and_then(|env| {
+        let (_, id) = env.iter().find(|(key, _)| key == "ZCCACHE_SESSION_ID")?;
+        id.parse::<crate::depgraph::SessionId>().ok()
+    });
+    let _in_flight = sid.and_then(|sid| state.sessions.begin_request(sid));
     // Resolved before `env` moves into the spawned tool (#1683).
     let link_mode = state.non_rustc_materialization_mode(env.as_deref());
     // Emit hosted cold link/archive phase profiles when requested (#535).

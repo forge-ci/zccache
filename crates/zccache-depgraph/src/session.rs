@@ -15,6 +15,9 @@ use zccache_core::NormalizedPath;
 
 use super::context::ContextKey;
 
+mod in_use;
+pub use in_use::{InFlight, LIVE_CLIENT_REAP_CAP};
+
 /// How long a session must have been idle before a dead owner PID is grounds
 /// to reclaim it (#1324).
 ///
@@ -345,6 +348,8 @@ pub struct Session {
 /// clients are connected and clean up expired sessions.
 pub struct SessionManager {
     sessions: DashMap<SessionId, Session>,
+    /// Requests running now, per session; see [`Self::begin_request`].
+    in_flight: DashMap<SessionId, usize>,
     idle_timeout: Duration,
 }
 
@@ -354,6 +359,7 @@ impl SessionManager {
     pub fn new(idle_timeout: Duration) -> Self {
         Self {
             sessions: DashMap::new(),
+            in_flight: DashMap::new(),
             idle_timeout,
         }
     }
@@ -439,22 +445,7 @@ impl SessionManager {
     /// Remove sessions that have been idle longer than the timeout.
     /// Returns the removed sessions.
     pub fn cleanup_expired(&self) -> Vec<Session> {
-        let cutoff = match Instant::now().checked_sub(self.idle_timeout) {
-            Some(c) => c,
-            None => return Vec::new(), // timeout exceeds uptime; nothing can be expired
-        };
-        let mut expired = Vec::new();
-
-        self.sessions.retain(|_, session| {
-            if session.last_activity < cutoff {
-                expired.push(session.clone());
-                false
-            } else {
-                true
-            }
-        });
-
-        expired
+        self.cleanup_expired_unless(|_| false)
     }
 
     /// Remove sessions whose client PID is no longer alive **and** which have
@@ -480,8 +471,8 @@ impl SessionManager {
         let cutoff = Instant::now().checked_sub(grace);
         let mut dead = Vec::new();
 
-        self.sessions.retain(|_, session| {
-            if is_alive(session.client_pid) {
+        self.sessions.retain(|id, session| {
+            if self.in_flight.contains_key(id) || is_alive(session.client_pid) {
                 return true;
             }
             // No cutoff means the daemon has been up for less than the grace

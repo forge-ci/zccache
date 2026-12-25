@@ -42,6 +42,9 @@ pub(super) async fn handle_compile(
         return response;
     }
     let _active_request = state_arc.begin_cache_request();
+    // #2510: however long this takes, the reaper leaves the session open.
+    let sid = session_id.parse::<crate::depgraph::SessionId>().ok();
+    let _in_flight = sid.and_then(|sid| state_arc.sessions.begin_request(sid));
     // zccache#2359: an external `OUT_DIR` is remapped onto a per-unit
     // destination, which the cache stores verbatim. Map it back to this
     // request's physical `OUT_DIR` on the way out, live or replayed.
