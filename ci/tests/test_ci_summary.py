@@ -187,5 +187,27 @@ class WorkflowOwnershipTest(unittest.TestCase):
                          [("Cache janitor", "failure")])
 
 
+class SummaryRunnerTest(unittest.TestCase):
+    """The required check runs for seconds; it must not queue for a Dell."""
+
+    def setUp(self):
+        wf = pathlib.Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml"
+        self.jobs = yaml.safe_load(wf.read_text())["jobs"]
+        self.summary = self.jobs["ci-summary"]
+
+    def test_runs_on_the_small_runners_with_the_same_guards_as_other_quick_jobs(self):
+        # Fork guard and hosted fallback included, byte for byte.
+        self.assertEqual(self.summary["runs-on"], self.jobs["cancel-superseded"]["runs-on"])
+        self.assertIn("vars.FORGE_QUICK_LABELS != ''", self.summary["runs-on"])
+        self.assertIn("head.repo.full_name == github.repository", self.summary["runs-on"])
+        self.assertNotIn("FORGE_POOL", self.summary["runs-on"])
+
+    def test_stays_inside_the_small_runner_limits(self):
+        # forge-ci/ci.yml RUN-004: <= 5 minutes and pre-seeded actions only.
+        self.assertLessEqual(self.summary["timeout-minutes"], 5)
+        uses = [step["uses"] for step in self.summary["steps"] if "uses" in step]
+        self.assertEqual(uses, [self.jobs["cancel-superseded"]["steps"][0]["uses"]])
+
+
 if __name__ == "__main__":
     unittest.main()

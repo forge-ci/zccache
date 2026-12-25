@@ -618,13 +618,15 @@ jobs:
     # has nobody to report to, and its summary would still queue for a Dell
     # runner and pin the PR's concurrency group (gh-runner#1674).
     if: ${{ !cancelled() && github.event.action != 'closed' }}
-    runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && needs.cache-pre-prune.outputs.pool-unavailable != 'true' && fromJSON(needs.select-pool.outputs.priority || vars.FORGE_POOL_LABELS) || 'ubuntu-24.04' }}
-    timeout-minutes: 10
+    # forge-quick (hosted fallback): it only reads the job list, and it is
+    # created last, so on forge-pool it waited hours behind builds (#2502).
+    runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-24.04' }}
+    timeout-minutes: 5
     permissions:
       contents: read
       actions: read
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: ci
           persist-credentials: false
