@@ -227,6 +227,8 @@ pub fn restore_rust_plan_local(
     }
 
     let eligible = manifest.artifacts.len() as u64;
+    #[cfg(test)]
+    after_manifest_read::fire();
     restore_manifest_artifacts(plan, &bundle_dir, &manifest, &mut summary, false)?;
 
     summary.refresh_effectiveness(eligible);
@@ -708,4 +710,23 @@ pub(super) fn system_time_to_unix_nanos(time: SystemTime) -> u64 {
 #[cfg(test)]
 pub(super) fn unix_nanos_to_system_time(nanos: u64) -> SystemTime {
     UNIX_EPOCH + std::time::Duration::from_nanos(nanos)
+}
+
+/// Lets a test put a saver between a restore's manifest read and its copies.
+#[cfg(test)]
+pub(super) mod after_manifest_read {
+    use std::cell::RefCell;
+
+    type Hook = Box<dyn FnOnce()>;
+    thread_local!(static HOOK: RefCell<Option<Hook>> = const { RefCell::new(None) });
+
+    pub(crate) fn set(hook: impl FnOnce() + 'static) {
+        HOOK.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
+    }
+
+    pub(crate) fn fire() {
+        if let Some(hook) = HOOK.with(|slot| slot.borrow_mut().take()) {
+            hook();
+        }
+    }
 }
