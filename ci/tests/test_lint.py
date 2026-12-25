@@ -108,26 +108,6 @@ def test_dylint_env_puts_selected_toolchain_first(monkeypatch):
     assert env["PATH"].split(os.pathsep)[0] == str(rustup.parent)
 
 
-def test_ensure_dylint_aliases_copies_each_bare_library_once(monkeypatch, tmp_path):
-    monkeypatch.setattr(lint, "SCRIPT_DIR", tmp_path)
-    release = (
-        tmp_path
-        / "target"
-        / "dylint"
-        / "libraries"
-        / lint.DYLINT_TOOLCHAIN
-        / "release"
-    )
-    release.mkdir(parents=True)
-    library = release / "libban_std_pathbuf.so"
-    library.write_bytes(b"dylint fixture")
-
-    assert lint.ensure_dylint_aliases()
-    alias = release / f"libban_std_pathbuf@{lint.DYLINT_TOOLCHAIN}.so"
-    assert alias.read_bytes() == b"dylint fixture"
-    assert not lint.ensure_dylint_aliases()
-
-
 def test_lint_dylint_only_uses_managed_fast_path_and_fails_closed(monkeypatch):
     monkeypatch.setattr(lint, "which", lambda _: "/tools/soldr")
     monkeypatch.setattr(lint, "self_build_env", lambda: {"RUSTFLAGS": "-D warnings", "RUSTUP_TOOLCHAIN": "1.100.1"})
@@ -234,30 +214,6 @@ def test_dylint_command_keeps_the_plugin_subcommand(monkeypatch):
         "--all",
         "--workspace",
     ]
-
-
-def test_ensure_dylint_aliases_honors_configured_target_dir(tmp_path, monkeypatch):
-    release_dir = (
-        tmp_path
-        / "dylint"
-        / "libraries"
-        / "nightly-2026-03-26-x86_64-unknown-linux-gnu"
-        / "release"
-    )
-    release_dir.mkdir(parents=True)
-    library = release_dir / "libexample.so"
-    library.write_bytes(b"dylint")
-    monkeypatch.setenv("CARGO_TARGET_DIR", str(tmp_path))
-
-    assert lint.ensure_dylint_aliases()
-    alias = release_dir / (
-        "libexample@nightly-2026-03-26-x86_64-unknown-linux-gnu.so"
-    )
-    assert alias.read_bytes() == b"dylint"
-
-    library.write_bytes(b"updated dylint")
-    assert lint.ensure_dylint_aliases()
-    assert alias.read_bytes() == b"updated dylint"
 
 
 def _fail_if_cargo_runs(*_args, **_kwargs):
@@ -437,13 +393,10 @@ def test_resolve_rustfmt_command_falls_back_when_rustup_missing(monkeypatch):
     assert lint._resolve_rustfmt_command() == ["soldr", "rustfmt"]
 
 
-def test_dylint_product_pass_isolates_target_dirs_and_reuses_prebuilt(monkeypatch, tmp_path):
+def test_dylint_product_pass_isolates_target_dirs(monkeypatch, tmp_path):
     baseline = tmp_path / "baseline.txt"
     baseline.write_text("", encoding="utf-8")
-    prebuilt = tmp_path / "libs"
-    prebuilt.mkdir()
     monkeypatch.setattr(lint, "DYLINT_FEATURE_BASELINE", baseline)
-    monkeypatch.setattr(lint, "_prebuilt_workspace_dylint_dir", lambda _env: prebuilt)
     monkeypatch.setenv("SOLDR_LINT_PARALLELISM", "3")
 
     calls = []
@@ -455,85 +408,11 @@ def test_dylint_product_pass_isolates_target_dirs_and_reuses_prebuilt(monkeypatc
     monkeypatch.setattr(lint.subprocess, "run", fake_run)
     targets = [None, "x86_64-pc-windows-msvc", "aarch64-apple-darwin"]
     assert lint.dylint_product_pass({"CARGO_TARGET_DIR": str(tmp_path / "target")}, targets) == 0
-    # Each target runs with prebuilt DYLINT_LIBRARY_PATH and its own disjoint CARGO_TARGET_DIR.
+    # Each target has its own disjoint CARGO_TARGET_DIR and resolves libraries itself.
     target_dirs = {env["CARGO_TARGET_DIR"] for _, env in calls}
     assert len(target_dirs) == 3
-    assert all(env["DYLINT_LIBRARY_PATH"] == str(prebuilt) for _, env in calls)
-    assert all("--no-metadata" in cmd for cmd, _ in calls)
-
-
-def test_dylint_product_pass_loads_only_declared_libraries_from_shared_store(monkeypatch, tmp_path):
-    """The prebuilt dir is soldr's shared store entry (soldr#4030), which can
-    hold stale libraries another checkout built there. `--all` with
-    `DYLINT_LIBRARY_PATH` would load every one of them, so a foreign lint
-    (clud's ban_manual_slash_normalize) failed zccache's product baseline."""
-    baseline = tmp_path / "baseline.txt"
-    baseline.write_text("", encoding="utf-8")
-    prebuilt = tmp_path / "libs"
-    prebuilt.mkdir()
-    monkeypatch.setattr(lint, "DYLINT_FEATURE_BASELINE", baseline)
-    monkeypatch.setattr(lint, "_prebuilt_workspace_dylint_dir", lambda _env: prebuilt)
-    monkeypatch.setattr(lint, "dylint_library_names", lambda: ["ban_one", "ban_two"])
-
-    calls = []
-
-    def fake_run(command, **kwargs):
-        calls.append(command)
-        return SimpleNamespace(returncode=0, stdout="")
-
-    monkeypatch.setattr(lint.subprocess, "run", fake_run)
-    assert lint.dylint_product_pass({"CARGO_TARGET_DIR": str(tmp_path / "target")}, [None]) == 0
-    assert calls
-    for cmd in calls:
-        assert "--all" not in cmd
-        head = cmd[: cmd.index("--")]
-        assert [head[i + 1] for i, arg in enumerate(head) if arg == "--lib"] == [
-            "ban_one",
-            "ban_two",
-        ]
-
-
-def test_dylint_library_names_reads_declared_package_names():
-    names = lint.dylint_library_names()
-    assert names == sorted(names)
-    assert "ban_std_pathbuf" in names
-    assert "ban_manual_slash_normalize" not in names
-
-
-def test_prebuilt_dylint_dirs_support_per_library_hashed_layout(monkeypatch, tmp_path):
-    """Dylint 6.6 / soldr 0.9.68 places each library in its own `<name>-<hash>/release` dir."""
-    monkeypatch.setattr(lint, "dylint_library_names", lambda: ["ban_one", "ban_std_pathbuf"])
-    libs_root = tmp_path / "dylint" / "libraries"
-    dir_one = libs_root / "ban_one-aaaa1111" / "release"
-    dir_two = libs_root / "ban_std_pathbuf-bbbb2222" / "release"
-    dir_one.mkdir(parents=True)
-    dir_two.mkdir(parents=True)
-    triple = f"{lint.DYLINT_TOOLCHAIN}-x86_64-unknown-linux-gnu"
-    (dir_one / f"libban_one@{triple}.so").write_bytes(b"one")
-    (dir_two / f"libban_std_pathbuf@{triple}.so").write_bytes(b"two")
-
-    env = {"CARGO_TARGET_DIR": str(tmp_path)}
-    # Bare `.so` alongside `@<nightly>` must not trigger bogus `@<lib>-<hash>` aliases.
-    (dir_one / "libban_one.so").write_bytes(b"one")
-    ws_path = lint._prebuilt_workspace_dylint_dir(env)
-    assert not (dir_one / "libban_one@ban_one-aaaa1111.so").exists()
-    assert ws_path == os.pathsep.join([str(dir_one), str(dir_two)])
-    assert lint._prebuilt_fixture_library_dir(env) == dir_two
-
-
-def test_prebuilt_dir_requires_every_declared_library_not_a_count(monkeypatch, tmp_path):
-    toolchain = f"{lint.DYLINT_TOOLCHAIN}-x86_64-unknown-linux-gnu"
-    release = tmp_path / "target" / "dylint" / "libraries" / toolchain / "release"
-    release.mkdir(parents=True)
-    monkeypatch.setattr(lint, "ensure_dylint_aliases", lambda: None)
-    monkeypatch.setattr(lint, "dylint_library_names", lambda: ["ban_one", "ban_two"])
-    # Two foreign libraries reach the declared count but not the declared names.
-    for name in ("ban_foreign_a", "ban_foreign_b", "ban_one"):
-        (release / f"lib{name}@{toolchain}.so").write_bytes(b"")
-    env = {"CARGO_TARGET_DIR": str(tmp_path / "target")}
-    assert lint._prebuilt_workspace_dylint_dir(env) is None
-    (release / f"libban_two@{toolchain}.so").write_bytes(b"")
-    assert lint._prebuilt_workspace_dylint_dir(env) == release
+    assert all("DYLINT_LIBRARY_PATH" not in env for _, env in calls)
+    assert all("--all" in cmd and "--no-metadata" not in cmd for cmd, _ in calls)
 
 
 def test_ci_extras_runs_all_waves_and_honors_skip_env(monkeypatch):

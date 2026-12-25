@@ -19,7 +19,6 @@ never runs under bosn:
 """
 
 import argparse
-import filecmp
 import json
 import os
 import re
@@ -206,71 +205,6 @@ def parse_json_findings(output: str) -> tuple[Counter[tuple[str, str]], list[str
     return findings, strict, seen
 
 
-def _prebuilt_library_dirs(libraries_root: Path, expected: set[str]) -> list[Path] | None:
-    """Locate prebuilt Dylint release dirs for `expected` across both Dylint layouts.
-
-    Supports both the legacy shared `<nightly-triple>/release` layout (Dylint
-    6.2) and the per-library `<name>-<hash>/release` layout (Dylint 6.6 /
-    soldr 0.9.68). When multiple hashed dirs exist for a library, chooses the
-    most recently modified artifact.
-    """
-    if not libraries_root.is_dir():
-        return None
-    ensure_dylint_aliases()
-    for toolchain_dir in sorted(libraries_root.iterdir()):
-        if not toolchain_dir.is_dir() or not toolchain_dir.name.startswith(f"{DYLINT_TOOLCHAIN}-"):
-            continue
-        release_dir = toolchain_dir / "release"
-        if not release_dir.is_dir():
-            continue
-        suffix = f"@{toolchain_dir.name}"
-        built = {
-            p.stem.removesuffix(suffix).removeprefix("lib")
-            for p in release_dir.iterdir()
-            if p.is_file()
-            and p.suffix in {".dll", ".dylib", ".so"}
-            and p.stem.endswith(suffix)
-        }
-        # The store entry is shared (soldr#4030) and may hold libraries some
-        # other checkout built there; only the declared names count.
-        if expected <= built:
-            return [release_dir]
-
-    marker = f"@{DYLINT_TOOLCHAIN}-"
-    newest_by_name: dict[str, tuple[int, Path]] = {}
-    for entry in sorted(libraries_root.iterdir()):
-        if not entry.is_dir() or entry.name.startswith("."):
-            continue
-        release_dir = entry / "release"
-        if not release_dir.is_dir():
-            continue
-        for artifact in release_dir.iterdir():
-            if not artifact.is_file() or artifact.suffix not in {".dll", ".dylib", ".so"}:
-                continue
-            if marker not in artifact.stem:
-                continue
-            lib_name = artifact.stem.split("@", 1)[0].removeprefix("lib")
-            if lib_name not in expected:
-                continue
-            mtime_ns = artifact.stat().st_mtime_ns
-            previous = newest_by_name.get(lib_name)
-            if previous is None or mtime_ns > previous[0]:
-                newest_by_name[lib_name] = (mtime_ns, release_dir)
-    if expected <= set(newest_by_name):
-        return sorted({release_dir for _, release_dir in newest_by_name.values()})
-    return None
-
-
-def _prebuilt_workspace_dylint_dir(env: dict[str, str]) -> Path | str | None:
-    """Return the prebuilt Dylint library path when every workspace library is ready."""
-    configured = Path(env.get("CARGO_TARGET_DIR") or _env.get(EnvKey.CARGO_TARGET_DIR) or "target")
-    base_target = configured if configured.is_absolute() else SCRIPT_DIR / configured
-    dirs = _prebuilt_library_dirs(base_target / "dylint" / "libraries", set(dylint_library_names()))
-    if not dirs:
-        return None
-    return dirs[0] if len(dirs) == 1 else os.pathsep.join(str(d) for d in dirs)
-
-
 def resolve_lint_parallelism(check_count: int) -> int:
     """Compute bounded concurrency for parallel lint waves (mirrors soldr#4519)."""
     if check_count <= 1:
@@ -343,24 +277,16 @@ def _run_to_output(
         return result.returncode, out.read().decode("utf-8", errors="replace")
 
 
-def _dylint_product_prefix(
-    env: dict[str, str],
-    prebuilt_dir: Path | str | None,
-) -> tuple[dict[str, str], list[str]]:
-    if prebuilt_dir is not None:
-        capped = {
-            **env,
-            "DYLINT_RUSTFLAGS": "--cap-lints=warn",
-            "DYLINT_LIBRARY_PATH": str(prebuilt_dir),
-        }
-        # Name the declared libraries: `--all` would load every library in
-        # the shared store dir, including stale foreign ones (soldr#4030).
-        libs = [arg for name in dylint_library_names() for arg in ("--lib", name)]
-        prefix = [
-            "soldr", "dylint", *libs, "--no-metadata", "--fail-on-no-libraries", "--",
-        ]
-        return capped, prefix
-    return {**env, "DYLINT_RUSTFLAGS": "--cap-lints=warn"}, ["soldr", "dylint", "--all", "--"]
+def _dylint_command_prefix() -> list[str]:
+    """`soldr dylint` loading every library the workspace metadata declares.
+
+    soldr and cargo-dylint resolve and build those libraries while soldr holds
+    the library store's lock. Never read a path under `target/dylint/libraries`
+    here and pass it on: soldr repoints that link and replaces store entries
+    under that lock (zccache#2471). `--all` with metadata loads only declared
+    libraries, not stale ones another checkout left in the shared store.
+    """
+    return ["soldr", "dylint", "--all", "--fail-on-no-libraries", "--"]
 
 
 def _run_dylint_product_target(
@@ -402,40 +328,33 @@ def dylint_product_pass(env: dict[str, str], targets: list[str | None]) -> int:
     the ratcheted ones, so no second strict build is needed. A key's count is
     its maximum across OSes.
 
-    When prebuilt Dylint libraries are ready, runs all OS targets in parallel
-    with disjoint `CARGO_TARGET_DIR`s (soldr#4519). Otherwise warms the
-    libraries on the first target once, then fans out the remaining targets in
-    parallel with `DYLINT_LIBRARY_PATH` so libraries are never rebuilt per OS.
+    The first target runs alone and builds the lint libraries; the rest then
+    fan out on disjoint `CARGO_TARGET_DIR`s (soldr#4519).
     """
     if not targets:
         return 0
-    prebuilt_dir = _prebuilt_workspace_dylint_dir(env)
+    capped = {**env, "DYLINT_RUSTFLAGS": "--cap-lints=warn"}
+    prefix = _dylint_command_prefix()
     findings: Counter[tuple[str, str]] = Counter()
-    remaining = list(targets)
+    first, *remaining = targets
 
-    if prebuilt_dir is None:
-        first = remaining.pop(0)
-        capped, prefix = _dylint_product_prefix(env, None)
-        rc, found, strict, output = _run_dylint_product_target(first, prefix, capped)
-        if rc != 0:
-            print(output)
-            return rc
-        if strict:
-            for line in strict:
-                print(f"dylint product features: deny-level finding: {line}", file=sys.stderr)
-            return 1
-        findings |= found
-        if remaining:
-            prebuilt_dir = _prebuilt_workspace_dylint_dir(env)
+    rc, found, strict, output = _run_dylint_product_target(first, prefix, capped)
+    if rc != 0:
+        print(output)
+        return rc
+    if strict:
+        for line in strict:
+            print(f"dylint product features: deny-level finding: {line}", file=sys.stderr)
+        return 1
+    findings |= found
 
     if remaining:
-        capped, prefix = _dylint_product_prefix(env, prebuilt_dir)
         workers = resolve_lint_parallelism(len(remaining))
         if workers <= 1 or len(remaining) == 1:
             for target in remaining:
                 target_env = (
                     _isolated_target_env(capped, f"dylint-product-{target}", 1)
-                    if (prebuilt_dir is not None and target is not None)
+                    if target is not None
                     else capped
                 )
                 rc, found, strict, output = _run_dylint_product_target(target, prefix, target_env)
@@ -491,15 +410,6 @@ def dylint_manifests() -> list[str]:
         path.relative_to(SCRIPT_DIR).as_posix()
         for path in sorted((SCRIPT_DIR / "dylints").glob("*/Cargo.toml"))
     ]
-
-
-def dylint_library_names() -> list[str]:
-    """Return the package name of every declared Dylint library, sorted."""
-    names = []
-    for manifest in dylint_manifests():
-        with open(SCRIPT_DIR / manifest, "rb") as handle:
-            names.append(tomllib.load(handle)["package"]["name"])
-    return sorted(names)
 
 
 def is_soldr_cargo_command(cmd):
@@ -564,47 +474,6 @@ def dylint_command() -> list[str]:
     # The standalone executable parses the same argv shape as the Cargo plugin.
     # Keep the subcommand: without it, Clap delegates `--all` to Cargo itself.
     return [executable, "dylint", "--all", "--workspace"]
-
-
-def ensure_dylint_aliases():
-    """Create cargo-dylint's expected `name@toolchain` aliases when missing."""
-    configured_target = Path(_env.get(EnvKey.CARGO_TARGET_DIR, "target"))
-    target_dir = (
-        configured_target
-        if configured_target.is_absolute()
-        else SCRIPT_DIR / configured_target
-    )
-    libraries_root = target_dir / "dylint" / "libraries"
-    if not libraries_root.is_dir():
-        return False
-
-    created = False
-    for toolchain_dir in libraries_root.iterdir():
-        if not toolchain_dir.is_dir():
-            continue
-        # Only legacy `<nightly-triple>/release` directories name the toolchain
-        # on the parent dir; Dylint 6.6's `<lib>-<hash>/release` directories
-        # already contain `@<nightly-triple>` artifacts from `dylint-link`.
-        if not toolchain_dir.name.startswith("nightly-"):
-            continue
-        release_dir = toolchain_dir / "release"
-        if not release_dir.is_dir():
-            continue
-        for library in release_dir.iterdir():
-            if not library.is_file():
-                continue
-            if library.suffix not in {".dll", ".dylib", ".so"}:
-                continue
-            if "@" in library.stem:
-                continue
-            alias = library.with_name(
-                f"{library.stem}@{toolchain_dir.name}{library.suffix}"
-            )
-            if alias.exists() and filecmp.cmp(library, alias, shallow=False):
-                continue
-            shutil.copy2(library, alias)
-            created = True
-    return created
 
 
 def ensure_dylint_components():
@@ -755,19 +624,6 @@ def dylint_tool_env() -> dict[str, str]:
     return env
 
 
-def _prebuilt_fixture_library_dir(env: dict[str, str]) -> Path | None:
-    """Return the prebuilt Dylint library dir when `ban_std_pathbuf` is already built.
-
-    Reusing the library built by `soldr dylint list --all` / product Dylint
-    avoids recompiling 230+ dependencies into the fixture's separate workspace
-    target directory (~4-5 min saved per cold CI run).
-    """
-    configured = Path(env.get("CARGO_TARGET_DIR") or _env.get(EnvKey.CARGO_TARGET_DIR) or "target")
-    base_target = configured if configured.is_absolute() else SCRIPT_DIR / configured
-    dirs = _prebuilt_library_dirs(base_target / "dylint" / "libraries", {"ban_std_pathbuf"})
-    return dirs[0] if dirs else None
-
-
 def _run_dylint_fixture_target(
     base: list[str],
     target: str,
@@ -800,15 +656,7 @@ def lint_dylint_fixture() -> int:
     library can never read as green.
     """
     env = dylint_tool_env()
-    prebuilt_dir = _prebuilt_fixture_library_dir(env)
-    if prebuilt_dir is not None:
-        env = {**env, "DYLINT_LIBRARY_PATH": str(prebuilt_dir)}
-        base = [
-            "soldr", "dylint", "--lib", "ban_std_pathbuf",
-            "--no-metadata", "--fail-on-no-libraries", "--",
-        ]
-    else:
-        base = ["soldr", "dylint", "--all", "--"]
+    base = _dylint_command_prefix()
     # Keep the tiny 6-check fixture proof serial (~5s total): running cross-OS
     # `soldr dylint` calls concurrently in the fixture can race `rustup target
     # add` on the nightly toolchain's rust-std component.
