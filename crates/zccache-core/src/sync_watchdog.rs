@@ -140,7 +140,18 @@ pub(crate) fn report_of_overdue_holder<T: ?Sized>(owner: &T) -> String {
         // Only a hang guard: reached when no report ever comes.
         let text = crate::wait::recv_for(&reports, Duration::from_secs(60))
             .expect("the watchdog never reported the overdue holder");
-        if text.contains("lock hold exceeded") && text.contains(&ours) {
+        // A report lists every lock, so another test's holder can trigger one
+        // that names ours before ours was found overdue: check our own line.
+        let overdue = |line: &str| {
+            let field = |name: &str| {
+                line.split_whitespace()
+                    .find_map(|word| word.strip_prefix(name)?.parse::<u128>().ok())
+            };
+            line.contains("Holding")
+                && line.contains(&ours)
+                && field("age_ns=") >= field("budget_ns=")
+        };
+        if text.contains("lock hold exceeded") && text.lines().any(overdue) {
             return text;
         }
     }
