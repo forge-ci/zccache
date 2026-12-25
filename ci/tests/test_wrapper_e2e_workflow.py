@@ -11,6 +11,9 @@ from pathlib import Path
 import pytest
 import yaml
 
+from ci import typed_env as _env
+from ci.env_keys import EnvKey
+
 ROOT = Path(__file__).resolve().parents[2]
 TAG = "Signature: 8a477f597d28d172789f06886806bc55"
 
@@ -47,13 +50,14 @@ def test_clean_step_accepts_a_restored_target_without_a_cache_tag(
     if target_exists:
         # What a restored cache leaves behind: build output, no CACHEDIR.TAG.
         (tmp_path / "target" / "release").mkdir(parents=True)
+    path = f"{fake.parent}{os.pathsep}{_env.require(EnvKey.PATH)}"
     bash = shutil.which("bash")
     assert bash is not None
 
     result = subprocess.run(
         [bash, "-eo", "pipefail", "-c", step["run"]],
         cwd=tmp_path,
-        env={**os.environ, "PATH": f"{fake.parent}{os.pathsep}{os.environ['PATH']}"},
+        env=_env.child_env(values={EnvKey.PATH: path}),
         capture_output=True,
         text=True,
         timeout=30,
