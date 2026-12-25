@@ -5,6 +5,7 @@
 //! function. The implementation is now split per phase under this directory:
 //!
 //! - `request_prep.rs` — validation, Dylint/time-macro prep, invocation parse
+//! - `passthrough.rs` — uncached run of a refused compile, remap included
 //! - `system_includes.rs` — per-compiler system include discovery + watch
 //! - `hash_verify.rs` — source + header hashing and depgraph verdict
 //! - `compile_exec.rs` — depfile/response-file prep + compiler spawn
@@ -16,6 +17,7 @@
 
 mod compile_exec;
 mod hash_verify;
+mod passthrough;
 mod remote_exec;
 mod request_prep;
 mod rustc_stream;
@@ -40,6 +42,7 @@ use compile_exec::{run_compile_exec, CompileExecOutcome, CompileExecRequest, Com
 use hash_verify::{
     hash_and_verify, miss_reason_for_verdict, HashSourceOutcome, HashVerifyInput, HashVerifyOutcome,
 };
+use passthrough::Passthrough;
 use request_prep::{
     begin_prepared_request, discover_request_system_includes, invalidate_depgraph_artifact,
     invalidate_missing_depgraph_artifact, parse_single_compile_request, prepare_request_arguments,

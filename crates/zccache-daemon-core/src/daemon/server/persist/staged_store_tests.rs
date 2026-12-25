@@ -687,3 +687,26 @@ fn staged_publication_has_no_inline_disk_barriers() {
         }
     }
 }
+
+/// `digest_file` runs at the bottom of deep async chains on daemon worker
+/// threads, so its read buffer must not live on the stack (#2440).
+#[test]
+fn digest_file_runs_on_a_small_stack() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("blob");
+    std::fs::write(&path, b"payload").unwrap();
+
+    let (size, digest, raw) = std::thread::Builder::new()
+        .stack_size(256 * 1024)
+        .spawn(move || digest_file(&path).unwrap())
+        .unwrap()
+        .join()
+        .unwrap();
+
+    assert_eq!(size, 7);
+    let mut hasher = kernal_api::hash::Blake3Hasher::new();
+    hasher.update(b"payload");
+    let expected = hasher.finalize();
+    assert_eq!(digest, expected.to_hex().to_string());
+    assert_eq!(raw, *expected.as_bytes());
+}

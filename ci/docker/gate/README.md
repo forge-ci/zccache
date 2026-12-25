@@ -9,7 +9,7 @@ touches zccache state roots, so it never runs on the host. The bosn task
 `run_gate_tests.sh` with the checkout mounted at `/work`.
 
 - `Dockerfile` - Ubuntu 24.04 (the hosted Integration runner's OS) with
-  clang, CMake/Ninja, Python 3 and a pinned soldr release. It sets
+  clang, CMake/Ninja, Python 3 and the latest soldr release. It sets
   `ZCCACHE_TEST_ISOLATED=1`, the marker `ci/nextest_isolation_guard.sh`
   accepts in place of `CI=true`, and runs as the unprivileged user `gate`
   (like the hosted runner): as root, read-only cache files stay writable and

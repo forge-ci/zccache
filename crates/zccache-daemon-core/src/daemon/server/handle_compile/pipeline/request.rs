@@ -13,8 +13,8 @@ use super::{
     BuildContextResult, CachedHitFailure, CachedHitPhases, CompileExecOutcome, CompileExecRequest,
     CompileExecResult, CompileRequest, DependencyDiscoveryMode, DepgraphHitProbe, FastHitProbe,
     HashSourceOutcome, HashVerifyInput, HashVerifyOutcome, NormalizedPath,
-    OwnedCachedHitMaterializeRequest, ParsedRequestArguments, ParsedSingleRequest, Path,
-    RequestCacheHitProbe, Response, RustRemapGate, StagedCompilePlan, StoreOutcomeRequest,
+    OwnedCachedHitMaterializeRequest, ParsedRequestArguments, ParsedSingleRequest, Passthrough,
+    Path, RequestCacheHitProbe, Response, RustRemapGate, StagedCompilePlan, StoreOutcomeRequest,
     SystemIncludesOutcome, UserDepFlags,
 };
 
@@ -40,6 +40,7 @@ pub(in crate::daemon::server::handle_compile) async fn handle_compile_request(
         dependency_mode,
         worktree_root,
         effective_args,
+        injected_args,
         request_cache_key_root,
     } = match prepare_request_arguments(
         state,
@@ -101,6 +102,7 @@ pub(in crate::daemon::server::handle_compile) async fn handle_compile_request(
     };
 
     state.sessions.touch(&sid);
+    let passthrough = Passthrough::new(args, &effective_args, injected_args);
     let ParsedSingleRequest {
         compilation,
         build_result,
@@ -117,7 +119,7 @@ pub(in crate::daemon::server::handle_compile) async fn handle_compile_request(
         &sid,
         &compiler,
         &effective_args,
-        args,
+        passthrough,
         cwd,
         worktree_root.as_ref(),
         system_includes,
@@ -409,18 +411,9 @@ pub(in crate::daemon::server::handle_compile) async fn handle_compile_request(
     }) {
         HashSourceOutcome::Ready(outcome) => outcome,
         HashSourceOutcome::Fallback => {
-            return run_compiler_direct(
-                state,
-                &compiler,
-                args,
-                cwd,
-                &state.sessions,
-                &sid,
-                &client_env,
-                &stdin,
-                state.depfile_tmpdir.as_path(),
-            )
-            .await;
+            return passthrough
+                .run(state, &compiler, cwd, &sid, &client_env, &stdin)
+                .await;
         }
     };
 
@@ -821,6 +814,7 @@ pub(in crate::daemon::server::handle_compile) async fn handle_compile_request(
     } = match exec_result {
         CompileExecResult::Ok(outcome) => outcome,
         CompileExecResult::Error(resp) => return resp,
+        // Only a failed C/C++ PCH include scan lands here.
         CompileExecResult::Uncached => {
             drop(_pch_overlay);
             return run_compiler_direct(

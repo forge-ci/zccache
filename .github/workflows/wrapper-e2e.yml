@@ -158,11 +158,17 @@ jobs:
       # `$HOME/.soldr/...`. The `--target-dir` is per-invocation; nothing
       # else in CI relies on it.
       - name: clean zccache release package
+        shell: bash
         run: |
           # `soldr-cook` uses cargo-chef, whose recipe build can leave
           # placeholder local-package binaries in target/release on cold
           # caches. Clean this package before installing the wrapper that
           # this workflow is specifically testing.
+          # A restored cache can leave target/ without CACHEDIR.TAG, and Cargo
+          # refuses to clean a directory it does not recognise (#2442).
+          if [ -d target ] && [ ! -f target/CACHEDIR.TAG ]; then
+            echo 'Signature: 8a477f597d28d172789f06886806bc55' > target/CACHEDIR.TAG
+          fi
           soldr cargo clean -p zccache --target-dir target
 
       - name: remove stale release binaries (Unix)
