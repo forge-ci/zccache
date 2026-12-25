@@ -123,12 +123,21 @@ fn measure_lockfile_latency(fixture: StateFixture) -> Duration {
     let mut command = Command::new(daemon_bin);
     command
         .args(["--foreground", "--endpoint", &endpoint])
-        .env_key(zccache_core::config::EnvKey::ZccacheCacheDir, cache_dir.as_path())
-        .env_key(zccache_core::config::EnvKey::ZccacheDaemonStateDir, daemon_state_dir.as_path())
+        .env_key(
+            zccache_core::config::EnvKey::ZccacheCacheDir,
+            cache_dir.as_path(),
+        )
+        .env_key(
+            zccache_core::config::EnvKey::ZccacheDaemonStateDir,
+            daemon_state_dir.as_path(),
+        )
         // Development binaries synthesize a hash namespace when this is
         // absent. Supply an explicit isolated identity so the parent and
         // daemon agree on the readiness lockfile (#1404).
-        .env_key(zccache_core::config::EnvKey::ZccacheDaemonNamespace, namespace)
+        .env_key(
+            zccache_core::config::EnvKey::ZccacheDaemonNamespace,
+            namespace,
+        )
         .env_remove_key(zccache_core::config::EnvKey::ZccacheColocate)
         .env_key(zccache_core::config::EnvKey::ZccacheNoUnlock, "1");
     let mut child = TestChild::spawn(command).expect("spawn daemon");

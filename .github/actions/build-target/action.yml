@@ -124,7 +124,7 @@ runs:
     - name: Select Rust toolchain
       shell: bash
       run: |
-        echo "RELEASE_RUST_TOOLCHAIN=${{ inputs.cross_compile == 'true' && '1.100.1' || (contains(inputs.target, 'pc-windows-msvc') && '1.100.1-x86_64-pc-windows-msvc' || '1.100.1') }}" >> "$GITHUB_ENV"
+        echo "RELEASE_RUST_TOOLCHAIN=${{ inputs.cross_compile == 'true' && 'nightly-2026-11-13' || (contains(inputs.target, 'pc-windows-msvc') && 'nightly-2026-11-13-x86_64-pc-windows-msvc' || 'nightly-2026-11-13') }}" >> "$GITHUB_ENV"
 
     - name: Install musl tools
       if: inputs.cross_compile != 'true' && inputs.target == 'x86_64-unknown-linux-musl'
@@ -220,14 +220,14 @@ runs:
 
     - name: Setup soldr build cache
       if: inputs.use_soldr == 'true'
-      uses: forge-ci/setup-soldr@8b802fd904bd0881985af22e9d19239249f3145e # setup-soldr#746
+      uses: forge-ci/setup-soldr@b2adb4d556f6a3d73664602d0ea29a8ccaf1da61 # setup-soldr#746
       with:
         job-status: ${{ job.status }} # setup-soldr#559: a failed job saves no build outputs
         cook-delta: false # per-commit delta layer off (setup-soldr#528)
         # Forward the caller's explicit global policy unchanged. Release
         # callers remain read-only on every runner; auto is action-owned.
         save-cache: ${{ inputs.save_cache }}
-        toolchain: 1.100.1
+        toolchain: nightly-2026-11-13
         cross-targets: ${{ inputs.cross_compile == 'true' && inputs.target || '' }}
         cache: true
         solo-toolchain-cache: false # #1677 retires the standalone toolchain archive.

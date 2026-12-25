@@ -66,7 +66,10 @@ fn run_wrapper(
         .arg(echo_shim)
         .arg("7")
         .env_key(zccache_core::config::EnvKey::ZccacheCacheDir, cache_dir)
-        .env_key(zccache_core::config::EnvKey::ZccacheDaemonNamespace, TEST_DAEMON_NAMESPACE)
+        .env_key(
+            zccache_core::config::EnvKey::ZccacheDaemonNamespace,
+            TEST_DAEMON_NAMESPACE,
+        )
         .env_key(zccache_core::config::EnvKey::ZccacheNoSpawn, "1")
         // These tests assert that the refusal contract holds. They must not
         // inherit the sanctioned bypasses they exist to contrast against:

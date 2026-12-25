@@ -554,6 +554,28 @@ impl DaemonServer {
     }
 }
 
+/// Lock-free handle for sampling a running daemon's phase profiler.
+///
+/// See [`DaemonServer::profile_handle`] for why this exists.
+#[doc(hidden)]
+#[derive(Clone)]
+pub struct ProfileHandle {
+    state: Arc<SharedState>,
+}
+
+impl ProfileHandle {
+    /// Snapshot the phase profiler without acquiring any lock.
+    #[must_use]
+    pub fn snapshot(&self) -> super::super::stats::ProfileSnapshot {
+        self.state.profiler.snapshot()
+    }
+
+    /// Zero the phase profiler, e.g. between benchmark batches.
+    pub fn reset(&self) {
+        self.state.profiler.reset();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -664,27 +686,5 @@ mod tests {
             "first compile must see the loaded warm graph instead of the empty default"
         );
         assert!(state.dep_graph_persisted.load(Ordering::Acquire));
-    }
-}
-
-/// Lock-free handle for sampling a running daemon's phase profiler.
-///
-/// See [`DaemonServer::profile_handle`] for why this exists.
-#[doc(hidden)]
-#[derive(Clone)]
-pub struct ProfileHandle {
-    state: Arc<SharedState>,
-}
-
-impl ProfileHandle {
-    /// Snapshot the phase profiler without acquiring any lock.
-    #[must_use]
-    pub fn snapshot(&self) -> super::super::stats::ProfileSnapshot {
-        self.state.profiler.snapshot()
-    }
-
-    /// Zero the phase profiler, e.g. between benchmark batches.
-    pub fn reset(&self) {
-        self.state.profiler.reset();
     }
 }

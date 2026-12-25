@@ -65,7 +65,9 @@ pub fn build_manifest_builder(cache_dir: &NormalizedPath) -> CacheManifestBuilde
         .broker_instance(SHARED_BROKER_INSTANCE)
         .root(
             CacheRootKind::CacheData,
-            path_string(&zccache_core::config::artifacts_dir_from_cache_dir(cache_dir)),
+            path_string(&zccache_core::config::artifacts_dir_from_cache_dir(
+                cache_dir,
+            )),
         )
         .root(CacheRootKind::CacheIndex, path_string(&index_dir))
         .root(CacheRootKind::CacheLogs, path_string(&log_dir))

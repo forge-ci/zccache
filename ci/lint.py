@@ -891,7 +891,7 @@ def lint_clippy_hosted(*, all_platforms: bool = False) -> int:
         (
             "spawn-ownership",
             ["-p", "zccache-daemon-core", "--all-targets", "--features", "test-support",
-             "--", "-A", "clippy::all", "-D", "clippy::disallowed_methods"],
+             "--", "-D", "warnings", "-A", "clippy::all", "-D", "clippy::disallowed_methods"],
         ),
     ]
     jobs: list[tuple[str, list[str]]] = []
@@ -900,15 +900,19 @@ def lint_clippy_hosted(*, all_platforms: bool = False) -> int:
             suffix = f"{pass_name}-{target_args[1]}" if target_args else pass_name
             jobs.append((suffix, cargo_command("clippy", *target_args, *args)))
 
+    base_env = self_build_env()
+    # CI exports RUSTFLAGS="-D warnings", which Cargo hashes into every
+    # dependency. Dylint drops it, so the two could never share one; each pass
+    # denies warnings through its own `--` flags instead (forge-ci/soldr#5277).
+    base_env.pop("RUSTFLAGS", None)
+
     workers = resolve_lint_parallelism(len(jobs))
     if workers <= 1:
         for _, cmd in jobs:
-            result = run_cmd(cmd)
+            result = subprocess.run(cmd, cwd=SCRIPT_DIR, env=_env.child_env(base_env))
             if result.returncode != 0:
                 return result.returncode
         return 0
-
-    base_env = self_build_env()
 
     def _run_one(item: tuple[str, list[str]]) -> tuple[str, int, str]:
         suffix, cmd = item

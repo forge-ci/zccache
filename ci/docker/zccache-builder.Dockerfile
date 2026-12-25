@@ -38,6 +38,10 @@ RUN apt-get update \
         git \
  && rm -rf /var/lib/apt/lists/*
 
+# rust-toolchain.toml in the mounted source selects this nightly; install it here
+# so a run does not download it.
+RUN rustup toolchain install nightly-2026-11-13 --profile minimal
+
 ENV CARGO_TARGET_DIR=/target
 ENV CARGO_HOME=/cargo-home
 

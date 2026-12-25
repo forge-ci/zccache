@@ -134,8 +134,14 @@ fn run_probe(zccache: &Path, tool: &Path, fixture: &Fixture, args: &[&str]) -> O
         .arg(tool)
         .args(args)
         .current_dir(&fixture.build_dir)
-        .env_key(zccache_core::config::EnvKey::ZccacheCacheDir, fixture.cache_dir.path())
-        .env_key(zccache_core::config::EnvKey::ZccacheDaemonNamespace, TEST_DAEMON_NAMESPACE)
+        .env_key(
+            zccache_core::config::EnvKey::ZccacheCacheDir,
+            fixture.cache_dir.path(),
+        )
+        .env_key(
+            zccache_core::config::EnvKey::ZccacheDaemonNamespace,
+            TEST_DAEMON_NAMESPACE,
+        )
         .env_key(zccache_core::config::EnvKey::ZccacheProbeBypass, "1")
         // Keep the non-probe routes from silently succeeding: a daemon the
         // wrapper spawns for itself would make the cached-compile fallback a

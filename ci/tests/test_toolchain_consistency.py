@@ -1,30 +1,31 @@
 """Lockstep tests for zccache's own Rust toolchain declarations (zccache#1365).
 
-The workspace MSRV is a single number declared in many places. This module
-keeps them in lockstep: every file that builds, lints, or documents the
-toolchain used to compile zccache itself must pin the current MSRV, and the
-legacy version may remain only in fixtures that intentionally model another
-compiler.
+Two numbers are declared in many places: the nightly that builds, lints and
+tests zccache, and the stable MSRV the published crate promises. This module
+keeps each in lockstep. The nightly must equal every ``dylints/*`` pin, because
+Clippy and Dylint share compiled dependencies only on one compiler
+(forge-ci/soldr#5277). The legacy version may remain only in fixtures that
+intentionally model another compiler.
 """
 
 from __future__ import annotations
 
+import re
 import subprocess
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 
-EXPECTED = "1.100.1"
+EXPECTED = "nightly-2026-11-13"
+MSRV = "1.100.1"
 LEGACY = "1.95.0"
 
 # Files that build, lint, or document zccache's own toolchain. Each must
 # declare EXPECTED and must not mention LEGACY.
 MUST_PIN: tuple[str, ...] = (
-    "Cargo.toml",  # workspace rust-version
     "rust-toolchain.toml",
-    ".clippy.toml",
     "CLAUDE.md",
-    "docs/ROADMAP.md",
     ".github/actions/build-target/action.yml",
     ".github/workflows/bench-action.yml",
     ".github/workflows/bench-fingerprint.yml",
@@ -39,13 +40,24 @@ MUST_PIN: tuple[str, ...] = (
     # test-action.yml is deliberately absent: setup-soldr reads the pin from
     # rust-toolchain.toml, so the workflow no longer restates the version.
     "ci/docker/zccache-builder.Dockerfile",
-    "ci/docker/soldr-builder.Dockerfile",
-    "ci/docker/runner.Dockerfile",
     "ci/docker/standalone-perf.Dockerfile",
     "ci/docker/profile/Dockerfile.perf-linux",
-    "ci/docker/profile/README.md",
-    "Dockerfile.cc-test",
-    "Dockerfile.jobserver-test",
+)
+
+# Files that declare the MSRV. The runner image and the rollout fixtures it
+# compiles stay on it together, so a benchmark never downloads a toolchain
+# (#1283, #1474); soldr-builder compiles soldr, not zccache.
+MUST_DECLARE_MSRV: tuple[str, ...] = (
+    "Cargo.toml",  # workspace rust-version
+    ".clippy.toml",
+    "crates/zccache-daemon-core/clippy.toml",
+    "CLAUDE.md",
+    "docs/ROADMAP.md",
+    ".github/workflows/ci.yml",  # the `msrv` job
+    "ci/docker/runner.Dockerfile",
+    "ci/docker/soldr-builder.Dockerfile",
+    "perf/fixtures/medium/rust-toolchain.toml",
+    "perf/fixtures/sqlite-link/rust-toolchain.toml",
 )
 
 # Files that intentionally keep LEGACY: audit/plan fixtures with arbitrary
@@ -109,6 +121,45 @@ def test_zccache_own_toolchain_declarations_pin_expected() -> None:
         text = _read(relative)
         assert EXPECTED in text, f"{relative} must declare {EXPECTED}"
         assert LEGACY not in text, f"{relative} still declares {LEGACY}"
+
+
+def test_root_and_dylint_share_one_nightly() -> None:
+    pins = {
+        path.relative_to(ROOT).as_posix(): tomllib.loads(path.read_text(encoding="utf-8"))["toolchain"]["channel"]
+        for path in (ROOT / "rust-toolchain.toml", *ROOT.glob("dylints/*/rust-toolchain.toml"))
+    }
+    assert len(pins) > 1
+    assert set(pins.values()) == {EXPECTED}, pins
+
+
+def test_workspace_crates_may_not_use_unstable_features() -> None:
+    """A nightly root must not leak `#![feature]` into the published crate.
+
+    The `msrv` job's stable compiler rejects it. soldr's `allow_features` key
+    would not add to that: it passes `-Zallow-features`, which stable refuses.
+    """
+    manifest = tomllib.loads(_read("Cargo.toml"))
+    assert "allow_features" not in manifest["workspace"]["metadata"]["soldr"]
+    msrv_job = re.split(r"\n  (?=[a-z])", _read(".github/workflows/ci.yml").split("\n  msrv:\n", 1)[1], maxsplit=1)[0]
+    assert "run: soldr cargo check --workspace\n" in msrv_job
+
+
+def test_msrv_is_declared_in_lockstep() -> None:
+    for relative in MUST_DECLARE_MSRV:
+        assert MSRV in _read(relative), f"{relative} must declare the MSRV {MSRV}"
+
+
+def test_only_the_msrv_job_runs_the_msrv_compiler() -> None:
+    """One stable job proves the promise; a second pin would split the caches."""
+    field = re.compile(rf"(?:toolchain|RUSTUP_TOOLCHAIN): [\"']?{re.escape(MSRV)}")
+    for workflow in sorted((ROOT / ".github").rglob("*.yml")):
+        text = workflow.read_text(encoding="utf-8")
+        if workflow.name == "ci.yml":
+            head, job = text.split("\n  msrv:\n", 1)
+            job, tail = re.split(r"(?m)^(?=  [a-z][a-z0-9-]*:$)", job, maxsplit=1)
+            assert field.search(job), "the msrv job must run the MSRV compiler"
+            text = head + tail
+        assert not field.search(text), f"{workflow.name} runs {MSRV}"
 
 
 def test_legacy_toolchain_remains_only_in_intentional_fixtures() -> None:

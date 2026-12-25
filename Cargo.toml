@@ -123,6 +123,8 @@ zccache-cli = { path = "crates/zccache-cli" }
 zccache-fingerprint = { path = "crates/zccache-fingerprint" }
 
 [workspace.metadata.soldr]
+# No `allow_features` here: soldr passes it as a nightly-only flag, which fails
+# CI's `msrv` job. That job's stable compiler already rejects `#![feature(...)]`.
 targets = [
     "x86_64-unknown-linux-gnu",
     "aarch64-unknown-linux-gnu",
@@ -153,7 +155,7 @@ extra = [
     ["uv", "run", "--no-project", "--python", "3.13", "python", "-m", "ci.lint", "--ci-extras"],
 ]
 
-# The workspace MSRV tracks rust-toolchain.toml. Lint configuration is also
+# The MSRV is older than rust-toolchain.toml's nightly; CI's `msrv` job proves it. Lint configuration is also
 # enforced via CI clippy flags.
 #
 # Test ergonomics live in workspace-root `clippy.toml`

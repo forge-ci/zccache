@@ -1,6 +1,9 @@
 [toolchain]
-channel = "1.100.1"
+# The nightly every dylints/* library pins, so builds, Clippy and Dylint share
+# compiled dependencies (forge-ci/soldr#5277). Bump them together. The published
+# crate's MSRV is Cargo.toml's rust-version, proven by CI's `msrv` job.
+channel = "nightly-2026-11-13"
 profile = "minimal"
 # setup-soldr#334: declare rustfmt and clippy here so setup-soldr installs
-# them during the toolchain phase (matching forge-ci/soldr's 1.100.1 pin).
+# them during the toolchain phase.
 components = ["rustfmt", "clippy"]
