@@ -303,8 +303,16 @@ pub(super) fn remove_aside(
         // On Windows this is how an arriving user shows up.
         return Removal::InUse;
     }
-    let claimed = locks.is_none_or(|locks| locks.claim(&aside).is_ok());
+    let claimed = locks
+        .as_deref_mut()
+        .is_none_or(|locks| locks.claim(&aside).is_ok());
     if !(claimed && still_unused(&aside)) {
+        // Windows cannot rename back a folder with the lock files open in it.
+        if crate::host::is_windows() {
+            if let Some(locks) = locks {
+                locks.release();
+            }
+        }
         // A newcomer may already have made a fresh `path`; the rename then
         // fails and the old tree stays a leftover for a later pass.
         return match std::fs::rename(&aside, path) {

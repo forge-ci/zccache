@@ -251,16 +251,18 @@ fn daemon_whose_store_is_moved_aside_while_locking_claims_the_current_path() {
     let store = top.path().join("v0.0.1");
     let lock_path = store.join(".writer.lock");
     let (from, to) = (store.clone(), top.path().join("moved"));
-    let mut moved = false;
+    let moved = Rc::new(RefCell::new(None));
+    let outcome = Rc::clone(&moved);
     hook::set(move |path| {
-        if path == lock_path && !moved {
-            moved = true;
-            std::fs::rename(&from, &to).unwrap();
+        if path == lock_path && outcome.borrow().is_none() {
+            *outcome.borrow_mut() = Some(std::fs::rename(&from, &to).is_ok());
         }
     });
 
     let _first = CacheRootWriterLock::acquire(&store).unwrap();
 
+    // Windows refuses to move a folder with the lock file open in it.
+    assert_eq!(*moved.borrow(), Some(!crate::host::is_windows()));
     assert!(
         CacheRootWriterLock::acquire(&store).is_err(),
         "two daemons hold the same cache root"
