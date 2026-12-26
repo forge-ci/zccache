@@ -7,7 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rayon::prelude::*;
 use zccache_core::{normalize_for_key, NormalizedPath};
 
-use super::bundle_lock::{lock_bundle_for_read, lock_bundle_for_write};
+use super::bundle_lock::{abandoned_removals, lock_bundle_for_read, lock_bundle_for_write};
 use super::manifest::{
     read_bundle_manifest, safe_join, validate_manifest, write_bundle_manifest,
     RustArtifactBundleLayerKind, RustArtifactBundleManifest, RustBundledArtifact, BUNDLE_FILES_DIR,
@@ -87,6 +87,7 @@ pub fn save_rust_plan_local(
 
     let selected = select_artifacts(plan, candidates, &mut summary);
 
+    remove_abandoned_removals(&bundle_dir);
     let _writing = lock_bundle_for_write(&bundle_dir)?;
     remove_bundle_dir(&bundle_dir)?;
     std::fs::create_dir_all(&files_dir)?;
@@ -507,6 +508,7 @@ pub fn save_rust_plan_delta_local(
     candidates.sort();
     let selected = select_artifacts(plan, candidates, &mut summary);
 
+    remove_abandoned_removals(&delta_bundle_dir);
     let _writing = lock_bundle_for_write(&delta_bundle_dir)?;
     remove_bundle_dir(&delta_bundle_dir)?;
     std::fs::create_dir_all(&delta_files_dir)?;
@@ -691,6 +693,17 @@ pub(super) fn remove_bundle_dir(path: &Path) -> std::io::Result<()> {
         remove_tree(&aside)?;
     }
     Ok(())
+}
+
+/// Delete what killed removers left beside `bundle_dir`, under any key.
+/// Best effort: the next save tries again.
+fn remove_abandoned_removals(bundle_dir: &Path) {
+    let Some(parent) = bundle_dir.parent() else {
+        return;
+    };
+    for (leftover, _lock) in abandoned_removals(parent) {
+        let _ = remove_tree(&leftover);
+    }
 }
 
 fn remove_tree(path: &Path) -> std::io::Result<()> {

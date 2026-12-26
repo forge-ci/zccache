@@ -35,17 +35,13 @@ impl SessionManager {
         let Some(cutoff) = now.checked_sub(self.idle_timeout) else {
             return Vec::new(); // timeout exceeds uptime; nothing can be expired
         };
-        let cap = now.checked_sub(LIVE_CLIENT_REAP_CAP);
         let mut expired = Vec::new();
 
         self.sessions.retain(|id, session| {
             if session.last_activity >= cutoff || self.in_flight.contains_key(id) {
                 return true;
             }
-            let within_cap = cap.is_none_or(|cap| session.last_activity >= cap);
-            let mut pids = session.owner_pids.iter().chain([&session.client_pid]);
-            // PID 0 names no client, and unix reports it alive.
-            if within_cap && pids.any(|&pid| pid != 0 && is_alive(pid)) {
+            if held_by_live_process(session, &is_alive, now) {
                 return true;
             }
             expired.push(session.clone());
@@ -54,6 +50,20 @@ impl SessionManager {
 
         expired
     }
+}
+
+/// Whether a live client or owner still holds `session`. Both reapers ask
+/// this, so that neither closes what the other keeps.
+pub(super) fn held_by_live_process<F>(session: &Session, is_alive: &F, now: Instant) -> bool
+where
+    F: Fn(u32) -> bool,
+{
+    let within_cap = now
+        .checked_sub(LIVE_CLIENT_REAP_CAP)
+        .is_none_or(|cap| session.last_activity >= cap);
+    let mut pids = session.owner_pids.iter().chain([&session.client_pid]);
+    // PID 0 names no client, and unix reports it alive.
+    within_cap && pids.any(|&pid| pid != 0 && is_alive(pid))
 }
 
 impl Drop for InFlight<'_> {

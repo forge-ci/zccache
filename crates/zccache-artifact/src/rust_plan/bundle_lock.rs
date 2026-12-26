@@ -44,6 +44,25 @@ pub(super) fn lock_bundle_for_read(bundle_dir: &Path) -> io::Result<Option<Owned
     }
 }
 
+/// The `<key>.removing` trees under `parent` that no remover is working on:
+/// a remover holds the writer lock of `<key>`, so a free lock means it was
+/// killed. Each comes with that lock, to be held while it is deleted.
+pub(super) fn abandoned_removals(parent: &Path) -> Vec<(NormalizedPath, OwnedFileLock)> {
+    let Ok(entries) = std::fs::read_dir(parent) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name();
+            let key = name.to_str()?.strip_suffix(".removing")?;
+            let file = open_for_lock(&lock_path(&parent.join(key))).ok()?;
+            let lock = kernal_api::platform::fs::try_lock_exclusive_owned(file).ok()?;
+            Some((NormalizedPath::new(entry.path()), lock))
+        })
+        .collect()
+}
+
 fn lock_path(bundle_dir: &Path) -> NormalizedPath {
     let mut name = bundle_dir.as_os_str().to_os_string();
     name.push(".lock");

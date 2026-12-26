@@ -448,7 +448,7 @@ impl SessionManager {
         self.cleanup_expired_unless(|_| false)
     }
 
-    /// Remove sessions whose client PID is no longer alive **and** which have
+    /// Remove sessions with no live client or owner **and** which have
     /// been idle for at least [`DEAD_CLIENT_REAP_GRACE`].
     ///
     /// The idleness half is load-bearing, not belt-and-braces: the owning PID
@@ -468,11 +468,14 @@ impl SessionManager {
     where
         F: Fn(u32) -> bool,
     {
-        let cutoff = Instant::now().checked_sub(grace);
+        let now = Instant::now();
+        let cutoff = now.checked_sub(grace);
         let mut dead = Vec::new();
 
         self.sessions.retain(|id, session| {
-            if self.in_flight.contains_key(id) || is_alive(session.client_pid) {
+            if self.in_flight.contains_key(id)
+                || in_use::held_by_live_process(session, &is_alive, now)
+            {
                 return true;
             }
             // No cutoff means the daemon has been up for less than the grace

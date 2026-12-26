@@ -55,3 +55,25 @@ fn the_next_save_removes_what_a_killed_remover_left() {
 
     assert!(!leftover.exists());
 }
+
+/// The debris of a bundle nobody saves again goes too.
+#[test]
+fn a_later_save_of_another_bundle_removes_the_debris_unless_it_is_being_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    synthetic_target(dir.path());
+    let plan = sample_plan(dir.path(), RustPlanMode::Thin);
+    let cache = dir.path().join("cache");
+    let parent = cache.join("rust-plan");
+    let abandoned = parent.join("gone.removing");
+    let being_removed = parent.join("busy.removing");
+    for leftover in [&abandoned, &being_removed] {
+        super::write(&leftover.join("files/old.rlib"), b"old");
+    }
+    let lock = std::fs::File::create(parent.join("busy.lock")).unwrap();
+    let _held = kernal_api::platform::fs::try_lock_exclusive_owned(lock).unwrap();
+
+    save_rust_plan_local(&plan, &cache).unwrap();
+
+    assert!(!abandoned.exists());
+    assert!(being_removed.exists(), "its remover holds the lock");
+}
