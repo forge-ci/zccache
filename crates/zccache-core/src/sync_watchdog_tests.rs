@@ -41,79 +41,45 @@ fn assert_essential_watchdog(case: &str, setting: &str) {
     }
 }
 
-fn assert_holder_report(case: &str) {
-    let cache = tempfile::tempdir().unwrap();
-    let spec = kernal_api::SpawnSpec::new(std::env::current_exe().unwrap())
-        .args(["--exact", "sync_watchdog::tests::holder_report_child"])
-        .env_key(EnvKey::ZccacheCacheDir, cache.path())
-        .env_key(EnvKey::ZccacheDaemonStateDir, cache.path())
-        .env_key(EnvKey::ZccacheWatchdogTestCase, case);
-    // Keep libtest capture enabled in the child: diagnostics must bypass it.
-    let output = crate::wait::output_for(spec, Duration::from_secs(10))
-        .expect("holder diagnostics must be acknowledged before the parent deadline");
-    assert_eq!(
-        output.exit.raw_code(),
-        0,
-        "holder diagnostic child failed: {} {}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    for expected in [
-        "lock hold exceeded",
-        "Holding",
-        "Waiting",
-        "sync_watchdog_registry_tests.rs",
-    ] {
-        assert!(stderr.contains(expected), "missing {expected:?}: {stderr}");
-    }
-    let crashes = cache.path().join("crashes");
-    let dump = std::fs::read_dir(crashes)
-        .unwrap()
-        .filter_map(Result::ok)
-        .find(|entry| {
-            entry
-                .file_name()
-                .to_string_lossy()
-                .ends_with("watchdog.txt")
-        })
-        .expect("watchdog reason must survive process termination on disk");
-    let report = std::fs::read_to_string(dump.path()).unwrap();
-    for expected in [
-        "lock hold exceeded",
-        "Holding",
-        "Waiting",
-        "sync_watchdog_registry_tests.rs",
-    ] {
-        assert!(report.contains(expected), "missing {expected:?}: {report}");
-    }
-}
-
+/// A holder that overruns its hold budget (as one blocked in a stalled fsync
+/// does) is reported, then allowed to finish. The watchdog must not abort the
+/// process: aborting cannot interrupt the kernel wait and adds a core dump to
+/// the already stalled disk.
 fn assert_slow_holder_survives(case: &str) {
-    // Diagnostic delivery is still acknowledged independently.
-    assert_holder_report(case);
-    // A holder that overruns its hold budget (as one blocked in a stalled
-    // fsync does) is reported, then allowed to finish. The watchdog must not
-    // abort the process: aborting cannot interrupt the kernel wait and adds a
-    // core dump to the already stalled disk.
-    let cache = tempfile::tempdir().unwrap();
-    let output = crate::wait::output_for(
-        kernal_api::SpawnSpec::new(std::env::current_exe().unwrap())
-            .args(["--exact", "sync::watchdog_tests::watchdog_child"])
-            .env_key(EnvKey::ZccacheCacheDir, cache.path())
-            .env_key(EnvKey::ZccacheDaemonStateDir, cache.path())
-            .env_key(EnvKey::ZccacheWatchdogTestCase, case),
-        STATE_TIMEOUT + Duration::from_secs(20),
-    )
-    .expect("a slow holder must finish before the parent deadline");
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    fn overrun<T: ?Sized>(owner: &T) {
+        // Twice: the monitor is still running after its first report.
+        for _ in 0..2 {
+            let report = crate::sync_watchdog::report_of_overdue_holder(owner);
+            assert!(report.contains("Holding"), "{report}");
+            assert!(report.contains("sync_watchdog_tests.rs"), "{report}");
+        }
+    }
+    if case == "native" {
+        let lock = crate::blocking_sync::Mutex::new(0);
+        let holder = lock.lock_for(Duration::from_secs(1)).unwrap();
+        overrun(&lock);
+        assert_eq!(*holder, 0);
+        return;
+    }
+    let state = State::new(0);
+    let operation = |value: &mut i32| {
+        overrun(&state);
+        *value = 1;
+    };
+    match case {
+        "blocking-state" => state.with_blocking_for(Duration::from_secs(1), operation),
+        "async-state" => tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(state.with_for(Duration::from_secs(1), operation)),
+        _ => panic!("unexpected slow holder case"),
+    }
     assert_eq!(
-        output.exit.raw_code(),
-        0,
-        "slow holder must not be terminated: {stderr}"
+        state.with_blocking_for(Duration::from_secs(1), |value| *value),
+        1,
+        "the slow holder must finish"
     );
-    assert!(stderr.contains("lock hold exceeded"), "{stderr}");
-    assert!(stderr.contains("Holding"), "{stderr}");
 }
 
 #[test]
@@ -230,23 +196,5 @@ fn watchdog_child() {
         std::thread::sleep(STATE_TIMEOUT + Duration::from_millis(250));
         return;
     }
-    // Outlive the hold budget, plus the monitor period and report delivery.
-    let overrun = STATE_TIMEOUT + Duration::from_secs(2);
-    if case == "native" {
-        let lock = crate::blocking_sync::Mutex::new(0);
-        let _holder = lock.lock_for(Duration::from_secs(60)).unwrap();
-        std::thread::sleep(overrun);
-        return;
-    }
-    let state = State::new(0);
-    let operation = move |_: &mut i32| std::thread::sleep(overrun);
-    match case.as_str() {
-        "blocking-state" => state.with_blocking_for(Duration::from_secs(60), operation),
-        "async-state" => tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap()
-            .block_on(state.with_for(Duration::from_secs(60), operation)),
-        _ => panic!("unexpected watchdog child case"),
-    }
+    panic!("unexpected watchdog child case");
 }

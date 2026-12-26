@@ -411,11 +411,17 @@ fn install_signal_handler() -> Option<kernal_api::crash::CrashGuard> {
 /// watchdog independently bounds its wait for that worker, so a stuck disk
 /// cannot defer termination. Like panic dumps, persistence is best-effort.
 pub(crate) fn write_watchdog_dump(detail: &str) -> Option<NormalizedPath> {
+    write_watchdog_dump_in(&super::config::crash_dump_dir(), detail)
+}
+
+pub(crate) fn write_watchdog_dump_in(
+    crash_dir: &std::path::Path,
+    detail: &str,
+) -> Option<NormalizedPath> {
     use std::io::Write;
 
-    let crash_dir = super::config::crash_dump_dir();
-    super::config::create_dir_all_private(&crash_dir).ok()?;
-    let path = unique_dump_path(&crash_dir, "watchdog", "txt");
+    super::config::create_dir_all_private(crash_dir).ok()?;
+    let path = unique_dump_path(crash_dir, "watchdog", "txt");
     let mut file = std::fs::File::create(&path).ok()?;
     writeln!(
         file,

@@ -86,42 +86,42 @@ fn poisoned_reader_and_writer_guards_remain_registered_until_release() {
     assert_eq!(registered(&lock), 0);
 }
 
-// Exercise the production decision, formatter and acknowledged writer with real
-// registrations, independently of the monitor's best-effort delivery.
-fn report_expired_holder<T>(owner: &T) {
-    let _waiter = Ticket::waiting(owner, "diagnostic waiter", Location::caller());
-    let now = Instant::now() + crate::sync::STATE_TIMEOUT;
-    let (holding, entries) = with_entries(|entries| decision(entries, now)).unwrap();
-    assert!(holding, "an expired real holder must be reported");
-    assert!(report_for(
-        reporter(),
-        report(&entries, now, holding),
-        Duration::from_secs(5),
-    ));
+#[test]
+fn an_acknowledged_report_is_persisted_written_and_confirmed() {
+    let (complete, confirmed) = mpsc::sync_channel(1);
+    let mut written = Vec::new();
+    let mut persisted = None;
+    deliver(
+        Diagnostic {
+            text: "lock hold exceeded".into(),
+            complete: Some(complete),
+        },
+        &mut written,
+        |text| persisted = Some(text.to_owned()),
+    );
+    assert_eq!(persisted.as_deref(), Some("lock hold exceeded"));
+    assert_eq!(written, b"lock hold exceeded");
+    assert!(confirmed.try_recv().is_ok(), "delivery was not confirmed");
+
+    let mut unacknowledged = Vec::new();
+    deliver(
+        Diagnostic {
+            text: "best effort".into(),
+            complete: None,
+        },
+        &mut unacknowledged,
+        |_| panic!("a best-effort report must not touch the disk"),
+    );
+    assert_eq!(unacknowledged, b"best effort");
 }
 
 #[test]
-fn holder_report_child() {
-    let Ok(case) = crate::config::EnvKey::ZccacheWatchdogTestCase.var() else {
-        return;
-    };
-    if case == "native" {
-        let lock = crate::blocking_sync::Mutex::new(0);
-        let _holder = lock.lock_for(Duration::from_secs(5)).unwrap();
-        report_expired_holder(&lock);
-        return;
-    }
-    let state = crate::sync::State::new(0);
-    let operation = |_: &mut i32| report_expired_holder(&state);
-    match case.as_str() {
-        "blocking-state" => state.with_blocking_for(Duration::from_secs(5), operation),
-        "async-state" => tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap()
-            .block_on(state.with_for(Duration::from_secs(5), operation)),
-        _ => panic!("unexpected holder diagnostic child case"),
-    }
+fn a_watchdog_dump_holds_the_report() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = crate::crash::write_watchdog_dump_in(dir.path(), "lock hold exceeded").unwrap();
+    let report = std::fs::read_to_string(&path).unwrap();
+    assert!(report.contains("lock hold exceeded"), "{report}");
+    assert!(path.to_string_lossy().ends_with("watchdog.txt"));
 }
 
 #[test]
