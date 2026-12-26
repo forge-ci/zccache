@@ -102,17 +102,49 @@ fn an_acknowledged_report_is_persisted_written_and_confirmed() {
     assert_eq!(persisted.as_deref(), Some("lock hold exceeded"));
     assert_eq!(written, b"lock hold exceeded");
     assert!(confirmed.try_recv().is_ok(), "delivery was not confirmed");
+}
 
-    let mut unacknowledged = Vec::new();
+/// zccache#2513: the monitor and `warn_acquisition` send no acknowledgement,
+/// and a daemon's stderr is discarded, so their reports must reach the disk.
+#[test]
+fn a_production_report_is_persisted_too() {
+    let mut written = Vec::new();
+    let mut persisted = None;
     deliver(
         Diagnostic {
-            text: "best effort".into(),
+            text: "lock wait exceeded".into(),
             complete: None,
         },
-        &mut unacknowledged,
-        |_| panic!("a best-effort report must not touch the disk"),
+        &mut written,
+        |text| persisted = Some(text.to_owned()),
     );
-    assert_eq!(unacknowledged, b"best effort");
+    assert_eq!(persisted.as_deref(), Some("lock wait exceeded"));
+    assert_eq!(written, b"lock wait exceeded");
+}
+
+#[test]
+fn watchdog_dumps_are_bounded_in_size_and_count() {
+    let dir = tempfile::tempdir().unwrap();
+    let crashes = dir.path();
+    let panic_dump = crashes.join("crash-1-zccache-panic.txt");
+    std::fs::write(&panic_dump, "a real crash").unwrap();
+
+    // Two bytes each, so a cut inside a character would show.
+    let huge = "\u{e9}".repeat(200_000);
+    for _ in 0..12 {
+        crate::crash::write_watchdog_dump_in(crashes, &huge).unwrap();
+    }
+
+    let kept: Vec<_> = std::fs::read_dir(crashes.join("watchdog"))
+        .expect("lock reports have their own folder")
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(kept.len(), 5, "{kept:?}");
+    for path in kept {
+        let text = std::fs::read_to_string(&path).expect("valid UTF-8");
+        assert!(text.len() <= 65 * 1024, "{} bytes", text.len());
+    }
+    assert!(panic_dump.is_file(), "a lock report must not evict a crash");
 }
 
 #[test]
@@ -120,7 +152,18 @@ fn a_watchdog_dump_holds_the_report() {
     let dir = tempfile::tempdir().unwrap();
     let path = crate::crash::write_watchdog_dump_in(dir.path(), "lock hold exceeded").unwrap();
     let report = std::fs::read_to_string(&path).unwrap();
-    assert!(report.contains("lock hold exceeded"), "{report}");
+    // Exactly a header and the report: no environment or arguments are added.
+    let header = format!(
+        "Version: {}\nPID: {}\n",
+        env!("CARGO_PKG_VERSION"),
+        std::process::id()
+    );
+    assert!(report.starts_with("zccache "), "{report}");
+    assert!(
+        report.ends_with(&format!("{header}Reason: lock hold exceeded\n")),
+        "{report}"
+    );
+    assert_eq!(report.lines().count(), 4, "{report}");
     assert!(path.to_string_lossy().ends_with("watchdog.txt"));
 }
 

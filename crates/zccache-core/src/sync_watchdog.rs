@@ -90,21 +90,27 @@ fn reporter() -> &'static SyncSender<Diagnostic> {
                     };
                     // Direct I/O survives libtest capture. Only this dedicated
                     // writer can block on the sink.
-                    deliver(diagnostic, &mut std::io::stderr(), |text| {
-                        let _ = crate::crash::write_watchdog_dump(text);
-                    });
+                    deliver(diagnostic, &mut std::io::stderr(), persist);
                 }
             });
         sender
     })
 }
 
-/// An acknowledged report is persisted first, then written, then confirmed.
-fn deliver(diagnostic: Diagnostic, sink: &mut dyn std::io::Write, persist: impl FnOnce(&str)) {
-    if diagnostic.complete.is_some() {
-        persist(&diagnostic.text);
+fn persist(text: &str) {
+    // This crate's own tests must not write into the developer's cache.
+    #[cfg(test)]
+    if crate::config::EnvKey::ZccacheCacheDir.var().is_err() {
+        return;
     }
+    let _ = crate::crash::write_watchdog_dump(text);
+}
+
+/// A report is written, then persisted, then confirmed. The sink comes first:
+/// a stalled disk is what the watchdog most often has to report.
+fn deliver(diagnostic: Diagnostic, sink: &mut dyn std::io::Write, persist: impl FnOnce(&str)) {
     let _ = sink.write_all(diagnostic.text.as_bytes());
+    persist(&diagnostic.text);
     if let Some(complete) = diagnostic.complete {
         let _ = complete.try_send(());
     }

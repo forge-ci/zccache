@@ -405,33 +405,46 @@ fn install_signal_handler() -> Option<kernal_api::crash::CrashGuard> {
     }
 }
 
-/// Preserve a fatal synchronization report outside stderr (#2064).
+/// Where lock reports go, under the crash folder. Apart from the crash dumps:
+/// a lock report is not a crash, and must neither be announced as one nor
+/// push one out.
+const WATCHDOG_DUMP_DIR: &str = "watchdog";
+/// Newest lock reports kept.
+const WATCHDOG_DUMP_KEEP: usize = 5;
+/// Longest report kept, in bytes; the rest is cut off.
+const WATCHDOG_DUMP_MAX_BYTES: usize = 64 * 1024;
+
+/// Keep a lock watchdog report outside stderr, which a daemon discards (#2513).
 ///
-/// Only the diagnostic worker calls this, in normal thread context. The
-/// watchdog independently bounds its wait for that worker, so a stuck disk
-/// cannot defer termination. Like panic dumps, persistence is best-effort.
+/// Only the diagnostic worker calls this, in normal thread context, so a stuck
+/// disk holds up nothing but further reports. Best-effort. The text holds the
+/// registered lock sites, ages and thread names: no environment, no arguments.
 pub(crate) fn write_watchdog_dump(detail: &str) -> Option<NormalizedPath> {
     write_watchdog_dump_in(&super::config::crash_dump_dir(), detail)
 }
 
-pub(crate) fn write_watchdog_dump_in(
-    crash_dir: &std::path::Path,
-    detail: &str,
-) -> Option<NormalizedPath> {
+pub(crate) fn write_watchdog_dump_in(crash_dir: &Path, detail: &str) -> Option<NormalizedPath> {
     use std::io::Write;
 
-    super::config::create_dir_all_private(crash_dir).ok()?;
-    let path = unique_dump_path(crash_dir, "watchdog", "txt");
+    let dir = crash_dir.join(WATCHDOG_DUMP_DIR);
+    super::config::create_dir_all_private(&dir).ok()?;
+    let mut end = detail.len().min(WATCHDOG_DUMP_MAX_BYTES);
+    while !detail.is_char_boundary(end) {
+        end -= 1;
+    }
+    let path = unique_dump_path(&dir, "watchdog", "txt");
     let mut file = std::fs::File::create(&path).ok()?;
     writeln!(
         file,
-        "zccache {} crash report (watchdog)\nVersion: {}\nPID: {}\nReason: {detail}",
+        "zccache {} crash report (watchdog)\nVersion: {}\nPID: {}\nReason: {}",
         bin_stem(),
         env!("CARGO_PKG_VERSION"),
         std::process::id(),
+        &detail[..end],
     )
     .ok()?;
     file.sync_all().ok()?;
+    prune_crash_dumps(&dir, WATCHDOG_DUMP_KEEP);
     Some(NormalizedPath::from(path))
 }
 
@@ -688,6 +701,8 @@ fn prune_crash_dumps(crash_dir: &Path, keep: usize) {
 /// the number of `.txt`/`.dmp` files deleted.
 pub fn clear_crash_dumps() -> usize {
     let crash_dir = super::config::crash_dump_dir();
+    // Lock reports go too.
+    prune_crash_dumps(&crash_dir.join(WATCHDOG_DUMP_DIR), 0);
     let entries = match std::fs::read_dir(&crash_dir) {
         Ok(e) => e,
         Err(_) => return 0,

@@ -791,12 +791,13 @@ cache-root writer lock and every subsequent start fails (issue #1903).
 
 ### Crash Dumper (shared with CLI)
 
-Fatal synchronization watchdog reports also persist as `crash-*-watchdog.txt`
-before the diagnostic worker writes stderr (#2064). They retain holder/waiter
-sites and budgets when that stderr write blocks. Persistence is best-effort:
-an earlier report may already have blocked the worker. The independent watchdog
-still waits at most 250 ms for diagnostics before aborting; a blocked disk can
-prevent a report, but cannot prevent termination. Panic/native capture remains
+Every lock watchdog report is written to stderr and then kept as
+`crashes/watchdog/crash-*-watchdog.txt` (#2064, #2513), because a daemon's
+stderr is discarded. The newest five are kept, each at most 64 KiB; they are
+not counted or announced as crashes and `zccache crashes --clear` removes them.
+They hold lock sites, ages and thread names, never environment values.
+Persistence is best-effort and runs on the diagnostic worker, so a blocked
+stderr or disk can prevent a file but never holds up the monitor. Panic/native capture remains
 separate. Wrapper no-verdict errors point to `zccache crashes` and `zccache status`.
 SIGKILL/OOM cannot run an in-process crash handler; retain host/cgroup evidence
 when no dump exists. The OBS/CEF shared disconnect cause is still unconfirmed.
