@@ -394,6 +394,12 @@ and their parent directories. Snapshot export and import drain their checkpoint
 syncs before publishing the completed snapshot directory. Power loss can still
 discard artifact payloads or journal batches that the OS has yet to write back.
 
+When 2048 batches have accumulated, the daemon folds them into one ordinary
+batch, deletions included, and leaves the checkpoint alone (#2520). The
+checkpoint has one fixed name, so where stores are published as filesystem
+layers a newer layer would hide an older one; batch names are unique and merge.
+Two layers that change the same key keep the later write.
+
 Startup schedules legacy imports even without a new compile. The blocking
 writer reads the old index/context snapshot before publishing a base checkpoint,
 so deferred loading cannot hide older entries. The first base also includes live
