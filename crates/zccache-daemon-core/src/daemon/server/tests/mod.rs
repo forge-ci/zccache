@@ -22,8 +22,8 @@ mod cross_worktree_depfile;
 #[cfg(target_os = "linux")]
 mod cross_worktree_embedded_env;
 mod deferred_cold_path;
-#[cfg(unix)]
 mod depfile_dir_claim;
+#[cfg(unix)]
 mod depfile_edge_2091;
 #[cfg(unix)]
 mod depfile_followups_2103;
