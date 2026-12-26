@@ -55,8 +55,9 @@ use kernal_api::platform::fs::LinkKind;
 use crate::NormalizedPath;
 
 use super::store_reclaim::{
-    fetch_in_use, is_root_marker, marker_in_use, remove_aside, remove_leftovers, store_roots,
-    ClaimError, Removal, StoreLocks, FETCH_DIR_NAME,
+    fetch_reclaimable, is_root_marker, marker_in_use, may_exist, remove_aside, remove_leftovers,
+    rust_artifact_dirs, store_roots, ClaimError, Removal, StoreLocks, FETCH_DIR_NAME,
+    FETCH_FIRST_SEEN_MARKER_FILE, FETCH_LAST_USED_MARKER_FILE,
 };
 
 /// Name of the lock file a live daemon holds for as long as it writes to a
@@ -255,7 +256,9 @@ pub fn file_link_count(path: &Path) -> Option<u64> {
 ///    `kernal_api::platform::fs::extent_sharing` reports `Exclusive` (a
 ///    reflinked or snapshot-shared file frees nothing).
 /// 6. `fetch/` is skipped by the walk and reclaimed as a whole once its
-///    marker is older than `max_age`.
+///    marker is older than `max_age`; without a marker, 30 days after the
+///    sweep first saw it. A `rust-artifacts/` with a marker is treated the
+///    same way.
 /// 7. Directories that end up empty are removed bottom-up. If nothing but
 ///    `.writer.lock` / `.last-active` remains in the store roots, the whole
 ///    store directory is renamed aside, checked again and removed.
@@ -312,7 +315,19 @@ pub fn sweep_retired_version_store_with_mode(
         return report;
     }
 
-    sweep_directory_contents(store, &roots, now, max_age, mode, &mut report);
+    let Ok(mut marked) = rust_artifact_dirs(store) else {
+        report.failed += 1;
+        return report;
+    };
+    marked.retain(|dir| may_exist(&dir.join(FETCH_LAST_USED_MARKER_FILE)));
+    for dir in &marked {
+        let marker = dir.join(FETCH_LAST_USED_MARKER_FILE);
+        if !marker_in_use(&marker, now, max_age, true) {
+            reclaim_cli_cache(top, dir, now, max_age, true, &mut report);
+        }
+    }
+
+    sweep_directory_contents(store, &roots, &marked, now, max_age, mode, &mut report);
     for root in &roots {
         sweep_fetch_cache(top, root, now, max_age, &mut report);
     }
@@ -371,7 +386,8 @@ fn only_markers_remain(store: &Path) -> bool {
     store_roots(store).is_ok_and(|roots| only_markers(store, &roots))
 }
 
-/// Reclaim the CLI-only `fetch/` cache of one store root once it is idle.
+/// Reclaim the CLI-only `fetch/` cache of one store root once it is idle. A
+/// cache without a marker is dated from the first pass that meets it.
 fn sweep_fetch_cache(
     top: &Path,
     root: &Path,
@@ -380,29 +396,58 @@ fn sweep_fetch_cache(
     report: &mut RetiredStoreSweepReport,
 ) {
     let fetch = root.join(FETCH_DIR_NAME);
+    let first_seen = root.join(FETCH_FIRST_SEEN_MARKER_FILE);
+    let marked = may_exist(&fetch.join(FETCH_LAST_USED_MARKER_FILE));
+    if marked || !may_exist(&fetch) {
+        // Stale once there is a marker or no cache: a later cache starts anew.
+        let _ = std::fs::remove_file(&first_seen);
+    }
     if !matches!(
         kernal_api::platform::fs::classify(&fetch),
         Ok(LinkKind::Regular)
-    ) || fetch_in_use(root, now, max_age, true)
-    {
+    ) {
         return;
     }
+    if !marked && !may_exist(&first_seen) {
+        if std::fs::write(&first_seen, b"").is_err() {
+            report.failed += 1;
+        }
+        return;
+    }
+    if fetch_reclaimable(root, now, max_age)
+        && reclaim_cli_cache(top, &fetch, now, max_age, marked, report)
+    {
+        let _ = std::fs::remove_file(&first_seen);
+    }
+}
+
+/// Rename an idle CLI cache aside, look for a new user, then delete it.
+/// `marked` says whether it had a marker when it was judged idle.
+fn reclaim_cli_cache(
+    top: &Path,
+    dir: &Path,
+    now: SystemTime,
+    max_age: Duration,
+    marked: bool,
+    report: &mut RetiredStoreSweepReport,
+) -> bool {
     let removal = remove_aside(
         top,
-        &fetch,
+        dir,
         None,
         |aside| {
             !marker_in_use(
-                &aside.join(super::store_reclaim::FETCH_LAST_USED_MARKER_FILE),
+                &aside.join(FETCH_LAST_USED_MARKER_FILE),
                 now,
                 max_age,
-                true,
+                marked,
             )
         },
-        // Count what goes. The marker is stale, so everything is idle.
+        // Count what goes. Everything in it is idle.
         |aside| {
             sweep_directory_contents(
                 aside,
+                &[],
                 &[],
                 now,
                 Duration::ZERO,
@@ -414,6 +459,7 @@ fn sweep_fetch_cache(
     if removal == Removal::Failed {
         report.failed += 1;
     }
+    removal == Removal::Removed
 }
 
 /// Sweep every `v<X.Y.Z>` child of `top_level` strictly older than `keep`.
@@ -460,6 +506,7 @@ pub fn sweep_retired_version_stores_in_with_mode(
 fn sweep_directory_contents(
     dir: &Path,
     roots: &[NormalizedPath],
+    skip: &[NormalizedPath],
     now: SystemTime,
     max_age: Duration,
     mode: RetiredSweepMode,
@@ -487,6 +534,9 @@ fn sweep_directory_contents(
             continue;
         }
         let path = entry.path();
+        if skip.iter().any(|kept| **kept == *path) {
+            continue;
+        }
         let kind = match kernal_api::platform::fs::classify(&path) {
             Ok(kind) => kind,
             Err(_) => {
@@ -508,7 +558,7 @@ fn sweep_directory_contents(
             }
         };
         if is_dir {
-            sweep_directory_contents(&path, roots, now, max_age, mode, report);
+            sweep_directory_contents(&path, roots, skip, now, max_age, mode, report);
             if is_dir_empty(&path) {
                 let _ = std::fs::remove_dir(&path);
             }

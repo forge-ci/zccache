@@ -475,9 +475,11 @@ direct connect.
 The daemon writes an advisory `<top-level>/last-version.txt` on bind
 (diagnostics / warm-start hint, never authoritative). `zccache clear` prunes
 stale sibling `v<MAJOR.MINOR.PATCH>` dirs, **skipping** the current version and
-any version whose daemon still holds its files (a live-daemon dir's removal
-fails on Windows and is retried next prune — `clear` never nukes a running
-daemon's state).
+any version in use (#2509): a held `.writer.lock` in the store or a scope, or a
+`fetch/` or `rust-artifacts/` cache whose `.last-used` marker is under 72 hours
+old. A `fetch/` tree **without** a marker (written by an older release) is
+removed by `clear`. The daemon's retired-store sweep instead keeps such a tree
+until 30 days after it first saw it (`.fetch-first-seen`).
 
 ### Spawn single-flight & takeover
 

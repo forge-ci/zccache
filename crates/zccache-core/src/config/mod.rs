@@ -17,7 +17,10 @@ pub mod paths;
 pub mod resolve;
 pub mod retired_store;
 pub(crate) mod store_reclaim;
-pub use store_reclaim::{touch_fetch_activity_marker, FETCH_LAST_USED_MARKER_FILE};
+pub use store_reclaim::{
+    is_reclaim_leftover_name, retained_cache_dirs, touch_cli_cache_marker,
+    touch_fetch_activity_marker, FETCH_LAST_USED_MARKER_FILE,
+};
 pub mod scope;
 mod test_harness_admission;
 

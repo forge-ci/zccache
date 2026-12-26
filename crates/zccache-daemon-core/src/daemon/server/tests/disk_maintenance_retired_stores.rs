@@ -211,3 +211,24 @@ fn issue_1687_reflink_shared_cache_file_is_not_reclaimable() {
     );
     assert_eq!(std::fs::read(&restored).unwrap().len(), 256 * 1024);
 }
+
+/// #2509: bytes the sweep will not remove yet must not push live entries out,
+/// and a leftover it has not managed to delete must stay visible.
+#[test]
+fn issue_2509_retired_store_bytes_skip_kept_trees_and_count_leftovers() {
+    let root = tempfile::tempdir().unwrap();
+    let top_level = root.path().to_path_buf();
+    let fetch = top_level.join("v0.0.1").join("fetch");
+    std::fs::create_dir_all(&fetch).unwrap();
+    std::fs::write(fetch.join("tool"), vec![0_u8; 65_536]).unwrap();
+    assert_eq!(
+        retired_store_bytes(&top_level, "v1.0.0"),
+        0,
+        "an unmarked fetch tree is kept, so it cannot be reclaimed now"
+    );
+
+    let leftover = top_level.join(".reclaim-1-0");
+    std::fs::create_dir_all(&leftover).unwrap();
+    std::fs::write(leftover.join("blob"), vec![0_u8; 65_536]).unwrap();
+    assert!(retired_store_bytes(&top_level, "v1.0.0") >= 65_536);
+}

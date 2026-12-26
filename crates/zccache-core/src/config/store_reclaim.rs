@@ -1,8 +1,8 @@
 //! Deleting a `v<VERSION>` store only while nobody uses it (zccache#2509).
 //!
 //! A store's users are daemons, which hold `.writer.lock` in the store root
-//! or in `scopes/<id>/`, and the CLI-only `fetch/` cache, which stamps
-//! [`FETCH_LAST_USED_MARKER_FILE`]. A deletion claims every writer lock
+//! or in `scopes/<id>/`, and the CLI-only caches `fetch/` and
+//! `rust-artifacts/`, which stamp [`FETCH_LAST_USED_MARKER_FILE`]. A deletion claims every writer lock
 //! (creating missing ones), renames the tree aside, checks again under the
 //! new name, and only then deletes. Anything that cannot be read counts as
 //! in use.
@@ -38,8 +38,18 @@ pub(super) const FETCH_DIR_NAME: &str = "fetch";
 /// Name of the marker `zccache fetch` stamps inside `fetch/`.
 pub const FETCH_LAST_USED_MARKER_FILE: &str = ".last-used";
 
-/// How long after its last use a `fetch/` cache counts as in use.
+/// How long after its last use a CLI-only cache counts as in use.
 pub(super) const FETCH_IDLE_AGE: Duration = Duration::from_secs(72 * 60 * 60);
+
+/// Default directory of the CLI-only `zccache rust-plan` bundle cache.
+const RUST_ARTIFACTS_DIR_NAME: &str = "rust-artifacts";
+
+/// Written beside a `fetch/` cache without a marker when the sweep first
+/// meets it.
+pub(super) const FETCH_FIRST_SEEN_MARKER_FILE: &str = ".fetch-first-seen";
+
+/// How long the sweep keeps an unmarked `fetch/` cache after first seeing it.
+const UNMARKED_FETCH_GRACE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 const RECLAIM_LOCK_FILE_NAME: &str = ".reclaim.lock";
 const LEFTOVER_PREFIX: &str = ".reclaim-";
@@ -49,14 +59,91 @@ const LEFTOVER_PREFIX: &str = ".reclaim-";
 /// # Errors
 /// Returns any I/O error from creating the marker or setting its mtime.
 pub fn touch_fetch_activity_marker(store: &Path) -> io::Result<()> {
-    let fetch = store.join(FETCH_DIR_NAME);
-    std::fs::create_dir_all(&fetch)?;
+    touch_cli_cache_marker(&store.join(FETCH_DIR_NAME))
+}
+
+/// Record that a CLI is using the cache in `cache_dir`, creating it.
+///
+/// # Errors
+/// Returns any I/O error from creating the marker or setting its mtime.
+pub fn touch_cli_cache_marker(cache_dir: &Path) -> io::Result<()> {
+    std::fs::create_dir_all(cache_dir)?;
     let file = std::fs::OpenOptions::new()
         .create(true)
         .write(true)
         .truncate(true)
-        .open(fetch.join(FETCH_LAST_USED_MARKER_FILE))?;
+        .open(cache_dir.join(FETCH_LAST_USED_MARKER_FILE))?;
     file.set_modified(SystemTime::now())
+}
+
+/// Whether `path` exists, or that cannot be ruled out.
+pub(super) fn may_exist(path: &Path) -> bool {
+    !matches!(
+        std::fs::symlink_metadata(path),
+        Err(error) if error.kind() == io::ErrorKind::NotFound
+    )
+}
+
+/// The `rust-artifacts/` directories below every root of `store`, including
+/// those of named daemons (`daemon-state/<namespace>/`).
+pub(super) fn rust_artifact_dirs(store: &Path) -> io::Result<Vec<NormalizedPath>> {
+    let mut dirs = Vec::new();
+    for root in store_roots(store)? {
+        dirs.push(root.join(RUST_ARTIFACTS_DIR_NAME));
+        match std::fs::read_dir(root.join("daemon-state")) {
+            Ok(entries) => {
+                for entry in entries {
+                    dirs.push(NormalizedPath::new(
+                        entry?.path().join(RUST_ARTIFACTS_DIR_NAME),
+                    ));
+                }
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    dirs.retain(|dir| may_exist(dir));
+    Ok(dirs)
+}
+
+/// Whether the sweep may reclaim the `fetch/` cache of `root`: its marker is
+/// `max_age` old, or it has none and was first seen 30 days ago.
+pub(super) fn fetch_reclaimable(root: &Path, now: SystemTime, max_age: Duration) -> bool {
+    let marker = root.join(FETCH_DIR_NAME).join(FETCH_LAST_USED_MARKER_FILE);
+    if may_exist(&marker) {
+        !marker_in_use(&marker, now, max_age, true)
+    } else {
+        let first_seen = root.join(FETCH_FIRST_SEEN_MARKER_FILE);
+        !marker_in_use(&first_seen, now, UNMARKED_FETCH_GRACE, true)
+    }
+}
+
+/// The directories at or below `tree` (a store or a leftover of a cleaner)
+/// that the cleanup keeps for now, so their bytes cannot be reclaimed.
+#[must_use]
+pub fn retained_cache_dirs(tree: &Path, now: SystemTime, max_age: Duration) -> Vec<NormalizedPath> {
+    let stamped =
+        |dir: &Path| marker_in_use(&dir.join(FETCH_LAST_USED_MARKER_FILE), now, max_age, false);
+    if stamped(tree) {
+        return vec![NormalizedPath::new(tree)];
+    }
+    let (Ok(roots), Ok(mut kept)) = (store_roots(tree), rust_artifact_dirs(tree)) else {
+        return vec![NormalizedPath::new(tree)];
+    };
+    kept.retain(|dir| stamped(dir));
+    for root in roots {
+        let fetch = root.join(FETCH_DIR_NAME);
+        if may_exist(&fetch) && !fetch_reclaimable(&root, now, max_age) {
+            kept.push(fetch);
+        }
+    }
+    kept
+}
+
+/// Whether `name` is a tree a cleaner renamed aside.
+#[must_use]
+pub fn is_reclaim_leftover_name(name: &str) -> bool {
+    name != RECLAIM_LOCK_FILE_NAME && name.starts_with(LEFTOVER_PREFIX)
 }
 
 /// Whether the marker at `path` was stamped less than `max_age` ago, or
@@ -241,12 +328,7 @@ pub(super) fn remove_leftovers(top: &Path) {
     let leftovers: Vec<NormalizedPath> = entries
         .flatten()
         .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-        .filter(|entry| {
-            entry
-                .file_name()
-                .to_string_lossy()
-                .starts_with(LEFTOVER_PREFIX)
-        })
+        .filter(|entry| is_reclaim_leftover_name(&entry.file_name().to_string_lossy()))
         .map(|entry| entry.path().into())
         .collect();
     if leftovers.is_empty() {
@@ -257,7 +339,8 @@ pub(super) fn remove_leftovers(top: &Path) {
     };
     for leftover in leftovers {
         let mut locks = StoreLocks::default();
-        if locks.claim(&leftover).is_err() {
+        // A tree that could not be renamed back may still have a user.
+        if locks.claim(&leftover).is_err() || any_cli_cache_in_use(&leftover) {
             continue;
         }
         if crate::host::is_windows() {
@@ -273,30 +356,45 @@ pub(super) fn remove_leftovers(top: &Path) {
 /// versions that are not running now.
 pub(super) fn remove_unused_store(top: &Path, store: &Path) -> Removal {
     let mut locks = StoreLocks::default();
-    if locks.claim(store).is_err() || any_fetch_in_use(store) {
+    if locks.claim(store).is_err() || any_cli_cache_in_use(store) {
         return Removal::InUse;
     }
     remove_aside(
         top,
         store,
         Some(&mut locks),
-        |aside| !any_fetch_in_use(aside),
+        |aside| !any_cli_cache_in_use(aside),
         |_| {},
     )
 }
 
-fn any_fetch_in_use(store: &Path) -> bool {
+/// Whether a CLI cache at or below `store` was used recently. A cache
+/// without a marker does not count.
+fn any_cli_cache_in_use(store: &Path) -> bool {
     let now = SystemTime::now();
-    store_roots(store).map_or(true, |roots| {
-        roots
+    let stamped = |dir: &Path| {
+        marker_in_use(
+            &dir.join(FETCH_LAST_USED_MARKER_FILE),
+            now,
+            FETCH_IDLE_AGE,
+            false,
+        )
+    };
+    let (Ok(roots), Ok(rust_dirs)) = (store_roots(store), rust_artifact_dirs(store)) else {
+        return true;
+    };
+    stamped(store)
+        || rust_dirs.iter().any(|dir| stamped(dir))
+        || roots
             .iter()
             .any(|root| fetch_in_use(root, now, FETCH_IDLE_AGE, false))
-    })
 }
 
 /// Whether `name` is a store-root file that is not cached content.
 pub(super) fn is_root_marker(name: &OsStr) -> bool {
-    name == WRITER_LOCK_FILE_NAME || name == LAST_ACTIVE_MARKER_FILE
+    name == WRITER_LOCK_FILE_NAME
+        || name == LAST_ACTIVE_MARKER_FILE
+        || name == FETCH_FIRST_SEEN_MARKER_FILE
 }
 
 #[cfg(test)]

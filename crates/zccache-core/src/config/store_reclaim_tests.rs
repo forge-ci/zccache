@@ -291,3 +291,138 @@ fn a_recently_active_scope_keeps_the_store_in_a_routine_sweep() {
 
     assert!(blob.exists());
 }
+
+/// A `rust-plan` bundle, as the CLI lays it out below a store root.
+fn rust_bundle(artifacts_dir: &Path, marker_age: Option<Duration>) -> PathBuf {
+    let bundle = artifacts_dir
+        .join("rust-plan")
+        .join("key")
+        .join("manifest.json");
+    aged_file(&bundle);
+    if let Some(age) = marker_age {
+        let marker = artifacts_dir.join(".last-used");
+        aged_file(&marker);
+        set_age(&marker, age);
+    }
+    bundle
+}
+
+#[test]
+fn a_rust_plan_bundle_in_use_survives_sweep_and_clear() {
+    for below in [
+        "rust-artifacts",
+        "daemon-state/ns/rust-artifacts",
+        "scopes/a/rust-artifacts",
+    ] {
+        let top = tempfile::tempdir().unwrap();
+        let (store, _) = store_with_data(top.path());
+        let bundle = rust_bundle(&store.join(below), Some(Duration::from_secs(60)));
+
+        sweep(top.path(), RetiredSweepMode::Routine);
+        sweep(top.path(), RetiredSweepMode::Pressure);
+        assert!(bundle.exists(), "sweep removed a bundle in use at {below}");
+        assert_eq!(clear(top.path()).skipped, vec!["v0.0.1".to_string()]);
+        assert!(bundle.exists(), "clear removed a bundle in use at {below}");
+    }
+}
+
+#[test]
+fn rust_plan_arriving_between_clear_check_and_removal_keeps_its_bundle() {
+    let top = tempfile::tempdir().unwrap();
+    let (store, _) = store_with_data(top.path());
+    let artifacts_dir = store.join("rust-artifacts");
+    let bundle = rust_bundle(&artifacts_dir, Some(OLD));
+    let (watched, marker) = (store.clone(), artifacts_dir.join(".last-used"));
+    hook::set(move |path| {
+        if path == watched {
+            set_age(&marker, Duration::ZERO);
+        }
+    });
+
+    clear(top.path());
+
+    assert!(bundle.exists(), "clear removed a bundle during a restore");
+}
+
+#[test]
+fn rust_plan_arriving_between_sweep_check_and_removal_keeps_its_bundle() {
+    let top = tempfile::tempdir().unwrap();
+    let (store, _) = store_with_data(top.path());
+    let artifacts_dir = store.join("rust-artifacts");
+    let bundle = rust_bundle(&artifacts_dir, Some(OLD));
+    let (watched, marker) = (artifacts_dir.clone(), artifacts_dir.join(".last-used"));
+    hook::set(move |path| {
+        if path.starts_with(&watched) {
+            set_age(&marker, Duration::ZERO);
+        }
+    });
+
+    sweep(top.path(), RetiredSweepMode::Pressure);
+
+    assert!(bundle.exists(), "sweep removed a bundle during a restore");
+}
+
+#[test]
+fn an_idle_rust_plan_bundle_is_reclaimed() {
+    let top = tempfile::tempdir().unwrap();
+    let store = top.path().join("v0.0.1");
+    rust_bundle(&store.join("rust-artifacts"), Some(OLD));
+
+    sweep(top.path(), RetiredSweepMode::Routine);
+
+    assert!(!store.exists());
+}
+
+#[test]
+fn an_unmarked_fetch_tree_is_reclaimed_thirty_days_after_it_is_first_seen() {
+    let top = tempfile::tempdir().unwrap();
+    let store = top.path().join("v0.0.1");
+    let tool = fetch_tree(&store, None);
+    let first_seen = store.join(".fetch-first-seen");
+
+    sweep(top.path(), RetiredSweepMode::Pressure);
+    assert!(first_seen.is_file(), "the first sighting is not recorded");
+    set_age(&first_seen, Duration::from_secs(29 * 24 * 3600));
+    sweep(top.path(), RetiredSweepMode::Pressure);
+    assert!(tool.exists(), "removed before the grace ran out");
+    set_age(&first_seen, Duration::from_secs(31 * 24 * 3600));
+    sweep(top.path(), RetiredSweepMode::Routine);
+
+    assert!(!store.exists());
+}
+
+#[test]
+fn cli_arriving_after_the_grace_ran_out_keeps_its_unmarked_fetch_tree() {
+    let top = tempfile::tempdir().unwrap();
+    let store = top.path().join("v0.0.1");
+    let tool = fetch_tree(&store, None);
+    let first_seen = store.join(".fetch-first-seen");
+    aged_file(&first_seen);
+    set_age(&first_seen, Duration::from_secs(31 * 24 * 3600));
+    let fetch = store.join("fetch");
+    let watched = fetch.clone();
+    let mut arrived = false;
+    hook::set(move |path| {
+        if path == watched && !arrived {
+            arrived = true;
+            std::fs::write(watched.join(".last-used"), b"").unwrap();
+        }
+    });
+
+    sweep(top.path(), RetiredSweepMode::Routine);
+
+    assert!(tool.exists(), "the CLI was handed this path");
+}
+
+#[test]
+fn a_leftover_with_a_fresh_marker_is_not_deleted() {
+    let top = tempfile::tempdir().unwrap();
+    // A fetch tree that could not be renamed back.
+    let leftover = top.path().join(".reclaim-1-0");
+    aged_file(&leftover.join("blob.bin"));
+    std::fs::write(leftover.join(".last-used"), b"").unwrap();
+
+    clear(top.path());
+
+    assert!(leftover.join("blob.bin").exists());
+}
