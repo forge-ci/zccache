@@ -542,6 +542,9 @@ fn write_atomic(tmp: &Path, target: &Path, bytes: &[u8]) -> std::io::Result<()> 
 }
 
 #[cfg(test)]
+#[path = "layer_merge_tests.rs"]
+mod layer_merge_tests;
+#[cfg(test)]
 #[path = "store_modes_tests.rs"]
 mod mode_tests;
 

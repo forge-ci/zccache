@@ -13,6 +13,9 @@ use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 use zccache_core::NormalizedPath;
 
+#[path = "journal_fold.rs"]
+mod fold;
+
 const MAX_PAYLOAD: u64 = 1024 * 1024 * 1024;
 const CHUNK_BYTES: usize = MAX_VALUE_BYTES / 2;
 const MAX_BATCHES: usize = 2048;
@@ -99,6 +102,10 @@ pub struct JournalView {
     pub checkpoint: Option<Vec<u8>>,
     pub records: Vec<Vec<u8>>,
     pub covered: Vec<Key>,
+    /// Stamp of the newest batch in `records`.
+    newest: Option<Stamp>,
+    /// Chunks of each batch in `records`, reclaimed with it by a fold.
+    chunks: Vec<(Key, Vec<[u8; 32]>)>,
 }
 
 /// Filesystem methods belong on a blocking lane; construction only owns paths.
@@ -247,6 +254,7 @@ impl<'a> Journal<'a> {
             .map(|value| self.load_payload(kv, &value.payload))
             .transpose()?;
         let mut records: Vec<Segment> = Vec::new();
+        let mut chunks = Vec::new();
         for key in covered.iter().filter(|key| !consumed.contains(&key.0)) {
             let bytes = kv
                 .get(&self.records, key)
@@ -254,9 +262,14 @@ impl<'a> Journal<'a> {
                 .ok_or_else(|| {
                     io::Error::new(io::ErrorKind::NotFound, "journal batch moved during read")
                 })?;
-            records.push(decode_record(&bytes)?);
+            let record: Segment = decode_record(&bytes)?;
+            if let Payload::Chunks { keys, .. } = &record.payload {
+                chunks.push((*key, keys.clone()));
+            }
+            records.push(record);
         }
         records.sort_by_key(|record| record.stamp);
+        let newest = records.last().map(|record| record.stamp);
         let mut payloads = Vec::with_capacity(records.len());
         for record in records {
             self.state
@@ -268,6 +281,8 @@ impl<'a> Journal<'a> {
             checkpoint: base,
             records: payloads,
             covered: covered.to_vec(),
+            newest,
+            chunks,
         })
     }
 
@@ -279,6 +294,8 @@ impl<'a> Journal<'a> {
                 checkpoint: None,
                 records: Vec::new(),
                 covered: Vec::new(),
+                newest: None,
+                chunks: Vec::new(),
             });
         }
         let kv = self.kv()?;
@@ -290,7 +307,20 @@ impl<'a> Journal<'a> {
             if before.as_ref().map(|value| value.revision)
                 == after.as_ref().map(|value| value.revision)
             {
-                let view = contents?;
+                let view = match contents {
+                    Ok(view) => view,
+                    // A fold removed a listed batch: list again.
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                        if self.folded_since(kv, &covered)? {
+                            continue;
+                        }
+                        return Err(error);
+                    }
+                    Err(error) => return Err(error),
+                };
+                if self.folded_since(kv, &covered)? {
+                    continue;
+                }
                 if let Some(checkpoint) = before {
                     self.state
                         .observed_ns
@@ -426,6 +456,26 @@ mod tests {
         assert_eq!(
             journal.read().unwrap().records,
             vec![b"new upsert".to_vec()]
+        );
+    }
+    #[test]
+    fn incremental_journal_reader_tells_a_fold_from_an_append() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = JournalState::default();
+        let journal = Journal::new(temp.path(), "journal-test", &state);
+        journal.append(b"one").unwrap();
+        journal.append(b"two").unwrap();
+        let view = journal.read().unwrap();
+        let kv = journal.kv().unwrap();
+        journal.append(b"three").unwrap();
+        let folded = |covered: &[Key]| journal.folded_since(kv, covered).unwrap();
+        assert!(!folded(&view.covered), "an append is not a fold");
+        journal.fold(&view, b"one two").unwrap();
+        assert!(folded(&view.covered), "listed batches vanished");
+        assert!(folded(&[]), "the result is recognisable without them");
+        assert_eq!(
+            journal.read().unwrap().records,
+            vec![b"one two".to_vec(), b"three".to_vec()]
         );
     }
     #[test]

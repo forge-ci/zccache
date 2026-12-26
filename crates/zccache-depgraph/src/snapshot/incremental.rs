@@ -23,18 +23,18 @@ fn legacy_contexts(
     }
 }
 fn replay(
-    view: zccache_artifact::journal::JournalView,
+    view: &zccache_artifact::journal::JournalView,
     legacy: Vec<ContextEntrySnapshot>,
 ) -> Result<BTreeMap<[u8; 32], ContextEntrySnapshot>, SnapshotError> {
-    let mut contexts: BTreeMap<_, _> = match view.checkpoint {
-        Some(bytes) => decode_record::<Vec<ContextEntrySnapshot>>(&bytes).map_err(io_error)?,
+    let mut contexts: BTreeMap<_, _> = match &view.checkpoint {
+        Some(bytes) => decode_record::<Vec<ContextEntrySnapshot>>(bytes).map_err(io_error)?,
         None => legacy,
     }
     .into_iter()
     .map(|entry| (entry.context_key, entry))
     .collect();
-    for bytes in view.records {
-        for (key, value) in decode_record::<Vec<Row>>(&bytes).map_err(io_error)? {
+    for bytes in &view.records {
+        for (key, value) in decode_record::<Vec<Row>>(bytes).map_err(io_error)? {
             match value {
                 Some(value) => {
                     contexts.insert(key, value);
@@ -143,8 +143,12 @@ impl DepGraph {
         self.persist_incremental_locked(path)?;
         let journal = self.journal(path);
         let view = journal.read().map_err(io_error)?;
-        let covered = view.covered.clone();
-        let mut contexts: Vec<_> = replay(view, Vec::new())?.into_values().collect();
+        // Keep deletions: the checkpoint underneath still has those keys.
+        let mut merged = BTreeMap::new();
+        for bytes in &view.records {
+            merged.extend(decode_record::<Vec<Row>>(bytes).map_err(io_error)?);
+        }
+        let mut contexts: Vec<_> = replay(&view, Vec::new())?.into_values().collect();
         let mut encoded = encode_record(&contexts).map_err(io_error)?;
         for _ in 0..16 {
             if encoded.len() as u64 <= opts.budget_bytes || contexts.is_empty() {
@@ -157,9 +161,15 @@ impl DepGraph {
                 .map(|ctx| ContextKey::from_raw(ctx.context_key))
                 .collect();
             self.evict_contexts(&victims);
+            for victim in &victims {
+                merged.insert(*victim.hash().as_bytes(), None);
+            }
             encoded = encode_record(&contexts).map_err(io_error)?;
         }
-        journal.checkpoint(&encoded, &covered).map_err(io_error)
+        let rows: Vec<Row> = merged.into_iter().collect();
+        journal
+            .fold(&view, &encode_record(&rows).map_err(io_error)?)
+            .map_err(io_error)
     }
 }
 pub(super) fn load_committed(
@@ -181,7 +191,7 @@ pub(super) fn load_committed(
     } else {
         legacy_contexts(path, opts)?
     };
-    let contexts = replay(view, legacy)?;
+    let contexts = replay(&view, legacy)?;
     let ttl_ms = u64::try_from(opts.ttl.as_millis()).unwrap_or(u64::MAX);
     let (contexts, expired): (Vec<_>, Vec<_>) = contexts.into_values().partition(|context| {
         opts.now_unix_ms
@@ -460,5 +470,56 @@ mod tests {
         );
         let restored = load_from_file(&path).unwrap();
         assert_eq!(restored.contexts_with_artifact_key(), 2);
+    }
+
+    /// Layered publication: added and changed files win, deletions stay.
+    fn overlay(from: &Path, onto: &Path) {
+        std::fs::create_dir_all(onto).unwrap();
+        for entry in std::fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            let target = onto.join(entry.file_name());
+            if entry.file_type().unwrap().is_dir() {
+                overlay(&entry.path(), &target);
+            } else {
+                std::fs::copy(entry.path(), target).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn incremental_contexts_of_two_layered_jobs_survive_when_both_fold() {
+        let dir = tempfile::tempdir().unwrap();
+        let add = |graph: &DepGraph, name: &str| {
+            let key = graph.register(super::super::tests::make_ctx(name));
+            let scan = ScanResult {
+                resolved: Vec::new(),
+                unresolved: Vec::new(),
+                has_computed: false,
+            };
+            graph
+                .update(&key, scan, super::super::tests::dummy_hash)
+                .unwrap();
+        };
+        let base = dir.path().join("base");
+        let graph = DepGraph::new();
+        add(&graph, "base.c");
+        graph
+            .persist_incremental(&base.join("depgraph.bin"))
+            .unwrap();
+        let jobs = ["lower.c", "upper.c"].map(|name| {
+            let root = dir.path().join(name.trim_end_matches(".c"));
+            overlay(&base, &root);
+            let path = root.join("depgraph.bin");
+            let graph = load_from_file(&path).unwrap();
+            add(&graph, name);
+            graph.persist_incremental(&path).unwrap();
+            save_to_file(&graph, &path).unwrap();
+            root
+        });
+        let merged = dir.path().join("merged");
+        overlay(&base, &merged);
+        jobs.iter().for_each(|job| overlay(job, &merged));
+        let restored = load_from_file(&merged.join("depgraph.bin")).unwrap();
+        assert_eq!(restored.contexts_with_artifact_key(), 3);
     }
 }
