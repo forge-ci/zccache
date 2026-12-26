@@ -6,7 +6,9 @@
 //! with the resolved depfile dir. Splitting them would force re-importing
 //! every private helper into multiple test modules.
 
-use super::cleanup::{cleanup_legacy_temp_root_state, sweep_depfile_dirs};
+use super::cleanup::{
+    before_removal, claim_depfile_dir, cleanup_legacy_temp_root_state, sweep_depfile_dirs,
+};
 use super::namespace::{
     daemon_namespace_from_env_value, home_dir_short_hash, is_safe_ipc_component_char,
     sanitize_ipc_component,
@@ -501,6 +503,49 @@ fn a_dead_pid_is_still_reclaimed_before_the_age_floor() {
 
     assert_eq!(cleaned, 1);
     assert_eq!(dir_count(base.path()), 0);
+}
+
+/// #2510: a held claim keeps the directory however old it looks, and a claim
+/// whose holder is gone does not keep it at all.
+#[test]
+fn a_claimed_depfile_dir_lives_exactly_as_long_as_its_claim() {
+    let base = tempfile::tempdir().unwrap();
+    let dir = base.path().join("4242-0");
+    let claim = claim_depfile_dir(&dir).unwrap();
+
+    let while_held = sweep_depfile_dirs(base.path(), |_| true, std::time::Duration::ZERO);
+    assert_eq!(while_held, 0);
+    assert!(dir.is_dir());
+
+    drop(claim);
+    let after = sweep_depfile_dirs(base.path(), |_| true, std::time::Duration::from_secs(3600));
+    assert_eq!(after, 1, "a killed daemon must not block cleanup");
+    assert_eq!(dir_count(base.path()), 0);
+}
+
+/// #2510: a daemon arrives after the sweep decided to delete a directory.
+#[test]
+fn a_daemon_arriving_before_the_removal_keeps_its_depfile_dir() {
+    let base = seed_depfile_dirs(&[4242]);
+    let (claimed_tx, claimed_rx) = std::sync::mpsc::channel();
+    let (arrival_tx, arrival_rx) = std::sync::mpsc::channel();
+    before_removal::set(move |dir| {
+        let dir = crate::NormalizedPath::new(dir);
+        let daemon = std::thread::spawn(move || {
+            let claim = claim_depfile_dir(dir.as_path()).unwrap();
+            let _ = claimed_tx.send(());
+            (claim, dir)
+        });
+        // The claim has to wait for the sweep. Were it not excluded it would
+        // finish here, and the removal below would then destroy its directory.
+        let _ = claimed_rx.recv_timeout(std::time::Duration::from_millis(300));
+        arrival_tx.send(daemon).unwrap();
+    });
+
+    sweep_depfile_dirs(base.path(), |_| false, std::time::Duration::from_secs(3600));
+
+    let (_claim, dir) = arrival_rx.recv().unwrap().join().unwrap();
+    assert!(dir.is_dir(), "the arriving daemon must end up with its dir");
 }
 
 #[test]

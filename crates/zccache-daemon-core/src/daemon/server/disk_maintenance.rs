@@ -985,5 +985,8 @@ fn record_full_maintenance(cache_dir: &Path, now: SystemTime) -> io::Result<()> 
 }
 
 #[cfg(test)]
+#[path = "tests/session_in_use.rs"]
+mod session_in_use_tests;
+#[cfg(test)]
 #[path = "tests/disk_maintenance_unit.rs"]
 mod tests;
