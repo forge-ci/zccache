@@ -666,6 +666,13 @@ only ever sit in `tmp/`. A concurrent process that publishes the same key first
 wins, and the loser discards its own staging — the keys are equal, so the bytes
 are too.
 
+**Staging is private (zccache#2508).** Every fetch and extraction works in its
+own `.zccache-staging-*` folder and holds an OS lock on a file in it. The folder
+is removed when the run finishes; one whose lock can be taken was abandoned and
+is removed by the next run that stages beside it. Age is never consulted. The
+download engine does the same beside its destination and under its caller's
+scratch folder, which it removes only once empty.
+
 Extraction reuses the traversal-checked extractor in
 `download_client/artifact/archive.rs` (`extract_archive_at`) rather than
 growing a second one, so the guards against absolute entries, `..`, symlink and
