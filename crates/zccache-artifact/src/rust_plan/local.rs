@@ -62,6 +62,12 @@ pub fn rust_plan_bundle_dir(cache_dir: &Path, cache_key: &str) -> NormalizedPath
     NormalizedPath::new(cache_dir.join("rust-plan").join(cache_key))
 }
 
+/// Stamp `cache_dir` so `zccache clear` and the retired-store sweep of
+/// another version leave it alone (zccache#2509). Best effort.
+fn mark_in_use(cache_dir: &Path) {
+    let _ = zccache_core::config::touch_cli_cache_marker(cache_dir);
+}
+
 /// Execute local bundle save for a validated plan.
 pub fn save_rust_plan_local(
     plan: &RustArtifactPlanV1,
@@ -69,6 +75,7 @@ pub fn save_rust_plan_local(
 ) -> Result<RustPlanSummary, RustPlanError> {
     plan.validate()?;
     ensure_supported_cache_schema_version(plan.cache_schema_version)?;
+    mark_in_use(cache_dir);
     let cache_key = rust_plan_cache_key(plan);
     let bundle_dir = rust_plan_bundle_dir(cache_dir, &cache_key);
     let files_dir = bundle_dir.join(BUNDLE_FILES_DIR);
@@ -203,6 +210,7 @@ pub fn restore_rust_plan_local(
 ) -> Result<RustPlanSummary, RustPlanError> {
     plan.validate()?;
     ensure_supported_cache_schema_version(plan.cache_schema_version)?;
+    mark_in_use(cache_dir);
     let cache_key = rust_plan_cache_key(plan);
     let bundle_dir = rust_plan_bundle_dir(cache_dir, &cache_key);
     let mut summary = RustPlanSummary::new(
@@ -465,6 +473,8 @@ pub fn save_rust_plan_delta_local(
 ) -> Result<RustPlanSummary, RustPlanError> {
     plan.validate()?;
     ensure_supported_cache_schema_version(plan.cache_schema_version)?;
+    mark_in_use(base_cache_dir);
+    mark_in_use(delta_cache_dir);
     let cache_key = rust_plan_cache_key(plan);
     let base_bundle_dir = rust_plan_bundle_dir(base_cache_dir, &cache_key);
     let delta_bundle_dir = rust_plan_bundle_dir(delta_cache_dir, &cache_key);
@@ -571,6 +581,8 @@ pub fn restore_rust_plan_layered_local(
 ) -> Result<RustPlanSummary, RustPlanError> {
     plan.validate()?;
     ensure_supported_cache_schema_version(plan.cache_schema_version)?;
+    mark_in_use(base_cache_dir);
+    mark_in_use(delta_cache_dir);
     let cache_key = rust_plan_cache_key(plan);
     let base_bundle_dir = rust_plan_bundle_dir(base_cache_dir, &cache_key);
     let delta_bundle_dir = rust_plan_bundle_dir(delta_cache_dir, &cache_key);

@@ -188,3 +188,20 @@ fn full_save_restore_includes_workspace_outputs_but_prunes_incremental() {
     assert!(plan.target_dir.join("debug/deps/libapp-abc.rlib").exists());
     assert!(!plan.target_dir.join("debug/incremental/state.bin").exists());
 }
+
+/// #2509: `clear` and the retired-store sweep see a `rust-plan` user by the
+/// marker in its cache dir.
+#[test]
+fn save_and_restore_mark_the_cache_dir_as_used() {
+    let dir = tempfile::tempdir().unwrap();
+    synthetic_target(dir.path());
+    let plan = sample_plan(dir.path(), RustPlanMode::Thin);
+    let cache = dir.path().join("cache");
+    let marker = cache.join(".last-used");
+
+    save_rust_plan_local(&plan, &cache).unwrap();
+    assert!(marker.is_file(), "save left no sign of use");
+    std::fs::remove_file(&marker).unwrap();
+    restore_rust_plan_local(&plan, &cache).unwrap();
+    assert!(marker.is_file(), "restore left no sign of use");
+}

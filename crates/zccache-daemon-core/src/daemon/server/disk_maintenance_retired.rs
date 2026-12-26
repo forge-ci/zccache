@@ -41,17 +41,27 @@ pub(super) fn retired_store_bytes(top_level: &Path, current: &str) -> u64 {
             continue;
         }
         let name = entry.file_name().to_string_lossy().into_owned();
-        if !crate::core::config::is_version_dir_name(&name)
-            || !crate::core::config::is_older_version_dir(&name, current)
-        {
+        let retired_store = crate::core::config::is_version_dir_name(&name)
+            && crate::core::config::is_older_version_dir(&name, current);
+        if !retired_store && !crate::core::config::is_reclaim_leftover_name(&name) {
             continue;
         }
-        total = total.saturating_add(unshared_tree_bytes(&entry.path()));
+        let tree = entry.path();
+        // What the sweep keeps must not push live entries out meanwhile.
+        let kept = crate::core::config::retained_cache_dirs(
+            &tree,
+            std::time::SystemTime::now(),
+            super::RETIRED_STORE_MAX_AGE,
+        );
+        total = total.saturating_add(unshared_tree_bytes(&tree, &kept));
     }
     total
 }
 
-fn unshared_tree_bytes(root: &Path) -> u64 {
+fn unshared_tree_bytes(root: &Path, kept: &[crate::core::NormalizedPath]) -> u64 {
+    if kept.iter().any(|dir| **dir == *root) {
+        return 0;
+    }
     if crate::platform::fs::links::classify(root)
         .is_ok_and(|kind| kind != crate::platform::fs::links::LinkKind::Regular)
     {
@@ -72,7 +82,7 @@ fn unshared_tree_bytes(root: &Path) -> u64 {
             continue;
         }
         if metadata.is_dir() {
-            total = total.saturating_add(unshared_tree_bytes(&path));
+            total = total.saturating_add(unshared_tree_bytes(&path, kept));
         } else if metadata.is_file() && crate::core::config::file_may_free_space_on_removal(&path) {
             total = total.saturating_add(crate::platform::fs::volume::allocated_bytes(
                 &path, &metadata,

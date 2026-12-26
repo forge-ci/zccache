@@ -520,7 +520,13 @@ fn dispatch(command: Commands, global_overrides: wrap::WrapperOverrides) -> Exit
             expect,
             extract,
             json,
-        } => run_async(fetch::cmd_fetch(&url, expect.as_deref(), extract, json)),
+        } => {
+            // #2509: fetch runs without a daemon, so it must say itself that
+            // this store is in use. Best effort, like the daemon's marker.
+            let (store, _) = crate::core::config::resolve_cache_root();
+            let _ = crate::core::config::touch_fetch_activity_marker(store.as_path());
+            run_async(fetch::cmd_fetch(&url, expect.as_deref(), extract, json))
+        }
         Commands::CacheRoot { json } => cache_ops::cmd_cache_root(json),
         Commands::DefenderExclusions { action } => match action {
             DefenderExclusionsCommands::Check { json } => defender::cmd_check(json),
