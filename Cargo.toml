@@ -142,8 +142,9 @@ libraries = [{ path = "dylints/*" }]
 # < 120s (~12s target), backed locally by client-side `zccache fp` caching in
 # `ci/lint.py` (< 1s on unchanged trees).
 # Built-in `fmt` checks workspace Rust formatting and `python` runs pinned
-# Ruff (`format --check`, `check --extend-select I`) + basedpyright; built-in
-# default-feature `clippy` and host-only `dylint` are omitted because
+# Ruff (`format --check`, `check --extend-select I`) while `basedpyright` is
+# disabled in favor of pinned `pyrighter` in `extra` (forge-ci/pyrighter#8/#14);
+# built-in default-feature `clippy` and host-only `dylint` are omitted because
 # `ci.lint --ci-extras` runs their strict additive supersets once each in
 # parallel: hosted+product Clippy (`--all-targets` + spawn ownership),
 # all-3-OS product-feature Dylint (Linux/Windows/macOS; additive superset of
@@ -154,9 +155,34 @@ libraries = [{ path = "dylints/*" }]
 steps = ["fmt", "python", "shell"]
 dylint_targets = ["lib", "bins"]
 extra = [
+    [
+        "uv",
+        "run",
+        "--no-project",
+        "--python",
+        "3.13",
+        "--with",
+        "pytest>=8.0",
+        "--with",
+        "PyYAML",
+        "--with",
+        "types-PyYAML",
+        "--with",
+        "pillow",
+        "--with",
+        "https://github.com/forge-ci/pyrighter/releases/download/v0.3.0/pyrighter-0.3.0-py3-none-any.whl",
+        "pyrighter",
+        "--threads",
+        "4",
+        "--baselinemode",
+        "lock",
+    ],
     ["uv", "run", "--no-project", "python", "ci/check_dylint_wiring.py"],
     ["uv", "run", "--no-project", "--python", "3.13", "python", "-m", "ci.lint", "--ci-extras"],
 ]
+
+[workspace.metadata.soldr.lint.python.basedpyright]
+mode = "off"
 
 # The workspace MSRV tracks rust-toolchain.toml. Lint configuration is also
 # enforced via CI clippy flags.

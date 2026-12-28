@@ -1,7 +1,7 @@
 """prooft's `lint` lane for `./push` (forge-ci/soldr#4531, forge-ci/ci.yml#594/#622/#775).
 
 Runs ONLY `soldr lint` (`soldr lint --check`) so one planner owns Rust fmt,
-pinned Python lint (ruff + basedpyright), zccache warm reuse, paired-worker
+pinned Python lint (ruff + pyrighter), zccache warm reuse, paired-worker
 routing, and Cargo.toml's `[workspace.metadata.soldr.lint]` extras (static
 policy checks, docs, hosted Clippy, 3-OS product Dylint, and Dylint fixture
 proof). No `ci-lint local-gate run` wrapper or multi-lane fan-out.
