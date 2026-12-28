@@ -17,21 +17,20 @@ verify-exempt = ["cache-pre-prune", "cancel-superseded", "select-pool", "pool-li
 # Client-optional (GATE-003): unattested PRs never fail verify; CI runs `lint`.
 mode = "shadow"
 
-# Single host `soldr lint` attestation lane (RUST-034, GATE-016/019, #622):
-# `soldr lint rust --check --lib --bins --cross-dylint` owns fmt, host + cross
-# Clippy and Dylint across all 7 declared platforms in
-# `[workspace.metadata.soldr].targets`, and Cargo.toml's
-# `[workspace.metadata.soldr.lint].extra` (static/Python/policy checks, docs,
-# hosted Clippy, product Dylint, and Dylint fixture proof). Product tests run
-# in CI. Lint never runs under bosn.
+# Single host `soldr lint` attestation lane (RUST-034, GATE-016/019, #622/#775):
+# `soldr lint --check` is the sole Rust + Python lint engine, owning fmt,
+# pinned Python lint (ruff + basedpyright), and Cargo.toml's
+# `[workspace.metadata.soldr.lint].extra` (static policy checks, docs, hosted
+# Clippy, 3-OS product Dylint, and Dylint fixture proof). Product tests run in
+# CI. Lint never runs under bosn.
 [gate.lanes.lint]
-run = ["soldr", "lint", "rust", "--check"]
+run = ["soldr", "lint", "--check"]
 tools = ["soldr", "uv"]
 
-# GATE-020 Python static lint (basedpyright, ruff check -I, ruff format --check).
+# GATE-020 Python static lint (delegated exclusively to `soldr lint python`).
 [gate.lanes.py-static]
-run = ["uv", "run", "--no-project", "--python", "3.13", "python", "ci/local_gate.py", "--lane", "py-static"]
-tools = ["uv"]
+run = ["soldr", "lint", "python"]
+tools = ["soldr", "uv"]
 
 # GATE-008/010: an attested PR head skips `ci.yml:lint` when every gate in
 # ci-attestations.yml is validly attested. Unattested heads never fail verify.

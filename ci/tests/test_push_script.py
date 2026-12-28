@@ -47,7 +47,6 @@ def test_lint_lane_runs_only_soldr_lint_not_ci_lint_local_gate() -> None:
     assert gate.lint_argv() == [
         "soldr",
         "lint",
-        "rust",
         "--check",
     ]
     source = (ROOT / "ci" / "push_gate.py").read_text(encoding="utf-8")

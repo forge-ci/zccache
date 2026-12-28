@@ -16,7 +16,7 @@ def test_single_soldr_lint_job_replaces_sharded_dylint_and_clippy_jobs():
     assert "needs.ci-mode.outputs.skip_lint != 'true'" in job
     assert "forge-ci/setup-soldr@8b802fd904bd0881985af22e9d19239249f3145e" in job
     assert "soldr dylint prepare" in job
-    assert "soldr lint rust --check --host-only" in job
+    assert "soldr lint --check --host-only" in job
     for retired in (
         "\n  fmt:\n",
         "\n  docs:\n",
@@ -39,7 +39,7 @@ def test_ci_lint_job_installs_targets_for_every_os_and_proves_fixture():
     job = workflow.split("\n  lint:\n", 1)[1].split("\n  dylint-libraries:\n", 1)[0]
     for target in lint.DYLINT_OS_TARGETS.values():
         assert f"--target {target}" in job
-    assert "soldr lint rust --check --host-only" in job
+    assert "soldr lint --check --host-only" in job
     cargo = (lint.SCRIPT_DIR / "Cargo.toml").read_text(encoding="utf-8")
     assert '"--ci-extras"' in cargo
     extras = [" ".join(cmd) for _, cmd in lint.CI_EXTRAS]
@@ -237,20 +237,20 @@ def test_lint_rejects_a_forbidden_dependency_before_ci(monkeypatch, capsys, argv
     assert violation in capsys.readouterr().err
 
 
-def test_lint_continues_to_cargo_when_the_dependency_guard_is_clean(monkeypatch):
+def test_lint_continues_to_soldr_lint_when_the_dependency_guard_is_clean(monkeypatch):
     monkeypatch.setattr(lint, "validate_release_metadata", lambda: None)
     monkeypatch.setattr(lint.check_kernal_api_baseline, "check", lambda: [])
-    # Hermetic: the ci/tests runner has no soldr on PATH, and cargo_command
-    # resolves it before run_cmd would ever see the command.
-    monkeypatch.setattr(lint, "cargo_command", lambda *args: ["cargo", *args])
+    monkeypatch.setattr(lint, "self_build_env", lambda: {})
     ran = []
     monkeypatch.setattr(
-        lint, "run_cmd", lambda cmd: ran.append(cmd) or SimpleNamespace(returncode=0)
+        lint.subprocess,
+        "run",
+        lambda cmd, **_: ran.append(cmd) or SimpleNamespace(returncode=0),
     )
     monkeypatch.setattr(lint.sys, "argv", ["lint", "--fix"])
 
     assert lint.main() == 0
-    assert ran, "a clean guard must fall through to fmt and clippy"
+    assert ran == [["soldr", "lint", "--fix"]]
 
 
 def test_cross_pass_leaves_the_host_pass_to_soldr_lint(monkeypatch):
@@ -343,12 +343,12 @@ def test_lint_job_uses_pinned_forge_ci_setup_soldr():
     start = workflow.split("\n  lint:\n", 1)[1]
     block = re.split(r"\n  \S", start, maxsplit=1)[0]
     assert "forge-ci/setup-soldr@8b802fd904bd0881985af22e9d19239249f3145e" in block
-    assert "soldr lint rust --check --host-only" in block
+    assert "soldr lint --check --host-only" in block
 
 
 @pytest.mark.parametrize(
     ("flag", "lanes"),
-    [("--static-checks", [["--lane", "py-static", "--lane", "lint"]]), ("--docs", [["--lane", "docs"]])],
+    [("--static-checks", [["--lane", "lint"]]), ("--docs", [["--lane", "docs"]])],
 )
 def test_lint_extra_flags_delegate_to_local_gate_and_honor_skip_env(
     monkeypatch, flag, lanes
@@ -443,3 +443,89 @@ def test_ci_extras_runs_all_waves_and_honors_skip_env(monkeypatch):
         "ci.lint --dylint-fixture",
     ):
         assert any(expected in cmd for cmd in ran_cmds), expected
+
+
+def test_lint_workspace_zccache_fp_cache_hit_skips_soldr_lint(monkeypatch, tmp_path):
+    cache_file = tmp_path / ".cache" / "soldr-lint-fp.json"
+    monkeypatch.delenv("SOLDR_LINT_NO_CACHE", raising=False)
+    monkeypatch.setattr(lint, "which", lambda name: "/tools/zccache" if name == "zccache" else None)
+    monkeypatch.setattr(lint, "clean_env", lambda: {})
+    calls = []
+
+    def fake_run(cmd, **_kwargs):
+        calls.append(cmd)
+        return SimpleNamespace(returncode=1)
+
+    monkeypatch.setattr(lint.subprocess, "run", fake_run)
+    assert lint.lint_workspace(check=True, no_cache=False, cache_file=cache_file) == 0
+    assert len(calls) == 1
+    assert calls[0][:4] == ["zccache", "fp", "--cache-file", str(cache_file)]
+    assert calls[0][4] == "check"
+
+
+@pytest.mark.parametrize(
+    ("soldr_rc", "expected_mark"),
+    [(0, "mark-success"), (1, "mark-failure")],
+)
+def test_lint_workspace_zccache_fp_miss_marks_result(
+    monkeypatch, tmp_path, soldr_rc, expected_mark
+):
+    cache_file = tmp_path / ".cache" / "soldr-lint-fp.json"
+    monkeypatch.delenv("SOLDR_LINT_NO_CACHE", raising=False)
+    monkeypatch.setattr(lint, "which", lambda name: "/tools/zccache" if name == "zccache" else None)
+    monkeypatch.setattr(lint, "clean_env", lambda: {})
+    monkeypatch.setattr(lint, "self_build_env", lambda: {})
+    calls = []
+
+    def fake_run(cmd, **_kwargs):
+        calls.append(cmd)
+        if cmd[:2] == ["soldr", "lint"]:
+            return SimpleNamespace(returncode=soldr_rc)
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(lint.subprocess, "run", fake_run)
+    assert lint.lint_workspace(check=True, no_cache=False, cache_file=cache_file) == soldr_rc
+    assert len(calls) == 3
+    assert calls[0][4] == "check"
+    assert calls[1] == ["soldr", "lint", "--check"]
+    assert calls[2] == ["zccache", "fp", "--cache-file", str(cache_file), expected_mark]
+
+
+def test_lint_workspace_bypass_flags_skip_zccache_fp(monkeypatch, tmp_path):
+    cache_file = tmp_path / ".cache" / "soldr-lint-fp.json"
+    monkeypatch.setattr(lint, "which", lambda _name: "/tools/zccache")
+    monkeypatch.setattr(lint, "self_build_env", lambda: {})
+    calls = []
+    monkeypatch.setattr(
+        lint.subprocess,
+        "run",
+        lambda cmd, **_: calls.append(cmd) or SimpleNamespace(returncode=0),
+    )
+
+    monkeypatch.delenv("SOLDR_LINT_NO_CACHE", raising=False)
+    assert lint.lint_workspace(check=True, no_cache=True, cache_file=cache_file) == 0
+    assert calls == [["soldr", "lint", "--check"]]
+
+    calls.clear()
+    monkeypatch.setenv("SOLDR_LINT_NO_CACHE", "1")
+    assert lint.lint_workspace(check=True, no_cache=False, cache_file=cache_file) == 0
+    assert calls == [["soldr", "lint", "--check"]]
+
+
+def test_lint_workspace_falls_through_when_zccache_fp_errors(monkeypatch, tmp_path):
+    cache_file = tmp_path / ".cache" / "soldr-lint-fp.json"
+    monkeypatch.delenv("SOLDR_LINT_NO_CACHE", raising=False)
+    monkeypatch.setattr(lint, "which", lambda _name: "/tools/zccache")
+    monkeypatch.setattr(lint, "clean_env", lambda: {})
+    monkeypatch.setattr(lint, "self_build_env", lambda: {})
+    calls = []
+
+    def fake_run(cmd, **_kwargs):
+        calls.append(cmd)
+        return SimpleNamespace(returncode=2 if cmd[0] == "zccache" else 0)
+
+    monkeypatch.setattr(lint.subprocess, "run", fake_run)
+    assert lint.lint_workspace(check=True, no_cache=False, cache_file=cache_file) == 0
+    assert len(calls) == 2
+    assert calls[0][0] == "zccache"
+    assert calls[1] == ["soldr", "lint", "--check"]

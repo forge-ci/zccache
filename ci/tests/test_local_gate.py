@@ -46,10 +46,12 @@ def test_ci_lint_pin_is_the_same_everywhere() -> None:
 
 
 def test_unified_lint_job_runs_soldr_lint_and_local_gate_lanes_are_wired() -> None:
-    """#622 / #2433: single `lint` job runs `soldr lint`; local_gate lanes stay consistent."""
+    """#622 / #2433 / #775: single `lint` job runs `soldr lint`; local_gate lanes stay consistent."""
     block = _job_block("ci.yml", "lint")
-    assert "soldr lint rust --check --host-only" in block
+    assert "soldr lint --check --host-only" in block
     assert {c.lane for c in local_gate.checks()} == set(local_gate.LANES)
+    py_checks = [c.argv for c in local_gate.checks() if c.lane == "py-static"]
+    assert py_checks == [("soldr", "lint", "python")]
 
 
 def test_lint_lane_builds_cli_core_with_only_download_client() -> None:
@@ -280,10 +282,11 @@ def test_soldr_lint_covers_the_skipped_lint_jobs() -> None:
     from ci import lint
 
     config = metadata["soldr"]["lint"]
-    # zccache#2433: built-in `clippy` and `dylint` are omitted so `soldr lint`
-    # does not run redundant default-feature host Clippy or Linux Dylint ahead
-    # of `ci.lint --ci-extras`'s hosted Clippy and 3-OS product Dylint passes.
-    assert config["steps"] == ["fmt"]
+    # zccache#2433 / forge-ci/ci.yml#775: built-in `fmt`, `python`, and `shell`
+    # run first; built-in default-feature `clippy` and host-only `dylint` are
+    # omitted so `soldr lint` does not duplicate `ci.lint --ci-extras`'s hosted
+    # Clippy and 3-OS product Dylint passes.
+    assert config["steps"] == ["fmt", "python", "shell"]
     assert config["dylint_targets"] == ["lib", "bins"]
     extras = [" ".join(extra) for extra in config["extra"]]
     assert any("ci/check_dylint_wiring.py" in extra for extra in extras), extras
@@ -307,7 +310,8 @@ def test_hosted_test_jobs_do_not_depend_on_local_attestations() -> None:
     gate = tomllib.loads((ROOT / "local-gate.toml").read_text())["gate"]
     attestations = yaml.safe_load((ROOT / "ci-attestations.yml").read_text())
     assert set(gate["lanes"]) == {"lint", "py-static"}
-    assert gate["lanes"]["lint"]["run"] == ["soldr", "lint", "rust", "--check"]
+    assert gate["lanes"]["lint"]["run"] == ["soldr", "lint", "--check"]
+    assert gate["lanes"]["py-static"]["run"] == ["soldr", "lint", "python"]
     assert {g["lane"] for g in attestations["gates"].values()} == {"lint", "py-static"}
     assert all("pytest" not in check.argv for check in local_gate.checks())
     assert all(check.argv[0] != "bosn" for check in local_gate.checks())

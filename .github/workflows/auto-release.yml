@@ -401,12 +401,13 @@ jobs:
   publish-release:
     name: Publish GitHub Release
     runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && needs.preflight.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-latest' }}
-    needs: [preflight, build, macos-release-gate]
+    needs: [preflight, build, macos-release-gate, build-sdist]
     if: |
       always()
       && needs.preflight.result == 'success'
       && needs.build.result == 'success'
       && needs.macos-release-gate.result == 'success'
+      && (needs.build-sdist.result == 'success' || needs.build-sdist.result == 'skipped')
     steps:
       - uses: actions/checkout@v6
         with:
