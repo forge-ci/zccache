@@ -109,8 +109,8 @@ def compile_checks() -> list[Check]:
             for target in UNIT_CROSS_TARGETS
         ),
         *(
-            (f"Linux cache_rust tests ({features or 'default'})",
-             (*test_profile, "-p", "zccache", "--test", "cache_rust",
+            (f"Linux integration tests ({features or 'default'})",
+             (*test_profile, "-p", "zccache", "--test", "integration",
               *(("--features", features) if features else ())))
             for features in ("", "zccache-bin", "test-support")
         ),
@@ -119,11 +119,11 @@ def compile_checks() -> list[Check]:
         ("Windows named-pipe tests", (*test_profile, "-p", "zccache-cli-core",
                                       "--lib", "--features", "cli",
                                       "--target", "x86_64-pc-windows-msvc")),
-        ("Windows native cache tests", (*test_profile, "-p", "zccache",
-                                        "--test", "cache_native", "--features", "test-support",
+        ("Windows integration tests (test-support)", (*test_profile, "-p", "zccache",
+                                        "--test", "integration", "--features", "test-support",
                                         "--target", "x86_64-pc-windows-msvc")),
-        ("Windows cache_rust tests", (*test_profile, "-p", "zccache",
-                                     "--test", "cache_rust", "--features", "zccache-bin",
+        ("Windows integration tests (zccache-bin)", (*test_profile, "-p", "zccache",
+                                     "--test", "integration", "--features", "zccache-bin",
                                      "--target", "x86_64-pc-windows-msvc")),
         ("Legacy path tests", (*test_profile, "-p", "zccache-daemon-core",
                                "--test", "legacy_path_validation")),

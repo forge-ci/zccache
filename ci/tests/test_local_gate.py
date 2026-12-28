@@ -240,7 +240,7 @@ def test_rustc_argfile_regressions_run_in_hosted_ci() -> None:
     assert "name: Rust argfile execution regressions" in block
     assert "soldr rustup which rustc" in block
     assert (
-        "soldr cargo test -p zccache --features test-support --test cache_rust "
+        "soldr cargo test -p zccache --features test-support --test integration "
         "daemon_rustc_response_file_test:: -- --ignored --test-threads=1"
     ) in block
 

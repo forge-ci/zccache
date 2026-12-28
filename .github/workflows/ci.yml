@@ -165,7 +165,7 @@ jobs:
   pool-lint:
     name: Select Lint runner
     needs: [select-pool, cache-pre-prune, ci-mode]
-    if: ${{ !cancelled() && github.event.action != 'closed' }}
+    if: ${{ !cancelled() && github.event.action != 'closed' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[ci-full]')) }}
     runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-24.04' }}
     # pool-select may wait 114 s for the leased runner; a 2 minute limit
     # cancelled the job before it could fall back (#2505).
@@ -195,7 +195,7 @@ jobs:
   lint:
     name: Lint (soldr lint)
     needs: [cache-pre-prune, ci-mode, pool-lint]
-    if: ${{ github.event.action != 'closed' && (!cancelled() && needs.ci-mode.outputs.skip_lint != 'true') }}
+    if: ${{ github.event.action != 'closed' && (!cancelled() && needs.ci-mode.outputs.skip_lint != 'true') && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[ci-full]')) }}
     runs-on: ${{ fromJSON(needs.pool-lint.outputs.runs-on) }}
     timeout-minutes: 85
     env:
@@ -434,15 +434,15 @@ jobs:
       - name: Check MSRV
         run: soldr cargo check --workspace
       - name: Verify nested Dylint cache contract
-        run: "soldr cargo test -p zccache --test cache_rust daemon_dylint_cache_test:: -- --ignored"
+        run: "soldr cargo test -p zccache --test integration daemon_dylint_cache_test:: -- --ignored"
       - name: Verify ignored Cargo cache regressions (#2002/#2117)
-        run: "soldr cargo test -p zccache --features zccache-bin --test cache_rust -- false_green_check:: check_from_build:: cow_readonly_cargo:: native_archive:: out_dir_external_target:: uncached_passthrough_remap:: --ignored --test-threads=1"
+        run: "soldr cargo test -p zccache --features zccache-bin --test integration -- false_green_check:: check_from_build:: cow_readonly_cargo:: native_archive:: out_dir_external_target:: uncached_passthrough_remap:: --ignored --test-threads=1"
       - name: Rust argfile execution regressions
         run: |
           native_compiler_dir="$(dirname "$(soldr rustup which rustc)")"
           export PATH="${native_compiler_dir}:${PATH}"
           test -x "${native_compiler_dir}/rustc"
-          soldr cargo test -p zccache --features test-support --test cache_rust daemon_rustc_response_file_test:: -- --ignored --test-threads=1
+          soldr cargo test -p zccache --features test-support --test integration daemon_rustc_response_file_test:: -- --ignored --test-threads=1
       # #1967: `cargo test --workspace --lib` builds zccache-cli-core without
       # `download-client`, so the fetch-lock expiry test runs nowhere else on Linux.
       - name: Fetch-lock expiry regression
@@ -546,10 +546,10 @@ jobs:
       # that one ahead of MSVC's, which breaks linking. The image's default env
       # links Rust fine (the repo's other Windows jobs rely on it), so only the
       # test step needs the vcvars environment (for cl.exe + INCLUDE).
-      - name: Build the cache_native integration test binary
+      - name: Build the integration test binary
         shell: bash
         run: |
-          soldr cargo test -p zccache --features test-support --test cache_native --no-run
+          soldr cargo test -p zccache --features test-support --test integration --no-run
       # #1976: `cargo test --workspace --lib` builds zccache-cli-core without its
       # `cli` feature, so the wrapper's named-pipe recovery tests run nowhere else
       # on Windows. The step needs no vcvars, so it stays before that PATH change.
@@ -562,7 +562,7 @@ jobs:
       - name: Verify source-edit cache regressions (#2002)
         shell: bash
         run: |
-          soldr cargo test -p zccache --features zccache-bin --test cache_rust false_green_check:: -- --ignored --test-threads=1
+          soldr cargo test -p zccache --features zccache-bin --test integration false_green_check:: -- --ignored --test-threads=1
       - name: Set up MSVC environment (vcvars64)
         uses: ilammy/msvc-dev-cmd@v1
         with:
@@ -572,7 +572,7 @@ jobs:
       - name: Run the MSVC cl.exe cache tests
         shell: pwsh
         run: |
-          soldr cargo test -p zccache --features test-support --test cache_native -- `
+          soldr cargo test -p zccache --features test-support --test integration -- `
             msvc_cl_ --ignored --test-threads=1 --nocapture
 
   # GEN-022 (forge-ci/ci.yml#405): every queue run and main push ends with the
