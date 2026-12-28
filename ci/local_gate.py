@@ -17,10 +17,10 @@ Lanes (GATE-007: each is cached on its own input set):
   job runs exactly `ci/local_gate.py --lane lint` and nothing else
   (GATE-001), so this list is the single source of truth for it.
 - `docs`: rustdoc with warnings denied (ci.yml `docs`).
-- `rust-lint`: `soldr lint rust --check` on the host -- fmt, Clippy, Dylint
-  and the Cargo.toml `[workspace.metadata.soldr.lint]` extras. It covers
-  ci.yml's `dylint` and `dylint-product` jobs and clippy.yml's `clippy` job.
-  Lint never runs under bosn.
+- `rust-lint`: `soldr lint --check` on the host -- fmt, pinned Python lint,
+  and the Cargo.toml `[workspace.metadata.soldr.lint]` extras (Clippy, 3-OS
+  product Dylint, fixture proof, rustdoc, static policy checks). It covers
+  ci.yml's `lint` job. Lint never runs under bosn.
 - `dylint-libraries`: build the standalone lint libraries and their tests.
 - `test-compile`: compile hosted Rust test selections without executing tests.
 - `linux-check`: check workspace compilation with default features on the
@@ -180,28 +180,12 @@ class Check:
 def checks() -> list[Check]:
     py_static = [
         Check(
-            "Strict benchmark metric type check (basedpyright)",
-            ("uvx", "--from", "basedpyright", "basedpyright"),
-            "py-static",
-        ),
-        Check(
-            "Python import sorting (ruff check -I)",
-            ("uvx", "ruff", "check", "--select", "I", "ci/benchmark_metrics.py"),
-            "py-static",
-        ),
-        Check(
-            "Python formatting (ruff format --check)",
-            ("uvx", "ruff", "format", "--check", "ci/benchmark_metrics.py"),
+            "Python static lint (soldr lint python)",
+            ("soldr", "lint", "python"),
             "py-static",
         ),
     ]
     lint = [
-        Check(
-            "rustfmt",
-            ("soldr", "cargo", "fmt", "--all", "--", "--check"),
-            "lint",
-            RUST_ENV,
-        ),
         # A workspace build unifies features, which hides a module gated on the
         # wrong feature; only a build of this feature alone can catch it (#2107).
         Check(
@@ -270,16 +254,15 @@ def checks() -> list[Check]:
             exclusive=True,
         ),
     ]
-    # Lint never runs under bosn. `soldr lint` runs fmt, Clippy and the host
-    # Dylint pass, then the Cargo.toml extras: clippy.yml's hosted features
-    # and spawn ownership, the cross-OS and
-    # product-feature Dylint passes and the per-OS selection proof. `--lib
-    # --bins` is the Dylint scope ci.lint has always used (#1740); Clippy
-    # keeps `--all-targets`.
+    # Lint never runs under bosn. `soldr lint` is the sole Rust + Python lint
+    # engine (forge-ci/ci.yml#775): it runs fmt, pinned Python lint (ruff +
+    # basedpyright), and Cargo.toml's `[workspace.metadata.soldr.lint].extra`
+    # (static policy checks, docs, hosted+product Clippy, 3-OS product Dylint,
+    # and Dylint fixture proof).
     rust_lint = [
         Check(
-            "soldr lint (fmt and repo lint extras)",
-            ("soldr", "lint", "rust", "--check"),
+            "soldr lint (Rust + Python + repo lint extras)",
+            ("soldr", "lint", "--check"),
             "rust-lint",
             exclusive=True,
         ),

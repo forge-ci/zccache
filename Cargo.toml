@@ -136,17 +136,22 @@ targets = [
 [workspace.metadata.dylint]
 libraries = [{ path = "dylints/*" }]
 
-# `soldr lint` is the single local, push-time attestation, and CI lint engine
-# (forge-ci/soldr#4531, forge-ci/ci.yml#594/#622, zccache#2433), running on the
-# host (never under bosn). The built-in `fmt` step checks workspace formatting;
-# built-in default-feature `clippy` and host-only `dylint` are omitted because
+# `soldr lint` is the sole local, push-time attestation, and CI lint engine
+# for BOTH Rust and Python (forge-ci/soldr#4531, forge-ci/ci.yml#594/#622/#775,
+# zccache#2433), running on the host (never under bosn). Warm lint target is
+# < 120s (~12s target), backed locally by client-side `zccache fp` caching in
+# `ci/lint.py` (< 1s on unchanged trees).
+# Built-in `fmt` checks workspace Rust formatting and `python` runs pinned
+# Ruff (`format --check`, `check --extend-select I`) + basedpyright; built-in
+# default-feature `clippy` and host-only `dylint` are omitted because
 # `ci.lint --ci-extras` runs their strict additive supersets once each in
-# parallel: hosted+product Clippy (`--all-targets` + spawn ownership), all-3-OS
-# product-feature Dylint (Linux/Windows/macOS; additive superset of default
-# features since no product feature is negated by `#[cfg(not(feature = ...))]`),
-# per-OS Dylint fixture proof, rustdoc, and static/Python/policy checks.
+# parallel: hosted+product Clippy (`--all-targets` + spawn ownership),
+# all-3-OS product-feature Dylint (Linux/Windows/macOS; additive superset of
+# default features since no product feature is negated by
+# `#[cfg(not(feature = ...))]`), per-OS Dylint fixture proof, rustdoc, and
+# static policy checks.
 [workspace.metadata.soldr.lint]
-steps = ["fmt"]
+steps = ["fmt", "python", "shell"]
 dylint_targets = ["lib", "bins"]
 extra = [
     ["uv", "run", "--no-project", "python", "ci/check_dylint_wiring.py"],

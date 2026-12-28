@@ -118,6 +118,7 @@ env_keys! {
     SoldrCacheDir = "SOLDR_CACHE_DIR",
     SoldrCacheEnabled = "SOLDR_CACHE_ENABLED",
     SoldrDylintToolchain = "SOLDR_DYLINT_TOOLCHAIN",
+    SoldrLintNoCache = "SOLDR_LINT_NO_CACHE",
     SoldrLintParallelism = "SOLDR_LINT_PARALLELISM",
     SoldrLockWatchdog = "SOLDR_LOCK_WATCHDOG",
     SoldrPorcelain = "SOLDR_PORCELAIN",

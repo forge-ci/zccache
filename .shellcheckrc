@@ -1,0 +1,3 @@
+# Dynamic relative `source`/`."${HERE}/..."` paths in perf scenarios cannot be
+# followed statically without `-x`.
+disable=SC1091

@@ -1,21 +1,19 @@
-"""Run workspace linting: rustfmt check + clippy.
+"""Run workspace linting exclusively through `soldr lint` with `zccache fp` caching.
 
 Usage:
-    ./lint                  # fmt, clippy, Dylint for every OS, docs
-    ./lint --fix            # auto-fix formatting + clippy (no Dylint)
+    ./lint                  # `soldr lint --check` with client-side `zccache fp` caching
+    ./lint --no-cache       # bypass `zccache fp` cache (or set SOLDR_LINT_NO_CACHE=1)
+    ./lint --fix            # auto-fix Rust + Python formatting via `soldr lint --fix`
     ./lint <file.rs>        # single-file rustfmt + per-crate clippy (no Dylint)
     ./lint --dylint-only    # Dylint for the host and every other OS target
     ./lint --dylint-only --pass default  # CI default-feature shard
     ./lint --dylint-only --pass product  # CI shipped-feature shard
     ./lint --clippy-only    # default and shipped-product clippy passes
 
-`soldr lint` (Cargo.toml [workspace.metadata.soldr.lint]) runs fmt, Clippy
-and the host Dylint pass itself, then these repo extras on the host. Lint
-never runs under bosn:
-    ./lint --clippy-hosted          # clippy.yml's feature set + spawn ownership
-    ./lint --dylint-libraries       # format and test every dylints/* library
-    ./lint --dylint-only --pass cross    # Dylint for every non-host OS
-    ./lint --dylint-fixture         # prove custom-lint selection for every OS
+`soldr lint` (Cargo.toml [workspace.metadata.soldr.lint]) is the sole lint
+engine for BOTH Rust and Python (forge-ci/ci.yml#775). Warm lint target is
+< 120s (~12s target); unchanged local runs hit `.cache/soldr-lint-fp.json`
+via `zccache fp` in < 1s. Lint never runs under bosn.
 """
 
 import argparse
@@ -657,11 +655,32 @@ def lint_dylint_fixture() -> int:
     """
     env = dylint_tool_env()
     base = _dylint_command_prefix()
-    # Keep the tiny 6-check fixture proof serial (~5s total): running cross-OS
-    # `soldr dylint` calls concurrently in the fixture can race `rustup target
-    # add` on the nightly toolchain's rust-std component.
-    for target in DYLINT_OS_TARGETS.values():
-        _, rc, output = _run_dylint_fixture_target(base, target, env)
+    targets = list(DYLINT_OS_TARGETS.values())
+    workers = resolve_lint_parallelism(len(targets))
+    if workers <= 1:
+        for target in targets:
+            _, rc, output = _run_dylint_fixture_target(base, target, env)
+            if output:
+                print(output)
+            if rc != 0:
+                return rc
+        return 0
+    results: dict[str, tuple[int, str]] = {}
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        future_to_target = {
+            pool.submit(
+                _run_dylint_fixture_target,
+                base,
+                target,
+                _isolated_target_env(env, f"dylint-fixture-{target}", workers),
+            ): target
+            for target in targets
+        }
+        for future in as_completed(future_to_target):
+            target, rc, output = future.result()
+            results[target] = (rc, output)
+    for target in targets:
+        rc, output = results[target]
         if output:
             print(output)
         if rc != 0:
@@ -940,7 +959,7 @@ def lint_clippy_hosted(*, all_platforms: bool = False) -> int:
 
 CI_EXTRAS: tuple[tuple[str, tuple[str, ...]], ...] = (
     (
-        "Static checks (py-static + lint)",
+        "Static checks (repo policy + metadata)",
         ("uv", "run", "--no-project", "--python", "3.13", "python", "-m", "ci.lint", "--static-checks"),
     ),
     (
@@ -1060,66 +1079,102 @@ def lint_ci_extras() -> int:
     return 1 if failed else 0
 
 
-def lint_workspace():
-    """Full workspace lint: fmt check, clippy, Dylint, and doc check."""
-    result = run_cmd(cargo_command("fmt", "--all", "--check"))
-    if result.returncode != 0:
-        print("Formatting issues found. Run './lint --fix' to auto-fix.", file=sys.stderr)
-        return result.returncode
+FP_CACHE_FILE = SCRIPT_DIR / ".cache" / "soldr-lint-fp.json"
+FP_EXTENSIONS: tuple[str, ...] = (
+    "rs",
+    "toml",
+    "lock",
+    "py",
+    "pyi",
+    "sh",
+    "bash",
+    "yml",
+    "yaml",
+    "txt",
+    "json",
+    "md",
+)
+FP_EXCLUDES: tuple[str, ...] = (
+    "target",
+    ".git",
+    ".cache",
+    ".venv",
+    "__pycache__",
+    ".pytest_cache",
+    "dist",
+    "build",
+    ".perf-local",
+    ".perf-standalone",
+)
 
-    skip_dylint = skip_dylint_on_windows()
-    if not skip_dylint:
-        for dylint_manifest in (
-            "dylints/ban_std_pathbuf/Cargo.toml",
-            "dylints/ban_unrooted_tempdir/Cargo.toml",
-            "dylints/ban_tmp_literal/Cargo.toml",
-            "dylints/ban_raw_subprocess_in_daemon/Cargo.toml",
-            "dylints/ban_legacy_artifact_path/Cargo.toml",
-            "dylints/ban_normalized_path_deref_containment/Cargo.toml",
-            "dylints/ban_dashmap_guard_across_blocking/Cargo.toml",
-            "dylints/ban_discarded_write_result/Cargo.toml",
-            "dylints/ban_client_refusal_in_scan/Cargo.toml",
-            "dylints/enforce_platform_boundary/Cargo.toml",
-            "dylints/ban_registered_env_read/Cargo.toml",
-            "dylints/ban_unbounded_sync/Cargo.toml",
-            "dylints/ban_swallowed_child_stdio/Cargo.toml",
-            "dylints/ban_raw_env_flag/Cargo.toml",
-            "dylints/ban_raw_network_access/Cargo.toml",
-            "dylints/ban_resident_artifact_publication/Cargo.toml",
-            "dylints/ban_sweep_under_exclusion/Cargo.toml",
-            "dylints/ban_db_open_in_loop/Cargo.toml",
-        ):
-            result = run_cmd(cargo_command(
-                "fmt",
-                "--manifest-path", dylint_manifest,
-                "--all", "--check",
-            ))
-            if result.returncode != 0:
-                print(
-                    f"Dylint library formatting issues found in {dylint_manifest}.",
-                    file=sys.stderr,
-                )
-                return result.returncode
 
-    clippy_result = lint_clippy_only()
-    if clippy_result != 0:
-        return clippy_result
+def fp_check_command(cache_file: Path = FP_CACHE_FILE) -> list[str]:
+    """Build the `zccache fp ... check` command for the lint input surface."""
+    cmd = ["zccache", "fp", "--cache-file", str(cache_file), "check", "--root", str(SCRIPT_DIR)]
+    for ext in FP_EXTENSIONS:
+        cmd.extend(["--ext", ext])
+    for excl in FP_EXCLUDES:
+        cmd.extend(["--exclude", excl])
+    return cmd
 
-    if not skip_dylint:
-        result = lint_dylint_only()
-        if result != 0:
-            return result
 
-    env = self_build_env()
-    env["RUSTDOCFLAGS"] = "-D warnings"
+def fp_mark_command(cache_file: Path, *, success: bool) -> list[str]:
+    """Build the `zccache fp ... mark-success|mark-failure` command."""
+    return [
+        "zccache",
+        "fp",
+        "--cache-file",
+        str(cache_file),
+        "mark-success" if success else "mark-failure",
+    ]
+
+
+def _fp_cache_disabled(no_cache: bool) -> bool:
+    return no_cache or _env.get(EnvKey.SOLDR_LINT_NO_CACHE) == "1"
+
+
+def lint_workspace(
+    *,
+    check: bool = True,
+    no_cache: bool = False,
+    cache_file: Path = FP_CACHE_FILE,
+) -> int:
+    """Run workspace lint exclusively through `soldr lint` with `zccache fp` caching."""
+    use_cache = check and not _fp_cache_disabled(no_cache) and which("zccache") is not None
+    fp_pending = False
+    if use_cache:
+        cache_file.parent.mkdir(parents=True, exist_ok=True)
+        fp_res = subprocess.run(
+            fp_check_command(cache_file),
+            cwd=str(SCRIPT_DIR),
+            env=_env.child_env(clean_env()),
+            check=False,
+        )
+        if fp_res.returncode == 1:
+            print("soldr lint: cache hit (zccache fp: no changes)", flush=True)
+            return 0
+        if fp_res.returncode == 0:
+            fp_pending = True
+        else:
+            print(
+                f"zccache fp check exited {fp_res.returncode}; running soldr lint uncached",
+                file=sys.stderr,
+            )
+
+    soldr_cmd = ["soldr", "lint", "--check"] if check else ["soldr", "lint", "--fix"]
     result = subprocess.run(
-        cargo_command("doc", "--workspace", "--no-deps"),
-        text=True,
-        encoding="utf-8",
-        errors="replace",
+        soldr_cmd,
         cwd=str(SCRIPT_DIR),
-        env=_env.child_env(env),
+        env=_env.child_env(self_build_env()),
+        check=False,
     )
+    if fp_pending:
+        subprocess.run(
+            fp_mark_command(cache_file, success=(result.returncode == 0)),
+            cwd=str(SCRIPT_DIR),
+            env=_env.child_env(clean_env()),
+            check=False,
+        )
     return result.returncode
 
 
@@ -1142,6 +1197,13 @@ def main():
 
     args = sys.argv[1:]
 
+    no_cache = False
+    if "--no-cache" in args:
+        args.remove("--no-cache")
+        no_cache = True
+    if "--check" in args:
+        args.remove("--check")
+
     if (
         _env.get(EnvKey.ZCCACHE_LINT_SKIP_EXTRA) == "1"
         and args
@@ -1159,15 +1221,8 @@ def main():
 
     if "--fix" in args:
         args.remove("--fix")
-        result = run_cmd(cargo_command("fmt", "--all"))
-        if result.returncode != 0:
-            return result.returncode
         if not args:
-            # Stop-hook case: --fix with no positional args.
-            # Run only the declared clippy passes — do NOT fall through to
-            # lint_workspace() below (which also runs clippy + dylint + doc)
-            # otherwise clippy would run twice. See #139 fix 5.
-            return lint_clippy_only()
+            return lint_workspace(check=False, no_cache=True)
 
     if args and args[0].endswith(".rs"):
         return lint_single_file(args[0])
@@ -1206,13 +1261,13 @@ def main():
     if args == ["--static-checks"]:
         from ci import local_gate
 
-        return local_gate.main(["--lane", "py-static", "--lane", "lint"])
+        return local_gate.main(["--lane", "lint"])
     if args == ["--docs"]:
         from ci import local_gate
 
         return local_gate.main(["--lane", "docs"])
 
-    return lint_workspace()
+    return lint_workspace(check=True, no_cache=no_cache)
 
 
 if __name__ == "__main__":

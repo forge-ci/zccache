@@ -72,6 +72,7 @@ log "==> launching workload (under perf record on-CPU sampler)"
 # on the WSL2 kernel; perf-sched is the primary off-CPU source below.
 OFFCPU_BT="/tmp/offcpu.bt"
 log "==> starting off-CPU sampler (bpftrace, best-effort)"
+# shellcheck disable=SC2016
 bpftrace -B none -o "${OFFCPU_BT}" -e '
 tracepoint:sched:sched_switch
 {
@@ -184,4 +185,5 @@ else
 fi
 
 log "==> done"
+# shellcheck disable=SC2012
 ls -la "${OUT_DIR}" | tee -a "${OUT_DIR}/workload.log"

@@ -7,6 +7,7 @@ whatever lint.py read and cargo-dylint's validation of what it was given.
 
 import os
 import subprocess
+import threading
 from pathlib import Path
 
 import pytest
@@ -34,13 +35,15 @@ def soldr_repoints_the_store(monkeypatch, tmp_path):
     link.symlink_to(before, target_is_directory=True)
     monkeypatch.setenv("CARGO_TARGET_DIR", str(tmp_path / "target"))
     commands: list[list[str]] = []
+    store_lock = threading.Lock()
 
     def fake_soldr(command, **kwargs):
-        commands.append(command)
-        staged = link.with_name("libraries.staged")
-        staged.unlink(missing_ok=True)
-        staged.symlink_to(after, target_is_directory=True)
-        staged.replace(link)
+        with store_lock:
+            commands.append(command)
+            staged = link.with_name("libraries.staged")
+            staged.unlink(missing_ok=True)
+            staged.symlink_to(after, target_is_directory=True)
+            staged.replace(link)
         for entry in filter(None, kwargs["env"].get("DYLINT_LIBRARY_PATH", "").split(os.pathsep)):
             if not Path(entry).is_dir():
                 error = f"DYLINT_LIBRARY_PATH contains `{entry}`, which is not a directory"

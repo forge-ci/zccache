@@ -16,7 +16,7 @@ lanes:
     run: [uv, run, --no-project, --python, "3.13", python, ci/push_gate.py]
   py-static:
     stage: lint
-    run: [uv, run, --no-project, --python, "3.13", python, ci/local_gate.py, --lane, py-static]
+    run: [soldr, lint, python]
 gates:
   rust/all/lint: {lane: lint}
   rust/all/fmt: {lane: lint}

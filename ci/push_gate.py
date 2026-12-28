@@ -1,11 +1,10 @@
-"""prooft's `lint` lane for `./push` (forge-ci/soldr#4531, forge-ci/ci.yml#594/#622).
+"""prooft's `lint` lane for `./push` (forge-ci/soldr#4531, forge-ci/ci.yml#594/#622/#775).
 
-Runs ONLY `soldr lint` (`soldr lint rust --check --lib --bins --cross-dylint`)
-so one planner owns host + cross-target rustfmt, Clippy, Dylint, zccache warm
-reuse, paired-worker routing, and Cargo.toml's `[workspace.metadata.soldr.lint]`
-extras (static/Python/policy checks, docs, hosted Clippy, product Dylint, and
-Dylint fixture proof). No `ci-lint local-gate run` wrapper or multi-lane
-fan-out.
+Runs ONLY `soldr lint` (`soldr lint --check`) so one planner owns Rust fmt,
+pinned Python lint (ruff + basedpyright), zccache warm reuse, paired-worker
+routing, and Cargo.toml's `[workspace.metadata.soldr.lint]` extras (static
+policy checks, docs, hosted Clippy, 3-OS product Dylint, and Dylint fixture
+proof). No `ci-lint local-gate run` wrapper or multi-lane fan-out.
 
 On a clean tree, writes the tree-bound `Local-Gate: v1` compatibility trailer
 required by `gh-runner/scripts/remote-gate.py` (`verifier: local_gate`) and
@@ -35,7 +34,6 @@ CI_ATTESTATION_PREFIX = "Ci-Attestation:"
 SOLDR_LINT_ARGV: tuple[str, ...] = (
     "soldr",
     "lint",
-    "rust",
     "--check",
 )
 
