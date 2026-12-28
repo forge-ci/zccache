@@ -74,7 +74,9 @@ FIELD_RE = re.compile(
         \s*;\s*$""",
     re.VERBOSE,
 )
-ENUM_VALUE_RE = re.compile(r"^\s*(?P<name>[A-Z_][A-Z0-9_]*)\s*=\s*(?P<number>\d+)\s*;\s*$")
+ENUM_VALUE_RE = re.compile(
+    r"^\s*(?P<name>[A-Z_][A-Z0-9_]*)\s*=\s*(?P<number>\d+)\s*;\s*$"
+)
 RESERVED_NUMBERS_RE = re.compile(
     r"^\s*reserved\s+(?P<ranges>\d+(?:\s+to\s+\d+)?(?:\s*,\s*\d+(?:\s+to\s+\d+)?)*?)\s*;\s*$"
 )
@@ -103,10 +105,9 @@ class ProtoSchema:
 
     def safely_retires(self, message: str, number: int, name: str) -> bool:
         """Whether a removed snapshot field has both required tombstones."""
-        return (
-            number in self.reserved_numbers.get(message, set())
-            and name in self.reserved_names.get(message, set())
-        )
+        return number in self.reserved_numbers.get(
+            message, set()
+        ) and name in self.reserved_names.get(message, set())
 
 
 def parse_proto(path: Path) -> ProtoSchema:
@@ -155,20 +156,28 @@ def parse_proto(path: Path) -> ProtoSchema:
                 continue
 
             if not stack:
-                raise ProtoParseError(f"{path}:{lineno}: unexpected line at file scope: {line!r}")
+                raise ProtoParseError(
+                    f"{path}:{lineno}: unexpected line at file scope: {line!r}"
+                )
             parent_name, table = stack[-1]
 
             if m := RESERVED_NUMBERS_RE.match(line):
                 if parent_name.endswith(".<oneof>"):
-                    raise ProtoParseError(f"{path}:{lineno}: reserved declaration inside oneof")
+                    raise ProtoParseError(
+                        f"{path}:{lineno}: reserved declaration inside oneof"
+                    )
                 reserved = contents.reserved_numbers.setdefault(parent_name, set())
                 for declared_range in m.group("ranges").split(","):
-                    bounds = [int(value.strip()) for value in declared_range.split("to")]
+                    bounds = [
+                        int(value.strip()) for value in declared_range.split("to")
+                    ]
                     reserved.update(range(bounds[0], bounds[-1] + 1))
                 continue
             if m := RESERVED_NAMES_RE.match(line):
                 if parent_name.endswith(".<oneof>"):
-                    raise ProtoParseError(f"{path}:{lineno}: reserved declaration inside oneof")
+                    raise ProtoParseError(
+                        f"{path}:{lineno}: reserved declaration inside oneof"
+                    )
                 contents.reserved_names.setdefault(parent_name, set()).update(
                     re.findall(r'"([^"]+)"', line)
                 )
@@ -179,18 +188,24 @@ def parse_proto(path: Path) -> ProtoSchema:
                 name = m.group("name")
                 field_type = m.group("type")
                 if number in table and table[number] != (name, field_type):
-                    raise ProtoParseError(f"{path}:{lineno}: field number {number} reused in {parent_name}: {table[number]} vs ({name}, {field_type})")
+                    raise ProtoParseError(
+                        f"{path}:{lineno}: field number {number} reused in {parent_name}: {table[number]} vs ({name}, {field_type})"
+                    )
                 table[number] = (name, field_type)
                 continue
             if m := ENUM_VALUE_RE.match(line):
                 number = int(m.group("number"))
                 name = m.group("name")
                 if number in table and table[number] != (name, "<enum>"):
-                    raise ProtoParseError(f"{path}:{lineno}: enum value {number} reused in {parent_name}: {table[number]} vs ({name}, <enum>)")
+                    raise ProtoParseError(
+                        f"{path}:{lineno}: enum value {number} reused in {parent_name}: {table[number]} vs ({name}, <enum>)"
+                    )
                 table[number] = (name, "<enum>")
                 continue
 
-            raise ProtoParseError(f"{path}:{lineno}: unparseable line — extend the guard or simplify the proto:\n  {line!r}")
+            raise ProtoParseError(
+                f"{path}:{lineno}: unparseable line — extend the guard or simplify the proto:\n  {line!r}"
+            )
 
     if stack:
         raise ProtoParseError(f"{path}: file ended with {len(stack)} open block(s)")
@@ -254,9 +269,8 @@ def write_snapshot(contents: ProtoSchema) -> None:
     merged = {name: dict(fields) for name, fields in contents.fields.items()}
     for name, fields in snapshot.items():
         for number, field_info in fields.items():
-            if (
-                number not in merged.get(name, {})
-                and contents.safely_retires(name, number, field_info[0])
+            if number not in merged.get(name, {}) and contents.safely_retires(
+                name, number, field_info[0]
             ):
                 merged.setdefault(name, {})[number] = field_info
 
@@ -266,7 +280,9 @@ def write_snapshot(contents: ProtoSchema) -> None:
 
 def read_snapshot() -> dict[str, dict[int, tuple[str, str]]]:
     if not SNAPSHOT_PATH.exists():
-        raise FileNotFoundError(f"missing wire stability snapshot at {SNAPSHOT_PATH}; run `uv run python ci/check_wire_stability.py --write-snapshot` to create the baseline.")
+        raise FileNotFoundError(
+            f"missing wire stability snapshot at {SNAPSHOT_PATH}; run `uv run python ci/check_wire_stability.py --write-snapshot` to create the baseline."
+        )
     snapshot: dict[str, dict[int, tuple[str, str]]] = {}
     with SNAPSHOT_PATH.open(encoding="utf-8") as fh:
         for raw in fh:
@@ -298,9 +314,13 @@ def diff_against_snapshot(
             curr_value = current.fields[name].get(number)
             if curr_value is None:
                 if not current.safely_retires(name, number, snap_value[0]):
-                    violations.append(f"REMOVED field: {name}.{number} ({snap_value[0]}: {snap_value[1]})")
+                    violations.append(
+                        f"REMOVED field: {name}.{number} ({snap_value[0]}: {snap_value[1]})"
+                    )
             elif curr_value != snap_value:
-                violations.append(f"CHANGED field: {name}.{number}: {snap_value} -> {curr_value}")
+                violations.append(
+                    f"CHANGED field: {name}.{number}: {snap_value} -> {curr_value}"
+                )
     for name in sorted(current.fields):
         snapshot_fields = snapshot.get(name, {})
         for number in sorted(current.fields[name]):
@@ -353,7 +373,9 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 1
 
-    print(f"wire stability OK: {sum(len(t) for t in current.fields.values())} fields across {len(current.fields)} message/enum types")
+    print(
+        f"wire stability OK: {sum(len(t) for t in current.fields.values())} fields across {len(current.fields)} message/enum types"
+    )
     return 0
 
 

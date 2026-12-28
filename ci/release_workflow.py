@@ -24,8 +24,8 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-from ci.env import clean_env
 from ci import typed_env as _env
+from ci.env import clean_env
 from ci.env_keys import EnvKey
 from ci.publish_amalgamate import prepare_zccache_crate_for_publish
 from ci.release_checks import (
@@ -164,7 +164,9 @@ def expected_pypi_wheel_filenames(name: str, version: str) -> set[str]:
 
 
 def expected_pypi_filenames(name: str, version: str) -> set[str]:
-    return expected_pypi_wheel_filenames(name, version) | {f"{name.replace('-', '_')}-{version}.tar.gz"}
+    return expected_pypi_wheel_filenames(name, version) | {
+        f"{name.replace('-', '_')}-{version}.tar.gz"
+    }
 
 
 def check_pypi_version(name: str, version: str) -> set[str]:
@@ -189,7 +191,9 @@ def check_pypi_version(name: str, version: str) -> set[str]:
                 "file(s); missing files may still be published."
             )
             return release_files
-        log(f"  {name} {version} is available (existing: {', '.join(sorted(existing)) or 'none'})")
+        log(
+            f"  {name} {version} is available (existing: {', '.join(sorted(existing)) or 'none'})"
+        )
         return set()
     except urllib.error.HTTPError as e:
         if e.code == 404:
@@ -229,10 +233,14 @@ def check_crates_versions(version: str) -> set[str]:
 
     all_crates_exist = len(existing) == len(RUST_PUBLISH_ORDER)
     if all_crates_exist:
-        log("  All publishable crates already exist on crates.io; crates publish will be skipped.")
+        log(
+            "  All publishable crates already exist on crates.io; crates publish will be skipped."
+        )
 
     if existing and not all_crates_exist:
-        log("  Resuming partial crates.io release; already-published crates will be skipped.")
+        log(
+            "  Resuming partial crates.io release; already-published crates will be skipped."
+        )
 
     return set(existing)
 
@@ -384,7 +392,9 @@ def build_wheel(
 
         wheel_bytes = wheel_meta.encode()
         whl.writestr(f"{dist_info}/WHEEL", wheel_bytes)
-        record_rows.append((f"{dist_info}/WHEEL", record_hash(wheel_bytes), len(wheel_bytes)))
+        record_rows.append(
+            (f"{dist_info}/WHEEL", record_hash(wheel_bytes), len(wheel_bytes))
+        )
 
         buf = io.StringIO()
         writer = csv.writer(buf, lineterminator="\n")
@@ -422,9 +432,7 @@ def assert_wheel_script_metadata(wheel_path: Path) -> None:
                 )
 
     if not script_entries:
-        raise SystemExit(
-            f"ERROR: no wheel script entries found in {wheel_path.name}"
-        )
+        raise SystemExit(f"ERROR: no wheel script entries found in {wheel_path.name}")
 
 
 def _wheel_target_install_command(target: Path, wheel_path: Path) -> list[str]:
@@ -476,9 +484,7 @@ def assert_installed_wheel_scripts_executable(wheel_path: Path) -> None:
             script_names.append(Path(info.filename).name)
 
     if not script_names:
-        raise SystemExit(
-            f"ERROR: no wheel script entries found in {wheel_path.name}"
-        )
+        raise SystemExit(f"ERROR: no wheel script entries found in {wheel_path.name}")
 
     with tempfile.TemporaryDirectory(prefix="zccache-wheel-install-") as tmp:
         target = Path(tmp) / "target"
@@ -559,7 +565,9 @@ def build_all_wheels(
     wheels: list[Path] = []
     missing_platforms: list[str] = []
     for subdir, plat_tags in PLATFORMS.items():
-        wheel = build_wheel(name, version, summary, requires_python, readme, subdir, plat_tags)
+        wheel = build_wheel(
+            name, version, summary, requires_python, readme, subdir, plat_tags
+        )
         if wheel is None:
             missing_platforms.append(subdir)
         else:
@@ -567,7 +575,8 @@ def build_all_wheels(
 
     if missing_platforms:
         raise SystemExit(
-            "ERROR: missing wheels for platform(s): " + ", ".join(sorted(missing_platforms))
+            "ERROR: missing wheels for platform(s): "
+            + ", ".join(sorted(missing_platforms))
         )
     if not wheels:
         raise SystemExit("ERROR: no wheels were built")
@@ -625,8 +634,8 @@ def publish_rust_crates(version: str, existing_crates: set[str] | None = None) -
         verify_crate_visible(crate, version)
 
 
-def command_check_registries(_: argparse.Namespace) -> None:
-    name, version, *_ = read_project_meta()
+def command_check_registries(_args: argparse.Namespace | None = None) -> None:
+    name, version, *_rest = read_project_meta()
     pypi_files = check_pypi_version(name, version)
     expected_pypi_files = expected_pypi_filenames(name, version)
     existing_crates = check_crates_versions(version)
@@ -657,7 +666,9 @@ def command_build_wheels(args: argparse.Namespace) -> None:
 
 def command_publish_crates(_: argparse.Namespace) -> None:
     if not _env.get(EnvKey.CARGO_REGISTRY_TOKEN):
-        raise SystemExit("ERROR: CARGO_REGISTRY_TOKEN is required for crates.io publish")
+        raise SystemExit(
+            "ERROR: CARGO_REGISTRY_TOKEN is required for crates.io publish"
+        )
     version = read_workspace_version()
     existing_crates = check_crates_versions(version)
     publish_rust_crates(version, existing_crates)
@@ -686,10 +697,12 @@ def fetch_pypi_release_filenames(
     `urllib.request.urlopen` wrapper.
     """
     if fetch is None:
+
         def _default_fetch(url: str) -> bytes:
             req = urllib.request.Request(url, headers={"Accept": "application/json"})
             with urllib.request.urlopen(req, timeout=30) as resp:
                 return resp.read()
+
         fetch = _default_fetch
 
     url = PYPI_JSON_URL_TEMPLATE.format(project=project, version=version)
@@ -774,7 +787,9 @@ def command_verify_pypi(args: argparse.Namespace) -> None:
     wheels_dir = Path(args.wheels_dir).expanduser().resolve()
     if not wheels_dir.is_dir():
         raise SystemExit(f"ERROR: wheels directory does not exist: {wheels_dir}")
-    expected = sorted(p.name for pattern in ("*.whl", "*.tar.gz") for p in wheels_dir.glob(pattern))
+    expected = sorted(
+        p.name for pattern in ("*.whl", "*.tar.gz") for p in wheels_dir.glob(pattern)
+    )
     if not expected:
         raise SystemExit(f"ERROR: no *.whl files found in {wheels_dir}")
     log(
@@ -808,10 +823,11 @@ def command_resolve_release(_args: argparse.Namespace) -> None:
     elif not tag and _env.get(EnvKey.GITHUB_EVENT_NAME) == "workflow_dispatch":
         tag = version
     else:
-        for candidate in ([tag] if tag else [version, f"v{version}"]):
+        for candidate in [tag] if tag else [version, f"v{version}"]:
             result = subprocess.run(
                 ["git", "rev-parse", "-q", "--verify", f"refs/tags/{candidate}"],
-                capture_output=True, check=False,
+                capture_output=True,
+                check=False,
             )
             if result.returncode == 0:
                 tag = checkout_ref = candidate
@@ -820,8 +836,14 @@ def command_resolve_release(_args: argparse.Namespace) -> None:
     exists = False
     for candidate in dict.fromkeys([tag, normalized, f"v{normalized}"]):
         result = subprocess.run(
-            ["gh", "api", f"repos/{_env.require(EnvKey.GITHUB_REPOSITORY)}/releases/tags/{candidate}"],
-            capture_output=True, text=True, check=False,
+            [
+                "gh",
+                "api",
+                f"repos/{_env.require(EnvKey.GITHUB_REPOSITORY)}/releases/tags/{candidate}",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
         )
         if result.returncode != 0:
             continue
@@ -831,14 +853,18 @@ def command_resolve_release(_args: argparse.Namespace) -> None:
             continue
         if isinstance(data, dict) and data.get("published_at"):
             exists = True
-            log(f"Release {candidate} is already published at {data['published_at']}; release job will update it")
+            log(
+                f"Release {candidate} is already published at {data['published_at']}; release job will update it"
+            )
             break
-    write_github_output({
-        "checkout_ref": checkout_ref,
-        "release_tag": tag,
-        "version": version,
-        "github_release_exists": str(exists).lower(),
-    })
+    write_github_output(
+        {
+            "checkout_ref": checkout_ref,
+            "release_tag": tag,
+            "version": version,
+            "github_release_exists": str(exists).lower(),
+        }
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -847,7 +873,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    resolve_parser = subparsers.add_parser("resolve-release", help="Resolve release metadata.")
+    resolve_parser = subparsers.add_parser(
+        "resolve-release", help="Resolve release metadata."
+    )
     resolve_parser.set_defaults(func=command_resolve_release)
 
     check_parser = subparsers.add_parser(
@@ -882,7 +910,9 @@ def build_parser() -> argparse.ArgumentParser:
             "cache a partial wheel set (issue #483)."
         ),
     )
-    verify_parser.add_argument("--project", required=True, help="PyPI project name, e.g. zccache.")
+    verify_parser.add_argument(
+        "--project", required=True, help="PyPI project name, e.g. zccache."
+    )
     verify_parser.add_argument(
         "--version",
         required=True,

@@ -2,13 +2,40 @@
 
 use super::*;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum NonDeterminismHint {
+    MsvcLibBrepro,
+    ArDeterministic,
+    MsvcLinkDeterministic,
+    DsymutilDebugInfo,
+    LdBuildIdSha1,
+}
+
+impl NonDeterminismHint {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::MsvcLibBrepro => "/BREPRO",
+            Self::ArDeterministic => "D",
+            Self::MsvcLinkDeterministic => "/DETERMINISTIC",
+            Self::DsymutilDebugInfo => "deterministic input debug information",
+            Self::LdBuildIdSha1 => "--build-id=sha1 (avoid --build-id=uuid)",
+        }
+    }
+}
+
+impl std::fmt::Display for NonDeterminismHint {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 pub(super) struct ParsedLinkTool {
     pub(super) input_files: Vec<NormalizedPath>,
     pub(super) output_file: NormalizedPath,
     pub(super) secondary_outputs: Vec<NormalizedPath>,
     pub(super) cache_relevant_flags: Vec<String>,
     pub(super) non_deterministic: bool,
-    pub(super) non_determinism_hint: String,
+    pub(super) non_determinism_hint: NonDeterminismHint,
     /// Pure archivers only bundle declared inputs; they do not deploy sibling
     /// runtime files, so link side-effect scans are unnecessary.
     pub(super) is_archive: bool,
@@ -32,9 +59,9 @@ pub(super) fn parse_link_tool(tool: &Path, args: &[String]) -> ParseLinkToolOutc
             ParseLinkToolOutcome::Cacheable(ParsedLinkTool {
                 non_determinism_hint: match parsed.family {
                     crate::compiler::parse_archiver::ArchiverFamily::MsvcLib => {
-                        "/BREPRO".to_string()
+                        NonDeterminismHint::MsvcLibBrepro
                     }
-                    _ => "D".to_string(),
+                    _ => NonDeterminismHint::ArDeterministic,
                 },
                 input_files: parsed.input_files,
                 output_file: parsed.output_file,
@@ -52,12 +79,12 @@ pub(super) fn parse_link_tool(tool: &Path, args: &[String]) -> ParseLinkToolOutc
                 ParseLinkToolOutcome::Cacheable(ParsedLinkTool {
                     non_determinism_hint: match parsed.family {
                         crate::compiler::parse_linker::LinkerFamily::MsvcLink => {
-                            "/DETERMINISTIC".to_string()
+                            NonDeterminismHint::MsvcLinkDeterministic
                         }
                         crate::compiler::parse_linker::LinkerFamily::Dsymutil => {
-                            "deterministic input debug information".to_string()
+                            NonDeterminismHint::DsymutilDebugInfo
                         }
-                        _ => "--build-id=sha1 (avoid --build-id=uuid)".to_string(),
+                        _ => NonDeterminismHint::LdBuildIdSha1,
                     },
                     input_files: parsed.input_files,
                     output_file: parsed.output_file,

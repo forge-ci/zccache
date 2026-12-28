@@ -35,9 +35,14 @@ pub enum StrictPathsMode {
 impl StrictPathsMode {
     /// Parse a `--strict-paths` / `ZCCACHE_STRICT_PATHS` value.
     pub fn parse(value: &str) -> Result<Self, StrictPathsParseError> {
-        match value.trim().to_ascii_lowercase().as_str() {
-            "1" | "true" | "yes" | "on" => Ok(Self::Absolute),
-            "0" | "false" | "no" | "off" => Ok(Self::Off),
+        let trimmed = value.trim();
+        if zccache_core::config::is_truthy(Some(trimmed)) {
+            return Ok(Self::Absolute);
+        }
+        if zccache_core::config::is_off(Some(trimmed)) {
+            return Ok(Self::Off);
+        }
+        match trimmed.to_ascii_lowercase().as_str() {
             "consistent" => Ok(Self::Consistent),
             "absolute" | "strict" => Ok(Self::Absolute),
             other => Err(StrictPathsParseError {

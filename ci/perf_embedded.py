@@ -13,9 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from ci import perf_local, perf_standalone
-
 from ci import typed_env as _env
-
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 FIXTURE_ROOT = REPO_ROOT / "perf/fixtures/embedded-mixed"
@@ -61,7 +59,9 @@ def fixture_sha256(root: Path = FIXTURE_ROOT) -> str:
 def validate_resume_identity(existing: dict[str, Any], current: dict[str, Any]) -> None:
     for field in RESUME_FIELDS:
         if existing.get(field) != current.get(field):
-            raise ValueError(f"embedded campaign resume identity mismatch for {field}: {existing.get(field)!r} != {current.get(field)!r}")
+            raise ValueError(
+                f"embedded campaign resume identity mismatch for {field}: {existing.get(field)!r} != {current.get(field)!r}"
+            )
 
 
 def _is_nonnegative_int(value: Any) -> bool:
@@ -69,7 +69,10 @@ def _is_nonnegative_int(value: Any) -> bool:
 
 
 def _is_hex(value: Any, length: int) -> bool:
-    return isinstance(value, str) and re.fullmatch(rf"[0-9a-f]{{{length}}}", value) is not None
+    return (
+        isinstance(value, str)
+        and re.fullmatch(rf"[0-9a-f]{{{length}}}", value) is not None
+    )
 
 
 def _validate_phase(
@@ -106,11 +109,18 @@ def _validate_phase(
         failures.append(f"{phase_name} command RSS is zero")
     wall_ms = phase.get("wall_ms")
     ttfb_ms = phase.get("ttfb_ms")
-    if _is_nonnegative_int(wall_ms) and _is_nonnegative_int(ttfb_ms):
+    if (
+        isinstance(wall_ms, int)
+        and isinstance(ttfb_ms, int)
+        and _is_nonnegative_int(wall_ms)
+        and _is_nonnegative_int(ttfb_ms)
+    ):
         if ttfb_ms > wall_ms:
             failures.append(f"{phase_name} TTFB exceeds wall time")
     command = phase.get("command")
-    if not isinstance(command, list) or not all(isinstance(value, str) for value in command):
+    if not isinstance(command, list) or not all(
+        isinstance(value, str) for value in command
+    ):
         failures.append(f"{phase_name} exact command is missing")
     if not isinstance(phase.get("working_directory"), str):
         failures.append(f"{phase_name} working directory is missing")
@@ -151,20 +161,34 @@ def validate_embedded_result(result: dict[str, Any], results_dir: Path) -> list[
         failures.append(str(error))
 
     compiler_command = result.get("compiler_command")
-    if language != "rust" and (not isinstance(compiler_command, str) or "zccache-soldr" not in compiler_command):
+    if language != "rust" and (
+        not isinstance(compiler_command, str) or "zccache-soldr" not in compiler_command
+    ):
         failures.append("compiler command bypassed zccache-soldr")
     if result.get("embedded_zccache_observed") is not True:
         failures.append("fixture did not prove an embedded zccache invocation")
 
-    for field, expected_length in (("fixture_sha256", 64), ("host_fingerprint", 64), ("soldr_sha", 40), ("zccache_sha", 40)):
+    for field, expected_length in (
+        ("fixture_sha256", 64),
+        ("host_fingerprint", 64),
+        ("soldr_sha", 40),
+        ("zccache_sha", 40),
+    ):
         value = result.get(field)
         if not _is_hex(value, expected_length):
             failures.append(f"invalid {field}")
     image_digest = result.get("image_digest")
-    if not isinstance(image_digest, str) or not image_digest.startswith("sha256:") or not _is_hex(image_digest.removeprefix("sha256:"), 64):
+    if (
+        not isinstance(image_digest, str)
+        or not image_digest.startswith("sha256:")
+        or not _is_hex(image_digest.removeprefix("sha256:"), 64)
+    ):
         failures.append("invalid image_digest")
     versions = result.get("tool_versions")
-    if not isinstance(versions, dict) or not all(isinstance(versions.get(tool), str) and versions[tool].strip() for tool in ("soldr", "rustc", "clang", "emscripten")):
+    if not isinstance(versions, dict) or not all(
+        isinstance(versions.get(tool), str) and versions[tool].strip()
+        for tool in ("soldr", "rustc", "clang", "emscripten")
+    ):
         failures.append("tool version provenance is incomplete")
     for field in ("peak_daemon_rss_bytes", "peak_compile_rss_bytes"):
         if not _is_nonnegative_int(result.get(field)) or result[field] == 0:
@@ -176,25 +200,47 @@ def validate_embedded_result(result: dict[str, Any], results_dir: Path) -> list[
         phases = phases if isinstance(phases, dict) else {}
     for phase_name in LIFECYCLES:
         if phase_name in phases:
-            failures.extend(_validate_phase(phase_name, phases[phase_name], results_dir))
+            failures.extend(
+                _validate_phase(phase_name, phases[phase_name], results_dir)
+            )
 
     cold = phases.get("daemon-cold", {})
     local_hit = phases.get("local-hit", {})
     sibling_hit = phases.get("sibling-hit", {})
     noop = phases.get("target-noop", {})
     cold_misses = cold.get("misses") if isinstance(cold, dict) else None
-    if isinstance(cold, dict) and (cold_misses is None or cold_misses <= 0 or cold.get("hits") != 0):
+    if isinstance(cold, dict) and (
+        cold_misses is None or cold_misses <= 0 or cold.get("hits") != 0
+    ):
         failures.append("daemon-cold did not record a pure cache miss")
     for phase_name, phase in (("local-hit", local_hit), ("sibling-hit", sibling_hit)):
-        if isinstance(phase, dict) and (phase.get("hits") != cold_misses or phase.get("misses") != 0):
-            failures.append(f"{phase_name} did not replay every cold miss as a cache hit")
-    if isinstance(noop, dict) and any(noop.get(field) != 0 for field in ("compilations", "hits", "misses", "non_cacheable")):
+        if isinstance(phase, dict) and (
+            phase.get("hits") != cold_misses or phase.get("misses") != 0
+        ):
+            failures.append(
+                f"{phase_name} did not replay every cold miss as a cache hit"
+            )
+    if isinstance(noop, dict) and any(
+        noop.get(field) != 0
+        for field in ("compilations", "hits", "misses", "non_cacheable")
+    ):
         failures.append("target-noop performed compiler or cache work")
-    for phase_name, phase in (("daemon-cold", cold), ("local-hit", local_hit), ("sibling-hit", sibling_hit), ("target-noop", noop)):
-        if isinstance(phase, dict) and (phase.get("artifact_count", 0) <= 0 or phase.get("artifact_bytes", 0) <= 0):
+    for phase_name, phase in (
+        ("daemon-cold", cold),
+        ("local-hit", local_hit),
+        ("sibling-hit", sibling_hit),
+        ("target-noop", noop),
+    ):
+        if isinstance(phase, dict) and (
+            phase.get("artifact_count", 0) <= 0 or phase.get("artifact_bytes", 0) <= 0
+        ):
             failures.append(f"{phase_name} recorded no build artifacts")
 
-    comparable = [phase.get("artifact_sha256") for phase in (cold, local_hit, sibling_hit, noop) if isinstance(phase, dict)]
+    comparable = [
+        phase.get("artifact_sha256")
+        for phase in (cold, local_hit, sibling_hit, noop)
+        if isinstance(phase, dict)
+    ]
     if comparable and len(set(comparable)) != 1:
         failures.append("artifact hashes differ across lifecycle phases")
     return failures
@@ -222,9 +268,15 @@ def build_repeat_summary(
     distributions: dict[str, dict[str, Any]] = {}
     floor_dossiers: dict[str, dict[str, Any]] = {}
     for lifecycle in LIFECYCLES:
-        wall_values = [int(result["phases"][lifecycle]["wall_ms"]) for _, result in samples]
-        user_values = [int(result["phases"][lifecycle]["user_cpu_ms"]) for _, result in samples]
-        system_values = [int(result["phases"][lifecycle]["system_cpu_ms"]) for _, result in samples]
+        wall_values = [
+            int(result["phases"][lifecycle]["wall_ms"]) for _, result in samples
+        ]
+        user_values = [
+            int(result["phases"][lifecycle]["user_cpu_ms"]) for _, result in samples
+        ]
+        system_values = [
+            int(result["phases"][lifecycle]["system_cpu_ms"]) for _, result in samples
+        ]
         distributions[lifecycle] = {
             "wall_ms": _distribution(wall_values),
             "user_cpu_ms": _distribution(user_values),
@@ -233,8 +285,14 @@ def build_repeat_summary(
         floor_dossiers[lifecycle] = {
             "observed_floor_ms": min(wall_values),
             "median_ms": statistics.median(wall_values),
-            "mad_ms": statistics.median(abs(value - statistics.median(wall_values)) for value in wall_values),
-            "required_work": ("compiler plus zccache miss pipeline" if lifecycle == "daemon-cold" else "soldr front door plus required cache/build-system work"),
+            "mad_ms": statistics.median(
+                abs(value - statistics.median(wall_values)) for value in wall_values
+            ),
+            "required_work": (
+                "compiler plus zccache miss pipeline"
+                if lifecycle == "daemon-cold"
+                else "soldr front door plus required cache/build-system work"
+            ),
             "acceptance": "screening distribution; profile material excess before ratcheting",
         }
     return {
@@ -247,7 +305,9 @@ def build_repeat_summary(
 
 
 def write_json(path: Path, payload: dict[str, Any]) -> None:
-    path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    path.write_text(
+        json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
 
 
 def recipe_sha256() -> str:
@@ -304,12 +364,18 @@ def build_images(*, rebuild: bool) -> list[str]:
         IMAGE,
         str(REPO_ROOT),
     ]
-    if rebuild or labels.get("org.zccache.embedded-perf.recipe") != recipe or labels.get("org.zccache.embedded-perf.standalone-image") != standalone_digest:
+    if (
+        rebuild
+        or labels.get("org.zccache.embedded-perf.recipe") != recipe
+        or labels.get("org.zccache.embedded-perf.standalone-image") != standalone_digest
+    ):
         perf_local.run(command)
     return command
 
 
-def default_campaign_dir(zccache_sha: str, soldr_sha: str, repeat: int, language: str | None) -> Path:
+def default_campaign_dir(
+    zccache_sha: str, soldr_sha: str, repeat: int, language: str | None
+) -> Path:
     selection = language or "all"
     return RESULTS_ROOT / (f"{zccache_sha[:12]}-{soldr_sha[:12]}-{selection}-r{repeat}")
 
@@ -376,7 +442,9 @@ def _load_sample(sample_dir: Path) -> dict[str, Any]:
 
 
 def validate_completed_samples(campaign_dir: Path, campaign: dict[str, Any]) -> None:
-    if campaign.get("schema_version") != 1 or not isinstance(campaign.get("identity"), dict):
+    if campaign.get("schema_version") != 1 or not isinstance(
+        campaign.get("identity"), dict
+    ):
         raise ValueError("embedded campaign metadata is malformed")
     identity = campaign["identity"]
     seen: set[tuple[str, int]] = set()
@@ -397,7 +465,13 @@ def validate_completed_samples(campaign_dir: Path, campaign: dict[str, Any]) -> 
         result = _load_sample(sample_dir)
         if result.get("language") != language:
             raise ValueError("completed embedded sample language drifted")
-        for field in ("zccache_sha", "soldr_sha", "image_digest", "host_fingerprint", "fixture_sha256"):
+        for field in (
+            "zccache_sha",
+            "soldr_sha",
+            "image_digest",
+            "host_fingerprint",
+            "fixture_sha256",
+        ):
             if result.get(field) != identity.get(field):
                 raise ValueError(f"completed embedded sample {field} drifted")
 
@@ -417,7 +491,9 @@ def _render_markdown(campaign: dict[str, Any]) -> str:
         "|---|---:|---|",
     ]
     for item in campaign.get("samples", []):
-        lines.append(f"| {item['language']} | {item['sample']} | [{item['path']}/result.json]({item['path']}/result.json) |")
+        lines.append(
+            f"| {item['language']} | {item['sample']} | [{item['path']}/result.json]({item['path']}/result.json) |"
+        )
     return "\n".join(lines) + "\n"
 
 
@@ -458,8 +534,12 @@ def run_embedded_campaign(
     identity_path = campaign_dir / "campaign-identity.json"
     if identity_path.exists():
         if not resume:
-            raise RuntimeError(f"campaign already exists: {campaign_dir}; pass --resume")
-        validate_resume_identity(json.loads(identity_path.read_text(encoding="utf-8")), identity)
+            raise RuntimeError(
+                f"campaign already exists: {campaign_dir}; pass --resume"
+            )
+        validate_resume_identity(
+            json.loads(identity_path.read_text(encoding="utf-8")), identity
+        )
     else:
         write_json(identity_path, identity)
 
@@ -476,7 +556,9 @@ def run_embedded_campaign(
             "commands": {"image_build": build_command},
             "samples": [],
         }
-    completed = {(item["language"], int(item["sample"])) for item in campaign.get("samples", [])}
+    completed = {
+        (item["language"], int(item["sample"])) for item in campaign.get("samples", [])
+    }
     for selected_language in selected:
         samples: list[tuple[Path, dict[str, Any]]] = []
         for sample_index in range(1, repeat + 1):
@@ -499,7 +581,9 @@ def run_embedded_campaign(
             started = time.monotonic()
             completed_run = subprocess.run(command, check=False)
             if completed_run.returncode != 0:
-                raise RuntimeError(f"embedded {selected_language} sample {sample_index} failed with status {completed_run.returncode}")
+                raise RuntimeError(
+                    f"embedded {selected_language} sample {sample_index} failed with status {completed_run.returncode}"
+                )
             result = _load_sample(sample_dir)
             samples.append((sample_dir, result))
             campaign["samples"].append(
@@ -512,7 +596,9 @@ def run_embedded_campaign(
                 }
             )
             write_json(campaign_path, campaign)
-            (campaign_dir / "README.md").write_text(_render_markdown(campaign), encoding="utf-8")
+            (campaign_dir / "README.md").write_text(
+                _render_markdown(campaign), encoding="utf-8"
+            )
         write_json(
             campaign_dir / selected_language / "repeat-summary.json",
             build_repeat_summary(selected_language, campaign_dir, samples),

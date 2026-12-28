@@ -15,9 +15,8 @@ Only exact (`=`) pins on both sides are touched.
 from __future__ import annotations
 
 import re
-from pathlib import Path
-
 import tomllib
+from pathlib import Path
 
 # `name = "=1.2.3"` or `name = { version = "=1.2.3", ... }`, exact pins only.
 _EXACT_REQUIREMENT = re.compile(

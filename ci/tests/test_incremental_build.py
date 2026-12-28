@@ -38,7 +38,9 @@ def test_compile_boundary_rejects_new_glob_import(tmp_path):
     for name in compile_boundary.COMPILE_ROOT_FILES:
         (server / name).write_text("", encoding="utf-8")
     (subtree / "new_stage.rs").write_text("use super::*;\n", encoding="utf-8")
-    (server / "helper.rs").write_text("pub(super) fn private_helper() {}\n", encoding="utf-8")
+    (server / "helper.rs").write_text(
+        "pub(super) fn private_helper() {}\n", encoding="utf-8"
+    )
 
     result = compile_boundary.inventory(tmp_path)
 
@@ -51,12 +53,18 @@ def test_compile_boundary_reports_private_symbol_references(tmp_path):
     subtree.mkdir(parents=True)
     for name in compile_boundary.COMPILE_ROOT_FILES:
         (server / name).write_text("", encoding="utf-8")
-    (subtree / "stage.rs").write_text("fn call() { private_helper(); }\n", encoding="utf-8")
-    (server / "helper.rs").write_text("pub(super) fn private_helper() {}\n", encoding="utf-8")
+    (subtree / "stage.rs").write_text(
+        "fn call() { private_helper(); }\n", encoding="utf-8"
+    )
+    (server / "helper.rs").write_text(
+        "pub(super) fn private_helper() {}\n", encoding="utf-8"
+    )
 
     result = compile_boundary.inventory(tmp_path)
 
-    assert result["server_private_references"] == {"private_helper": ["handle_compile/stage.rs"]}
+    assert result["server_private_references"] == {
+        "private_helper": ["handle_compile/stage.rs"]
+    }
 
 
 def test_module_private_items_excludes_impl_methods():
@@ -103,7 +111,9 @@ def test_a_test_module_glob_is_not_compile_coupling(tmp_path):
 
     result = compile_boundary.inventory(tmp_path)
 
-    assert "handle_compile/pipeline.rs" not in result["glob_imports"]
+    glob_imports = result["glob_imports"]
+    assert isinstance(glob_imports, list)
+    assert "handle_compile/pipeline.rs" not in glob_imports
     assert result["unexpected_glob_imports"] == []
 
 
@@ -115,12 +125,7 @@ def test_a_production_glob_is_still_rejected(tmp_path):
     for name in compile_boundary.COMPILE_ROOT_FILES:
         (server / name).write_text("fn placeholder() {}\n", encoding="utf-8")
     (server / "handle_compile" / "pipeline.rs").write_text(
-        "use super::*;\n"
-        "\n"
-        "#[cfg(test)]\n"
-        "mod tests {\n"
-        "    use super::*;\n"
-        "}\n",
+        "use super::*;\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n}\n",
         encoding="utf-8",
     )
 
@@ -138,11 +143,7 @@ def test_a_cfg_test_path_module_is_treated_as_test_code(tmp_path):
     for name in compile_boundary.COMPILE_ROOT_FILES:
         (server / name).write_text("fn placeholder() {}\n", encoding="utf-8")
     (server / "handle_compile" / "store.rs").write_text(
-        "fn run() {}\n"
-        "\n"
-        '#[cfg(test)]\n'
-        '#[path = "store_tests.rs"]\n'
-        "mod store_tests;\n",
+        'fn run() {}\n\n#[cfg(test)]\n#[path = "store_tests.rs"]\nmod store_tests;\n',
         encoding="utf-8",
     )
     (server / "handle_compile" / "store_tests.rs").write_text(
@@ -161,7 +162,7 @@ def test_strip_test_items_leaves_production_code_intact():
         "fn run() {}\n"
         "#[cfg(test)]\n"
         "mod tests {\n"
-        "    fn helper() { let _ = \"}\"; }\n"
+        '    fn helper() { let _ = "}"; }\n'
         "}\n"
         "fn after() {}\n"
     )
@@ -180,6 +181,9 @@ def test_allowlist_has_no_dead_entries():
     test-only files came to be listed."""
     result = compile_boundary.inventory(compile_boundary.ROOT)
 
-    dead = sorted(set(result["allowed_glob_imports"]) - set(result["glob_imports"]))
+    allowed = result["allowed_glob_imports"]
+    globs = result["glob_imports"]
+    assert isinstance(allowed, list) and isinstance(globs, list)
+    dead = sorted(set(allowed) - set(globs))
 
     assert dead == [], f"allowlist entries with no production glob: {dead}"

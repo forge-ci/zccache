@@ -186,22 +186,14 @@ impl DependencyDiscoveryMode {
 }
 
 fn parse_bool(name: &str, value: &str) -> Result<bool, String> {
-    let value = value.trim();
-    if value == "1"
-        || value.eq_ignore_ascii_case("true")
-        || value.eq_ignore_ascii_case("yes")
-        || value.eq_ignore_ascii_case("on")
-    {
+    if zccache_core::config::is_truthy(Some(value)) {
         Ok(true)
-    } else if value == "0"
-        || value.eq_ignore_ascii_case("false")
-        || value.eq_ignore_ascii_case("no")
-        || value.eq_ignore_ascii_case("off")
-    {
+    } else if zccache_core::config::is_off(Some(value)) {
         Ok(false)
     } else {
         Err(format!(
-            "{name} must be one of 1/0, true/false, yes/no, or on/off (got {value:?})"
+            "{name} must be one of 1/0, true/false, yes/no, or on/off (got {:?})",
+            value.trim()
         ))
     }
 }

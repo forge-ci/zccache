@@ -228,11 +228,51 @@ impl PathSetting {
 fn owned_flag_value_is_unrecognized(value: Option<&str>) -> bool {
     value.is_some_and(|raw| {
         let trimmed = raw.trim();
-        !trimmed.is_empty()
-            && !owned_flag_enabled(Some(trimmed))
-            && !["0", "false", "no", "off"]
-                .iter()
-                .any(|off| trimmed.eq_ignore_ascii_case(off))
+        !trimmed.is_empty() && !owned_flag_enabled(Some(trimmed)) && !is_off(Some(trimmed))
+    })
+}
+
+/// Canonical permissive truthy parser (`1`, `true`, `yes`, `on`, trimmed,
+/// ASCII case-insensitive). Used by environment flags and CLI/env modes that
+/// accept the four standard truthy spellings.
+#[must_use]
+pub fn is_truthy(value: Option<&str>) -> bool {
+    value.is_some_and(|raw| {
+        let trimmed = raw.trim();
+        trimmed == "1"
+            || trimmed.eq_ignore_ascii_case("true")
+            || trimmed.eq_ignore_ascii_case("yes")
+            || trimmed.eq_ignore_ascii_case("on")
+    })
+}
+
+/// Canonical permissive off parser (`0`, `false`, `no`, `off`, trimmed,
+/// ASCII case-insensitive).
+#[must_use]
+pub fn is_off(value: Option<&str>) -> bool {
+    value.is_some_and(|raw| {
+        let trimmed = raw.trim();
+        trimmed == "0"
+            || trimmed.eq_ignore_ascii_case("false")
+            || trimmed.eq_ignore_ascii_case("no")
+            || trimmed.eq_ignore_ascii_case("off")
+    })
+}
+
+/// True when `value` is set to empty/whitespace or an [`is_off`] spelling.
+#[must_use]
+pub fn is_empty_or_off(value: Option<&str>) -> bool {
+    value.is_some_and(|raw| raw.trim().is_empty() || is_off(Some(raw)))
+}
+
+/// True when `value` is set, non-empty, and not an explicit off spelling
+/// (`0`, `false`, `no`, `off`, or `n`, trimmed, ASCII case-insensitive).
+/// Used for foreign/CI flags where any non-falsy value counts as enabled.
+#[must_use]
+pub fn env_flag_not_off(value: Option<&str>) -> bool {
+    value.is_some_and(|raw| {
+        let trimmed = raw.trim();
+        !trimmed.is_empty() && !is_off(Some(trimmed)) && !trimmed.eq_ignore_ascii_case("n")
     })
 }
 
@@ -351,12 +391,7 @@ pub fn lock_watchdog_enabled() -> bool {
 /// (case-insensitive, trimmed) disables the watchdog.
 #[must_use]
 pub(crate) fn lock_watchdog_disabled_by(value: Option<&str>) -> bool {
-    value.is_some_and(|raw| {
-        let trimmed = raw.trim();
-        ["0", "false", "no", "off"]
-            .iter()
-            .any(|off| trimmed.eq_ignore_ascii_case(off))
-    })
+    is_off(value)
 }
 
 /// Testable core of [`daemon_spawn_disabled`] — no environment access.

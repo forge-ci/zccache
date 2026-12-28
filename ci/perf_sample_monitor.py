@@ -6,7 +6,6 @@ import subprocess
 import time
 from collections.abc import Callable
 
-
 SAMPLE_MONITOR_INTERVAL_SECONDS = 2.0
 SAMPLE_CONTAINER_MONITOR_INTERVAL_SECONDS = 10.0
 

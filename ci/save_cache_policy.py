@@ -23,10 +23,9 @@ from __future__ import annotations
 
 import ipaddress
 import sys
+from pathlib import Path
 from typing import Mapping
 from urllib.parse import urlsplit
-
-from pathlib import Path
 
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -38,13 +37,11 @@ CACHE_URL_VARS = ("ACTIONS_CACHE_URL", "ACTIONS_RESULTS_URL")
 
 def parse_mode(raw: str | None) -> str:
     value = (raw or "").strip().lower()
-    if not value:
+    if not value or value == "auto":
         return "auto"
-    if value == "auto":
-        return "auto"
-    if value in ("1", "true", "yes", "on"):
+    if _env.is_truthy(value):
         return "true"
-    if value in ("0", "false", "no", "off"):
+    if _env.is_off(value):
         return "false"
     raise ValueError(f"save-cache must be one of auto, true, false (got {raw!r})")
 
@@ -107,5 +104,7 @@ def main(env: Mapping[str, str] | None = None) -> int:
 
 if __name__ == "__main__":
     # The log line contains a non-ASCII arrow; Windows consoles default to cp1252.
-    sys.stderr.reconfigure(encoding="utf-8")
+    reconfigure = getattr(sys.stderr, "reconfigure", None)
+    if callable(reconfigure):
+        reconfigure(encoding="utf-8")
     raise SystemExit(main())

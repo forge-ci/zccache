@@ -73,9 +73,7 @@ def _internal_workspace_dependencies(
     return {
         name: spec
         for name, spec in workspace_deps.items()
-        if name in INTERNAL_CRATE_NAMES
-        and isinstance(spec, dict)
-        and "path" in spec
+        if name in INTERNAL_CRATE_NAMES and isinstance(spec, dict) and "path" in spec
     }
 
 
@@ -133,8 +131,7 @@ def stamp_internal_dependency_versions(manifest_path: Path | None = None) -> lis
 
     if errors:
         raise ReleaseCheckError(
-            "Stamped dependency version checks failed:\n  - "
-            + "\n  - ".join(errors)
+            "Stamped dependency version checks failed:\n  - " + "\n  - ".join(errors)
         )
     return sorted(internal_deps)
 
@@ -176,11 +173,7 @@ def validate_rust_publish_order() -> None:
     metadata = read_workspace_metadata()
     packages = metadata.get("packages", [])
     package_by_name = {pkg["name"]: pkg for pkg in packages}
-    publishable = {
-        pkg["name"]
-        for pkg in packages
-        if pkg.get("publish") != []
-    }
+    publishable = {pkg["name"] for pkg in packages if pkg.get("publish") != []}
     configured = set(RUST_PUBLISH_ORDER)
 
     missing = sorted(publishable - configured)

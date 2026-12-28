@@ -163,7 +163,9 @@ class GuardReport:
         )
 
 
-def _benchmark_binary_command(benchmark_binary: Path, test_name: str | None = None) -> list[str]:
+def _benchmark_binary_command(
+    benchmark_binary: Path, test_name: str | None = None
+) -> list[str]:
     command = [str(benchmark_binary)]
     if test_name is not None:
         command.append(test_name)
@@ -219,12 +221,14 @@ def run_benchmarks_once(
     with log_path.open("w", encoding="utf-8", buffering=1) as log:
         for cmd_index, command in enumerate(commands, start=1):
             label = _command_label(command)
+
             def status(message: str) -> None:
                 line = f"[perf-guard] {message}\n"
                 log.write(line)
                 log.flush()
                 sys.stdout.write(line)
                 sys.stdout.flush()
+
             status(
                 f"[{cmd_index}/{len(commands)}] "
                 f"[T+{_format_elapsed(time.monotonic() - total_start)}] starting {label}"
@@ -282,9 +286,7 @@ def run_benchmarks_once(
                             log_path.parent, label
                         ),
                     )
-                    retained = ", ".join(
-                        str(root) for root, _context in audit_targets
-                    )
+                    retained = ", ".join(str(root) for root, _context in audit_targets)
                     status(f"retaining cache roots after log audit failure: {retained}")
             if timed_out:
                 marker = log_path.parent.parent / ".watchdog-timeout"
@@ -473,7 +475,9 @@ def evaluate_attempts(
             language_modes.add((language, mode))
             seen_scenarios.add((str(row["benchmark"]), str(row["scenario"])))
             bare_floor = cold_bare_threshold if mode == "cold" else bare_threshold
-            sccache_floor = cold_sccache_threshold if mode == "cold" else sccache_threshold
+            sccache_floor = (
+                cold_sccache_threshold if mode == "cold" else sccache_threshold
+            )
             comparisons = (
                 (
                     "bare",
@@ -763,16 +767,20 @@ def format_benchmark_summary(report: GuardReport) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _selected_margin(
+    report: GuardReport, status: ScenarioStatus, missing: float
+) -> float:
+    sample = _selected_sample(report, status)
+    if sample is None:
+        return missing
+    return sample.ratio / status.floor_for(sample)
+
+
 def format_final_status(report: GuardReport) -> str:
     if report.passed:
         weakest = min(
             report.statuses,
-            key=lambda status: (
-                float("inf")
-                if _selected_sample(report, status) is None
-                else _selected_sample(report, status).ratio
-                / status.floor_for(_selected_sample(report, status))
-            ),
+            key=lambda status: _selected_margin(report, status, float("inf")),
         )
         return (
             "PERF GUARD OK: all checks meet configured floors; weakest check "
@@ -807,12 +815,7 @@ def format_final_status(report: GuardReport) -> str:
     if failed_statuses:
         worst = min(
             failed_statuses,
-            key=lambda status: (
-                -1.0
-                if _selected_sample(report, status) is None
-                else _selected_sample(report, status).ratio
-                / status.floor_for(_selected_sample(report, status))
-            ),
+            key=lambda status: _selected_margin(report, status, -1.0),
         )
         count = len(failed_statuses)
         spread = format_attempt_spread(worst)
@@ -923,7 +926,9 @@ def format_report_json(
 
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    path.write_text(
+        json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
 
 
 def write_attempt_json(
@@ -1006,7 +1011,7 @@ def _load_input_log(path: Path) -> list[list[dict[str, Any]]]:
 
 
 def collect_run_metadata(command: list[str]) -> dict[str, Any]:
-    metadata = benchmark_stats.collect_metadata()
+    metadata: dict[str, Any] = dict(benchmark_stats.collect_metadata())
     dirty = subprocess.run(
         ["git", "status", "--porcelain"],
         cwd=REPO_ROOT,
@@ -1077,10 +1082,16 @@ def _run_attempts(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--input-log", type=Path, help="Evaluate a saved benchmark log.")
-    parser.add_argument("--run-benchmarks", action="store_true", help="Run perf benchmarks.")
+    parser.add_argument(
+        "--input-log", type=Path, help="Evaluate a saved benchmark log."
+    )
+    parser.add_argument(
+        "--run-benchmarks", action="store_true", help="Run perf benchmarks."
+    )
     parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT_DIR)
-    parser.add_argument("--threshold", type=float, help="Set all thresholds to this value.")
+    parser.add_argument(
+        "--threshold", type=float, help="Set all thresholds to this value."
+    )
     parser.add_argument(
         "--bare-threshold",
         type=float,

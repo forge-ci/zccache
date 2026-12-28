@@ -1,11 +1,10 @@
 """Reject Dylint libraries omitted from formatting or CI test wiring."""
 
 import ast
-from pathlib import Path
 import re
 import sys
 import tomllib
-
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -44,7 +43,9 @@ def check_platform_baseline(root: Path, path: Path) -> list[str]:
                 try:
                     declared_total = int(stripped.removeprefix("# total ="))
                 except ValueError:
-                    errors.append(f"platform baseline total is not an integer: {lineno}")
+                    errors.append(
+                        f"platform baseline total is not an integer: {lineno}"
+                    )
             continue
         fields = line.split("\t")
         if len(fields) != 4:
@@ -66,11 +67,15 @@ def check_platform_baseline(root: Path, path: Path) -> list[str]:
             "crates/zccache-cli-core/src/platform.rs",
             "crates/zccache/src/platform.rs",
         }:
+            errors.append(f"platform baseline entry in an allowed zone: {file_path}")
+        if (
+            "/tests/" in file_path
+            or file_path.endswith("_tests.rs")
+            or "/benches/" in file_path
+        ):
             errors.append(
-                f"platform baseline entry in an allowed zone: {file_path}"
+                f"platform baseline entry outside production scope: {file_path}"
             )
-        if "/tests/" in file_path or file_path.endswith("_tests.rs") or "/benches/" in file_path:
-            errors.append(f"platform baseline entry outside production scope: {file_path}")
         row = (file_path, kind, normalized, ordinal_text)
         if row in seen:
             errors.append(f"platform baseline duplicate row: {line.strip()}")
@@ -78,7 +83,9 @@ def check_platform_baseline(root: Path, path: Path) -> list[str]:
         try:
             ordinal = int(ordinal_text)
         except ValueError:
-            errors.append(f"platform baseline ordinal is not an integer: {line.strip()}")
+            errors.append(
+                f"platform baseline ordinal is not an integer: {line.strip()}"
+            )
             continue
         ordinals.setdefault((file_path, kind, normalized), []).append(ordinal)
     for key, values in ordinals.items():
@@ -89,9 +96,7 @@ def check_platform_baseline(root: Path, path: Path) -> list[str]:
                 f"for {key}: {sorted(values)}"
             )
     if declared_total is not None and declared_total != entry_count:
-        errors.append(
-            f"platform baseline total {declared_total} != {entry_count} rows"
-        )
+        errors.append(f"platform baseline total {declared_total} != {entry_count} rows")
     return errors
 
 
@@ -187,7 +192,7 @@ def check_soldr_lint_wiring(workspace: dict, expected: set[str]) -> list[str]:
     runs_dylint_via_extras = any("ci.lint --ci-extras" in extra for extra in extras)
     if "dylint" not in steps and not runs_dylint_via_extras:
         errors.append(
-            "[workspace.metadata.soldr.lint] must include \"dylint\" in steps or "
+            '[workspace.metadata.soldr.lint] must include "dylint" in steps or '
             "run `ci.lint --ci-extras` in extra so `soldr lint` runs the dylints/* libraries"
         )
     paths = {
@@ -198,9 +203,7 @@ def check_soldr_lint_wiring(workspace: dict, expected: set[str]) -> list[str]:
     if "dylints/*" not in paths:
         for manifest in sorted(expected):
             if Path(manifest).parent.as_posix() not in paths:
-                errors.append(
-                    f"[workspace.metadata.dylint] libraries omits {manifest}"
-                )
+                errors.append(f"[workspace.metadata.dylint] libraries omits {manifest}")
     return errors
 
 
@@ -247,8 +250,15 @@ def check(root: Path = ROOT) -> list[str]:
     for manifest in expected:
         lint_dir = Path(manifest).parent
         if lint_dir.as_posix() not in excluded:
-            errors.append(f"workspace.exclude is missing standalone Dylint: {lint_dir.as_posix()}")
-        for required in ("README.md", "rust-toolchain.toml", "src/README.md", "src/lib.rs"):
+            errors.append(
+                f"workspace.exclude is missing standalone Dylint: {lint_dir.as_posix()}"
+            )
+        for required in (
+            "README.md",
+            "rust-toolchain.toml",
+            "src/README.md",
+            "src/lib.rs",
+        ):
             if not (root / lint_dir / required).is_file():
                 errors.append(f"{lint_dir.as_posix()} is missing {required}")
         source = (root / lint_dir / "src" / "lib.rs").read_text(encoding="utf-8")
@@ -269,7 +279,9 @@ def check(root: Path = ROOT) -> list[str]:
             if not entry or entry.startswith("#"):
                 continue
             if entry.startswith("crates/") and not (root / entry).exists():
-                errors.append(f"stale allowlist path: {allowlist.relative_to(root)}: {entry}")
+                errors.append(
+                    f"stale allowlist path: {allowlist.relative_to(root)}: {entry}"
+                )
     for baseline in (root / "dylints").glob("*/src/baseline.txt"):
         errors.extend(check_platform_baseline(root, baseline))
     errors.extend(check_cfg_coverage(root))

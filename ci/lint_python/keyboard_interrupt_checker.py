@@ -15,7 +15,10 @@ from pathlib import Path
 
 _BROAD_EXCEPT_RE = re.compile(
     r"^\s*except\s*"
-    r"(?:" r":|" r"\(?.*\b(?:Exception|BaseException|KeyboardInterrupt)\b" r")",
+    r"(?:"
+    r":|"
+    r"\(?.*\b(?:Exception|BaseException|KeyboardInterrupt)\b"
+    r")",
     re.MULTILINE,
 )
 
@@ -135,7 +138,9 @@ class TryExceptVisitor(ast.NodeVisitor):
         self.generic_visit(node)
 
 
-_INTERRUPT_HANDLER_NAMES = frozenset({"handle_keyboard_interrupt", "notify_main_thread"})
+_INTERRUPT_HANDLER_NAMES = frozenset(
+    {"handle_keyboard_interrupt", "notify_main_thread"}
+)
 
 
 def _find_interrupt_handler_calls(stmts: list[ast.stmt]) -> list[ast.Call]:
@@ -217,7 +222,9 @@ def main(argv: list[str] | None = None) -> int:
         description="Check Python files for proper KeyboardInterrupt handling.",
     )
     parser.add_argument("paths", nargs="+", help="Files or directories to check")
-    parser.add_argument("--exclude", nargs="*", default=[], help="Path substrings to exclude")
+    parser.add_argument(
+        "--exclude", nargs="*", default=[], help="Path substrings to exclude"
+    )
     args = parser.parse_args(argv)
 
     files = collect_python_files(args.paths, args.exclude)

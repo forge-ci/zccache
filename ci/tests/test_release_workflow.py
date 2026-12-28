@@ -123,8 +123,12 @@ def test_can_smoke_install_wheel_on_host_accepts_pure_python_wheel(
 def test_check_crates_versions_reports_all_existing_crates(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(release_workflow, "RUST_PUBLISH_ORDER", ["zccache-a", "zccache-b"])
-    monkeypatch.setattr(release_workflow, "crate_version_exists", lambda _name, _version: True)
+    monkeypatch.setattr(
+        release_workflow, "RUST_PUBLISH_ORDER", ["zccache-a", "zccache-b"]
+    )
+    monkeypatch.setattr(
+        release_workflow, "crate_version_exists", lambda _name, _version: True
+    )
 
     assert release_workflow.check_crates_versions("1.2.3") == {
         "zccache-a",
@@ -136,8 +140,12 @@ def test_command_check_registries_writes_registry_completion_outputs(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    monkeypatch.setattr(release_workflow, "RUST_PUBLISH_ORDER", ["zccache-a", "zccache-b"])
-    monkeypatch.setattr(release_workflow, "crate_version_exists", lambda _name, _version: True)
+    monkeypatch.setattr(
+        release_workflow, "RUST_PUBLISH_ORDER", ["zccache-a", "zccache-b"]
+    )
+    monkeypatch.setattr(
+        release_workflow, "crate_version_exists", lambda _name, _version: True
+    )
     monkeypatch.setattr(
         release_workflow,
         "read_project_meta",
@@ -155,8 +163,7 @@ def test_command_check_registries_writes_registry_completion_outputs(
     release_workflow.command_check_registries(None)  # type: ignore[arg-type]
 
     assert output_path.read_text(encoding="utf-8") == (
-        "pypi_complete=true\n"
-        "crates_complete=true\n"
+        "pypi_complete=true\ncrates_complete=true\n"
     )
 
 
@@ -167,7 +174,12 @@ def _release_workflow_job(job: str) -> str:
     dependency for CI tests, and the surrounding tests parse workflows the
     same way.
     """
-    path = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "auto-release.yml"
+    path = (
+        Path(__file__).resolve().parents[2]
+        / ".github"
+        / "workflows"
+        / "auto-release.yml"
+    )
     text = path.read_text(encoding="utf-8")
     marker = f"\n  {job}:\n"
     start = text.index(marker) + 1
@@ -199,7 +211,9 @@ def test_release_metadata_uses_soldr(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(release_checks.subprocess, "run", run)
     assert release_checks.read_workspace_metadata() == {"packages": []}
-    assert commands == [["/managed/soldr", "cargo", "metadata", "--no-deps", "--format-version", "1"]]
+    assert commands == [
+        ["/managed/soldr", "cargo", "metadata", "--no-deps", "--format-version", "1"]
+    ]
     assert "uses: forge-ci/setup-soldr@" in _release_workflow_job("preflight")
 
 
@@ -207,11 +221,15 @@ def test_release_crate_commands_use_soldr(monkeypatch: pytest.MonkeyPatch) -> No
     commands: list[list[str]] = []
     monkeypatch.setattr(release_workflow, "validate_release_metadata", lambda: None)
     monkeypatch.setattr(release_workflow, "stamp_internal_dependency_versions", list)
-    monkeypatch.setattr(release_workflow, "prepare_zccache_crate_for_publish", lambda _root: None)
+    monkeypatch.setattr(
+        release_workflow, "prepare_zccache_crate_for_publish", lambda _root: None
+    )
     monkeypatch.setattr(release_workflow, "RUST_PUBLISH_ORDER", ["crate-a", "crate-b"])
     monkeypatch.setattr(release_workflow, "verify_crate_visible", lambda *_args: None)
     monkeypatch.setattr("ci.soldr.soldr_executable", lambda: "/managed/soldr")
-    monkeypatch.setattr(release_workflow, "run", lambda cmd, **_kwargs: commands.append(cmd))
+    monkeypatch.setattr(
+        release_workflow, "run", lambda cmd, **_kwargs: commands.append(cmd)
+    )
 
     release_workflow.publish_rust_crates("1.2.3", {"crate-a"})
 
@@ -302,16 +320,19 @@ def test_no_job_depends_on_the_ungated_wheel_smoke() -> None:
     )
 
 
-@pytest.mark.parametrize("stdout,returncode,exists", [
-    ('{"message":"Not Found","status":"404"}', 1, "false"),
-    ("", 0, "false"),
-    (" \n\t", 0, "false"),
-    ("gh: Not Found (HTTP 404)", 1, "false"),
-    ("not json", 0, "false"),
-    ("[]", 0, "false"),
-    ('{"published_at":"2026-11-05T00:00:00Z"}', 0, "true"),
-    ('{"published_at":null}', 0, "false"),
-])
+@pytest.mark.parametrize(
+    "stdout,returncode,exists",
+    [
+        ('{"message":"Not Found","status":"404"}', 1, "false"),
+        ("", 0, "false"),
+        (" \n\t", 0, "false"),
+        ("gh: Not Found (HTTP 404)", 1, "false"),
+        ("not json", 0, "false"),
+        ("[]", 0, "false"),
+        ('{"published_at":"2026-11-05T00:00:00Z"}', 0, "true"),
+        ('{"published_at":null}', 0, "false"),
+    ],
+)
 def test_resolve_release_lookup(monkeypatch, tmp_path, stdout, returncode, exists):
     monkeypatch.setattr(release_workflow, "read_workspace_version", lambda: "1.2.3")
     monkeypatch.setenv("GITHUB_EVENT_NAME", "workflow_dispatch")

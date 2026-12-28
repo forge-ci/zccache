@@ -68,8 +68,15 @@ enum EnsureDaemonError {
     /// The record proves the instance, but it would not die.
     #[error("download daemon process {pid} is not accepting connections and could not be stopped: {reason}")]
     StopFailed { pid: u32, reason: String },
+    /// The host environment forbids spawning a standalone download daemon.
     #[error("{0}")]
-    Other(String),
+    SpawnDisabled(String),
+    /// Spawning the download daemon process failed.
+    #[error("{0}")]
+    SpawnFailed(String),
+    /// The download daemon process started but never accepted connections.
+    #[error("download daemon started but did not accept connections after 10s")]
+    StartTimeout,
 }
 
 /// Stop the instance behind an unreachable endpoint, only if its record proves it.
@@ -79,7 +86,7 @@ enum EnsureDaemonError {
 /// successor could already own.
 fn stop_unreachable_instance(endpoint: &str, pid: u32) -> Result<(), EnsureDaemonError> {
     if crate::core::config::daemon_spawn_disabled() {
-        return Err(EnsureDaemonError::Other(
+        return Err(EnsureDaemonError::SpawnDisabled(
             crate::core::config::no_spawn_error("zccache-download-daemon"),
         ));
     }
@@ -320,20 +327,18 @@ async fn ensure_daemon_with(
     // Issue #982: refuse before binary resolution so the guard's message
     // wins over "cannot find zccache-download-daemon binary".
     if crate::core::config::daemon_spawn_disabled() {
-        return Err(EnsureDaemonError::Other(
+        return Err(EnsureDaemonError::SpawnDisabled(
             crate::core::config::no_spawn_error("zccache-download-daemon"),
         ));
     }
-    spawn().map_err(EnsureDaemonError::Other)?;
+    spawn().map_err(EnsureDaemonError::SpawnFailed)?;
     for _ in 0..100 {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         if connect_client(endpoint).await.is_ok() {
             return Ok(());
         }
     }
-    Err(EnsureDaemonError::Other(
-        "download daemon started but did not accept connections after 10s".to_string(),
-    ))
+    Err(EnsureDaemonError::StartTimeout)
 }
 
 #[cfg(all(test, feature = "cli", feature = "download-daemon"))]

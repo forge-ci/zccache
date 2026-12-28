@@ -22,7 +22,6 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
-
 from pathlib import Path
 
 if not __package__:
@@ -150,8 +149,11 @@ def main(argv: list[str]) -> int:
     if not repo:
         print("error: pass owner/repo or set GITHUB_REPOSITORY", file=sys.stderr)
         return 2
-    usage = _gh(f"repos/{repo}/actions/cache/usage")[0]
+    usage_raw = _gh(f"repos/{repo}/actions/cache/usage")
+    assert isinstance(usage_raw, list)
+    usage = usage_raw[0]
     pages = _gh(f"repos/{repo}/actions/caches?per_page=100")
+    assert isinstance(pages, list)
     caches = [c for page in pages for c in page.get("actions_caches", [])]
     errors = evaluate(usage, caches) + evaluate_families(caches)
     for line in errors:

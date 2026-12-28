@@ -22,6 +22,7 @@ import textwrap
 from pathlib import Path
 
 import pytest
+
 from ci import typed_env as _env
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -30,6 +31,7 @@ WORKFLOW = ROOT / ".github" / "workflows" / "auto-release.yml"
 RETRY_WARNING_MARKER = "::warning title=Release skipped"
 UNRELEASED_WARNING_MARKER = "::warning title=Version"
 NEXT_JOB_RE = re.compile(r"^  [a-z][a-z0-9-]*:$")
+
 
 def _bash() -> str | None:
     """A POSIX bash that can run the extracted step, or None to skip.
@@ -144,6 +146,7 @@ def _run(
         OLD_MANIFEST=old_manifest,
         RELEASED_TAGS=released_tags,
     )
+    assert BASH is not None
     proc = subprocess.run(
         [BASH, str(script)],
         cwd=tmp_path,

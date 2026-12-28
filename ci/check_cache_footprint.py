@@ -50,11 +50,17 @@ from __future__ import annotations
 
 import re
 import sys
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TypeAlias
+from typing import TypeAlias, TypedDict
 
 import yaml
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from ci import typed_env as _env
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -373,37 +379,63 @@ OS_EXPR = re.compile(r"\$\{\{\s*(inputs|matrix)\.(os|label)\s*\}\}")
 ANY_OS = "*"
 
 
+class StepYaml(TypedDict, total=False):
+    uses: str
+    run: str
+    with_: dict[str, YamlValue]
+
+
+class MatrixYaml(TypedDict, total=False):
+    include: list[dict[str, YamlValue]]
+
+
+class StrategyYaml(TypedDict, total=False):
+    matrix: Mapping[str, YamlValue]
+
+
+class JobYaml(TypedDict, total=False):
+    strategy: StrategyYaml
+    steps: list[Mapping[str, YamlValue]]
+
+
 @dataclass(frozen=True)
 class Step:
     where: str
     ref: str
-    inputs: dict[str, YamlValue]
+    inputs: Mapping[str, YamlValue]
     oses: frozenset[str]
     pr_reachable: bool
     main_action: bool = True
     forge_routed: bool = False
 
 
-def _triggers(doc: dict) -> set[str]:
+def _triggers(doc: Mapping[object, YamlValue]) -> set[str]:
     on = doc.get(True, doc.get("on"))
     if isinstance(on, str):
         return {on}
     if isinstance(on, list):
-        return set(on)
-    return set(on or {})
+        return {str(item) for item in on}
+    if isinstance(on, dict):
+        return {str(key) for key in on}
+    return set()
 
 
-def _oses(job: dict) -> frozenset[str]:
+def _oses(job: Mapping[str, YamlValue]) -> frozenset[str]:
     runs_on = str(job.get("runs-on", ""))
     match = re.fullmatch(r"\$\{\{\s*matrix\.(\w+)\s*\}\}", runs_on)
     if match:
-        matrix = (job.get("strategy") or {}).get("matrix") or {}
-        values = list(matrix.get(match.group(1)) or [])
-        values += [
-            i[match.group(1)]
-            for i in matrix.get("include") or []
-            if match.group(1) in i
-        ]
+        strategy = job.get("strategy")
+        matrix = strategy.get("matrix") if isinstance(strategy, dict) else None
+        matrix_map = matrix if isinstance(matrix, dict) else {}
+        raw_values = matrix_map.get(match.group(1))
+        values: list[YamlValue] = (
+            list(raw_values) if isinstance(raw_values, list) else []
+        )
+        raw_include = matrix_map.get("include")
+        if isinstance(raw_include, list):
+            for entry in raw_include:
+                if isinstance(entry, dict) and match.group(1) in entry:
+                    values.append(entry[match.group(1)])
         return frozenset(str(v) for v in values) or frozenset({ANY_OS})
     # FORGE_POOL_LABELS and select-pool are the repository's Linux x64 Dell pool.
     dell_labels = (
@@ -411,11 +443,13 @@ def _oses(job: dict) -> frozenset[str]:
         "needs.select-pool.outputs.priority || vars.FORGE_POOL_LABELS",
         "inputs.priority-runner || vars.FORGE_POOL_LABELS",
     )
-    if runs_on.endswith(tuple(
-        f"fromJSON({labels}) || '{hosted}' }}}}"
-        for labels in dell_labels
-        for hosted in ("ubuntu-latest", "ubuntu-24.04")
-    )) or runs_on in (
+    if runs_on.endswith(
+        tuple(
+            f"fromJSON({labels}) || '{hosted}' }}}}"
+            for labels in dell_labels
+            for hosted in ("ubuntu-latest", "ubuntu-24.04")
+        )
+    ) or runs_on in (
         "${{ fromJSON(needs.select-pool.outputs.runs-on) }}",
         # zccache#2360: leased Linux x64 Dell selectors with a Linux hosted fallback.
         "${{ fromJSON(needs.pool-lint.outputs.runs-on) }}",
@@ -427,13 +461,16 @@ def _oses(job: dict) -> frozenset[str]:
     return frozenset({runs_on})
 
 
-def _forge_routed(job: dict) -> bool:
+def _forge_routed(job: Mapping[str, YamlValue]) -> bool:
     """A Signal-leased forge-ci job that holds the persistent node cache slot."""
     if not FORGE_LEASE_RUNS_ON.fullmatch(str(job.get("runs-on", "")).strip()):
         return False
+    raw_steps = job.get("steps")
+    if not isinstance(raw_steps, list):
+        return False
     return any(
-        FORGE_NODE_CACHE_ACQUIRE in str(step.get("run", ""))
-        for step in job.get("steps") or []
+        isinstance(step, dict) and FORGE_NODE_CACHE_ACQUIRE in str(step.get("run", ""))
+        for step in raw_steps
     )
 
 
@@ -445,7 +482,9 @@ def _matches_action(uses: str, subpath: str = "") -> str | None:
     return None
 
 
-def _step(where: str, step: dict, oses: frozenset[str], pr: bool) -> Step | None:
+def _step(
+    where: str, step: Mapping[str, YamlValue], oses: frozenset[str], pr: bool
+) -> Step | None:
     uses = str(step.get("uses", ""))
     matched = next((action for action in ACTIONS if uses.startswith(action)), None)
     if matched is None:
@@ -454,7 +493,9 @@ def _step(where: str, step: dict, oses: frozenset[str], pr: bool) -> Step | None
     ref = ref.split("#", 1)[0].strip()
     if name != matched:  # sub-actions share the pin check only
         return Step(where, ref, {"cache": False}, frozenset(), False, False)
-    return Step(where, ref, dict(step.get("with") or {}), oses, pr)
+    raw_with = step.get("with")
+    inputs: dict[str, YamlValue] = dict(raw_with) if isinstance(raw_with, dict) else {}
+    return Step(where, ref, inputs, oses, pr)
 
 
 def collect(root: Path) -> list[Step]:
@@ -489,7 +530,7 @@ def collect(root: Path) -> list[Step]:
 
 
 def _cache_on(step: Step) -> bool:
-    return str(step.inputs.get("cache", True)).lower() not in {"false", "0"}
+    return not _env.is_off(str(step.inputs.get("cache", True)))
 
 
 def _normal_suffix(step: Step) -> str:

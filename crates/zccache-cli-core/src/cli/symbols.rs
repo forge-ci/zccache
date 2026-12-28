@@ -110,12 +110,12 @@ enum ArchiveKind {
 
 impl ArchiveKind {
     fn for_target(target: &str) -> Self {
-        if target.contains("pc-windows") {
-            Self::WindowsPdb
-        } else if target.contains("apple-darwin") || target.contains("apple-ios") {
-            Self::MacOsDsym
-        } else {
-            Self::LinuxDwp
+        match zccache_core::host::TargetTriple::parse(target).os {
+            zccache_core::host::TargetOs::Windows => Self::WindowsPdb,
+            zccache_core::host::TargetOs::MacOs => Self::MacOsDsym,
+            zccache_core::host::TargetOs::Linux | zccache_core::host::TargetOs::Other => {
+                Self::LinuxDwp
+            }
         }
     }
 

@@ -12,14 +12,24 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 REGISTRY = REPO / "crates" / "zccache-core" / "src" / "config" / "env_key.rs"
+ENV_POLICY = REPO / "crates" / "zccache-core" / "src" / "config" / "env_policy.rs"
+ENV_JSON = REPO / "docs" / "env.json"
 MODULE = REPO / "ci" / "env_keys.py"
 ENTRY = re.compile(r'^\s+(\w+) = "([^"]+)",$', re.MULTILINE)
+POLICY_CONST_RE = re.compile(
+    r'^(?:pub\s+)?const\s+(\w+)\s*:\s*&str\s*=\s*"([^"]+)";$', re.MULTILINE
+)
+POLICY_DECL_RE = re.compile(
+    r"EnvironmentVariableDeclaration\s*\{\s*name:\s*(\w+),\s*kind:\s*EnvironmentVariableKind::(\w+),\s*help:\s*\"([^\"]+)\",\s*\}",
+    re.MULTILINE | re.DOTALL,
+)
 
 HEADER = '''"""Typed environment keys, generated from the Rust registry -- do not edit.
 
@@ -40,10 +50,182 @@ class EnvKey(Enum):
 LINE_LENGTH = 88
 
 
-def registry_names(source: str) -> list[str]:
+def registry_entries(source: str) -> list[tuple[str, str]]:
     start = source.index("env_keys! {")
     end = source.index("\n}\n", start)
-    return sorted(name for _, name in ENTRY.findall(source[start:end]))
+    return sorted(ENTRY.findall(source[start:end]), key=lambda pair: pair[1])
+
+
+def registry_names(source: str) -> list[str]:
+    return [name for _, name in registry_entries(source)]
+
+
+def _policy_metadata(policy_source: str) -> dict[str, tuple[str, str]]:
+    const_map: dict[str, str] = {
+        "COLOCATE_ENV": "ZCCACHE_COLOCATE",
+        "QUIET_ENV": "ZCCACHE_QUIET",
+    }
+    for const_name, env_name in POLICY_CONST_RE.findall(policy_source):
+        const_map[const_name] = env_name
+    meta: dict[str, tuple[str, str]] = {}
+    for const_name, kind, help_text in POLICY_DECL_RE.findall(policy_source):
+        env_name = const_map.get(const_name)
+        if env_name:
+            meta[env_name] = (kind, help_text)
+    return meta
+
+
+_INTERNAL_PREFIXES = (
+    "ZCCACHE_TEST_",
+    "ZCCACHE_BENCH_",
+    "ZCCACHE_BURST_",
+    "ZCCACHE_SPAWN_STORM_",
+    "ZCCACHE_WATCHDOG_TEST_",
+    "ZCCACHE_OWNER_DEATH_",
+    "ZCCACHE_KV_RETIREMENT_",
+    "ZCCACHE_RETIREMENT_",
+    "ZCCACHE_BUSY_FIXTURE_",
+    "ZCCACHE_ISSUE_",
+    "ZCCACHE_REQUIRE_",
+    "ZCCACHE_REFLINK_E2E_",
+    "ZCCACHE_PCH_TESTS_",
+    "ZCCACHE_DYLINT_",
+    "ZCCACHE_CLIENT_PID",
+    "ZCCACHE_DAEMON_PID",
+    "ZCCACHE_PARENT_PID",
+    "ZCCACHE_INNER_TRACE",
+    "ZCCACHE_HIT_TRACE",
+    "ZCCACHE_EPHEMERAL_LOG",
+    "ZCCACHE_PROFILE_",
+    "PERSIST_BENCH_",
+    "PERF_GUARD_",
+)
+
+
+def _classify_key(
+    symbol: str, name: str, policy: dict[str, tuple[str, str]]
+) -> dict[str, object]:
+    owner = "owned" if name.startswith("ZCCACHE_") else "foreign"
+    if name == "ZCCACHE_" or name.startswith(_INTERNAL_PREFIXES):
+        visibility = "internal"
+    elif owner == "owned":
+        visibility = "public"
+    else:
+        visibility = "internal"
+
+    policy_info = policy.get(name)
+    default: object = None
+    if policy_info is not None:
+        policy_kind, help_text = policy_info
+        kind = "boolean"
+        default = policy_kind == "DefaultOnBoolean"
+    else:
+        if name.endswith(
+            ("_DIR", "_ROOT", "_FILE", "_PATH", "_HOME", "_WORKSPACE", "_BIN")
+        ) or name in {
+            "PATH",
+            "HOME",
+            "USERPROFILE",
+            "LOCALAPPDATA",
+            "SystemRoot",
+            "SHELL",
+            "OUT_DIR",
+            "VIRTUAL_ENV",
+        }:
+            kind = "path"
+        elif name.endswith(
+            (
+                "_MS",
+                "_SECS",
+                "_NS",
+                "_BYTES",
+                "_PERCENT",
+                "_SIZE",
+                "_WORKERS",
+                "_THREADS",
+                "_PID",
+                "_N",
+                "_PENDING",
+                "_COMPILES",
+                "_CONTEXTS",
+                "_TRIALS",
+                "_MB",
+                "_FILES",
+                "_PER_JOB",
+            )
+        ):
+            kind = "integer"
+        elif name.endswith(
+            (
+                "_DISABLE",
+                "_QUIET",
+                "_FAST",
+                "_ENABLED",
+                "_VERBOSE",
+                "_READONLY",
+                "_VALIDATE",
+                "_OPEN",
+                "_REPLAY",
+                "_BYPASS",
+                "_WATCHDOG",
+                "_CAPTURE",
+                "_COLOCATE",
+                "_PACK_ARTIFACTS",
+                "_DIAG_CWD",
+                "_CACHE_TEST_BINS",
+                "_AUTO_INSTALL_SYMBOLS",
+                "_SCAN_SYSTEM_HEADERS",
+                "_GUARD",
+                "_REQUIRED",
+                "_BLAKE3",
+                "_CHECKSUM",
+                "_OFFLINE",
+                "_ALLOW_UNPINNED",
+                "_NO_CACHE",
+                "_NO_SPAWN",
+                "_NO_UNLOCK",
+                "_NO_MODIFY_PATH",
+                "_NO_COLOR",
+                "_NO_FILE_WATCHING",
+                "_NO_CRASH_HANDLER",
+            )
+        ) or name in {
+            "CI",
+            "NO_COLOR",
+            "NO_FILE_WATCHING",
+            "ZCCACHE_DISABLE_LINK_RETRY",
+            "ZCCACHE_DISABLE_MTIME_FLOOR",
+            "ZCCACHE_LINT_SKIP_EXTRA",
+        }:
+            kind = "boolean"
+        else:
+            kind = "string"
+        help_text = (
+            f"zccache environment variable `{name}`."
+            if owner == "owned"
+            else f"Foreign environment variable `{name}` read from or passed to child processes."
+        )
+
+    return {
+        "default": default,
+        "help": help_text,
+        "kind": kind,
+        "name": name,
+        "owner": owner,
+        "symbol": symbol,
+        "type": kind,
+        "visibility": visibility,
+    }
+
+
+def render_env_json(registry_source: str, policy_source: str) -> str:
+    """Render GEN-035 `docs/env.json` synced with `env_key.rs` and `env_policy.rs`."""
+    policy = _policy_metadata(policy_source)
+    entries = [
+        _classify_key(symbol, name, policy)
+        for symbol, name in registry_entries(registry_source)
+    ]
+    return json.dumps({"keys": entries}, indent=2, sort_keys=True) + "\n"
 
 
 def member(name: str) -> str:
@@ -67,7 +249,9 @@ PACKAGE_KEYS = {
 
 
 def package_adapter(keys: tuple[str, ...]) -> str:
-    source = render(list(keys)).replace("from enum import Enum", "import os\nfrom enum import Enum")
+    source = render(list(keys)).replace(
+        "from enum import Enum", "import os\nfrom enum import Enum"
+    )
     source += """
     def get(self, default: str = "") -> str:
         return os.environ.get(self.value, default)
@@ -117,8 +301,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--check", action="store_true", help="fail when stale")
     args = parser.parse_args(argv)
     registry = REGISTRY.read_text(encoding="utf-8")
+    policy = ENV_POLICY.read_text(encoding="utf-8")
     names = registry_names(registry)
-    outputs = {MODULE: render(names), FIXTURE: fixture_adapter(registry)}
+    outputs = {
+        MODULE: render(names),
+        FIXTURE: fixture_adapter(registry),
+        ENV_JSON: render_env_json(registry, policy),
+    }
     for path, keys in PACKAGE_KEYS.items():
         unknown = set(keys).difference(names)
         if unknown:
@@ -127,7 +316,9 @@ def main(argv: list[str] | None = None) -> int:
     for module, expected in outputs.items():
         if args.check:
             if not module.exists() or module.read_text(encoding="utf-8") != expected:
-                print(f"{module.relative_to(REPO)} is stale; run python ci/gen_env_keys_py.py")
+                print(
+                    f"{module.relative_to(REPO)} is stale; run python ci/gen_env_keys_py.py"
+                )
                 return 1
         else:
             module.write_text(expected, encoding="utf-8")

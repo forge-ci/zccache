@@ -1,8 +1,8 @@
 import subprocess
 from pathlib import Path
 
-from ci import typed_env as _env
 from ci import perf_guard, runner_identity
+from ci import typed_env as _env
 
 SAMPLE_LOG = """\
 2026-09-30T12:00:01.0000000Z ##[group]Run ci/runner_identity.sh begin
@@ -57,20 +57,25 @@ def test_parse_handles_crlf_unknown_values_and_no_block():
     assert "delta" not in block
     assert runner_identity.parse_runner_identity("nothing here\n") == []
     # Unterminated block is dropped rather than half-parsed.
-    assert runner_identity.parse_runner_identity("runner-identity-begin v=1\nrunner.a=b\n") == []
+    assert (
+        runner_identity.parse_runner_identity("runner-identity-begin v=1\nrunner.a=b\n")
+        == []
+    )
 
 
 def test_group_by_cpu_model_and_perf_guard_reexport():
-    second = SAMPLE_LOG.replace("AMD EPYC 7763 64-Core Processor", "Intel(R) Xeon(R) Platinum 8370C")
+    second = SAMPLE_LOG.replace(
+        "AMD EPYC 7763 64-Core Processor", "Intel(R) Xeon(R) Platinum 8370C"
+    )
     blocks = runner_identity.parse_runner_identity(SAMPLE_LOG + second)
     groups = runner_identity.group_by_cpu_model(blocks)
     assert sorted(groups) == [
         "AMD EPYC 7763 64-Core Processor",
         "Intel(R) Xeon(R) Platinum 8370C",
     ]
-    assert perf_guard.parse_runner_identity(SAMPLE_LOG) == runner_identity.parse_runner_identity(
+    assert perf_guard.parse_runner_identity(
         SAMPLE_LOG
-    )
+    ) == runner_identity.parse_runner_identity(SAMPLE_LOG)
 
 
 def test_probe_script_output_round_trips(tmp_path: Path):
@@ -86,7 +91,11 @@ def test_probe_script_output_round_trips(tmp_path: Path):
 
     def run(mode: str) -> str:
         return subprocess.run(
-            ["bash", str(script), mode], env=_env.child_env(env), capture_output=True, text=True, check=True
+            ["bash", str(script), mode],
+            env=_env.child_env(env),
+            capture_output=True,
+            text=True,
+            check=True,
         ).stdout
 
     out = run("begin") + run("end")

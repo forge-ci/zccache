@@ -51,9 +51,7 @@ def test_default_campaign_paths_separate_diagnostics_and_attempt_counts():
     diagnostic = perf_standalone.default_campaign_dir(
         "abcdef1234567890", "c++", "perf_response_file", 1
     )
-    full = perf_standalone.default_campaign_dir(
-        "abcdef1234567890", None, None, 5
-    )
+    full = perf_standalone.default_campaign_dir("abcdef1234567890", None, None, 5)
 
     assert diagnostic.name == "abcdef123456-c-perf-response-file-a1"
     assert full.name == "abcdef123456-full-a5"
@@ -93,9 +91,7 @@ def test_docker_command_uses_read_only_source_and_named_build_volumes(tmp_path):
     assert "zccache-standalone-artifacts" not in joined
 
     build = " ".join(perf_standalone._benchmark_build_command(tmp_path / "results"))
-    fixture_mount = (
-        f"type=bind,src={tmp_path / 'results' / 'fixture'},dst=/artifacts"
-    )
+    fixture_mount = f"type=bind,src={tmp_path / 'results' / 'fixture'},dst=/artifacts"
     assert fixture_mount in build
     assert f"{fixture_mount},readonly" not in build
 
@@ -248,13 +244,10 @@ def test_verify_requires_hashes_for_every_reused_executable(tmp_path, monkeypatc
         "perf_bench_test": "a" * 64,
         "zccache-ci": "b" * 64,
     }
-    assert (
-        f"type=bind,src={tmp_path / 'fixture'},dst=/artifacts,readonly"
-        in " ".join(command)
+    assert f"type=bind,src={tmp_path / 'fixture'},dst=/artifacts,readonly" in " ".join(
+        command
     )
-    assert (
-        f"type=bind,src={tmp_path},dst=/results,readonly" in " ".join(command)
-    )
+    assert f"type=bind,src={tmp_path},dst=/results,readonly" in " ".join(command)
 
     for artifact, missing_field in perf_standalone.FIXTURE_HASH_FIELDS.items():
         incomplete = dict(valid_versions)
@@ -271,9 +264,7 @@ def test_verify_requires_hashes_for_every_reused_executable(tmp_path, monkeypatc
             perf_standalone._tool_versions(tmp_path)
 
 
-def test_resume_requires_recorded_identity_before_container_work(
-    tmp_path, monkeypatch
-):
+def test_resume_requires_recorded_identity_before_container_work(tmp_path, monkeypatch):
     monkeypatch.setattr(perf_standalone, "_ensure_clean_checkout", lambda: "a" * 40)
     monkeypatch.setattr(perf_standalone, "_selected_inventory", lambda *_: [])
     monkeypatch.setattr(
@@ -390,9 +381,7 @@ def test_windows_process_activity_ignores_only_idle_orphan_rustc():
     assert perf_standalone.active_windows_process_names(first, second, 1.0) == []
 
     second[10] = ("rustc", 21.0)
-    assert perf_standalone.active_windows_process_names(first, second, 1.0) == [
-        "rustc"
-    ]
+    assert perf_standalone.active_windows_process_names(first, second, 1.0) == ["rustc"]
 
     second[10] = ("rustc", 20.0)
     second[30] = ("cargo", 2.0)
@@ -415,7 +404,7 @@ def test_sample_monitor_rejects_activity_that_starts_after_launch():
 
     process_samples = iter([[], ["perf_bench_test"]])
     return_code, reasons = perf_sample_monitor.monitor_sample_process(
-        Process(),
+        Process(),  # pyright: ignore[reportArgumentType]
         "zccache-standalone-own-sample",
         lambda _finished: next(process_samples),
         lambda: [("zccache-standalone-own-sample", 90.0)],
@@ -455,7 +444,7 @@ def test_sample_monitor_records_probe_failure_and_reaps_process():
         raise RuntimeError("process enumeration unavailable")
 
     return_code, reasons = perf_sample_monitor.monitor_sample_process(
-        process,
+        process,  # pyright: ignore[reportArgumentType]
         "zccache-standalone-own-sample",
         failed_probe,
         lambda: [],
@@ -464,9 +453,7 @@ def test_sample_monitor_records_probe_failure_and_reaps_process():
 
     assert return_code == 0
     assert process.waits == 2
-    assert reasons == [
-        "host process monitor failed: process enumeration unavailable"
-    ]
+    assert reasons == ["host process monitor failed: process enumeration unavailable"]
 
 
 def test_no_summary_contamination_is_quarantined_before_retry(tmp_path):
@@ -479,7 +466,7 @@ def test_no_summary_contamination_is_quarantined_before_retry(tmp_path):
         perf_standalone._reject_contaminated_sample(
             sample_dir, ["host process perf_bench_test is active"]
         )
-    quarantine, = tmp_path.glob("sample.contaminated-*")
+    (quarantine,) = tmp_path.glob("sample.contaminated-*")
     sample_dir.mkdir()
     (sample_dir / "attempt-1.log").write_bytes(b"clean retry")
 
@@ -532,9 +519,9 @@ def test_dockerfile_pins_all_campaign_tools():
 
 
 def test_runtime_rust_state_is_owned_and_seeded_by_soldr():
-    assert perf_standalone.BUILD_VOLUMES[
-        "zccache-standalone-soldr-home"
-    ] == "/root/.soldr"
+    assert (
+        perf_standalone.BUILD_VOLUMES["zccache-standalone-soldr-home"] == "/root/.soldr"
+    )
     assert all(
         destination not in {"/cargo-home", "/rustup-home"}
         for destination in perf_standalone.BUILD_VOLUMES.values()
@@ -544,9 +531,9 @@ def test_runtime_rust_state_is_owned_and_seeded_by_soldr():
         perf_standalone.REPO_ROOT / "ci/docker/standalone_perf_entrypoint.sh"
     ).read_text(encoding="utf-8")
     assert "cp -a /opt/soldr-seed/.soldr/." in entrypoint
-    assert '.standalone-toolchain-${SOLDR_VERSION}-${RUST_VERSION}' in entrypoint
+    assert ".standalone-toolchain-${SOLDR_VERSION}-${RUST_VERSION}" in entrypoint
     assert 'find "${soldr_root}" -mindepth 1 -maxdepth 1' in entrypoint
-    assert entrypoint.index('cp -a /opt/soldr-seed/.soldr/.') < entrypoint.index(
+    assert entrypoint.index("cp -a /opt/soldr-seed/.soldr/.") < entrypoint.index(
         'touch "${soldr_root}/${sentinel}"'
     )
     assert 'export CARGO_HOME="${soldr_root}/cargo"' in entrypoint
@@ -554,7 +541,7 @@ def test_runtime_rust_state_is_owned_and_seeded_by_soldr():
     assert 'export PATH="${CARGO_HOME}/bin:${PATH}"' in entrypoint
     run_entrypoint = entrypoint.split("    run)\n", 1)[1]
     assert run_entrypoint.index("seed_soldr_home") < run_entrypoint.index(
-        'rustc --version'
+        "rustc --version"
     )
     assert "/opt/rust" not in entrypoint
 
@@ -564,8 +551,13 @@ def test_standalone_run_builds_and_wires_log_auditor():
         perf_standalone.REPO_ROOT / "ci/docker/standalone_perf_entrypoint.sh"
     ).read_text(encoding="utf-8")
 
-    assert "soldr cargo build -p zccache --features ci-bin --bin zccache-ci --release" in entrypoint
-    assert "install -m 0755 /target/release/zccache-ci /artifacts/zccache-ci" in entrypoint
+    assert (
+        "soldr cargo build -p zccache --features ci-bin --bin zccache-ci --release"
+        in entrypoint
+    )
+    assert (
+        "install -m 0755 /target/release/zccache-ci /artifacts/zccache-ci" in entrypoint
+    )
     assert "require_mount /artifacts/zccache-ci" in entrypoint
     assert "export ZCCACHE_CI_BIN=/artifacts/zccache-ci" in entrypoint
 
@@ -708,11 +700,7 @@ def test_resume_revalidates_completed_sample_artifacts(tmp_path):
     for name, content in files.items():
         (sample_dir / name).write_text(content, encoding="utf-8")
     campaign = {
-        "results": [
-            {
-                "artifacts": perf_standalone.artifact_paths(tmp_path, sample_dir)
-            }
-        ]
+        "results": [{"artifacts": perf_standalone.artifact_paths(tmp_path, sample_dir)}]
     }
 
     perf_standalone.validate_completed_results(tmp_path, campaign, 1)
@@ -810,7 +798,9 @@ def test_failed_rows_reads_the_campaign_index():
 def test_failed_rows_treats_a_missing_flag_as_passing():
     """Pre-#1458 campaign files have no `passed` key; they only ever recorded
     successes, so absence means pass."""
-    assert perf_standalone.failed_rows({"results": [{"language": "c", "test": "t"}]}) == []
+    assert (
+        perf_standalone.failed_rows({"results": [{"language": "c", "test": "t"}]}) == []
+    )
 
 
 def test_failed_rows_is_empty_for_a_clean_campaign():

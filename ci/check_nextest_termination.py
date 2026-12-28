@@ -20,7 +20,6 @@ import time
 import tomllib
 from pathlib import Path
 
-
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -36,8 +35,14 @@ ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 def nextest(subcommand: str, features: str, *args: str) -> list[str]:
     return [
-        "soldr", "cargo", "nextest", subcommand,
-        "--workspace", "--features", features, *args,
+        "soldr",
+        "cargo",
+        "nextest",
+        subcommand,
+        "--workspace",
+        "--features",
+        features,
+        *args,
     ]
 
 
@@ -79,11 +84,15 @@ def check_hang(features: str) -> list[str]:
     with tempfile.TemporaryDirectory(prefix="zccache-plant-") as plant_dir:
         result = subprocess.run(
             nextest(
-                "run", features,
-                "--profile", "hang-proof",
-                "--run-ignored", "only",
+                "run",
+                features,
+                "--profile",
+                "hang-proof",
+                "--run-ignored",
+                "only",
                 "--no-fail-fast",
-                "-E", "test(planted_)",
+                "-E",
+                "test(planted_)",
             ),
             cwd=ROOT,
             env=_env.child_env(values={EnvKey.ZCCACHE_TEST_PLANT_DIR: plant_dir}),

@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 import shutil
+import tomllib
 from pathlib import Path
 
 import pytest
-import tomllib
 
 from ci import release_checks
 from ci.publish_amalgamate import (
@@ -385,7 +385,8 @@ def test_merged_manifest_declares_every_inlined_crate_dependency(
                 continue
             assert name in declared, f"{module.crate} needs {name}"
             source_optional = isinstance(spec, dict) and spec.get("optional")
-            facade_optional = isinstance(declared[name], dict) and declared[name].get(
+            declared_spec = declared[name]
+            facade_optional = isinstance(declared_spec, dict) and declared_spec.get(
                 "optional"
             )
             if unconditional and not source_optional:

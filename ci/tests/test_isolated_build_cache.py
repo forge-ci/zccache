@@ -25,6 +25,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+
 from ci import typed_env as _env
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -137,6 +138,7 @@ needs_bash = pytest.mark.skipif(BASH is None, reason="needs a POSIX bash")
 
 
 def _run_publish(isolated: Path, build_cache_path: str) -> subprocess.CompletedProcess:
+    assert BASH is not None
     env = _env.snapshot()
     env["ISOLATED_SOLDR_CACHE_DIR"] = str(isolated)
     env["BUILD_CACHE_PATH"] = build_cache_path
@@ -155,7 +157,9 @@ def _write(path: Path, text: str) -> None:
 
 
 @needs_bash
-def test_publish_replaces_the_build_cache_with_the_isolated_store(tmp_path: Path) -> None:
+def test_publish_replaces_the_build_cache_with_the_isolated_store(
+    tmp_path: Path,
+) -> None:
     isolated = tmp_path / "zccache-self-tests" / "test-ubuntu-latest"
     store = isolated / "cache" / "zccache"
     _write(store / "daemon-state" / "embedded-v1" / "artifacts" / "ab" / "abcd", "rlib")
@@ -163,7 +167,9 @@ def test_publish_replaces_the_build_cache_with_the_isolated_store(tmp_path: Path
     _write(store / "logs" / "archive" / "s1" / "last-session-stats.json", "{}")
     build_cache = tmp_path / "setup-soldr-soldr" / "cache" / "zccache"
     _write(build_cache / "daemon-state" / "embedded-v1" / "index.bin", "restored-index")
-    _write(build_cache / "daemon-state" / "embedded-v1" / "artifacts" / "zz" / "stale", "x")
+    _write(
+        build_cache / "daemon-state" / "embedded-v1" / "artifacts" / "zz" / "stale", "x"
+    )
 
     result = _run_publish(isolated, str(build_cache))
 
@@ -174,7 +180,9 @@ def test_publish_replaces_the_build_cache_with_the_isolated_store(tmp_path: Path
     assert not (published / "artifacts" / "zz" / "stale").exists()
     # Session logs travel too: setup-soldr's new-compile save gate reads
     # them from the build-cache path; its save profile trims them.
-    assert (build_cache / "logs" / "archive" / "s1" / "last-session-stats.json").exists()
+    assert (
+        build_cache / "logs" / "archive" / "s1" / "last-session-stats.json"
+    ).exists()
     # The isolated store is left intact for anything that still reads it.
     assert (store / "daemon-state" / "embedded-v1" / "index.bin").exists()
     assert "published" in result.stdout

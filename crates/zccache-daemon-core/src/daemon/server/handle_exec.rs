@@ -542,10 +542,12 @@ pub(super) async fn handle_generic_tool_exec(
                 message: "successful generic tool omitted a staged output".to_string(),
             };
         }
-        let salvage_reason = staged_publication_failure.map(StagedPublishFailure::id);
-        if let Err(error) =
-            materialize_exec_plan_observed(state, plan, salvage_reason, materialization_mode)
-        {
+        if let Err(error) = materialize_exec_plan_observed(
+            state,
+            plan,
+            staged_publication_failure,
+            materialization_mode,
+        ) {
             return Response::Error {
                 message: format!("failed to materialize generic tool outputs: {error}"),
             };

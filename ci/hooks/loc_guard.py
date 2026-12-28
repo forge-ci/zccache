@@ -21,9 +21,37 @@ from pathlib import Path
 WARN_THRESHOLD = 1000
 ERROR_THRESHOLD = 1500
 
-SOURCE_EXTS = {".rs", ".py", ".ts", ".tsx", ".js", ".jsx", ".go", ".java", ".kt", ".swift", ".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp"}
+SOURCE_EXTS = {
+    ".rs",
+    ".py",
+    ".ts",
+    ".tsx",
+    ".js",
+    ".jsx",
+    ".go",
+    ".java",
+    ".kt",
+    ".swift",
+    ".c",
+    ".cc",
+    ".cpp",
+    ".cxx",
+    ".h",
+    ".hh",
+    ".hpp",
+}
 
-EXCLUDED_DIRS = {".git", "target", ".cargo", ".rustup", ".venv", "node_modules", "__pycache__", "dist", ".claude"}
+EXCLUDED_DIRS = {
+    ".git",
+    "target",
+    ".cargo",
+    ".rustup",
+    ".venv",
+    "node_modules",
+    "__pycache__",
+    "dist",
+    ".claude",
+}
 
 
 def main():

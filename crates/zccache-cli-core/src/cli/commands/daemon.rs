@@ -110,14 +110,7 @@ fn launch_tokio_console(bind: &str) -> Result<(), String> {
 }
 
 fn env_truthy(key: EnvKey) -> bool {
-    key.var().is_ok_and(|value| {
-        let value = value.trim();
-        !value.is_empty()
-            && !matches!(
-                value.to_ascii_lowercase().as_str(),
-                "0" | "false" | "no" | "off" | "n"
-            )
-    })
+    zccache_core::config::env_flag_not_off(key.var().ok().as_deref())
 }
 
 struct ScopedEnv {

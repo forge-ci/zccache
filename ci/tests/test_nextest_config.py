@@ -6,7 +6,9 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def _exclusive_pattern() -> re.Pattern[str]:
-    config = tomllib.loads((ROOT / ".config" / "nextest.toml").read_text(encoding="utf-8"))
+    config = tomllib.loads(
+        (ROOT / ".config" / "nextest.toml").read_text(encoding="utf-8")
+    )
     for override in config["profile"]["default"]["overrides"]:
         if override.get("threads-required") == "num-cpus":
             match = re.fullmatch(r"test\(/(.*)/\)", override["filter"])
@@ -25,11 +27,17 @@ def test_timing_sensitive_tests_run_alone_under_nextest() -> None:
         "miss_overhead_budget_depfile",
     ):
         assert pattern.search(name), name
-    assert not pattern.search("daemon_rustc_restore_test::first_compile_waits_for_background_depgraph_load")
+    assert not pattern.search(
+        "daemon_rustc_restore_test::first_compile_waits_for_background_depgraph_load"
+    )
 
 
 def test_wedged_test_backstop_outlasts_the_slowest_legitimate_test() -> None:
     """#2098: the slowest test is a 120 s timer bounded at 125 s."""
-    config = tomllib.loads((ROOT / ".config" / "nextest.toml").read_text(encoding="utf-8"))
+    config = tomllib.loads(
+        (ROOT / ".config" / "nextest.toml").read_text(encoding="utf-8")
+    )
     timeout = config["profile"]["default"]["slow-timeout"]
-    assert int(timeout["period"].removesuffix("s")) * timeout["terminate-after"] >= 5 * 120
+    assert (
+        int(timeout["period"].removesuffix("s")) * timeout["terminate-after"] >= 5 * 120
+    )

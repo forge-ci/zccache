@@ -116,7 +116,7 @@ def test_legacy_toolchain_remains_only_in_intentional_fixtures() -> None:
     expected = set(INTENTIONAL_LEGACY)
     missing = expected - actual
     unexpected = actual - expected
-    assert not missing, f"intentional LEGACY files no longer mention it: {sorted(missing)}"
-    assert not unexpected, (
-        f"unexpected files mentioning {LEGACY}: {sorted(unexpected)}"
+    assert not missing, (
+        f"intentional LEGACY files no longer mention it: {sorted(missing)}"
     )
+    assert not unexpected, f"unexpected files mentioning {LEGACY}: {sorted(unexpected)}"

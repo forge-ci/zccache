@@ -20,9 +20,11 @@ def test_editable_tooling_install_needs_no_rust(tmp_path: Path) -> None:
         "import os,sys; from setuptools.build_meta import build_editable; "
         "os.environ['PATH']=''; build_editable(sys.argv[1])"
     )
+    uv_bin = shutil.which("uv")
+    assert uv_bin is not None
     subprocess.run(
         [
-            shutil.which("uv"),
+            uv_bin,
             "run",
             "--no-project",
             "--python",
@@ -64,9 +66,11 @@ RustBuildExt.run = stage_native_files
 setup(version='1.15.17', script_args=['build', '--build-base', str(root / 'build'),
       'bdist_wheel', '--dist-dir', str(root / 'wheel')], **setup_options())
 """
+    uv_bin = shutil.which("uv")
+    assert uv_bin is not None
     subprocess.run(
         [
-            shutil.which("uv"),
+            uv_bin,
             "run",
             "--no-project",
             "--python",

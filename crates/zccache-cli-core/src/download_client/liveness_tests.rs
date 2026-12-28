@@ -370,6 +370,6 @@ fn the_no_spawn_guard_refuses_before_any_kill() {
         Some(value) => zccache_core::config::EnvKey::ZccacheNoSpawn.set_var(value),
         None => zccache_core::config::EnvKey::ZccacheNoSpawn.remove_var(),
     }
-    assert!(matches!(error, Err(EnsureDaemonError::Other(_))));
+    assert!(matches!(error, Err(EnsureDaemonError::SpawnDisabled(_))));
     assert!(holder.is_running());
 }

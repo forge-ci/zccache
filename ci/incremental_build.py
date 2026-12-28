@@ -21,10 +21,11 @@ import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parents[1]
 EDIT_SURFACES = {
-    "compile": Path("crates/zccache-daemon-core/src/daemon/server/handle_compile/pipeline/mod.rs"),
+    "compile": Path(
+        "crates/zccache-daemon-core/src/daemon/server/handle_compile/pipeline/mod.rs"
+    ),
     "link": Path("crates/zccache-daemon-core/src/daemon/server/handle_link.rs"),
     "exec": Path("crates/zccache-daemon-core/src/daemon/server/handle_exec.rs"),
     "connection": Path("crates/zccache-daemon-core/src/daemon/server/connection.rs"),
@@ -76,7 +77,9 @@ def parse_rebuilt_packages(output: str) -> list[str]:
 
 def summarize(samples: list[BuildSample]) -> dict[str, object]:
     elapsed = [sample.elapsed_ns for sample in samples]
-    rss = [sample.peak_rss_bytes for sample in samples if sample.peak_rss_bytes is not None]
+    rss = [
+        sample.peak_rss_bytes for sample in samples if sample.peak_rss_bytes is not None
+    ]
     median = int(statistics.median(elapsed))
     return {
         "samples": len(samples),
@@ -85,7 +88,9 @@ def summarize(samples: list[BuildSample]) -> dict[str, object]:
         "max_ns": max(elapsed),
         "mad_ns": int(statistics.median(abs(value - median) for value in elapsed)),
         "peak_rss_bytes": max(rss) if rss else None,
-        "rebuilt_packages": sorted({pkg for sample in samples for pkg in sample.rebuilt_packages}),
+        "rebuilt_packages": sorted(
+            {pkg for sample in samples for pkg in sample.rebuilt_packages}
+        ),
     }
 
 
@@ -159,12 +164,16 @@ def _windows_process_rss() -> dict[int, tuple[int, int]]:
         ok = kernel32.Process32FirstW(snapshot, ctypes.byref(entry))
         while ok:
             pid = int(entry.th32ProcessID)
-            handle = kernel32.OpenProcess(process_query_limited_information | process_vm_read, False, pid)
+            handle = kernel32.OpenProcess(
+                process_query_limited_information | process_vm_read, False, pid
+            )
             rss = 0
             if handle:
                 counters = ProcessMemoryCounters()
                 counters.cb = ctypes.sizeof(counters)
-                if psapi.GetProcessMemoryInfo(handle, ctypes.byref(counters), counters.cb):
+                if psapi.GetProcessMemoryInfo(
+                    handle, ctypes.byref(counters), counters.cb
+                ):
                     rss = int(counters.WorkingSetSize)
                 kernel32.CloseHandle(handle)
             rows[pid] = (int(entry.th32ParentProcessID), rss)
@@ -213,7 +222,10 @@ def _monitor_rss(process: subprocess.Popen[str], result: list[int]) -> None:
 
 
 def run_build(command: list[str], root: Path) -> tuple[int, int | None, str, str]:
-    with tempfile.TemporaryFile(mode="w+", encoding="utf-8") as stdout_file, tempfile.TemporaryFile(mode="w+", encoding="utf-8") as stderr_file:
+    with (
+        tempfile.TemporaryFile(mode="w+", encoding="utf-8") as stdout_file,
+        tempfile.TemporaryFile(mode="w+", encoding="utf-8") as stderr_file,
+    ):
         started = time.perf_counter_ns()
         process = subprocess.Popen(
             command,
@@ -223,7 +235,9 @@ def run_build(command: list[str], root: Path) -> tuple[int, int | None, str, str
             text=True,
         )
         rss_result: list[int] = []
-        monitor = threading.Thread(target=_monitor_rss, args=(process, rss_result), daemon=True)
+        monitor = threading.Thread(
+            target=_monitor_rss, args=(process, rss_result), daemon=True
+        )
         monitor.start()
         return_code = process.wait()
         monitor.join()
@@ -255,7 +269,9 @@ def build_command(package: str, profile: str, jobs: int | None) -> list[str]:
 
 
 def git_output(root: Path, *args: str) -> str:
-    return subprocess.run(["git", *args], cwd=root, check=True, capture_output=True, text=True).stdout.strip()
+    return subprocess.run(
+        ["git", *args], cwd=root, check=True, capture_output=True, text=True
+    ).stdout.strip()
 
 
 def measure(args: argparse.Namespace) -> dict[str, object]:
@@ -294,7 +310,10 @@ def measure(args: argparse.Namespace) -> dict[str, object]:
         "profile": args.profile,
         "package": args.package,
         "command": command,
-        "samples": {name: [asdict(sample) for sample in values] for name, values in all_samples.items()},
+        "samples": {
+            name: [asdict(sample) for sample in values]
+            for name, values in all_samples.items()
+        },
         "summary": {name: summarize(values) for name, values in all_samples.items()},
     }
 

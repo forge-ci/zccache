@@ -479,7 +479,7 @@ async fn staged_exec_publication_failure_salvages_requested_output() {
     materialize_exec_plan_observed(
         &server.state,
         &plan,
-        Some(reason.id()),
+        Some(reason),
         MaterializationMode::Auto,
     )
     .unwrap();

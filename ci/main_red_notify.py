@@ -30,8 +30,8 @@ import sys
 import urllib.parse
 import urllib.request
 
-from ci.ci_summary import BLOCKING, fetch_jobs
 from ci import typed_env as _env
+from ci.ci_summary import BLOCKING, fetch_jobs
 
 LABEL = "main-red"
 SELF_PREFIX = "Main red notifier"
@@ -95,9 +95,10 @@ def find_open_issue(repo: str, title: str, token: str) -> int | None:
 def run(env: dict[str, str]) -> str:
     repo = env["GITHUB_REPOSITORY"]
     workflow = env.get("GITHUB_WORKFLOW", "workflow")
-    if env.get("GITHUB_REF") != "refs/heads/main" or env.get(
-        "GITHUB_EVENT_NAME"
-    ) not in COUNTED_EVENTS:
+    if (
+        env.get("GITHUB_REF") != "refs/heads/main"
+        or env.get("GITHUB_EVENT_NAME") not in COUNTED_EVENTS
+    ):
         return "none (not a main push/schedule run)"
     token = env.get("GH_TOKEN") or env.get("GITHUB_TOKEN", "")
     run_id = env["GITHUB_RUN_ID"]

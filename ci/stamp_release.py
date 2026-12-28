@@ -30,14 +30,18 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def _write_nul_padded(out: bytearray, offset: int, size: int, value: str, field: str) -> None:
+def _write_nul_padded(
+    out: bytearray, offset: int, size: int, value: str, field: str
+) -> None:
     encoded = value.encode("utf-8")
     if len(encoded) > size:
         raise ValueError(f"{field}: {len(encoded)} bytes exceeds slot size {size}")
     out[offset : offset + len(encoded)] = encoded
 
 
-def encode_marker(*, git_sha: str, version: str, triple: str, build_timestamp: int) -> bytes:
+def encode_marker(
+    *, git_sha: str, version: str, triple: str, build_timestamp: int
+) -> bytes:
     if build_timestamp < 0:
         raise ValueError("timestamp must be non-negative")
 

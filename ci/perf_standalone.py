@@ -26,7 +26,6 @@ from ci.perf_standalone_artifacts import (
     validate_sample_summary,
 )
 
-
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DOCKERFILE = REPO_ROOT / "ci/docker/standalone-perf.Dockerfile"
 IMAGE = "zccache-standalone-perf:1"
@@ -177,9 +176,7 @@ def validate_tool_versions(versions: dict[str, str]) -> None:
             )
 
 
-def validate_resume_identity(
-    existing: dict[str, Any], current: dict[str, Any]
-) -> None:
+def validate_resume_identity(existing: dict[str, Any], current: dict[str, Any]) -> None:
     for field in (
         "commit",
         "ref",
@@ -202,7 +199,10 @@ def busy_reasons(
     reasons = []
     for name, cpu_percent in containers:
         lowered = name.lower()
-        if any(marker in lowered for marker in COMPETING_CONTAINERS) and cpu_percent >= BUSY_CPU_PERCENT:
+        if (
+            any(marker in lowered for marker in COMPETING_CONTAINERS)
+            and cpu_percent >= BUSY_CPU_PERCENT
+        ):
             reasons.append(f"container {name} is using {cpu_percent:.2f}% CPU")
     for name in sorted(set(process_names)):
         normalized = Path(name).stem.lower()
@@ -274,7 +274,9 @@ def validate_completed_results(
         if not isinstance(raw_logs, list) or not isinstance(attempt_json, list):
             raise ValueError("completed campaign result has invalid sample artifacts")
         if len(raw_logs) != expected_attempts or len(attempt_json) != expected_attempts:
-            raise ValueError("completed campaign result has incomplete sample artifacts")
+            raise ValueError(
+                "completed campaign result has incomplete sample artifacts"
+            )
         paths = [
             artifacts.get("summary_json"),
             artifacts.get("summary_markdown"),
@@ -433,9 +435,7 @@ def _sample_container_process_ids(container_name: str) -> set[int]:
     if top.returncode != 0:
         raise RuntimeError("sample container process enumeration failed")
     return {
-        int(line.strip())
-        for line in top.stdout.splitlines()
-        if line.strip().isdigit()
+        int(line.strip()) for line in top.stdout.splitlines() if line.strip().isdigit()
     }
 
 
@@ -597,9 +597,7 @@ def _active_process_names() -> list[str]:
         return _process_names()
     names = _process_names()
     competing = [
-        name
-        for name in names
-        if Path(name).stem.lower() in COMPETING_PROCESSES
+        name for name in names if Path(name).stem.lower() in COMPETING_PROCESSES
     ]
     if not competing:
         return competing
@@ -798,7 +796,9 @@ def _render_markdown(campaign: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _selected_inventory(language: str | None, test_name: str | None) -> list[tuple[str, str]]:
+def _selected_inventory(
+    language: str | None, test_name: str | None
+) -> list[tuple[str, str]]:
     inventory = campaign_inventory()
     if language:
         inventory = [item for item in inventory if item[0] == language]
@@ -819,9 +819,7 @@ def run_campaign(args: argparse.Namespace) -> Path:
     identity_path = campaign_dir / "campaign-identity.json"
     if args.resume:
         if not identity_path.is_file():
-            raise RuntimeError(
-                f"cannot resume campaign without {identity_path}"
-            )
+            raise RuntimeError(f"cannot resume campaign without {identity_path}")
     else:
         campaign_dir.mkdir(parents=True, exist_ok=True)
         if identity_path.exists():
@@ -857,18 +855,22 @@ def run_campaign(args: argparse.Namespace) -> Path:
         _write_json(identity_path, identity)
 
     campaign_path = campaign_dir / "campaign.json"
-    campaign = _load_json(campaign_path) if args.resume and campaign_path.exists() else {
-        "schema_version": 1,
-        "identity": identity,
-        "host": host,
-        "tool_versions": versions,
-        "commands": {
-            "image_build": docker_build_command(),
-            "benchmark_build": benchmark_build_command,
-            "verify": verify_command,
-        },
-        "results": [],
-    }
+    campaign = (
+        _load_json(campaign_path)
+        if args.resume and campaign_path.exists()
+        else {
+            "schema_version": 1,
+            "identity": identity,
+            "host": host,
+            "tool_versions": versions,
+            "commands": {
+                "image_build": docker_build_command(),
+                "benchmark_build": benchmark_build_command,
+                "verify": verify_command,
+            },
+            "results": [],
+        }
+    )
     if args.resume:
         validate_completed_results(campaign_dir, campaign, args.attempts)
     # Only passing samples count as done, so `--resume` retries a row that

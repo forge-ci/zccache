@@ -2,7 +2,7 @@
 
 import json
 from dataclasses import dataclass
-from typing import TypeAlias
+from typing import Any, TypeAlias
 
 import yaml
 
@@ -10,7 +10,7 @@ from ci import check_cache_footprint as guard
 from ci.local_gate import run_captured
 
 ROOT = guard.ROOT
-YamlDocument: TypeAlias = dict[str | bool, guard.YamlValue]
+YamlDocument: TypeAlias = dict[Any, Any]
 EXPECTED_WRITERS = frozenset(
     {
         "CI",

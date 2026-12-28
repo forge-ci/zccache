@@ -117,7 +117,20 @@ jobs:
       attested: ${{ steps.gate.outputs.attested }}
       trusted: ${{ steps.gate.outputs.trusted }}
       skip_lint: ${{ steps.gate.outputs.skip_lint }}
+      run_lint: ${{ steps.lane.outputs.run_lint }}
     steps:
+      - name: Compute lint lane gate
+        id: lane
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref }}
+          HEAD_COMMIT_MSG: ${{ github.event.head_commit.message }}
+        run: |
+          if [ "$EVENT_NAME" = "push" ] && [ "$REF_NAME" = "refs/heads/main" ] && [[ "$HEAD_COMMIT_MSG" != *"[ci-full]"* ]]; then
+            echo "run_lint=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run_lint=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -165,7 +178,7 @@ jobs:
   pool-lint:
     name: Select Lint runner
     needs: [select-pool, cache-pre-prune, ci-mode]
-    if: ${{ !cancelled() && github.event.action != 'closed' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[ci-full]')) }}
+    if: ${{ !cancelled() && needs.ci-mode.outputs.run_lint == 'true' }}
     runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-24.04' }}
     # pool-select may wait 114 s for the leased runner; a 2 minute limit
     # cancelled the job before it could fall back (#2505).
@@ -195,7 +208,7 @@ jobs:
   lint:
     name: Lint (soldr lint)
     needs: [cache-pre-prune, ci-mode, pool-lint]
-    if: ${{ github.event.action != 'closed' && (!cancelled() && needs.ci-mode.outputs.skip_lint != 'true') && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[ci-full]')) }}
+    if: ${{ !cancelled() && needs.ci-mode.outputs.run_lint == 'true' && needs.ci-mode.outputs.skip_lint != 'true' }}
     runs-on: ${{ fromJSON(needs.pool-lint.outputs.runs-on) }}
     timeout-minutes: 85
     env:
@@ -312,7 +325,7 @@ jobs:
   dylint-libraries:
     name: Dylint library tests
     needs: [cache-pre-prune, ci-mode, pool-dylint-libraries]
-    if: ${{ github.event.action != 'closed' && (!cancelled() && needs.cache-pre-prune.result == 'success') }}
+    if: ${{ !cancelled() && needs.cache-pre-prune.result == 'success' }}
     runs-on: ${{ fromJSON(needs.pool-dylint-libraries.outputs.runs-on) }}
     timeout-minutes: 35
     env:

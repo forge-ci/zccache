@@ -25,12 +25,12 @@ from __future__ import annotations
 
 from zccache.cpp_lint._cache import LintCache
 from zccache.cpp_lint._runner import cpp_lint
+from zccache.cpp_lint._toml import dump_lint_input_toml, load_lint_input_toml
 from zccache.cpp_lint._tools import (
     MissingClangPolicy,
     ToolResolution,
     resolve_tools,
 )
-from zccache.cpp_lint._toml import dump_lint_input_toml, load_lint_input_toml
 from zccache.cpp_lint._types import (
     AstQuery,
     CacheStatus,

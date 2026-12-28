@@ -138,15 +138,12 @@ pub fn record_legacy_artifact_access(
 }
 
 fn legacy_path_validation_enabled() -> bool {
-    zccache_core::config::EnvKey::ZccacheLegacyPathValidate
-        .var()
-        .ok()
-        .is_some_and(|value| {
-            matches!(
-                value.trim().to_ascii_lowercase().as_str(),
-                "1" | "true" | "yes" | "on"
-            )
-        })
+    zccache_core::config::is_truthy(
+        zccache_core::config::EnvKey::ZccacheLegacyPathValidate
+            .var()
+            .ok()
+            .as_deref(),
+    )
 }
 
 /// The staged-v2 generation currently published for one artifact key, with

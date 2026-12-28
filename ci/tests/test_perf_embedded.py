@@ -63,7 +63,11 @@ def _result(language: str) -> dict:
         "soldr_daemon_fallback_count": 0,
         "soldr_abort_evidence": ["soldr-aborts-all.jsonl"],
         "soldr_daemon_fallback_evidence": ["soldr-daemon-fallbacks-all.jsonl"],
-        "compiler_command": ("rustc" if language == "rust" else f"/root/.soldr/bin/zccache-soldr /usr/bin/{language}"),
+        "compiler_command": (
+            "rustc"
+            if language == "rust"
+            else f"/root/.soldr/bin/zccache-soldr /usr/bin/{language}"
+        ),
         "fixture_sha256": "b" * 64,
         "embedded_zccache_observed": True,
         "soldr_sha": "c" * 40,
@@ -91,7 +95,9 @@ def _write_artifacts(results_dir: Path, result: dict) -> None:
                 path.write_text("{}", encoding="utf-8")
             else:
                 path.write_text("evidence", encoding="utf-8")
-    for relative in result["soldr_abort_evidence"] + result["soldr_daemon_fallback_evidence"]:
+    for relative in (
+        result["soldr_abort_evidence"] + result["soldr_daemon_fallback_evidence"]
+    ):
         (results_dir / relative).write_text("", encoding="utf-8")
 
 
@@ -156,9 +162,14 @@ def test_sample_rejects_wrong_cache_semantics_and_artifact_drift(
 
     failures = perf_embedded.validate_embedded_result(result, tmp_path)
 
-    assert any("local-hit did not replay every cold miss" in failure for failure in failures)
+    assert any(
+        "local-hit did not replay every cold miss" in failure for failure in failures
+    )
     assert any("artifact hashes differ" in failure for failure in failures)
-    assert any("target-noop performed compiler or cache work" in failure for failure in failures)
+    assert any(
+        "target-noop performed compiler or cache work" in failure
+        for failure in failures
+    )
 
 
 def test_sample_rejects_partial_hits_and_noop_cache_work(tmp_path: Path) -> None:
@@ -170,8 +181,13 @@ def test_sample_rejects_partial_hits_and_noop_cache_work(tmp_path: Path) -> None
 
     failures = perf_embedded.validate_embedded_result(result, tmp_path)
 
-    assert any("local-hit did not replay every cold miss" in failure for failure in failures)
-    assert any("target-noop performed compiler or cache work" in failure for failure in failures)
+    assert any(
+        "local-hit did not replay every cold miss" in failure for failure in failures
+    )
+    assert any(
+        "target-noop performed compiler or cache work" in failure
+        for failure in failures
+    )
 
 
 def test_repeat_summary_has_required_distribution_and_floor_dossiers(
@@ -252,7 +268,9 @@ def test_fixture_hash_changes_with_content(tmp_path: Path) -> None:
 
 
 def test_perf_local_exposes_embedded_matrix_mode() -> None:
-    orchestrator = (Path(__file__).resolve().parents[1] / "perf_local.py").read_text(encoding="utf-8")
+    orchestrator = (Path(__file__).resolve().parents[1] / "perf_local.py").read_text(
+        encoding="utf-8"
+    )
 
     assert '"--embedded-matrix"' in orchestrator
     assert "run_embedded_campaign" in orchestrator
@@ -261,9 +279,15 @@ def test_perf_local_exposes_embedded_matrix_mode() -> None:
 
 def test_embedded_runner_uses_pinned_compiler_complete_base() -> None:
     root = Path(__file__).resolve().parents[2]
-    dockerfile = (root / "ci/docker/embedded-perf.Dockerfile").read_text(encoding="utf-8")
-    entrypoint = (root / "ci/docker/embedded_perf_entrypoint.sh").read_text(encoding="utf-8")
-    scenario = (root / "perf/scenarios/embedded-lifecycle/run.sh").read_text(encoding="utf-8")
+    dockerfile = (root / "ci/docker/embedded-perf.Dockerfile").read_text(
+        encoding="utf-8"
+    )
+    entrypoint = (root / "ci/docker/embedded_perf_entrypoint.sh").read_text(
+        encoding="utf-8"
+    )
+    scenario = (root / "perf/scenarios/embedded-lifecycle/run.sh").read_text(
+        encoding="utf-8"
+    )
 
     assert "FROM zccache-standalone-perf:1" in dockerfile
     assert "soldr toolchain prepare" not in entrypoint
@@ -288,9 +312,17 @@ def test_embedded_image_rebuilds_when_prepared_parent_changes(monkeypatch) -> No
         returncode = 0
         stdout = json.dumps(labels)
 
-    monkeypatch.setattr(perf_embedded.perf_standalone, "_build_image", lambda rebuild: None)
-    monkeypatch.setattr(perf_embedded, "_image_digest", lambda image=perf_embedded.IMAGE: "sha256:" + "2" * 64)
-    monkeypatch.setattr(perf_embedded.subprocess, "run", lambda *args, **kwargs: InspectResult())
+    monkeypatch.setattr(
+        perf_embedded.perf_standalone, "_build_image", lambda rebuild: None
+    )
+    monkeypatch.setattr(
+        perf_embedded,
+        "_image_digest",
+        lambda image=perf_embedded.IMAGE: "sha256:" + "2" * 64,
+    )
+    monkeypatch.setattr(
+        perf_embedded.subprocess, "run", lambda *args, **kwargs: InspectResult()
+    )
     monkeypatch.setattr(perf_embedded.perf_local, "run", built.append)
 
     command = perf_embedded.build_images(rebuild=False)

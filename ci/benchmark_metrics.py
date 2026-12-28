@@ -10,13 +10,43 @@ from __future__ import annotations
 
 import json
 import math
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import asdict, dataclass
+from enum import Enum
 from typing import Literal, cast, overload
 
 RECORD_PREFIX = "ZCCACHE_BENCH_METRIC_V1 "
 RECORD_VERSION = 1
-Mode = Literal["cold", "warm"]
-SccacheStatus = Literal["hit", "miss", "non_cacheable", "unverified", "unavailable"]
+
+
+class Mode(Enum):
+    COLD = "cold"
+    WARM = "warm"
+
+
+class SccacheStatus(Enum):
+    HIT = "hit"
+    MISS = "miss"
+    NON_CACHEABLE = "non_cacheable"
+    UNVERIFIED = "unverified"
+    UNAVAILABLE = "unavailable"
+
+
+def _serialize_value(value: object) -> object:
+    if isinstance(value, Enum):
+        return value.value
+    if isinstance(value, dict):
+        return {k: _serialize_value(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_serialize_value(v) for v in value]
+    return value
+
+
+def report_to_dict(report: BenchmarkReport) -> dict[str, object]:
+    """Serialize a typed `BenchmarkReport` at the JSON/presentation edge."""
+    raw = asdict(report)
+    return cast("dict[str, object]", _serialize_value(raw))
+
 
 # (benchmark, scenario_id, mode) -> (human scenario, methodology)
 # Distinct IDs intentionally keep per-TU cold trials separate from historical
@@ -203,8 +233,8 @@ def make_report(
     results: list[BenchmarkResult], metadata: dict[str, object]
 ) -> BenchmarkReport:
     """Keep benchmark data typed until the output/rendering boundary."""
-    warm = [row for row in results if row.mode == "warm"]
-    cold = [row for row in results if row.mode == "cold"]
+    warm = [row for row in results if row.mode is Mode.WARM]
+    cold = [row for row in results if row.mode is Mode.COLD]
     best_sccache = max(
         (row for row in warm if row.zccache_vs_sccache_ratio is not None),
         key=lambda row: row.zccache_vs_sccache_ratio or 0.0,
@@ -268,16 +298,18 @@ def _require_str(value: object, field: str) -> str:
 
 
 def _validate_evidence(
-    evidence: object, *, mode: str, sccache_ns: int | None
+    evidence: object, *, mode: Mode, sccache_ns: int | None
 ) -> SccacheEvidence:
     if not isinstance(evidence, dict):
         raise MetricContractError("sccache_evidence must be an object")
     evidence = cast("dict[str, object]", evidence)
     if set(evidence) != {"status", "hits", "misses", "non_cacheable", "cache_location"}:
         raise MetricContractError("sccache_evidence has missing or unknown fields")
-    status = _require_str(evidence["status"], "sccache_evidence.status")
-    if status not in {"hit", "miss", "non_cacheable", "unverified", "unavailable"}:
-        raise MetricContractError(f"unknown sccache status {status!r}")
+    status_raw = _require_str(evidence["status"], "sccache_evidence.status")
+    try:
+        status = SccacheStatus(status_raw)
+    except ValueError as exc:
+        raise MetricContractError(f"unknown sccache status {status_raw!r}") from exc
     for field in ("hits", "misses", "non_cacheable"):
         _bytes(evidence[field], f"sccache_evidence.{field}", nullable=True)
     location = evidence["cache_location"]
@@ -285,10 +317,10 @@ def _validate_evidence(
         raise MetricContractError(
             "sccache_evidence.cache_location must be a string or null"
         )
-    if (sccache_ns is None) != (status == "unavailable"):
+    if (sccache_ns is None) != (status is SccacheStatus.UNAVAILABLE):
         raise MetricContractError("sccache unavailable status and duration disagree")
-    if status == "hit" and (
-        mode != "warm"
+    if status is SccacheStatus.HIT and (
+        mode is not Mode.WARM
         or not _bytes(evidence["hits"], "sccache_evidence.hits")
         or evidence["misses"] != 0
         or evidence["non_cacheable"] != 0
@@ -297,7 +329,7 @@ def _validate_evidence(
             "a verified warm hit needs hits and no misses/non-cacheable requests"
         )
     return SccacheEvidence(
-        status=cast("SccacheStatus", status),
+        status=status,
         hits=_bytes(evidence["hits"], "sccache_evidence.hits", nullable=True),
         misses=_bytes(evidence["misses"], "sccache_evidence.misses", nullable=True),
         non_cacheable=_bytes(
@@ -308,7 +340,7 @@ def _validate_evidence(
 
 
 def parse_metric_records(
-    text: str, table_metadata: dict[str, dict[str, str]]
+    text: str, table_metadata: Mapping[str, Mapping[str, object]]
 ) -> list[MetricRecord]:
     """Parse only typed producer records and require the whole declared matrix."""
     records: dict[tuple[str, str, str], MetricRecord] = {}
@@ -339,12 +371,14 @@ def parse_metric_records(
         test_name = _require_str(record["test_name"], "test_name")
         scenario_id = _require_str(record["scenario_id"], "scenario_id")
         scenario = _require_str(record["scenario"], "scenario")
-        mode = _require_str(record["mode"], "mode")
-        if mode not in ("cold", "warm"):
-            raise MetricContractError(f"line {line_number}: invalid mode")
+        mode_raw = _require_str(record["mode"], "mode")
+        try:
+            mode = Mode(mode_raw)
+        except ValueError as exc:
+            raise MetricContractError(f"line {line_number}: invalid mode") from exc
         methodology = _require_str(record["methodology"], "methodology")
         bare_label = _require_str(record["bare_label"], "bare_label")
-        key = (benchmark, scenario_id, mode)
+        key = (benchmark, scenario_id, mode.value)
         expected = EXPECTED_RECORDS.get(key)
         if expected is None:
             raise MetricContractError(f"line {line_number}: unexpected metric {key!r}")
@@ -419,7 +453,7 @@ def parse_metric_records(
 
 
 def records_to_results(
-    records: list[MetricRecord], table_metadata: dict[str, dict[str, str]]
+    records: list[MetricRecord], table_metadata: Mapping[str, Mapping[str, object]]
 ) -> list[BenchmarkResult]:
     """Project exact-nanosecond records into the existing public row shape."""
     rows: list[BenchmarkResult] = []
@@ -432,8 +466,12 @@ def records_to_results(
             sccache_ns / zccache_ns
             if sccache_ns is not None
             and (
-                (record.mode == "cold" and evidence.status in {"miss", "non_cacheable"})
-                or evidence.status == "hit"
+                (
+                    record.mode is Mode.COLD
+                    and evidence.status
+                    in {SccacheStatus.MISS, SccacheStatus.NON_CACHEABLE}
+                )
+                or evidence.status is SccacheStatus.HIT
             )
             else None
         )
@@ -446,7 +484,7 @@ def records_to_results(
         rows.append(
             BenchmarkResult(
                 benchmark=record.benchmark,
-                benchmark_label=table["label"],
+                benchmark_label=str(table["label"]),
                 language=record.language,
                 scenario_id=record.scenario_id,
                 scenario=record.scenario,

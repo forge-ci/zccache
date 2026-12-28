@@ -21,7 +21,6 @@ import tempfile
 import time
 from pathlib import Path
 
-
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -98,6 +97,7 @@ def validate_tools(tools: dict[str, str]) -> None:
 
 # ── Native file generation ───────────────────────────────────────────
 
+
 def write_native_file(
     path: Path,
     c_compiler: str,
@@ -132,6 +132,7 @@ endian = 'little'
 
 
 # ── Cache management ─────────────────────────────────────────────────
+
 
 def clear_sccache(tools: dict[str, str]) -> None:
     """Stop sccache server, wipe its local cache, and restart."""
@@ -176,6 +177,7 @@ def noop_clear(tools: dict[str, str]) -> None:  # noqa: ARG001
 
 # ── Scenario execution ───────────────────────────────────────────────
 
+
 def time_command(
     cmd: list[str],
     cwd: str,
@@ -187,7 +189,9 @@ def time_command(
     log(f"  [{label}] {' '.join(cmd[:6])}{'...' if len(cmd) > 6 else ''}")
 
     start = time.perf_counter()
-    result = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, env=_env.child_env(run_env))
+    result = subprocess.run(
+        cmd, cwd=cwd, capture_output=True, text=True, env=_env.child_env(run_env)
+    )
     elapsed = time.perf_counter() - start
 
     if result.returncode != 0:
@@ -218,10 +222,10 @@ def run_scenario(
     # cache misses in tools that key on include paths (like zccache).
     dir_name = build_dir_name or f"bench-{name}"
     build_dir = project_dir / ".build" / dir_name
-    log(f"\n{'='*60}")
+    log(f"\n{'=' * 60}")
     log(f"  Scenario: {name}")
     log(f"  Build dir: {build_dir}")
-    log(f"{'='*60}")
+    log(f"{'=' * 60}")
 
     # 1. Clean build directory
     if build_dir.exists():
@@ -236,21 +240,27 @@ def run_scenario(
 
     # 3. meson setup
     setup_cmd = [
-        tools["meson"], "setup",
-        "--native-file", str(native_file),
+        tools["meson"],
+        "setup",
+        "--native-file",
+        str(native_file),
         str(build_dir),
         "-Dbuild_mode=quick",
         "-Denable_examples=false",
         "-Denable_unit_tests=false",
     ]
-    setup_s = time_command(setup_cmd, str(project_dir), f"{name} meson setup", env=_env.child_env(path_env))
+    setup_s = time_command(
+        setup_cmd, str(project_dir), f"{name} meson setup", env=_env.child_env(path_env)
+    )
     log(f"  meson setup: {setup_s:.2f}s")
 
     # 4. ninja build
     ninja_cmd = [tools["ninja"], "-C", str(build_dir)]
     if ninja_jobs is not None:
         ninja_cmd.extend(["-j", str(ninja_jobs)])
-    build_s = time_command(ninja_cmd, str(project_dir), f"{name} ninja build", env=_env.child_env(path_env))
+    build_s = time_command(
+        ninja_cmd, str(project_dir), f"{name} ninja build", env=_env.child_env(path_env)
+    )
     log(f"  ninja build: {build_s:.2f}s")
 
     total_s = setup_s + build_s
@@ -260,6 +270,7 @@ def run_scenario(
 
 
 # ── Main ──────────────────────────────────────────────────────────────
+
 
 def main() -> None:
     parser = argparse.ArgumentParser(
@@ -277,7 +288,8 @@ def main() -> None:
         help=f"Comma-separated scenarios to run (default: all). Options: {','.join(ALL_SCENARIOS)}",
     )
     parser.add_argument(
-        "--jobs", "-j",
+        "--jobs",
+        "-j",
         type=int,
         default=None,
         help="Number of ninja parallel jobs (default: ninja's default)",
@@ -338,7 +350,11 @@ def main() -> None:
     for name in scenarios:
         native_file, clear_fn, build_dir_name = scenario_config[name]
         results[name] = run_scenario(
-            name, project_dir, tools, native_file, clear_fn,
+            name,
+            project_dir,
+            tools,
+            native_file,
+            clear_fn,
             ninja_jobs=args.jobs,
             build_dir_name=build_dir_name,
         )
@@ -371,7 +387,9 @@ def main() -> None:
             vs_bare = f"{ratio:.2f}x"
         else:
             vs_bare = "—"
-        print(f"| {name:<14} | {setup:>9.1f}s | {build:>9.1f}s | {total:>5.1f}s | {vs_bare:>8} |")
+        print(
+            f"| {name:<14} | {setup:>9.1f}s | {build:>9.1f}s | {total:>5.1f}s | {vs_bare:>8} |"
+        )
 
     print()
 

@@ -106,11 +106,29 @@ def build_manifest(assets_dir: Path, version: str, tag: str, repo: str) -> dict:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--assets-dir", type=Path, required=True, help="Directory of downloaded release archives")
-    parser.add_argument("--version", required=True, help="Release version, e.g. 1.12.15 or v1.12.15")
-    parser.add_argument("--tag", required=True, help="Actual release tag used in the download URL (may be bare or v-prefixed)")
-    parser.add_argument("--repo", default="zackees/zccache", help="owner/repo for the download URL")
-    parser.add_argument("--output", type=Path, default=None, help="Manifest output path (default: <assets-dir>/manifest.json)")
+    parser.add_argument(
+        "--assets-dir",
+        type=Path,
+        required=True,
+        help="Directory of downloaded release archives",
+    )
+    parser.add_argument(
+        "--version", required=True, help="Release version, e.g. 1.12.15 or v1.12.15"
+    )
+    parser.add_argument(
+        "--tag",
+        required=True,
+        help="Actual release tag used in the download URL (may be bare or v-prefixed)",
+    )
+    parser.add_argument(
+        "--repo", default="zackees/zccache", help="owner/repo for the download URL"
+    )
+    parser.add_argument(
+        "--output",
+        type=Path,
+        default=None,
+        help="Manifest output path (default: <assets-dir>/manifest.json)",
+    )
     return parser.parse_args()
 
 

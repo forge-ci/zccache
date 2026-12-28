@@ -835,15 +835,7 @@ fn dylint_library_sidecar_output_path(
 /// `--target` decides directly; with no `--target`, the compile is
 /// host-native and only an MSVC host writes pdbs.
 pub(super) fn msvc_target_writes_pdb(rustc_args: &crate::depgraph::RustcParsedArgs) -> bool {
-    match rustc_args.target.as_deref() {
-        Some(triple) => triple.ends_with("-pc-windows-msvc"),
-        // Host-native compile: only a Windows host can be MSVC-hosted. This
-        // deliberately over-approximates (a windows-gnu host toolchain also
-        // returns true) because a declared-but-unproduced pdb is filtered at
-        // collection time (see the doc comment above), while host `cfg!` is
-        // not allowed outside approved adapters (enforce_platform_boundary).
-        None => crate::platform::host::is_windows(),
-    }
+    zccache_core::host::TargetTriple::from_optional(rustc_args.target.as_deref()).is_msvc
 }
 
 pub(super) fn msvc_pdb_sidecar_output_path(primary_output_path: &Path) -> Option<NormalizedPath> {
@@ -931,10 +923,8 @@ pub(super) fn linux_packed_dwarf_sidecar_output_path(
     rustc_args: &crate::depgraph::RustcParsedArgs,
     primary_output_path: &Path,
 ) -> Option<NormalizedPath> {
-    let is_linux = match rustc_args.target.as_deref() {
-        Some(triple) => triple.split('-').any(|part| part == "linux"),
-        None => crate::platform::host::is_linux(),
-    };
+    let is_linux = zccache_core::host::TargetTriple::from_optional(rustc_args.target.as_deref()).os
+        == zccache_core::host::TargetOs::Linux;
     let links_image = rustc_args
         .crate_types
         .iter()
@@ -961,10 +951,8 @@ pub(super) fn apple_packed_dsym_sidecar_output_path(
     rustc_args: &crate::depgraph::RustcParsedArgs,
     primary_output_path: &Path,
 ) -> Option<NormalizedPath> {
-    let is_apple = match rustc_args.target.as_deref() {
-        Some(triple) => triple.split('-').any(|part| part == "apple"),
-        None => crate::platform::host::is_macos(),
-    };
+    let is_apple = zccache_core::host::TargetTriple::from_optional(rustc_args.target.as_deref()).os
+        == zccache_core::host::TargetOs::MacOs;
     let links_image = rustc_args
         .crate_types
         .iter()

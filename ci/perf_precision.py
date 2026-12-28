@@ -32,7 +32,9 @@ def apply_metric_precision(
         except json.JSONDecodeError:
             continue
         if isinstance(record, dict) and record.get("mode") == "warm":
-            records[(str(record.get("benchmark")), str(record.get("scenario")))] = record
+            records[(str(record.get("benchmark")), str(record.get("scenario")))] = (
+                record
+            )
     for row in rows:
         key = (str(row.get("benchmark")), str(row.get("scenario")))
         record = records.get(key)
@@ -43,15 +45,28 @@ def apply_metric_precision(
         ):
             continue
         zccache_ns = record.get("zccache_duration_ns")
-        if not isinstance(zccache_ns, int) or isinstance(zccache_ns, bool) or zccache_ns <= 0:
+        if (
+            not isinstance(zccache_ns, int)
+            or isinstance(zccache_ns, bool)
+            or zccache_ns <= 0
+        ):
             continue
         row["zccache_seconds"] = zccache_ns / 1e9
         for label, ns_field, seconds_field, ratio_field in (
             ("bare", "bare_duration_ns", "bare_seconds", "zccache_vs_bare_ratio"),
-            ("sccache", "sccache_duration_ns", "sccache_seconds", "zccache_vs_sccache_ratio"),
+            (
+                "sccache",
+                "sccache_duration_ns",
+                "sccache_seconds",
+                "zccache_vs_sccache_ratio",
+            ),
         ):
             baseline_ns = record.get(ns_field)
-            if isinstance(baseline_ns, int) and not isinstance(baseline_ns, bool) and baseline_ns > 0:
+            if (
+                isinstance(baseline_ns, int)
+                and not isinstance(baseline_ns, bool)
+                and baseline_ns > 0
+            ):
                 row[seconds_field] = baseline_ns / 1e9
                 row[ratio_field] = round(baseline_ns / zccache_ns, 3)
     return rows

@@ -5,8 +5,18 @@ import yaml
 
 from ci.main_red_notify import SELF_PREFIX, classify, decide, run
 
-GATED = ["ci-macos", "ci-windows", "integration", "wrapper-e2e", "fs-matrix",
-         "coverage", "perf-guard", "broker-stress", "test-action", "bench-action"]
+GATED = [
+    "ci-macos",
+    "ci-windows",
+    "integration",
+    "wrapper-e2e",
+    "fs-matrix",
+    "coverage",
+    "perf-guard",
+    "broker-stress",
+    "test-action",
+    "bench-action",
+]
 
 
 def job(name, conclusion):
@@ -15,9 +25,15 @@ def job(name, conclusion):
 
 class ClassifyTest(unittest.TestCase):
     def test_code_ops_and_self(self):
-        jobs = [job("macos / Test", "failure"), job("Observe macOS runner queue", "failure"),
-                job("Cache pre-prune", "timed_out"), job("x86", "cancelled"), job(SELF_PREFIX, None),
-                job("x86", "success"), job("arm", "skipped")]
+        jobs = [
+            job("macos / Test", "failure"),
+            job("Observe macOS runner queue", "failure"),
+            job("Cache pre-prune", "timed_out"),
+            job("x86", "cancelled"),
+            job(SELF_PREFIX, None),
+            job("x86", "success"),
+            job("arm", "skipped"),
+        ]
         code, ops = classify(jobs)
         self.assertEqual(code, ["macos / Test (failure)"])
         self.assertEqual(len(ops), 2)
@@ -35,8 +51,20 @@ class DecideTest(unittest.TestCase):
 
     def test_non_main_and_dispatch_are_ignored(self):
         base = {"GITHUB_REPOSITORY": "o/r"}
-        self.assertTrue(run({**base, "GITHUB_REF": "refs/heads/x", "GITHUB_EVENT_NAME": "push"}).startswith("none"))
-        self.assertTrue(run({**base, "GITHUB_REF": "refs/heads/main", "GITHUB_EVENT_NAME": "workflow_dispatch"}).startswith("none"))
+        self.assertTrue(
+            run(
+                {**base, "GITHUB_REF": "refs/heads/x", "GITHUB_EVENT_NAME": "push"}
+            ).startswith("none")
+        )
+        self.assertTrue(
+            run(
+                {
+                    **base,
+                    "GITHUB_REF": "refs/heads/main",
+                    "GITHUB_EVENT_NAME": "workflow_dispatch",
+                }
+            ).startswith("none")
+        )
 
 
 class WiringTest(unittest.TestCase):

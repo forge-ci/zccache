@@ -29,11 +29,11 @@ NARROWING_FLAGS = ("-k", "--deselect", "--ignore", "--ignore-glob", "-m")
 PYTEST_CI_TESTS = re.compile(r"\bpytest\b.*(?<![\w/.-])ci/tests(?![\w/.-])")
 
 
-def _load(path: Path) -> dict[str, Any]:
+def _load(path: Path) -> dict[Any, Any]:
     return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
 
 
-def _triggers(workflow: dict[str, Any]) -> dict[str, Any]:
+def _triggers(workflow: dict[Any, Any]) -> dict[str, Any]:
     # PyYAML (YAML 1.1) parses the bare key `on` as the boolean True.
     raw = workflow.get("on", workflow.get(True, {}))
     if isinstance(raw, str):

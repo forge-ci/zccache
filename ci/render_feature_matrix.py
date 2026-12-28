@@ -77,6 +77,7 @@ def _coerce_support(value: object) -> object:
         return _BOOL_COERCE[value]
     return value
 
+
 # Category order in the rendered tables. Extra categories that appear in the
 # YAML but not in this list are appended in YAML order at the end.
 CATEGORY_ORDER = [
@@ -123,7 +124,9 @@ def load_rows(path: Path) -> list[Row]:
     for index, entry in enumerate(raw):
         _require(isinstance(entry, dict), f"row {index}: must be a mapping")
         row_id = entry.get("id")
-        _require(isinstance(row_id, str) and bool(row_id), f"row {index}: missing/empty 'id'")
+        _require(
+            isinstance(row_id, str) and bool(row_id), f"row {index}: missing/empty 'id'"
+        )
         _require(row_id not in seen_ids, f"row {index}: duplicate id '{row_id}'")
         seen_ids.add(row_id)
 
@@ -132,8 +135,14 @@ def load_rows(path: Path) -> list[Row]:
         zccache = _coerce_support(entry.get("zccache"))
         sccache = _coerce_support(entry.get("sccache"))
 
-        _require(isinstance(category, str) and bool(category), f"row '{row_id}': missing 'category'")
-        _require(isinstance(feature, str) and bool(feature), f"row '{row_id}': missing 'feature'")
+        _require(
+            isinstance(category, str) and bool(category),
+            f"row '{row_id}': missing 'category'",
+        )
+        _require(
+            isinstance(feature, str) and bool(feature),
+            f"row '{row_id}': missing 'feature'",
+        )
         _require(
             isinstance(zccache, str) and zccache in VALID_VALUES,
             f"row '{row_id}': 'zccache' must be one of {sorted(VALID_VALUES)}, got {zccache!r}",
@@ -149,7 +158,9 @@ def load_rows(path: Path) -> list[Row]:
         notes = entry.get("notes", "") or ""
         evidence = entry.get("evidence", "") or ""
         _require(isinstance(notes, str), f"row '{row_id}': 'notes' must be a string")
-        _require(isinstance(evidence, str), f"row '{row_id}': 'evidence' must be a string")
+        _require(
+            isinstance(evidence, str), f"row '{row_id}': 'evidence' must be a string"
+        )
 
         rows.append(
             Row(
@@ -334,7 +345,9 @@ def _replace_between_markers(text: str, begin: str, end: str, body: str) -> str:
 def render_readme(existing_readme: str, rows: list[Row]) -> str:
     headline_body = render_headline_table(rows)
     full_body = render_full_readme_table(rows)
-    updated = _replace_between_markers(existing_readme, HEADLINE_BEGIN, HEADLINE_END, headline_body)
+    updated = _replace_between_markers(
+        existing_readme, HEADLINE_BEGIN, HEADLINE_END, headline_body
+    )
     updated = _replace_between_markers(updated, FULL_BEGIN, FULL_END, full_body)
     return updated
 

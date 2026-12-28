@@ -5,7 +5,6 @@ import json
 import re
 import sys
 
-
 RUST_TOOLS = {
     "cargo",
     "rustc",

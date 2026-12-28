@@ -49,7 +49,7 @@ class ClangQueryRawHit:
     line: int
     column: int
     bind_name: str  # corresponds to AstQuery.name
-    message: str    # the surrounding text (best-effort)
+    message: str  # the surrounding text (best-effort)
 
 
 @dataclass(frozen=True)
@@ -112,7 +112,9 @@ def run_clang_query(
     cmd = [
         str(clang_query_path),
         "-p",
-        str(compile_commands.parent if compile_commands.is_file() else compile_commands),
+        str(
+            compile_commands.parent if compile_commands.is_file() else compile_commands
+        ),
         *extra_args,
         str(tu),
     ]
@@ -144,7 +146,9 @@ def run_clang_query(
         return ClangQueryRun(
             hits=(),
             error_kind=_classify_clang_query_error(proc.stderr),
-            error_message=proc.stderr.strip().splitlines()[-1] if proc.stderr.strip() else "",
+            error_message=proc.stderr.strip().splitlines()[-1]
+            if proc.stderr.strip()
+            else "",
             exit_code=proc.returncode,
         )
 
@@ -161,7 +165,9 @@ def _classify_clang_query_error(stderr: str) -> str:
     text = stderr.lower()
     if "no matcher named" in text or "expected matcher name" in text:
         return "MATCHER_SYNTAX"
-    if "error: " in text and (".cpp" in text or ".cxx" in text or ".cc" in text or ".h" in text):
+    if "error: " in text and (
+        ".cpp" in text or ".cxx" in text or ".cc" in text or ".h" in text
+    ):
         return "PARSE_ERROR"
     if "matcher" in text and "error" in text:
         return "MATCHER_SYNTAX"

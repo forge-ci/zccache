@@ -88,7 +88,9 @@ def test_push_gate_stamps_tree_bound_local_gate_trailer_in_temp_repo(
     repo.mkdir()
     subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
     subprocess.run(["git", "config", "user.name", "Test"], cwd=repo, check=True)
-    subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=repo, check=True)
+    subprocess.run(
+        ["git", "config", "user.email", "test@example.com"], cwd=repo, check=True
+    )
     (repo / "README.md").write_text("hello\n", encoding="utf-8")
     subprocess.run(["git", "add", "README.md"], cwd=repo, check=True)
     subprocess.run(
@@ -122,7 +124,9 @@ def test_push_gate_stamps_tree_bound_local_gate_trailer_in_temp_repo(
     assert ran[0][0] == gate.lint_argv()
     assert "SOLDR_PORCELAIN" not in ran[0][1]
 
-    msg = subprocess.check_output(["git", "log", "-1", "--format=%B"], cwd=repo, text=True)
+    msg = subprocess.check_output(
+        ["git", "log", "-1", "--format=%B"], cwd=repo, text=True
+    )
     assert "Ci-Attestation:" not in msg
     trailer = subprocess.check_output(
         ["git", "show", "-s", "--format=%(trailers:key=Local-Gate,valueonly)", "HEAD"],
