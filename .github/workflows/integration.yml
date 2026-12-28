@@ -196,7 +196,7 @@ jobs:
           export PATH="$PCH_TEST_TOOLS:$PATH"
           clang++ --version
           ninja --version
-          soldr cargo nextest run --workspace --features "$ZCCACHE_INTEGRATION_FEATURES" --no-fail-fast -E 'test(/daemon_pch_strict_replay_test|pch_inputs::|pch_provenance::/)'  # ci-lint: allow RUST-015 the --no-run prebuild above already compiled every workspace test target
+          soldr cargo nextest run --workspace --profile ci --features "$ZCCACHE_INTEGRATION_FEATURES" --no-fail-fast -E 'test(/daemon_pch_strict_replay_test|pch_inputs::|pch_provenance::/)'  # ci-lint: allow RUST-015 the --no-run prebuild above already compiled every workspace test target
       - name: Test (full workspace)
         shell: bash
         env:
@@ -220,7 +220,7 @@ jobs:
           # nextest runs each test in its own process, so tests execute in
           # parallel without sharing in-process state. It does not run
           # doctests; the second command covers them.
-          soldr cargo nextest run --workspace --features "$ZCCACHE_INTEGRATION_FEATURES" --no-fail-fast 2>&1 | tee test-output.txt
+          soldr cargo nextest run --workspace --profile ci --features "$ZCCACHE_INTEGRATION_FEATURES" --no-fail-fast 2>&1 | tee test-output.txt
           status=${PIPESTATUS[0]}
           soldr cargo test --workspace --features "$ZCCACHE_INTEGRATION_FEATURES" --no-fail-fast --doc 2>&1 | tee -a test-output.txt
           doc_status=${PIPESTATUS[0]}
@@ -289,7 +289,7 @@ jobs:
           # failure here is legible on sight instead of buried in a
           # workspace-wide log.
           unset ZCCACHE_CACHE_DIR
-          soldr cargo test -p zccache --features "$ZCCACHE_INTEGRATION_FEATURES" --test cli -- cli_wrapper_failure_boundaries:: cli_daemon_start::stop_ --ignored --test-threads=1
+          soldr cargo test -p zccache --features "$ZCCACHE_INTEGRATION_FEATURES" --test integration -- cli_wrapper_failure_boundaries:: cli_daemon_start::stop_ --ignored --test-threads=1
       - name: Remove wrapper-contract telemetry before strict audit
         if: always()
         shell: bash

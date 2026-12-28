@@ -179,6 +179,47 @@ expect_used        = "deny"
 [profile.dev]
 debug = "line-tables-only"
 
+# CMP-04 (forge-ci/ci.yml#757): optimize hot compression, hashing, regex,
+# wire-encoding, and KV storage dependencies in dev & test profiles without
+# altering `[profile.{dev,test}.package."*"]` (preserving RUST-035 alignment).
+[profile.dev.package.fjall]
+opt-level = 2
+[profile.dev.package.sha2]
+opt-level = 3
+[profile.dev.package.twox-hash]
+opt-level = 3
+[profile.dev.package.flate2]
+opt-level = 2
+[profile.dev.package.ruzstd]
+opt-level = 2
+[profile.dev.package.lzma-rs]
+opt-level = 2
+[profile.dev.package.regex]
+opt-level = 2
+[profile.dev.package.prost]
+opt-level = 2
+[profile.dev.package.bincode]
+opt-level = 2
+
+[profile.test.package.fjall]
+opt-level = 2
+[profile.test.package.sha2]
+opt-level = 3
+[profile.test.package.twox-hash]
+opt-level = 3
+[profile.test.package.flate2]
+opt-level = 2
+[profile.test.package.ruzstd]
+opt-level = 2
+[profile.test.package.lzma-rs]
+opt-level = 2
+[profile.test.package.regex]
+opt-level = 2
+[profile.test.package.prost]
+opt-level = 2
+[profile.test.package.bincode]
+opt-level = 2
+
 # Release builds keep only `file:line` debug info — enough for a panic
 # backtrace or a profiler to attribute a sample to source, and nothing
 # else (no DWARF variable/type tables). The info is split into a
