@@ -46,10 +46,10 @@ _REASON_RE = re.compile(r"//\s*(?:for\s+)?(?P<reason>.+?)\s*$")
 class IwyuItemResult:
     """One suggestion line from IWYU."""
 
-    path: str          # the file the recommendation is for
-    action: str        # "add" | "remove" | "keep"
-    spelling: str      # the #include token, including angle brackets / quotes
-    reason: str        # human-readable; empty when not provided
+    path: str  # the file the recommendation is for
+    action: str  # "add" | "remove" | "keep"
+    spelling: str  # the #include token, including angle brackets / quotes
+    reason: str  # human-readable; empty when not provided
 
 
 @dataclass(frozen=True)
@@ -102,7 +102,9 @@ def run_iwyu(
             check=False,
         )
     except subprocess.TimeoutExpired:
-        return IwyuRun((), "TIMEOUT", f"iwyu timed out after {timeout_seconds:.0f}s", -1)
+        return IwyuRun(
+            (), "TIMEOUT", f"iwyu timed out after {timeout_seconds:.0f}s", -1
+        )
     except OSError as exc:
         return IwyuRun((), "INTERNAL", f"iwyu spawn failed: {exc}", -1)
 
@@ -122,7 +124,9 @@ def run_iwyu(
             exit_code=proc.returncode,
         )
 
-    return IwyuRun(items=items, error_kind=None, error_message="", exit_code=proc.returncode)
+    return IwyuRun(
+        items=items, error_kind=None, error_message="", exit_code=proc.returncode
+    )
 
 
 def _classify_iwyu_error(stderr: str) -> str:
@@ -236,7 +240,12 @@ def apply_iwyu_fixes(
     out: list[str] = []
     for line in proc.stdout.splitlines():
         s = line.strip()
-        if s.endswith(".cc") or s.endswith(".cpp") or s.endswith(".h") or s.endswith(".hpp"):
+        if (
+            s.endswith(".cc")
+            or s.endswith(".cpp")
+            or s.endswith(".h")
+            or s.endswith(".hpp")
+        ):
             out.append(s)
     return tuple(out)
 

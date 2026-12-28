@@ -86,12 +86,7 @@ pub(in crate::daemon::server) fn hardlink_below_limit(caps: VolumeCaps, link_cou
 fn env_flag(key: EnvKey, default: bool) -> bool {
     key.var()
         .ok()
-        .map(|value| {
-            !matches!(
-                value.trim().to_ascii_lowercase().as_str(),
-                "" | "0" | "false" | "off" | "no"
-            )
-        })
+        .map(|value| !zccache_core::config::is_empty_or_off(Some(&value)))
         .unwrap_or(default)
 }
 

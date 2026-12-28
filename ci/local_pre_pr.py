@@ -37,7 +37,9 @@ def run_linux_suites(selected: list[str]) -> None:
         "zccache/ci-bin,zccache/crash-tools,zccache/tokio-console,zccache/test-support,"
         "zccache/heap-profile"
     )
-    run_perf_local("cargo", "build", "-p", "zccache", "--features", features, "--bin", "zccache")
+    run_perf_local(
+        "cargo", "build", "-p", "zccache", "--features", features, "--bin", "zccache"
+    )
     for suite in selected:
         run_perf_local("exec", f"/src/ci/local_pre_pr_steps/{suite}.sh")
 
@@ -65,7 +67,9 @@ def main() -> int:
         action="store_true",
         help="also measure the two-pass warm no-op cargo check budget",
     )
-    parser.add_argument("--suites", default=",".join(SUITES), help="comma-separated Linux suites")
+    parser.add_argument(
+        "--suites", default=",".join(SUITES), help="comma-separated Linux suites"
+    )
     args = parser.parse_args()
     selected = [item.strip() for item in args.suites.split(",") if item.strip()]
     unknown = sorted(set(selected) - set(SUITES))

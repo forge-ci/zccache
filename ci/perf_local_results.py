@@ -6,10 +6,12 @@ import json
 import re
 import shutil
 import statistics
-import time
-from pathlib import Path
-
 import sys
+import time
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, TypedDict, cast
 
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -27,7 +29,97 @@ ROLLOUT_SCENARIOS = (
 VALID_FIXTURES = ("medium", "sqlite-link")
 
 
-def load_perf_thresholds() -> dict:
+class PerfThresholdsDict(TypedDict):
+    schema_version: int
+    minimum_speedup: float
+    maximum_warm_ms: dict[str, int | None]
+    maximum_staged_overhead_ms_per_publication: dict[str, int]
+    maximum_materialization_copied_bytes: int
+
+
+class DistributionDict(TypedDict):
+    count: int
+    min_ms: int
+    median_ms: float | int
+    p95_ms: int
+    mad_ms: float | int
+    max_ms: int
+
+
+@dataclass(frozen=True, slots=True)
+class StagedTelemetry:
+    timings_ns: Mapping[str, int]
+    counters: Mapping[str, int]
+    bytes_map: Mapping[str, int]
+
+    @classmethod
+    def from_raw(cls, raw: Mapping[str, object]) -> StagedTelemetry | None:
+        timings = raw.get("timings_ns", {})
+        counters = raw.get("counters", {})
+        bytes_map = raw.get("bytes", {})
+        if (
+            not isinstance(timings, dict)
+            or not isinstance(counters, dict)
+            or not isinstance(bytes_map, dict)
+        ):
+            return None
+        return cls(
+            timings_ns={str(k): int(v or 0) for k, v in timings.items()},
+            counters={str(k): int(v or 0) for k, v in counters.items()},
+            bytes_map={str(k): int(v or 0) for k, v in bytes_map.items()},
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class PhaseProfileRecord:
+    hit_count: int
+    miss_count: int
+    parse_args_ns: int
+    build_context_ns: int
+    hash_source_ns: int
+    hash_headers_ns: int
+    depgraph_check_ns: int
+    request_cache_lookup_ns: int
+    cross_root_validate_ns: int
+    artifact_lookup_ns: int
+    write_output_ns: int
+    bookkeeping_ns: int
+    compiler_exec_ns: int
+    include_scan_ns: int
+    hash_all_ns: int
+    artifact_store_ns: int
+    total_hit_ns: int
+    total_miss_ns: int
+
+    @classmethod
+    def from_raw(cls, raw: Mapping[str, object]) -> PhaseProfileRecord:
+        def _i(key: str) -> int:
+            value = raw.get(key)
+            return int(value) if isinstance(value, (int, float)) else 0
+
+        return cls(
+            hit_count=_i("hit_count"),
+            miss_count=_i("miss_count"),
+            parse_args_ns=_i("parse_args_ns"),
+            build_context_ns=_i("build_context_ns"),
+            hash_source_ns=_i("hash_source_ns"),
+            hash_headers_ns=_i("hash_headers_ns"),
+            depgraph_check_ns=_i("depgraph_check_ns"),
+            request_cache_lookup_ns=_i("request_cache_lookup_ns"),
+            cross_root_validate_ns=_i("cross_root_validate_ns"),
+            artifact_lookup_ns=_i("artifact_lookup_ns"),
+            write_output_ns=_i("write_output_ns"),
+            bookkeeping_ns=_i("bookkeeping_ns"),
+            compiler_exec_ns=_i("compiler_exec_ns"),
+            include_scan_ns=_i("include_scan_ns"),
+            hash_all_ns=_i("hash_all_ns"),
+            artifact_store_ns=_i("artifact_store_ns"),
+            total_hit_ns=_i("total_hit_ns"),
+            total_miss_ns=_i("total_miss_ns"),
+        )
+
+
+def load_perf_thresholds() -> PerfThresholdsDict:
     """Load and validate the single source of truth for local timing gates."""
     thresholds = json.loads(PERF_THRESHOLDS_PATH.read_text(encoding="utf-8"))
     if thresholds.get("schema_version") != 1:
@@ -39,17 +131,26 @@ def load_perf_thresholds() -> dict:
         raise ValueError("threshold manifest minimum_speedup must be numeric")
     staged_limits = thresholds.get("maximum_staged_overhead_ms_per_publication")
     if not isinstance(staged_limits, dict) or set(staged_limits) != set(VALID_FIXTURES):
-        raise ValueError("threshold manifest must define staged overhead per publication for every fixture")
+        raise ValueError(
+            "threshold manifest must define staged overhead per publication for every fixture"
+        )
     if not all(type(value) is int and value > 0 for value in staged_limits.values()):
-        raise ValueError("staged overhead per-publication limits must be positive integers")
-    return thresholds
+        raise ValueError(
+            "staged overhead per-publication limits must be positive integers"
+        )
+    return cast("PerfThresholdsDict", thresholds)
 
 
 PERF_THRESHOLDS = load_perf_thresholds()
 LOCAL_MIN_SPEEDUP = float(PERF_THRESHOLDS["minimum_speedup"])
 LOCAL_MAX_WARM_MS = PERF_THRESHOLDS["maximum_warm_ms"]
-LOCAL_MAX_STAGED_OVERHEAD_MS_PER_PUBLICATION = PERF_THRESHOLDS["maximum_staged_overhead_ms_per_publication"]
-LOCAL_MAX_MATERIALIZATION_COPIED_BYTES = int(PERF_THRESHOLDS["maximum_materialization_copied_bytes"])
+LOCAL_MAX_STAGED_OVERHEAD_MS_PER_PUBLICATION = PERF_THRESHOLDS[
+    "maximum_staged_overhead_ms_per_publication"
+]
+LOCAL_MAX_MATERIALIZATION_COPIED_BYTES = int(
+    PERF_THRESHOLDS["maximum_materialization_copied_bytes"]
+)
+
 
 def run_scenario(
     layout: dict[str, Path],
@@ -78,14 +179,18 @@ def run_scenario(
 
     soldr_bin = layout["bin_soldr"] / "soldr"
     if not soldr_bin.is_file():
-        raise FileNotFoundError(f"soldr binary missing at {soldr_bin}. Did the soldr-builder step succeed?")
+        raise FileNotFoundError(
+            f"soldr binary missing at {soldr_bin}. Did the soldr-builder step succeed?"
+        )
 
     print(f"[perf-local] running scenario {scenario} x {fixture} -> {results_dir}")
     start = time.monotonic()
     # Pass any ZCCACHE_* env through to the container so the daemon's
     # env-gated instrumentation (e.g. ZCCACHE_HIT_TRACE=1 for the sub-phase
     # dump from issue #468) reaches the in-container daemon process.
-    pass_through_env = [(k, v) for k, v in _env.snapshot().items() if k.startswith("ZCCACHE_")]
+    pass_through_env = [
+        (k, v) for k, v in _env.snapshot().items() if k.startswith("ZCCACHE_")
+    ]
     # Docker Desktop commonly has an 8 GiB VM even when the Windows host has
     # substantially more RAM. An unconstrained medium-fixture build can run
     # enough rustc processes to exhaust that VM and surface os error 12 through
@@ -227,34 +332,56 @@ def validate_infrastructure_result(result: dict, results_dir: Path) -> None:
         or not all(isinstance(reason, str) for reason in reasons)
         or not isinstance(evidence, list)
         or not evidence
-        or not all(isinstance(item, str) and re.fullmatch(r"soldr-aborts-[A-Za-z0-9_-]+[.]jsonl", item) for item in evidence)
+        or not all(
+            isinstance(item, str)
+            and re.fullmatch(r"soldr-aborts-[A-Za-z0-9_-]+[.]jsonl", item)
+            for item in evidence
+        )
         or not isinstance(fallback_evidence, list)
         or not fallback_evidence
-        or not all(isinstance(item, str) and re.fullmatch(r"soldr-daemon-fallbacks-[A-Za-z0-9_-]+[.]jsonl", item) for item in fallback_evidence)
+        or not all(
+            isinstance(item, str)
+            and re.fullmatch(r"soldr-daemon-fallbacks-[A-Za-z0-9_-]+[.]jsonl", item)
+            for item in fallback_evidence
+        )
         or not all(type(value) is int and value >= 0 for value in counts.values())
     )
     if malformed:
         raise ValueError("missing or malformed infrastructure-validity fields")
-    if counts["soldr_timeout_count"] > counts["soldr_abort_count"]:
+    assert isinstance(valid, bool)
+    assert isinstance(reasons, list)
+    assert isinstance(evidence, list)
+    assert isinstance(fallback_evidence, list)
+    typed_reasons = [str(r) for r in reasons]
+    typed_evidence = [str(e) for e in evidence]
+    typed_fallback = [str(e) for e in fallback_evidence]
+    int_counts = {name: int(cast("int", value)) for name, value in counts.items()}
+    if int_counts["soldr_timeout_count"] > int_counts["soldr_abort_count"]:
         raise ValueError("timeout count exceeds abort count")
-    if counts["soldr_no_cache_retry_count"] > counts["soldr_abort_count"]:
+    if int_counts["soldr_no_cache_retry_count"] > int_counts["soldr_abort_count"]:
         raise ValueError("no-cache retry count exceeds abort count")
-    if valid != (len(reasons) == 0):
+    if valid != (len(typed_reasons) == 0):
         raise ValueError("infrastructure validity and reasons disagree")
-    missing = [item for item in evidence if not (results_dir / item).is_file()]
+    missing = [item for item in typed_evidence if not (results_dir / item).is_file()]
     if missing:
         raise ValueError(f"declared soldr abort evidence is missing: {missing[0]}")
-    missing_fallback = [item for item in fallback_evidence if not (results_dir / item).is_file()]
+    missing_fallback = [
+        item for item in typed_fallback if not (results_dir / item).is_file()
+    ]
     if missing_fallback:
-        raise ValueError(f"declared soldr daemon fallback evidence is missing: {missing_fallback[0]}")
-    if not valid or any(counts.values()):
-        detail = "; ".join(reasons) or "soldr abort detected"
         raise ValueError(
-            f"contaminated benchmark sample: {detail}; aborts={counts['soldr_abort_count']}, timeouts={counts['soldr_timeout_count']}, no-cache retries={counts['soldr_no_cache_retry_count']}, daemon fallbacks={counts['soldr_daemon_fallback_count']}"
+            f"declared soldr daemon fallback evidence is missing: {missing_fallback[0]}"
+        )
+    if not valid or any(int_counts.values()):
+        detail = "; ".join(typed_reasons) or "soldr abort detected"
+        raise ValueError(
+            f"contaminated benchmark sample: {detail}; aborts={int_counts['soldr_abort_count']}, timeouts={int_counts['soldr_timeout_count']}, no-cache retries={int_counts['soldr_no_cache_retry_count']}, daemon fallbacks={int_counts['soldr_daemon_fallback_count']}"
         )
 
 
-def _read_session_report(results_dir: Path, names: tuple[str, ...]) -> dict | None:
+def _read_session_report(
+    results_dir: Path, names: tuple[str, ...]
+) -> Mapping[str, object] | None:
     for name in names:
         path = results_dir / name
         if not path.is_file():
@@ -268,7 +395,7 @@ def _read_session_report(results_dir: Path, names: tuple[str, ...]) -> dict | No
     return None
 
 
-def _staged_profile(report: dict | None) -> dict | None:
+def _staged_profile(report: Mapping[str, object] | None) -> Mapping[str, object] | None:
     if not report:
         return None
     profile = report.get("phase_profile")
@@ -278,7 +405,9 @@ def _staged_profile(report: dict | None) -> dict | None:
     return staged if isinstance(staged, dict) else None
 
 
-def evaluate_rollout_result(results_dir: Path, scenario: str, fixture: str) -> list[str]:
+def evaluate_rollout_result(
+    results_dir: Path, scenario: str, fixture: str
+) -> list[str]:
     """Return every hard-gate failure for one sanctioned local matrix cell."""
     failures: list[str] = []
     result_path = results_dir / "result.json"
@@ -301,7 +430,9 @@ def evaluate_rollout_result(results_dir: Path, scenario: str, fixture: str) -> l
     cold_ms = result.get(cold_key)
     warm_ms = result.get(warm_key)
     if type(cold_ms) is not int or type(warm_ms) is not int or warm_ms <= 0:
-        failures.append(f"invalid timing fields {cold_key}={cold_ms} {warm_key}={warm_ms}")
+        failures.append(
+            f"invalid timing fields {cold_key}={cold_ms} {warm_key}={warm_ms}"
+        )
     else:
         speedup = cold_ms / warm_ms
         if speedup < LOCAL_MIN_SPEEDUP:
@@ -310,43 +441,54 @@ def evaluate_rollout_result(results_dir: Path, scenario: str, fixture: str) -> l
         if warm_limit is not None and warm_ms > warm_limit:
             failures.append(f"warm time {warm_ms}ms exceeds {warm_limit}ms")
 
-    cold_report = _read_session_report(results_dir, ("cold-cache-report.json", "a-cache-report.json"))
-    warm_report = _read_session_report(results_dir, ("warm-cache-report.json", "b-cache-report.json"))
+    cold_report = _read_session_report(
+        results_dir, ("cold-cache-report.json", "a-cache-report.json")
+    )
+    warm_report = _read_session_report(
+        results_dir, ("warm-cache-report.json", "b-cache-report.json")
+    )
     cold_staged = _staged_profile(cold_report)
     warm_staged = _staged_profile(warm_report)
     if cold_staged is None:
         failures.append("missing cold staged telemetry")
         return failures
 
-    cold_timings = cold_staged.get("timings_ns", {})
-    cold_counters = cold_staged.get("counters", {})
-    if not isinstance(cold_timings, dict) or not isinstance(cold_counters, dict):
+    cold_telemetry = StagedTelemetry.from_raw(cold_staged)
+    if cold_telemetry is None:
         failures.append("malformed cold staged telemetry")
         return failures
-    overhead_ns = sum(int(cold_timings.get(name, 0) or 0) for name in ("hashing", "publication", "miss_materialization"))
-    publications = int(cold_counters.get("publication_success", 0) or 0)
+    overhead_ns = sum(
+        cold_telemetry.timings_ns.get(name, 0)
+        for name in ("hashing", "publication", "miss_materialization")
+    )
+    publications = cold_telemetry.counters.get("publication_success", 0)
     if publications <= 0:
         failures.append("cold path published no staged generations")
     else:
         # These timings accumulate independently across concurrent compiler
         # requests. Normalize their sum so an identical per-publication cost
         # receives the same verdict in a four-crate and a 143-crate fixture.
-        overhead_ms_per_publication = (overhead_ns + publications * 1_000_000 - 1) // (publications * 1_000_000)
+        overhead_ms_per_publication = (overhead_ns + publications * 1_000_000 - 1) // (
+            publications * 1_000_000
+        )
         overhead_limit = int(LOCAL_MAX_STAGED_OVERHEAD_MS_PER_PUBLICATION[fixture])
         if overhead_ms_per_publication > overhead_limit:
-            failures.append("staged miss overhead " f"{overhead_ms_per_publication}ms/publication exceeds " f"{overhead_limit}ms/publication for {fixture}")
+            failures.append(
+                "staged miss overhead "
+                f"{overhead_ms_per_publication}ms/publication exceeds "
+                f"{overhead_limit}ms/publication for {fixture}"
+            )
 
-    counter_sets = [cold_counters]
+    counter_sets: list[Mapping[str, int]] = [cold_telemetry.counters]
     if warm_staged is not None:
-        warm_counters = warm_staged.get("counters", {})
-        warm_bytes = warm_staged.get("bytes", {})
-        if not isinstance(warm_counters, dict) or not isinstance(warm_bytes, dict):
+        warm_telemetry = StagedTelemetry.from_raw(warm_staged)
+        if warm_telemetry is None:
             failures.append("malformed warm staged telemetry")
             return failures
-        counter_sets.append(warm_counters)
-        copied = int(warm_bytes.get("materialization_copied", 0) or 0)
+        counter_sets.append(warm_telemetry.counters)
+        copied = warm_telemetry.bytes_map.get("materialization_copied", 0)
         tiers = sum(
-            int(warm_counters.get(name, 0) or 0)
+            warm_telemetry.counters.get(name, 0)
             for name in (
                 "materialize_reflink",
                 "materialize_hardlink_shared",
@@ -360,15 +502,27 @@ def evaluate_rollout_result(results_dir: Path, scenario: str, fixture: str) -> l
         failures.append("missing warm staged telemetry")
         return failures
 
-    salvage = sum(int(counters.get("salvage_attempt", 0) or 0) for counters in counter_sets)
-    critical = sum(int(counters.get(name, 0) or 0) for counters in counter_sets for name in ("publication_failure", "publication_conflict", "materialize_failure"))
+    salvage = sum(counters.get("salvage_attempt", 0) for counters in counter_sets)
+    critical = sum(
+        counters.get(name, 0)
+        for counters in counter_sets
+        for name in (
+            "publication_failure",
+            "publication_conflict",
+            "materialize_failure",
+        )
+    )
     if salvage != 0 or critical != 0:
         failures.append(f"salvage={salvage} critical_failures={critical}")
     if copied > LOCAL_MAX_MATERIALIZATION_COPIED_BYTES:
-        failures.append(f"materialization copied {copied} bytes, max {LOCAL_MAX_MATERIALIZATION_COPIED_BYTES}")
+        failures.append(
+            f"materialization copied {copied} bytes, max {LOCAL_MAX_MATERIALIZATION_COPIED_BYTES}"
+        )
     if scenario == "restore-no-clean-warm":
         if result.get("warm_misses") != 0:
-            failures.append(f"restore warm build had cache misses: {result.get('warm_misses')}")
+            failures.append(
+                f"restore warm build had cache misses: {result.get('warm_misses')}"
+            )
     elif tiers <= 0:
         failures.append("warm build reported no materialization tier")
 
@@ -390,7 +544,9 @@ def render_summary(results_dir: Path, scenario: str, fixture: str) -> int:
     cold_ms = result.get(cold_key)
     warm_ms = result.get(warm_key)
     if cold_ms is None or warm_ms is None or warm_ms <= 0:
-        print(f"[perf-local] FAIL: bad timing in result.json (cold={cold_ms} warm={warm_ms})")
+        print(
+            f"[perf-local] FAIL: bad timing in result.json (cold={cold_ms} warm={warm_ms})"
+        )
         return 1
     speedup = cold_ms / warm_ms
 
@@ -479,7 +635,7 @@ def render_summary(results_dir: Path, scenario: str, fixture: str) -> int:
     return 0 if verdict == "PASS" else 1
 
 
-def render_phase_breakdown(phase_profile) -> None:
+def render_phase_breakdown(phase_profile: object) -> None:
     """Print a phase-breakdown table from `SessionStats.phase_profile`.
 
     Skipped silently when the daemon didn't populate the field (old
@@ -487,56 +643,39 @@ def render_phase_breakdown(phase_profile) -> None:
     """
     if not isinstance(phase_profile, dict):
         return
-    hit_count = int(phase_profile.get("hit_count") or 0)
-    miss_count = int(phase_profile.get("miss_count") or 0)
-    if hit_count == 0 and miss_count == 0:
+    parsed = PhaseProfileRecord.from_raw(phase_profile)
+    if parsed.hit_count == 0 and parsed.miss_count == 0:
         return
 
     # (label, total-ns, denom-count). Hit phases use hit_count for the
     # per-event average; miss phases use miss_count. The two metadata-cache
     # sub-phases are summed so the table speaks the language used in design
     # discussion ("metadata cache (source+hdrs)").
-    src_ns = int(phase_profile.get("hash_source_ns") or 0)
-    hdr_ns = int(phase_profile.get("hash_headers_ns") or 0)
     rows = [
-        ("parse_args", int(phase_profile.get("parse_args_ns") or 0), hit_count),
-        ("build_context", int(phase_profile.get("build_context_ns") or 0), hit_count),
-        ("metadata cache (source+hdrs)", src_ns + hdr_ns, hit_count),
-        ("depgraph_check", int(phase_profile.get("depgraph_check_ns") or 0), hit_count),
+        ("parse_args", parsed.parse_args_ns, parsed.hit_count),
+        ("build_context", parsed.build_context_ns, parsed.hit_count),
         (
-            "request_cache_lookup",
-            int(phase_profile.get("request_cache_lookup_ns") or 0),
-            hit_count,
+            "metadata cache (source+hdrs)",
+            parsed.hash_source_ns + parsed.hash_headers_ns,
+            parsed.hit_count,
         ),
-        (
-            "cross_root_validate",
-            int(phase_profile.get("cross_root_validate_ns") or 0),
-            hit_count,
-        ),
-        (
-            "artifact_lookup",
-            int(phase_profile.get("artifact_lookup_ns") or 0),
-            hit_count,
-        ),
-        (
-            "write_output (materialize)",
-            int(phase_profile.get("write_output_ns") or 0),
-            hit_count,
-        ),
-        ("bookkeeping", int(phase_profile.get("bookkeeping_ns") or 0), hit_count),
-        ("compiler_exec", int(phase_profile.get("compiler_exec_ns") or 0), miss_count),
-        ("include_scan", int(phase_profile.get("include_scan_ns") or 0), miss_count),
-        ("hash_all", int(phase_profile.get("hash_all_ns") or 0), miss_count),
-        (
-            "artifact_store",
-            int(phase_profile.get("artifact_store_ns") or 0),
-            miss_count,
-        ),
+        ("depgraph_check", parsed.depgraph_check_ns, parsed.hit_count),
+        ("request_cache_lookup", parsed.request_cache_lookup_ns, parsed.hit_count),
+        ("cross_root_validate", parsed.cross_root_validate_ns, parsed.hit_count),
+        ("artifact_lookup", parsed.artifact_lookup_ns, parsed.hit_count),
+        ("write_output (materialize)", parsed.write_output_ns, parsed.hit_count),
+        ("bookkeeping", parsed.bookkeeping_ns, parsed.hit_count),
+        ("compiler_exec", parsed.compiler_exec_ns, parsed.miss_count),
+        ("include_scan", parsed.include_scan_ns, parsed.miss_count),
+        ("hash_all", parsed.hash_all_ns, parsed.miss_count),
+        ("artifact_store", parsed.artifact_store_ns, parsed.miss_count),
     ]
     rows.sort(key=lambda r: r[1], reverse=True)
 
     print()
-    print(f"### Phase breakdown (warm-side daemon — {hit_count} hits, {miss_count} misses)")
+    print(
+        f"### Phase breakdown (warm-side daemon — {parsed.hit_count} hits, {parsed.miss_count} misses)"
+    )
     print()
     print("| Phase | Total ms | Avg per event (µs) |")
     print("| --- | ---: | ---: |")
@@ -551,14 +690,13 @@ def render_phase_breakdown(phase_profile) -> None:
             avg_cell = "—"
         print(f"| {label} | {total_ms:.1f} | {avg_cell} |")
 
-    total_hit_ns = int(phase_profile.get("total_hit_ns") or 0)
-    total_miss_ns = int(phase_profile.get("total_miss_ns") or 0)
     print()
-    print(f"total_hit_ns={total_hit_ns / 1_000_000:.1f}ms total_miss_ns={total_miss_ns / 1_000_000:.1f}ms")
+    print(
+        f"total_hit_ns={parsed.total_hit_ns / 1_000_000:.1f}ms total_miss_ns={parsed.total_miss_ns / 1_000_000:.1f}ms"
+    )
 
 
 # ---------------------------------------------------------------------------
-
 
 
 def _shell_quote(arg: str) -> str:
@@ -571,7 +709,7 @@ def _shell_quote(arg: str) -> str:
     return "'" + arg.replace("'", "'\"'\"'") + "'"
 
 
-def _distribution(values: list[int]) -> dict[str, float | int]:
+def _distribution(values: list[int]) -> DistributionDict:
     """Return stable summary statistics for repeated timing samples."""
     ordered = sorted(values)
     median = statistics.median(ordered)
@@ -588,21 +726,25 @@ def _distribution(values: list[int]) -> dict[str, float | int]:
 
 def _write_repeat_summary(
     base_dir: Path,
-    samples: list[tuple[Path, dict]],
+    samples: Sequence[tuple[Path, Mapping[str, Any]]],
     scenario: str,
     fixture: str,
 ) -> None:
     timings: dict[str, list[int]] = {"cold_ms": [], "warm_ms": []}
-    for sample_dir, result in samples:
+    for _sample_dir, result in samples:
         cold_key = "a_ms" if scenario == "worktree-share" else "cold_ms"
         warm_key = "b_ms" if scenario == "worktree-share" else "warm_ms"
-        timings["cold_ms"].append(int(result[cold_key]))
-        timings["warm_ms"].append(int(result[warm_key]))
+        timings["cold_ms"].append(int(cast("int", result[cold_key])))
+        timings["warm_ms"].append(int(cast("int", result[warm_key])))
     summary = {
         "schema_version": 1,
         "fixture": fixture,
         "scenario": scenario,
         "samples": [str(path.relative_to(base_dir)) for path, _ in samples],
-        "distributions": {name: _distribution(values) for name, values in timings.items()},
+        "distributions": {
+            name: _distribution(values) for name, values in timings.items()
+        },
     }
-    (base_dir / "repeat-summary.json").write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    (base_dir / "repeat-summary.json").write_text(
+        json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )

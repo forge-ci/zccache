@@ -92,7 +92,9 @@ def test_volume_usage_command_mounts_every_managed_volume() -> None:
     command = perf_local.volume_usage_command()
     for volume in perf_local.MANAGED_VOLUMES:
         assert any(arg.startswith(f"{volume}:") for arg in command)
-    assert command[command.index("--entrypoint") : command.index("--entrypoint") + 3] == [
+    assert command[
+        command.index("--entrypoint") : command.index("--entrypoint") + 3
+    ] == [
         "--entrypoint",
         "sh",
         perf_local.IMAGE_ZCCACHE,
@@ -118,7 +120,8 @@ def test_remove_previous_results_repairs_container_owned_tree(tmp_path, monkeypa
     monkeypatch.setattr(
         perf_local,
         "run",
-        lambda command, **_kwargs: commands.append(command) or subprocess.CompletedProcess(command, 0),
+        lambda command, **_kwargs: commands.append(command)
+        or subprocess.CompletedProcess(command, 0),
     )
 
     perf_local.remove_previous_results(results_dir)
@@ -153,7 +156,9 @@ def test_git_is_worktree_root_rejects_empty_submodule_directory(tmp_path):
     assert not perf_local.git_is_worktree_root(empty_submodule)
 
 
-def test_pin_soldr_zccache_source_initializes_and_pins_current_checkout(tmp_path, monkeypatch):
+def test_pin_soldr_zccache_source_initializes_and_pins_current_checkout(
+    tmp_path, monkeypatch
+):
     soldr_src = tmp_path / "soldr-src"
     soldr_src.mkdir()
     (soldr_src / ".gitmodules").write_text(
@@ -165,7 +170,8 @@ def test_pin_soldr_zccache_source_initializes_and_pins_current_checkout(tmp_path
     monkeypatch.setattr(
         perf_local,
         "run",
-        lambda command, **_kwargs: commands.append(command) or subprocess.CompletedProcess(command, 0),
+        lambda command, **_kwargs: commands.append(command)
+        or subprocess.CompletedProcess(command, 0),
     )
     heads = iter(["abc123", "def456", "abc123"])
     monkeypatch.setattr(perf_local, "git_head", lambda _repo: next(heads))
@@ -223,7 +229,9 @@ def test_pin_soldr_zccache_source_rejects_dirty_checkout(tmp_path, monkeypatch):
         raise AssertionError("dirty zccache source must not be silently ignored")
 
 
-def test_pin_soldr_zccache_source_patches_current_registry_dependency(tmp_path, monkeypatch):
+def test_pin_soldr_zccache_source_patches_current_registry_dependency(
+    tmp_path, monkeypatch
+):
     soldr_src = tmp_path / "soldr-src"
     config = soldr_src / ".cargo" / "config.toml"
     config.parent.mkdir(parents=True)
@@ -238,7 +246,9 @@ def test_pin_soldr_zccache_source_patches_current_registry_dependency(tmp_path, 
     assert 'path = "/zccache-src/crates/zccache"' in contents
 
 
-def test_pin_soldr_zccache_source_aligns_exact_zccache_requirement(tmp_path, monkeypatch):
+def test_pin_soldr_zccache_source_aligns_exact_zccache_requirement(
+    tmp_path, monkeypatch
+):
     soldr_src = tmp_path / "soldr-src"
     cache = soldr_src / "crates" / "soldr-cache" / "Cargo.toml"
     cli = soldr_src / "crates" / "soldr-cli" / "Cargo.toml"
@@ -257,8 +267,13 @@ def test_pin_soldr_zccache_source_aligns_exact_zccache_requirement(tmp_path, mon
 
     perf_local.pin_soldr_zccache_source(soldr_src)
 
-    assert 'zccache = { version = "=9.8.7", default-features = false }' in cache.read_text(encoding="utf-8")
-    assert 'zccache-extra = { version = "=1.14.0" }' in cache.read_text(encoding="utf-8")
+    assert (
+        'zccache = { version = "=9.8.7", default-features = false }'
+        in cache.read_text(encoding="utf-8")
+    )
+    assert 'zccache-extra = { version = "=1.14.0" }' in cache.read_text(
+        encoding="utf-8"
+    )
     assert 'zccache = "=9.8.7"' in cli.read_text(encoding="utf-8")
     assert 'zccache = "=1.14.0"' in ignored.read_text(encoding="utf-8")
 
@@ -272,12 +287,15 @@ def test_ensure_soldr_source_refreshes_requested_ref(tmp_path, monkeypatch):
     monkeypatch.setattr(
         perf_local,
         "run",
-        lambda command, **_kwargs: commands.append(command) or subprocess.CompletedProcess(command, 0),
+        lambda command, **_kwargs: commands.append(command)
+        or subprocess.CompletedProcess(command, 0),
     )
     monkeypatch.setattr(
         perf_local.subprocess,
         "run",
-        lambda command, **_kwargs: subprocess.CompletedProcess(command, 0, stdout="def456\n"),
+        lambda command, **_kwargs: subprocess.CompletedProcess(
+            command, 0, stdout="def456\n"
+        ),
     )
     pin_calls = []
     monkeypatch.setattr(
@@ -288,7 +306,10 @@ def test_ensure_soldr_source_refreshes_requested_ref(tmp_path, monkeypatch):
     heads = iter(["abc123", "def456"])
     monkeypatch.setattr(perf_local, "git_head", lambda _repo: next(heads))
 
-    assert perf_local.ensure_soldr_source("fix/1651-portable-zccache-identity") == soldr_src
+    assert (
+        perf_local.ensure_soldr_source("fix/1651-portable-zccache-identity")
+        == soldr_src
+    )
     assert commands == [
         [
             "git",
@@ -314,12 +335,15 @@ def test_ensure_soldr_source_does_not_mutate_unchanged_checkout(tmp_path, monkey
     monkeypatch.setattr(
         perf_local,
         "run",
-        lambda command, **_kwargs: commands.append(command) or subprocess.CompletedProcess(command, 0),
+        lambda command, **_kwargs: commands.append(command)
+        or subprocess.CompletedProcess(command, 0),
     )
     monkeypatch.setattr(
         perf_local.subprocess,
         "run",
-        lambda command, **_kwargs: subprocess.CompletedProcess(command, 0, stdout="abc123\n"),
+        lambda command, **_kwargs: subprocess.CompletedProcess(
+            command, 0, stdout="abc123\n"
+        ),
     )
     pin_calls = []
     monkeypatch.setattr(
@@ -330,7 +354,9 @@ def test_ensure_soldr_source_does_not_mutate_unchanged_checkout(tmp_path, monkey
     monkeypatch.setattr(perf_local, "git_head", lambda _repo: "abc123")
 
     assert perf_local.ensure_soldr_source("main") == soldr_src
-    assert commands == [["git", "-C", str(soldr_src), "fetch", "--depth", "1", "origin", "main"]]
+    assert commands == [
+        ["git", "-C", str(soldr_src), "fetch", "--depth", "1", "origin", "main"]
+    ]
     assert pin_calls == [(soldr_src, {"initialize_submodules": False})]
 
 
@@ -350,7 +376,13 @@ def test_soldr_builder_skips_when_all_inputs_match_stamp(tmp_path, monkeypatch):
     }
     (layout["bin_soldr"] / "build-identity.json").write_text(json.dumps(identity))
     monkeypatch.setattr(perf_local, "soldr_build_identity", lambda _layout: identity)
-    monkeypatch.setattr(perf_local, "run", lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("builder must be skipped")))
+    monkeypatch.setattr(
+        perf_local,
+        "run",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("builder must be skipped")
+        ),
+    )
 
     perf_local.run_soldr_builder(layout)
 
@@ -366,7 +398,10 @@ def test_threshold_manifest_is_authoritative_for_evaluation_and_rendering():
     assert perf_local.PERF_THRESHOLDS_PATH.is_file()
     assert perf_local.LOCAL_MIN_SPEEDUP == perf_local.PERF_THRESHOLDS["minimum_speedup"]
     assert perf_local.LOCAL_MAX_WARM_MS == perf_local.PERF_THRESHOLDS["maximum_warm_ms"]
-    assert perf_local.LOCAL_MAX_STAGED_OVERHEAD_MS_PER_PUBLICATION == (perf_local.PERF_THRESHOLDS["maximum_staged_overhead_ms_per_publication"])
+    assert (
+        perf_local.LOCAL_MAX_STAGED_OVERHEAD_MS_PER_PUBLICATION
+        == (perf_local.PERF_THRESHOLDS["maximum_staged_overhead_ms_per_publication"])
+    )
 
 
 def test_distribution_reports_repeatability_statistics():
@@ -504,8 +539,14 @@ def _write_scenario_results(
     (results_dir / "result.json").write_text(json.dumps(result))
 
     if cache_report is not None:
-        report_name = "b-cache-report.json" if scenario == "worktree-share" else "warm-cache-report.json"
-        (results_dir / report_name).write_text(json.dumps({"last_session": cache_report}))
+        report_name = (
+            "b-cache-report.json"
+            if scenario == "worktree-share"
+            else "warm-cache-report.json"
+        )
+        (results_dir / report_name).write_text(
+            json.dumps({"last_session": cache_report})
+        )
 
     return results_dir
 
@@ -686,14 +727,19 @@ def _write_gated_results(tmp_path: Path, scenario: str = "cold-tar-untar-warm") 
     result_path.write_text(json.dumps(result))
     (results / "soldr-aborts-warm.jsonl").touch()
     (results / "soldr-daemon-fallbacks-warm.jsonl").touch()
-    (results / "cold-cache-report.json").write_text(json.dumps({"last_session": {"phase_profile": {"staged": staged}}}))
+    (results / "cold-cache-report.json").write_text(
+        json.dumps({"last_session": {"phase_profile": {"staged": staged}}})
+    )
     return results
 
 
 def test_rollout_evaluator_accepts_complete_local_cell(tmp_path):
     results = _write_gated_results(tmp_path)
 
-    assert perf_local.evaluate_rollout_result(results, "cold-tar-untar-warm", "medium") == []
+    assert (
+        perf_local.evaluate_rollout_result(results, "cold-tar-untar-warm", "medium")
+        == []
+    )
 
 
 def test_rollout_evaluator_normalizes_staged_overhead_by_publication_count(tmp_path):
@@ -743,7 +789,9 @@ def test_rollout_evaluator_rejects_per_publication_staged_regression(tmp_path):
         "medium",
     )
 
-    assert ("staged miss overhead 850ms/publication exceeds " "750ms/publication for medium") in failures
+    assert (
+        "staged miss overhead 850ms/publication exceeds 750ms/publication for medium"
+    ) in failures
 
 
 def test_rollout_evaluator_rejects_missing_tier_and_staged_failure(tmp_path):
@@ -756,7 +804,9 @@ def test_rollout_evaluator_rejects_missing_tier_and_staged_failure(tmp_path):
     counters["publication_failure"] = 1
     report_path.write_text(json.dumps(report))
 
-    failures = perf_local.evaluate_rollout_result(results, "cold-tar-untar-warm", "medium")
+    failures = perf_local.evaluate_rollout_result(
+        results, "cold-tar-untar-warm", "medium"
+    )
     assert any("critical_failures=1" in failure for failure in failures)
     assert "warm build reported no materialization tier" in failures
 
@@ -780,7 +830,9 @@ def test_rollout_evaluator_rejects_restore_miss(tmp_path):
     result["warm_misses"] = 1
     result_path.write_text(json.dumps(result))
 
-    failures = perf_local.evaluate_rollout_result(results, "restore-no-clean-warm", "sqlite-link")
+    failures = perf_local.evaluate_rollout_result(
+        results, "restore-no-clean-warm", "sqlite-link"
+    )
     assert "restore warm build had cache misses: 1" in failures
 
 
@@ -880,7 +932,11 @@ def test_render_summary_includes_phase_breakdown(tmp_path, capsys):
     # Sort order: the first phase-table row after the header must be the
     # largest total (compiler_exec at 900ms beats write_output at 312ms).
     breakdown = out.split("Phase breakdown", 1)[1]
-    first_data_row = next(line for line in breakdown.splitlines() if line.startswith("| ") and "Phase" not in line and "---" not in line)
+    first_data_row = next(
+        line
+        for line in breakdown.splitlines()
+        if line.startswith("| ") and "Phase" not in line and "---" not in line
+    )
     assert "compiler_exec" in first_data_row
 
 

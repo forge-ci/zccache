@@ -35,9 +35,7 @@ def validate(lint_input: LintInput) -> None:
             f"LintInput.compile_commands must be a Path (got {type(cc).__name__})"
         )
     if not cc.is_file():
-        raise LintInputError(
-            f"LintInput.compile_commands not found: {cc}"
-        )
+        raise LintInputError(f"LintInput.compile_commands not found: {cc}")
 
     # Validate every item's name is unique across families and that
     # each item has either its own scope or a default_scope fallback.
@@ -97,7 +95,9 @@ def _check_mapping_files(name: str, mapping_files: tuple[Path, ...]) -> None:
             )
 
 
-def _check_effective_scope(name: str, item_scope: object, default_scope: object) -> None:
+def _check_effective_scope(
+    name: str, item_scope: object, default_scope: object
+) -> None:
     if item_scope is None and default_scope is None:
         raise LintInputError(
             f"Item {name!r} has no scope: both item.scope and "

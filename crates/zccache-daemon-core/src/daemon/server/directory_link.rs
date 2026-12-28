@@ -14,7 +14,7 @@ fn publish_and_materialize_staged_directory(
         metadata,
         std::slice::from_ref(plan.archive_path()),
     );
-    let salvage_reason = publication.as_ref().err().map(|reason| reason.id());
+    let salvage_reason = publication.as_ref().err().copied();
     materialize_directory_plan_observed(state, plan, salvage_reason)?;
     Ok(publication.is_ok())
 }

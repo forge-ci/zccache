@@ -108,7 +108,9 @@ def test_build_cmd_interactive_adds_it_flag(pl) -> None:
 
 def test_fmt_default_runs_check_mode(pl, monkeypatch: pytest.MonkeyPatch) -> None:
     captured: list[list[str]] = []
-    monkeypatch.setattr(pl, "run_zccache_docker_cmd", lambda cmd: captured.append(cmd) or 0)
+    monkeypatch.setattr(
+        pl, "run_zccache_docker_cmd", lambda cmd: captured.append(cmd) or 0
+    )
     pl.run_fmt([])
     assert captured, "run_fmt must invoke run_zccache_docker_cmd"
     cmd = captured[0]
@@ -121,9 +123,13 @@ def test_fmt_default_runs_check_mode(pl, monkeypatch: pytest.MonkeyPatch) -> Non
     assert src_mount.endswith(":/src:ro")
 
 
-def test_fmt_fix_drops_check_and_uses_rw_mount(pl, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_fmt_fix_drops_check_and_uses_rw_mount(
+    pl, monkeypatch: pytest.MonkeyPatch
+) -> None:
     captured: list[list[str]] = []
-    monkeypatch.setattr(pl, "run_zccache_docker_cmd", lambda cmd: captured.append(cmd) or 0)
+    monkeypatch.setattr(
+        pl, "run_zccache_docker_cmd", lambda cmd: captured.append(cmd) or 0
+    )
     pl.run_fmt(["--fix"])
     cmd = captured[0]
     script = cmd[-1]
@@ -135,9 +141,13 @@ def test_fmt_fix_drops_check_and_uses_rw_mount(pl, monkeypatch: pytest.MonkeyPat
     )
 
 
-def test_clippy_default_targets_zccache_lib_and_tests(pl, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_clippy_default_targets_zccache_lib_and_tests(
+    pl, monkeypatch: pytest.MonkeyPatch
+) -> None:
     captured: list[list[str]] = []
-    monkeypatch.setattr(pl, "run_zccache_docker_cmd", lambda cmd: captured.append(cmd) or 0)
+    monkeypatch.setattr(
+        pl, "run_zccache_docker_cmd", lambda cmd: captured.append(cmd) or 0
+    )
     pl.run_clippy([])
     cmd = captured[0]
     script = cmd[-1]
@@ -153,7 +163,9 @@ def test_clippy_forwards_extra_args_and_respects_user_separator(
     pl, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     captured: list[list[str]] = []
-    monkeypatch.setattr(pl, "run_zccache_docker_cmd", lambda cmd: captured.append(cmd) or 0)
+    monkeypatch.setattr(
+        pl, "run_zccache_docker_cmd", lambda cmd: captured.append(cmd) or 0
+    )
     pl.run_clippy(["--workspace", "--all-targets", "--", "-A", "clippy::dbg_macro"])
     cmd = captured[0]
     script = cmd[-1]
@@ -169,7 +181,9 @@ def test_test_subcommand_runs_lib_tests_with_pattern(
     pl, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     captured: list[list[str]] = []
-    monkeypatch.setattr(pl, "run_zccache_docker_cmd", lambda cmd: captured.append(cmd) or 0)
+    monkeypatch.setattr(
+        pl, "run_zccache_docker_cmd", lambda cmd: captured.append(cmd) or 0
+    )
     pl.run_test(["fscache::metadata::tests::mtimes"])
     cmd = captured[0]
     # `cargo test --lib <pattern>` via the cargo entrypoint, NOT via bash.

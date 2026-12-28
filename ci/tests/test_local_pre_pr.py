@@ -3,7 +3,6 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 
-
 MODULE_PATH = Path(__file__).parents[1] / "local_pre_pr.py"
 SPEC = importlib.util.spec_from_file_location("local_pre_pr", MODULE_PATH)
 assert SPEC and SPEC.loader
@@ -22,7 +21,14 @@ def test_run_perf_local_uses_shared_harness(monkeypatch):
 
     assert calls == [
         (
-            ["uv", "run", "--no-project", "python", str(local_pre_pr.PERF_LOCAL), "fmt"],
+            [
+                "uv",
+                "run",
+                "--no-project",
+                "python",
+                str(local_pre_pr.PERF_LOCAL),
+                "fmt",
+            ],
             local_pre_pr.REPO_ROOT,
         )
     ]

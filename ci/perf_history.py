@@ -45,14 +45,21 @@ def history_inventory(repo: Path) -> list[dict[str, Any]]:
             commit, subject = line.split("\x00", 1)
             current = {"commit": commit, "subject": subject, "paths": []}
             rows.append(current)
-        elif current is not None and line in TRACKED_PATHS and line not in current["paths"]:
+        elif (
+            current is not None
+            and line in TRACKED_PATHS
+            and line not in current["paths"]
+        ):
             current["paths"].append(line)
     for row in rows:
-        patch = _git(repo, "show", "--format=", "--unified=0", row["commit"], "--", *row["paths"])
+        patch = _git(
+            repo, "show", "--format=", "--unified=0", row["commit"], "--", *row["paths"]
+        )
         row["threshold_lines"] = [
             line
             for line in patch.splitlines()
-            if line[:1] in "+-" and not line.startswith(("+++", "---"))
+            if line[:1] in "+-"
+            and not line.startswith(("+++", "---"))
             and any(key in line for key in RELAXATION_KEYS)
         ]
     return rows
@@ -71,7 +78,9 @@ def curated_entries(path: Path) -> list[dict[str, Any]]:
         return []
     if not isinstance(existing, list):
         return []
-    return [entry for entry in existing if isinstance(entry, dict) and "commit" not in entry]
+    return [
+        entry for entry in existing if isinstance(entry, dict) and "commit" not in entry
+    ]
 
 
 def _flatten(payload: Any, prefix: str = "") -> dict[str, int | float | None]:
@@ -79,19 +88,30 @@ def _flatten(payload: Any, prefix: str = "") -> dict[str, int | float | None]:
     if isinstance(payload, dict):
         for key, value in payload.items():
             values.update(_flatten(value, f"{prefix}.{key}" if prefix else key))
-    elif payload is None or isinstance(payload, (int, float)) and not isinstance(payload, bool):
+    elif (
+        payload is None
+        or isinstance(payload, (int, float))
+        and not isinstance(payload, bool)
+    ):
         values[prefix] = payload
     return values
 
 
-def manifest_relaxations(old: dict[str, Any], new: dict[str, Any]) -> list[dict[str, Any]]:
+def manifest_relaxations(
+    old: dict[str, Any], new: dict[str, Any]
+) -> list[dict[str, Any]]:
     """Identify changes that make timing acceptance less strict."""
     old_values = _flatten(old)
     new_values = _flatten(new)
     relaxations: list[dict[str, Any]] = []
     for key in sorted(set(old_values) & set(new_values)):
         before, after = old_values[key], new_values[key]
-        if before is None or after is None or not isinstance(before, (int, float)) or not isinstance(after, (int, float)):
+        if (
+            before is None
+            or after is None
+            or not isinstance(before, (int, float))
+            or not isinstance(after, (int, float))
+        ):
             continue
         is_floor = key.endswith("minimum_speedup")
         is_ceiling = "maximum_warm_ms" in key or "maximum_staged_overhead_ms" in key
@@ -120,16 +140,26 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", type=Path, default=Path.cwd())
     parser.add_argument("--output", type=Path)
-    parser.add_argument("--old", type=Path, help="old threshold manifest for ratchet checking")
-    parser.add_argument("--new", type=Path, help="new threshold manifest for ratchet checking")
-    parser.add_argument("--evidence", type=Path, help="JSON evidence for an intentional relaxation")
+    parser.add_argument(
+        "--old", type=Path, help="old threshold manifest for ratchet checking"
+    )
+    parser.add_argument(
+        "--new", type=Path, help="new threshold manifest for ratchet checking"
+    )
+    parser.add_argument(
+        "--evidence", type=Path, help="JSON evidence for an intentional relaxation"
+    )
     args = parser.parse_args()
     if args.old or args.new:
         if not args.old or not args.new:
             parser.error("--old and --new must be supplied together")
         old = json.loads(args.old.read_text(encoding="utf-8"))
         new = json.loads(args.new.read_text(encoding="utf-8"))
-        evidence = json.loads(args.evidence.read_text(encoding="utf-8")) if args.evidence else None
+        evidence = (
+            json.loads(args.evidence.read_text(encoding="utf-8"))
+            if args.evidence
+            else None
+        )
         violations = validate_ratchet(old, new, evidence)
         for violation in violations:
             print(f"RATCHET FAIL: {violation}")

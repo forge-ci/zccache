@@ -46,8 +46,7 @@ def test_check_rejects_stale_allowlist_scope(tmp_path: Path) -> None:
     )
 
     assert any(
-        "stale allowlist path" in error
-        for error in check_dylint_wiring.check(tmp_path)
+        "stale allowlist path" in error for error in check_dylint_wiring.check(tmp_path)
     )
 
 
@@ -69,9 +68,7 @@ def test_check_rejects_stale_source_prefix_in_array(tmp_path: Path) -> None:
     _scaffold(
         tmp_path,
         source=(
-            'const SOURCE_PREFIXES: &[&str] = &[\n'
-            '    "crates/removed/src/",\n'
-            "];\n"
+            'const SOURCE_PREFIXES: &[&str] = &[\n    "crates/removed/src/",\n];\n'
         ),
     )
 
@@ -136,8 +133,7 @@ def test_platform_baseline_total_must_match_rows(tmp_path: Path) -> None:
     _scaffold(tmp_path)
     _scaffold_baseline(
         tmp_path,
-        "# total = 9\n"
-        "crates/zccache-ipc/src/lib.rs\tattr_cfg\twindows\t0\n",
+        "# total = 9\ncrates/zccache-ipc/src/lib.rs\tattr_cfg\twindows\t0\n",
     )
 
     errors = check_dylint_wiring.check(tmp_path)
@@ -195,7 +191,10 @@ def test_dylint_library_tests_share_one_target_dir() -> None:
     lint_py = (root / "ci" / "lint.py").read_text(encoding="utf-8")
     # The pool `dylint-libraries` job runs every library through ci.lint,
     # which tests them all in one target dir.
-    assert 'env["CARGO_TARGET_DIR"] = str(SCRIPT_DIR / "target" / "dylint-library-tests")' in lint_py
+    assert (
+        'env["CARGO_TARGET_DIR"] = str(SCRIPT_DIR / "target" / "dylint-library-tests")'
+        in lint_py
+    )
 
 
 def test_check_rejects_a_feature_hidden_from_the_product_pass(tmp_path: Path) -> None:
@@ -231,8 +230,14 @@ def test_check_requires_soldr_lint_to_run_every_library(tmp_path: Path) -> None:
 
     errors = check_dylint_wiring.check(tmp_path)
 
-    assert any("must include \"dylint\" in steps or run `ci.lint --ci-extras`" in error for error in errors)
-    assert "[workspace.metadata.dylint] libraries omits dylints/example/Cargo.toml" in errors
+    assert any(
+        'must include "dylint" in steps or run `ci.lint --ci-extras`' in error
+        for error in errors
+    )
+    assert (
+        "[workspace.metadata.dylint] libraries omits dylints/example/Cargo.toml"
+        in errors
+    )
 
 
 def test_check_accepts_soldr_lint_dylint_via_ci_extras(tmp_path: Path) -> None:

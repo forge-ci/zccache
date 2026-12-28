@@ -83,8 +83,8 @@ def _default_cache_root() -> Path:
 class _SubJob:
     """One AST-combo or one IwyuItem run for a particular TU."""
 
-    family: str                         # "ast" | "iwyu"
-    tu_seq: int                         # which _TUWork this belongs to
+    family: str  # "ast" | "iwyu"
+    tu_seq: int  # which _TUWork this belongs to
     tu: Path
     compile_args: tuple[str, ...]
     item_names: tuple[str, ...]
@@ -144,9 +144,7 @@ def cpp_lint(
     cache = LintCache(lint_input.cache_root or _default_cache_root())
 
     compile_entries = parse_compile_commands(lint_input.compile_commands)
-    entries_by_path: dict[str, CompileEntry] = {
-        str(e.file): e for e in compile_entries
-    }
+    entries_by_path: dict[str, CompileEntry] = {str(e.file): e for e in compile_entries}
     active_tus = _active_tus(lint_input, entries_by_path.values())
     sub_jobs, tu_works = _build_jobs(lint_input, active_tus)
 
@@ -209,7 +207,9 @@ def cpp_lint(
                                 seq=work.seq,
                                 tu=work.tu,
                                 cache_status=(
-                                    CacheStatus.MISS if work.saw_miss else CacheStatus.HIT
+                                    CacheStatus.MISS
+                                    if work.saw_miss
+                                    else CacheStatus.HIT
                                 ),
                                 grouped=grouped,
                             )
@@ -217,14 +217,23 @@ def cpp_lint(
                 continue
             work = tu_works[sj.tu_seq]
             fut = executor.submit(
-                _run_sub_job, sj, work, lint_input, tool_res, cache, cached, _on_sub_done
+                _run_sub_job,
+                sj,
+                work,
+                lint_input,
+                tool_res,
+                cache,
+                cached,
+                _on_sub_done,
             )
             futures.append(fut)
 
         next_emit_seq = 0
         heap: list[tuple[int, _ReadyBatch]] = []
         while True:
-            ready_batches = _drain_ready(ready_pool, ready_lock, lint_input.order, next_emit_seq, heap)
+            ready_batches = _drain_ready(
+                ready_pool, ready_lock, lint_input.order, next_emit_seq, heap
+            )
             for batch in ready_batches:
                 if lint_input.order:
                     next_emit_seq = batch.seq + 1
@@ -288,9 +297,7 @@ def _spawn_abort_watcher(
     return t
 
 
-def _active_tus(
-    lint_input: LintInput, entries: Any
-) -> dict[str, CompileEntry]:
+def _active_tus(lint_input: LintInput, entries: Any) -> dict[str, CompileEntry]:
     default_scope = resolve_to_lines(lint_input.default_scope)
     default_ignore = resolve_to_lines(lint_input.default_ignore)
     out: dict[str, CompileEntry] = {}
@@ -319,9 +326,7 @@ def _any_item_applies(
     return False
 
 
-def _scope_matches(
-    file: Path, scope: tuple[str, ...], ignore: tuple[str, ...]
-) -> bool:
+def _scope_matches(file: Path, scope: tuple[str, ...], ignore: tuple[str, ...]) -> bool:
     s_file = str(file).replace("\\", "/")
     if not scope:
         included = True
@@ -481,7 +486,9 @@ def _run_sub_job(
             if payload is None:
                 all_hit = False
                 break
-            cached_items.extend(_payload_to_items(payload, sj, item_name, CacheStatus.HIT))
+            cached_items.extend(
+                _payload_to_items(payload, sj, item_name, CacheStatus.HIT)
+            )
         if all_hit:
             callback(work, cached_items, False)
             return
@@ -600,7 +607,11 @@ def _run_iwyu_sub(
             "action": r_item.action,
             "include": r_item.spelling,
         }
-        if r.auto_fix and r_item.path in fixed_files and r_item.action in ("add", "remove"):
+        if (
+            r.auto_fix
+            and r_item.path in fixed_files
+            and r_item.action in ("add", "remove")
+        ):
             extra["fix_applied"] = "true"
         items.append(
             ResultItem(

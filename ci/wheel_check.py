@@ -62,7 +62,9 @@ def elf_section_names(data: bytes) -> list[str]:
     if shoff == 0 or shnum == 0 or shstrndx >= shnum:
         return []
     strtab_header = shoff + shstrndx * shentsize
-    strtab_offset = struct.unpack_from(order + offset_fmt, data, strtab_header + offset_at)[0]
+    strtab_offset = struct.unpack_from(
+        order + offset_fmt, data, strtab_header + offset_at
+    )[0]
     names = []
     for index in range(shnum):
         header = shoff + index * shentsize
@@ -128,8 +130,17 @@ def debug_sections(data: bytes) -> tuple[str, list[str]] | None:
     """(format, debug section names) for a native binary, or None if not one."""
     if data[:4] == b"\x7fELF":
         names = elf_section_names(data)
-        return "ELF", [n for n in names if n.startswith((".debug_", ".zdebug_")) and n not in ELF_KEPT]
-    if data[:4] in MACHO_THIN or data[:4] == MACHO_FAT and len(data) > 8 and data[4:8] < b"\0\0\0\x30":
+        return "ELF", [
+            n
+            for n in names
+            if n.startswith((".debug_", ".zdebug_")) and n not in ELF_KEPT
+        ]
+    if (
+        data[:4] in MACHO_THIN
+        or data[:4] == MACHO_FAT
+        and len(data) > 8
+        and data[4:8] < b"\0\0\0\x30"
+    ):
         return "Mach-O", [n for n in macho_segment_names(data) if n == "__DWARF"]
     if data[:2] == b"MZ" and len(data) > 0x40:
         return "PE", [n for n in pe_section_names(data) if n.startswith(".debug")]
@@ -150,13 +161,20 @@ class WheelReport:
 def check_wheel(name: str, size: int, archive: zipfile.ZipFile) -> WheelReport:
     report = WheelReport(name, size)
     if size > MAX_WHEEL_BYTES:
-        report.problems.append(f"{name} is {size / MIB:.1f} MiB; budget is {MAX_WHEEL_BYTES / MIB:.0f} MiB")
+        report.problems.append(
+            f"{name} is {size / MIB:.1f} MiB; budget is {MAX_WHEEL_BYTES / MIB:.0f} MiB"
+        )
     for info in archive.infolist():
         if info.is_dir():
             continue
         with archive.open(info) as member:
             head = member.read(8)
-        if not (head[:4] == b"\x7fELF" or head[:4] in MACHO_THIN or head[:4] == MACHO_FAT or head[:2] == b"MZ"):
+        if not (
+            head[:4] == b"\x7fELF"
+            or head[:4] in MACHO_THIN
+            or head[:4] == MACHO_FAT
+            or head[:2] == b"MZ"
+        ):
             continue
         found = debug_sections(archive.read(info))
         if found is None:
@@ -181,9 +199,13 @@ def check_wheels(wheels: list[tuple[str, int, zipfile.ZipFile]]) -> list[str]:
         for filename, kind, file_size in report.binaries:
             print(f"    {kind:6} {file_size / MIB:6.1f} MiB  {filename}")
         problems.extend(report.problems)
-    print(f"release total: {total / MIB:.1f} MiB (budget {MAX_RELEASE_BYTES / MIB:.0f} MiB)")
+    print(
+        f"release total: {total / MIB:.1f} MiB (budget {MAX_RELEASE_BYTES / MIB:.0f} MiB)"
+    )
     if total > MAX_RELEASE_BYTES:
-        problems.append(f"release totals {total / MIB:.1f} MiB; budget is {MAX_RELEASE_BYTES / MIB:.0f} MiB")
+        problems.append(
+            f"release totals {total / MIB:.1f} MiB; budget is {MAX_RELEASE_BYTES / MIB:.0f} MiB"
+        )
     return problems
 
 
@@ -200,14 +222,22 @@ def pypi_wheels(version: str) -> list[tuple[str, int, zipfile.ZipFile]]:
     wheels = []
     for entry in meta["urls"]:
         if entry["filename"].endswith(".whl"):
-            wheels.append((entry["filename"], entry["size"], zipfile.ZipFile(io.BytesIO(_download(entry["url"])))))
+            wheels.append(
+                (
+                    entry["filename"],
+                    entry["size"],
+                    zipfile.ZipFile(io.BytesIO(_download(entry["url"]))),
+                )
+            )
     return wheels
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("wheels", nargs="*", type=Path, help="wheel files to check")
-    parser.add_argument("--pypi", metavar="VERSION", help="check a release already on PyPI")
+    parser.add_argument(
+        "--pypi", metavar="VERSION", help="check a release already on PyPI"
+    )
     args = parser.parse_args(argv)
     if args.pypi:
         wheels = pypi_wheels(args.pypi)

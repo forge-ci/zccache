@@ -94,7 +94,7 @@ fn rust_plan_load_accepts_protobuf_plan() {
     let dir = tempfile::tempdir().unwrap();
     let mut plan = sample_plan(dir.path(), RustPlanMode::Thin);
     plan.cache_schema_version = 2;
-    plan.cache_profile = Some("thin-v2".to_string());
+    plan.cache_profile = Some(RustPlanCacheProfile::ThinV2);
     plan.dropped_artifact_classes = vec![
         RustArtifactClass::CargoFingerprintOutputs,
         RustArtifactClass::BuildScriptBuild,

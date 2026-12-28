@@ -12,7 +12,13 @@ from pathlib import Path
 import yaml
 
 WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
-NIGHTLY = ("ci-macos.yml", "ci-windows.yml", "fs-matrix.yml", "wrapper-e2e.yml", "test-action.yml")
+NIGHTLY = (
+    "ci-macos.yml",
+    "ci-windows.yml",
+    "fs-matrix.yml",
+    "wrapper-e2e.yml",
+    "test-action.yml",
+)
 
 
 def _load(name: str) -> dict:

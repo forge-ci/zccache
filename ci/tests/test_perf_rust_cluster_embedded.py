@@ -1,10 +1,9 @@
 """Regression tests for the authoritative local Docker perf harness."""
 
+import re
 import tarfile
 import tomllib
 from pathlib import Path
-import re
-
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github" / "workflows" / "perf-rust-cluster.yml"
@@ -28,7 +27,9 @@ ROLLOUT_SCENARIOS = SNAPSHOT_SCENARIOS + (
 
 
 def local_orchestrator_source() -> str:
-    return "\n".join(path.read_text(encoding="utf-8") for path in LOCAL_ORCHESTRATOR_SOURCES)
+    return "\n".join(
+        path.read_text(encoding="utf-8") for path in LOCAL_ORCHESTRATOR_SOURCES
+    )
 
 
 def test_hosted_perf_cluster_is_removed() -> None:
@@ -36,7 +37,10 @@ def test_hosted_perf_cluster_is_removed() -> None:
 
 
 def test_perf_local_does_not_use_removed_runtime_zccache_pinning() -> None:
-    local_harness = "\n".join(path.read_text(encoding="utf-8") for path in (LOCAL_ENTRYPOINT, LOCAL_RUNNER, LOCAL_ORCHESTRATOR))
+    local_harness = "\n".join(
+        path.read_text(encoding="utf-8")
+        for path in (LOCAL_ENTRYPOINT, LOCAL_RUNNER, LOCAL_ORCHESTRATOR)
+    )
 
     assert "soldr update-zccache" not in local_harness
     assert "/zccache-bin" not in local_harness
@@ -238,13 +242,21 @@ def test_perf_local_fails_closed_on_soldr_abort_contamination() -> None:
     for scenario in ROLLOUT_SCENARIOS:
         script = scenario.read_text(encoding="utf-8")
         assert script.count("measure::run_guarded_soldr_command") == 2
-        assert script.count("soldr cargo build --release") == script.count("measure::run_guarded_soldr_command")
+        assert script.count("soldr cargo build --release") == script.count(
+            "measure::run_guarded_soldr_command"
+        )
         assert script.count("measure::emit_infrastructure_failure_json") == 2
         assert script.count('|| echo "failed to emit infrastructure failure JSON"') == 2
         assert '"infrastructure_valid=${_MEASURE_INFRASTRUCTURE_VALID}"' in script
         assert '"invalid_reasons=json:${_MEASURE_INVALID_REASONS_JSON}"' in script
-        assert '"soldr_daemon_fallback_count=${_MEASURE_SOLDR_DAEMON_FALLBACK_COUNT}"' in script
-        assert '"soldr_daemon_fallback_evidence=json:${_MEASURE_DAEMON_FALLBACK_EVIDENCE_JSON}"' in script
+        assert (
+            '"soldr_daemon_fallback_count=${_MEASURE_SOLDR_DAEMON_FALLBACK_COUNT}"'
+            in script
+        )
+        assert (
+            '"soldr_daemon_fallback_evidence=json:${_MEASURE_DAEMON_FALLBACK_EVIDENCE_JSON}"'
+            in script
+        )
         assert "measure::fail_if_infrastructure_invalid" in script
 
 
@@ -256,7 +268,9 @@ def test_perf_local_requires_soldr_daemon_for_measured_runs() -> None:
 
 def test_windows_rss_poller_does_not_create_a_lockable_script() -> None:
     common = COMMON_SH.read_text(encoding="utf-8")
-    windows_poller = common.split("MINGW*|MSYS*|CYGWIN*)", 1)[1].split("        *)", 1)[0]
+    windows_poller = common.split("MINGW*|MSYS*|CYGWIN*)", 1)[1].split("        *)", 1)[
+        0
+    ]
 
     assert "powershell.exe" in windows_poller
     assert "-Command -" in windows_poller
@@ -279,7 +293,9 @@ def test_snapshot_scenarios_stop_the_sqlite_owner_before_save() -> None:
     for scenario in SNAPSHOT_SCENARIOS:
         script = scenario.read_text(encoding="utf-8")
         before_save = script.split("\nsoldr save \\\n", 1)[0]
-        save_command = script.split("\nsoldr save \\\n", 1)[1].split("\ntar_bytes=", 1)[0]
+        save_command = script.split("\nsoldr save \\\n", 1)[1].split("\ntar_bytes=", 1)[
+            0
+        ]
         assert "measure::quiesce_cache_for_snapshot" in before_save
         assert "    --ci \\\n" in save_command
         assert '"archive_mode=soldr-save-load-ci"' in script

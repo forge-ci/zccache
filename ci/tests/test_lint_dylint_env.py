@@ -50,19 +50,39 @@ def test_parse_counts_located_warnings_and_ignores_summaries() -> None:
 def test_ratchet_rejects_new_findings_and_stale_entries() -> None:
     key = ("crates/a/src/x.rs", "raw wait")
     assert lint.compare_feature_findings(Counter({key: 1}), Counter({key: 1})) == []
-    assert "new" in lint.compare_feature_findings(Counter({key: 2}), Counter({key: 1}))[0]
+    assert (
+        "new" in lint.compare_feature_findings(Counter({key: 2}), Counter({key: 1}))[0]
+    )
     assert "shrink" in lint.compare_feature_findings(Counter(), Counter({key: 1}))[0]
 
 
 def _json_warning(path: str, message: str, code: str, line: int = 1) -> str:
     import json
 
-    return json.dumps({"reason": "compiler-message", "message": {
-        "level": "warning", "message": message, "code": {"code": code}, "rendered": "",
-        "spans": [{"is_primary": True, "file_name": path, "line_start": line, "column_start": 1}]}})
+    return json.dumps(
+        {
+            "reason": "compiler-message",
+            "message": {
+                "level": "warning",
+                "message": message,
+                "code": {"code": code},
+                "rendered": "",
+                "spans": [
+                    {
+                        "is_primary": True,
+                        "file_name": path,
+                        "line_start": line,
+                        "column_start": 1,
+                    }
+                ],
+            },
+        }
+    )
 
 
-def test_product_pass_keeps_verdicts_and_reruns_only_on_a_silent_hit(monkeypatch, tmp_path) -> None:
+def test_product_pass_keeps_verdicts_and_reruns_only_on_a_silent_hit(
+    monkeypatch, tmp_path
+) -> None:
     baseline = tmp_path / "baseline.txt"
     baseline.write_text("", encoding="utf-8")
     envs = []
@@ -87,11 +107,15 @@ def test_parse_handles_ci_forced_color() -> None:
     assert lint.parse_feature_findings(output) == {("crates/a/src/x.rs", "raw wait"): 1}
 
 
-def test_product_wait_lint_fails_from_the_single_capped_run(monkeypatch, tmp_path) -> None:
+def test_product_wait_lint_fails_from_the_single_capped_run(
+    monkeypatch, tmp_path
+) -> None:
     baseline = tmp_path / "baseline.txt"
     baseline.write_text("", encoding="utf-8")
     commands = []
-    out = "\n".join([_json_warning("crates/a/src/x.rs", "raw wait", "ban_unbounded_sync")])
+    out = "\n".join(
+        [_json_warning("crates/a/src/x.rs", "raw wait", "ban_unbounded_sync")]
+    )
 
     def fake_run(command, **kwargs):
         commands.append(command)
@@ -106,13 +130,17 @@ def test_product_wait_lint_fails_from_the_single_capped_run(monkeypatch, tmp_pat
 
 
 def test_json_findings_split_ratcheted_from_strict() -> None:
-    out = "\n".join([
-        _json_warning("crates/a/src/x.rs", "use NormalizedPath", "ban_std_pathbuf"),
-        _json_warning("crates/a/src/x.rs", "use NormalizedPath", "ban_std_pathbuf"),
-        _json_warning("crates/a/src/x.rs", "use NormalizedPath", "ban_std_pathbuf", line=9),
-        _json_warning("crates/b/src/y.rs", "guard", "ban_guard_across_await"),
-        "   Compiling a v0.1.0",
-    ])
+    out = "\n".join(
+        [
+            _json_warning("crates/a/src/x.rs", "use NormalizedPath", "ban_std_pathbuf"),
+            _json_warning("crates/a/src/x.rs", "use NormalizedPath", "ban_std_pathbuf"),
+            _json_warning(
+                "crates/a/src/x.rs", "use NormalizedPath", "ban_std_pathbuf", line=9
+            ),
+            _json_warning("crates/b/src/y.rs", "guard", "ban_guard_across_await"),
+            "   Compiling a v0.1.0",
+        ]
+    )
     findings, strict, seen = lint.parse_json_findings(out)
     assert findings == {("crates/a/src/x.rs", "use NormalizedPath"): 2}
     assert strict == ["crates/b/src/y.rs: guard (ban_guard_across_await)"]
@@ -135,6 +163,8 @@ def test_clippy_only_entrypoint_runs_both_feature_selections(monkeypatch) -> Non
     monkeypatch.setattr(lint, "run_cmd", capture)
     assert lint.main() == 0
     assert len(commands) == 2
-    assert all("clippy" in command and "--all-targets" in command for command in commands)
+    assert all(
+        "clippy" in command and "--all-targets" in command for command in commands
+    )
     assert "--features" not in commands[0]
     assert ",".join(lint.CLIPPY_HOSTED_FEATURES) in commands[1]

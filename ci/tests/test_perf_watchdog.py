@@ -139,7 +139,9 @@ def test_lite_console_keeps_phase_lines_but_filters_verbose_output() -> None:
     assert not perf_watchdog._is_lite_console_line("verbose internal diagnostic")
 
 
-def test_debugger_targets_root_and_zccache_descendants(tmp_path: Path, monkeypatch) -> None:
+def test_debugger_targets_root_and_zccache_descendants(
+    tmp_path: Path, monkeypatch
+) -> None:
     proc_root = tmp_path / "proc"
     (proc_root / "11").mkdir(parents=True)
     (proc_root / "12").mkdir()
@@ -158,7 +160,9 @@ def test_debugger_targets_root_and_zccache_descendants(tmp_path: Path, monkeypat
     assert perf_watchdog._debugger_target_pids(11, [11, 12, 13]) == [11, 13]
 
 
-def test_diagnostic_failure_cannot_prevent_hard_timeout(tmp_path: Path, monkeypatch) -> None:
+def test_diagnostic_failure_cannot_prevent_hard_timeout(
+    tmp_path: Path, monkeypatch
+) -> None:
     def fail_capture(*args, **kwargs):
         raise OSError("rotating log disappeared")
 
@@ -226,7 +230,9 @@ def test_root_exit_with_inherited_output_is_bounded(tmp_path: Path) -> None:
     assert any("descendants kept output open" in message for message in statuses)
 
 
-def test_preserve_logs_reads_versioned_and_benchmark_sidecar_roots(tmp_path: Path) -> None:
+def test_preserve_logs_reads_versioned_and_benchmark_sidecar_roots(
+    tmp_path: Path,
+) -> None:
     configured = tmp_path / "configured"
     benchmark = tmp_path / "benchmark"
     (configured / "v1" / "logs").mkdir(parents=True)

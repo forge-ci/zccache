@@ -15,11 +15,23 @@ INCLUDE = ("zccache", "zccache-fp")
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--version", required=True, help="Release version, e.g. 1.2.3 or v1.2.3")
+    parser.add_argument(
+        "--version", required=True, help="Release version, e.g. 1.2.3 or v1.2.3"
+    )
     parser.add_argument("--target", required=True, help="Rust target triple")
     parser.add_argument("--binary-ext", default="", help="Executable suffix, e.g. .exe")
-    parser.add_argument("--input-dir", type=Path, required=True, help="Directory containing built binaries")
-    parser.add_argument("--output-dir", type=Path, required=True, help="Directory to write archives into")
+    parser.add_argument(
+        "--input-dir",
+        type=Path,
+        required=True,
+        help="Directory containing built binaries",
+    )
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        required=True,
+        help="Directory to write archives into",
+    )
     parser.add_argument(
         "--debug-input-dir",
         type=Path,
@@ -37,7 +49,9 @@ def normalize_version(version: str) -> str:
     return version if version.startswith("v") else f"v{version}"
 
 
-def stage_tree(version: str, target: str, binary_ext: str, input_dir: Path, output_dir: Path) -> tuple[Path, Path]:
+def stage_tree(
+    version: str, target: str, binary_ext: str, input_dir: Path, output_dir: Path
+) -> tuple[Path, Path]:
     tag = normalize_version(version)
     root_name = f"zccache-{tag}-{target}"
     stage_dir = output_dir / root_name
@@ -91,7 +105,9 @@ def stage_debug_tree(
     """
     if not debug_input_dir.exists():
         return None
-    entries = [path for path in debug_input_dir.iterdir() if not path.name.startswith(".")]
+    entries = [
+        path for path in debug_input_dir.iterdir() if not path.name.startswith(".")
+    ]
     if not entries:
         return None
 

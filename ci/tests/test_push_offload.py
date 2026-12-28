@@ -6,14 +6,15 @@ import importlib.machinery
 import importlib.util
 import json
 import os
-from pathlib import Path
 import shutil
 import stat
 import subprocess
 import sys
+from pathlib import Path
 from types import ModuleType
 
 import pytest
+
 from ci import typed_env as _env
 from ci.env_keys import EnvKey
 
@@ -376,7 +377,9 @@ def test_subprocess_push_exec_contract(tmp_path: Path) -> None:
         str(repo_root),
         "--prooft",
     ]
-    assert events[1]["argv"][-3:] == ["prooft", "--push", "--no-pr"]
+    argv1 = events[1]["argv"]
+    assert isinstance(argv1, list)
+    assert argv1[-3:] == ["prooft", "--push", "--no-pr"]
 
     # Exit 75: prints fallback notice and runs local prooft --push.
     proc, events = run_push(["--no-pr"], {"FAKE_UV_RC": "75"})
@@ -393,7 +396,9 @@ def test_subprocess_push_exec_contract(tmp_path: Path) -> None:
     proc, events = run_push(["--local", "--no-pr"], {"FAKE_UV_RC": "1"})
     assert proc.returncode == 0
     assert [e["tool"] for e in events] == ["uvx"]
-    assert events[0]["argv"][-3:] == ["prooft", "--push", "--no-pr"]
+    argv0 = events[0]["argv"]
+    assert isinstance(argv0, list)
+    assert argv0[-3:] == ["prooft", "--push", "--no-pr"]
 
     # SOLDR_REMOTE_GATE=1 recursion guard skips remote-gate.
     proc, events = run_push([], {"SOLDR_REMOTE_GATE": "1", "FAKE_UV_RC": "1"})

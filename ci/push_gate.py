@@ -22,7 +22,6 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -143,7 +142,9 @@ def main(cwd: Path = ROOT) -> int:
     env = LintEnv.from_environ().as_dict()
     print(f"soldr lint: starting ({' '.join(argv)})", flush=True)
     started = time.monotonic()
-    code = subprocess.run(argv, cwd=cwd, env=_env.child_env(env), check=False).returncode
+    code = subprocess.run(
+        argv, cwd=cwd, env=_env.child_env(env), check=False
+    ).returncode
     secs = int(round(time.monotonic() - started))
     print(f"soldr lint: exit {code} in {secs}s", flush=True)
     if code != 0:

@@ -4,15 +4,15 @@ Run with an empty directory created by safe-mktemp as the sole argument.
 The caller retains the snapshot and logs as evidence, then uses safe-rm.
 """
 
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tomllib
+from pathlib import Path
 
+from ci import lint
 from ci import typed_env as _env
 from ci.env_keys import EnvKey
-from ci import lint
 
 PROBE = """
 #[allow(dead_code)]
@@ -31,8 +31,10 @@ def groups(root: Path) -> list[list[str]]:
         and "test-support" not in target["required-features"]
     ]
     return [
-        ["crates/zccache-cli-core/src/download_client/mod.rs",
-         "crates/zccache-cli-core/src/download_daemon/mod.rs"],
+        [
+            "crates/zccache-cli-core/src/download_client/mod.rs",
+            "crates/zccache-cli-core/src/download_daemon/mod.rs",
+        ],
         ["crates/zccache-cli/src/lib.rs"],
         binaries,
     ]
@@ -43,9 +45,14 @@ def main() -> int:
     if not snapshot.is_dir() or any(snapshot.iterdir()):
         raise SystemExit("snapshot must be an existing empty scratch directory")
     root = lint.SCRIPT_DIR
-    names = subprocess.check_output(
-        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], cwd=root
-    ).decode().split("\0")
+    names = (
+        subprocess.check_output(
+            ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+            cwd=root,
+        )
+        .decode()
+        .split("\0")
+    )
     for name in filter(None, names):
         source = root / name
         if source.is_file():
@@ -61,7 +68,9 @@ def main() -> int:
         "env['SOLDR_VERDICTS']='off'; "
         "sys.exit(lint.dylint_product_pass(env, [sys.argv[1]]))"
     )
-    env = _env.child_env(values={EnvKey.CARGO_TARGET_DIR: str(root / "target" / "timeout-feature-proof")})
+    env = _env.child_env(
+        values={EnvKey.CARGO_TARGET_DIR: str(root / "target" / "timeout-feature-proof")}
+    )
     for index, paths in enumerate(groups(snapshot)):
         originals = {path: (snapshot / path).read_text() for path in paths}
         try:
@@ -72,11 +81,17 @@ def main() -> int:
                 with log.open("w") as stream:
                     result = subprocess.run(
                         ["uv", "run", "--no-project", "python", "-c", command, target],
-                        cwd=snapshot, env=env, stdout=stream, stderr=subprocess.STDOUT,
+                        cwd=snapshot,
+                        env=env,
+                        stdout=stream,
+                        stderr=subprocess.STDOUT,
                         timeout=1800,
                     )
                 output = log.read_text()
-                if result.returncode == 0 or "raw `std::..::Command::status`" not in output:
+                if (
+                    result.returncode == 0
+                    or "raw `std::..::Command::status`" not in output
+                ):
                     raise SystemExit(f"missing timeout-policy failure: {log}")
                 missing = [path for path in paths if path not in output]
                 if missing:

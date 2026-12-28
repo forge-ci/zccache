@@ -7,17 +7,25 @@ from typing import Protocol, Sequence
 
 
 class Sample(Protocol):
-    ratio: float
-    zccache_seconds: float
-    baseline_seconds: float
+    @property
+    def ratio(self) -> float: ...
+    @property
+    def zccache_seconds(self) -> float: ...
+    @property
+    def baseline_seconds(self) -> float: ...
 
 
 class Status(Protocol):
-    language: str
-    benchmark_label: str
-    scenario: str
-    baseline_label: str
-    samples: Sequence[Sample]
+    @property
+    def language(self) -> str: ...
+    @property
+    def benchmark_label(self) -> str: ...
+    @property
+    def scenario(self) -> str: ...
+    @property
+    def baseline_label(self) -> str: ...
+    @property
+    def samples(self) -> Sequence[Sample]: ...
 
 
 def distribution(values: list[float]) -> dict[str, float | int]:

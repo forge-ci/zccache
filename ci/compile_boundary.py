@@ -8,7 +8,6 @@ import json
 import re
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parents[1]
 SERVER = Path("crates/zccache-daemon-core/src/daemon/server")
 COMPILE_ROOT_FILES = {
@@ -34,7 +33,9 @@ ALLOWED_GLOB_IMPORTS = {
     "handle_compile_multi_staged.rs",
     "handle_compile_multi_types.rs",
 }
-GLOB_IMPORT = re.compile(r"^\s*use\s+(?:super|crate::daemon::server)::\*;", re.MULTILINE)
+GLOB_IMPORT = re.compile(
+    r"^\s*use\s+(?:super|crate::daemon::server)::\*;", re.MULTILINE
+)
 PRIVATE_ITEM = re.compile(
     r"\bpub\(super\)\s+(?:async\s+)?"
     r"(?:struct|enum|trait|fn|const|static|type)\s+([A-Za-z_][A-Za-z0-9_]*)"
@@ -106,7 +107,6 @@ def test_only_module_files(path: Path) -> set[Path]:
     return found
 
 
-
 def compile_files(root: Path) -> list[Path]:
     server = root / SERVER
     files = [server / name for name in sorted(COMPILE_ROOT_FILES)]
@@ -145,7 +145,9 @@ def inventory(root: Path) -> dict[str, object]:
     compile_set = {path.resolve() for path in files}
     for path in server.rglob("*.rs"):
         if path.resolve() not in compile_set:
-            private_symbols.update(module_private_items(path.read_text(encoding="utf-8")))
+            private_symbols.update(
+                module_private_items(path.read_text(encoding="utf-8"))
+            )
     references: dict[str, list[str]] = {}
     for path in files:
         text = path.read_text(encoding="utf-8")
@@ -160,9 +162,15 @@ def inventory(root: Path) -> dict[str, object]:
         "glob_imports": sorted(glob_files),
         "allowed_glob_imports": sorted(ALLOWED_GLOB_IMPORTS),
         "unexpected_glob_imports": unexpected,
-        "server_private_references": {key: sorted(value) for key, value in sorted(references.items())},
+        "server_private_references": {
+            key: sorted(value) for key, value in sorted(references.items())
+        },
         "server_private_symbol_count": len(references),
-        "shared_state_reference_files": sorted(path.relative_to(server).as_posix() for path in files if re.search(r"\bSharedState\b", path.read_text(encoding="utf-8"))),
+        "shared_state_reference_files": sorted(
+            path.relative_to(server).as_posix()
+            for path in files
+            if re.search(r"\bSharedState\b", path.read_text(encoding="utf-8"))
+        ),
     }
 
 

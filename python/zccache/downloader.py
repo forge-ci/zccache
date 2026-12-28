@@ -4,7 +4,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Union
 
-from zccache._native import NativeDownloadApi
+from zccache._native import (
+    NativeDownloadApi,
+    NativeDownloadDaemonStatus,
+    NativeDownloadHandle,
+    NativeDownloadStatus,
+    NativeFetchResult,
+    NativeFetchState,
+)
 
 DownloadSource = Union[str, list[str]]
 
@@ -50,7 +57,7 @@ class FetchState:
     reason: str | None
 
 
-def _coerce_status(status: object, initiator: bool) -> DownloadStatus:
+def _coerce_status(status: NativeDownloadStatus, initiator: bool) -> DownloadStatus:
     return DownloadStatus(
         phase=status.phase,
         total_bytes=status.total_bytes,
@@ -64,7 +71,7 @@ def _coerce_status(status: object, initiator: bool) -> DownloadStatus:
     )
 
 
-def _coerce_daemon_status(status: object) -> DownloadDaemonStatus:
+def _coerce_daemon_status(status: NativeDownloadDaemonStatus) -> DownloadDaemonStatus:
     return DownloadDaemonStatus(
         version=status.version,
         active_downloads=status.active_downloads,
@@ -74,7 +81,7 @@ def _coerce_daemon_status(status: object) -> DownloadDaemonStatus:
     )
 
 
-def _coerce_fetch_result(result: object) -> FetchResult:
+def _coerce_fetch_result(result: NativeFetchResult) -> FetchResult:
     return FetchResult(
         status=result.status,
         cache_path=result.cache_path,
@@ -84,7 +91,7 @@ def _coerce_fetch_result(result: object) -> FetchResult:
     )
 
 
-def _coerce_fetch_state(state: object) -> FetchState:
+def _coerce_fetch_state(state: NativeFetchState) -> FetchState:
     return FetchState(
         kind=state.kind,
         cache_path=state.cache_path,
@@ -96,7 +103,7 @@ def _coerce_fetch_state(state: object) -> FetchState:
 
 
 class DownloadHandle:
-    def __init__(self, native: object) -> None:
+    def __init__(self, native: NativeDownloadHandle) -> None:
         self._native = native
 
     @property
@@ -172,9 +179,7 @@ class DownloadApi:
         dry_run: bool = False,
         force: bool = False,
     ) -> FetchResult:
-        destination_path = (
-            None if destination is None else str(Path(destination))
-        )
+        destination_path = None if destination is None else str(Path(destination))
         return _coerce_fetch_result(
             self._native.fetch(
                 source,

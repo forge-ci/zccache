@@ -63,11 +63,16 @@ fn current_fingerprint(root: &Path) -> Option<String> {
     Some(format!("{:x}", md5::compute(stdout.as_bytes())))
 }
 
+#[derive(serde::Deserialize)]
+struct SessionFingerprintFile {
+    fingerprint: String,
+}
+
 fn session_fingerprint(root: &Path) -> Option<String> {
     let path = root.join(".cache").join("session_fingerprint.json");
     let content = fs::read_to_string(path).ok()?;
-    let v: serde_json::Value = serde_json::from_str(&content).ok()?;
-    v.get("fingerprint")?.as_str().map(String::from)
+    let parsed: SessionFingerprintFile = serde_json::from_str(&content).ok()?;
+    Some(parsed.fingerprint)
 }
 
 /// Returns `Skip` when repo is totally clean, `QuickCheck` when dirty files
@@ -107,10 +112,10 @@ fn activate_rustup_toolchain(root: &Path) {
 
     let mut candidates: Vec<NormalizedPath> =
         vec![NormalizedPath::new(project_cargo_home.join("bin"))];
-    if let Some(home) = if kernal_api::platform::host::target_is_windows() {
-        EnvKey::Userprofile.var().ok()
-    } else {
-        EnvKey::Home.var().ok()
+    let host_os = zccache::core::host::TargetTriple::for_host().os;
+    if let Some(home) = match host_os {
+        zccache::core::host::TargetOs::Windows => EnvKey::Userprofile.var().ok(),
+        _ => EnvKey::Home.var().ok(),
     } {
         candidates.push(NormalizedPath::new(
             Path::new(&home).join(".cargo").join("bin"),
@@ -119,10 +124,9 @@ fn activate_rustup_toolchain(root: &Path) {
 
     for cargo_bin in candidates {
         if cargo_bin.is_dir() {
-            let sep = if kernal_api::platform::host::target_is_windows() {
-                ";"
-            } else {
-                ":"
+            let sep = match host_os {
+                zccache::core::host::TargetOs::Windows => ";",
+                _ => ":",
             };
             let current = EnvKey::Path.var().unwrap_or_default();
             EnvKey::Path.set_var(format!("{}{sep}{current}", cargo_bin.display()));
@@ -237,7 +241,7 @@ fn main() -> ExitCode {
     // Cross-compile check: on Windows, verify code also compiles for Linux.
     // Catches #[cfg(windows)]-gated code called from cross-platform tests/code,
     // which local-only clippy/check cannot detect.
-    if kernal_api::platform::host::target_is_windows() {
+    if zccache::core::host::TargetTriple::for_host().os == zccache::core::host::TargetOs::Windows {
         let target = "x86_64-unknown-linux-musl";
         if is_target_installed(target) {
             let mut xcheck_cmd = build_cmd(

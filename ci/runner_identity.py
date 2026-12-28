@@ -27,7 +27,9 @@ _DELTA_FLOAT_KEYS = frozenset({"steal_pct", "load1_end", "load5_end"})
 _TIMESTAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T[\d:.]+Z\s+")
 
 
-def _coerce(value: str, *, ints: frozenset[str], floats: frozenset[str], key: str) -> Any:
+def _coerce(
+    value: str, *, ints: frozenset[str], floats: frozenset[str], key: str
+) -> Any:
     try:
         if key in ints:
             return int(value)
@@ -62,8 +64,10 @@ def parse_runner_identity(text: str) -> list[dict[str, Any]]:
             current = None
         elif current is not None:
             if line.startswith(KEY_PREFIX) and "=" in line:
-                key, _, value = line[len(KEY_PREFIX):].partition("=")
-                current[key] = _coerce(value, ints=_INT_KEYS, floats=_FLOAT_KEYS, key=key)
+                key, _, value = line[len(KEY_PREFIX) :].partition("=")
+                current[key] = _coerce(
+                    value, ints=_INT_KEYS, floats=_FLOAT_KEYS, key=key
+                )
         elif line.startswith(DELTA_MARKER) and blocks:
             delta: dict[str, Any] = {}
             for token in line.split()[1:]:

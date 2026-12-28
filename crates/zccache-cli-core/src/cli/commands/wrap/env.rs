@@ -125,7 +125,7 @@ fn windows_pch_guard_default() -> StrictPathsMode {
 /// don't have to mutate process env (which races under cargo's
 /// parallel-test default).
 fn windows_pch_guard_default_for(is_windows: bool, guard_value: Option<&str>) -> StrictPathsMode {
-    if is_windows && matches!(guard_value, Some("1" | "true" | "yes" | "on")) {
+    if is_windows && zccache_core::config::is_truthy(guard_value) {
         StrictPathsMode::Consistent
     } else {
         StrictPathsMode::Off

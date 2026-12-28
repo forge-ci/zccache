@@ -27,7 +27,13 @@ JOB_RE = re.compile(r"^  [a-z][a-z0-9_-]*:$")
 # Jobs that can make something public, and the upstreams each must require.
 PUBLISH_GATES: dict[str, tuple[str, ...]] = {
     "publish-release": ("preflight", "build"),
-    "publish-pypi": ("preflight", "publish-release", "build-wheels", "test-wheels", "build-sdist"),
+    "publish-pypi": (
+        "preflight",
+        "publish-release",
+        "build-wheels",
+        "test-wheels",
+        "build-sdist",
+    ),
     "publish-crates": ("preflight", "publish-release"),
 }
 
@@ -79,7 +85,9 @@ def test_a_dry_run_publishes_nothing() -> None:
         )
 
     release = _job_block("publish-release")
-    assert "softprops/action-gh-release" in release, "release step moved; re-check its guard"
+    assert "softprops/action-gh-release" in release, (
+        "release step moved; re-check its guard"
+    )
     step = release[release.index("Publish or update release") :]
     assert "inputs['dry-run'] != true" in step[:400], (
         "the GitHub Release step is no longer dry-run gated"
@@ -105,7 +113,9 @@ def test_a_partially_published_version_resumes_instead_of_republishing() -> None
             f"preflight no longer exports {output}"
         )
 
-    assert "needs.preflight.outputs.pypi_complete != 'true'" in _if_condition("publish-pypi")
+    assert "needs.preflight.outputs.pypi_complete != 'true'" in _if_condition(
+        "publish-pypi"
+    )
 
     crates = _if_condition("publish-crates")
     assert "needs.preflight.outputs.crates_complete != 'true'" in crates
@@ -118,14 +128,18 @@ def test_crates_publish_is_independent_of_pypi_success() -> None:
     assert "needs.publish-pypi" not in crates
     assert "needs.preflight.outputs.pypi_complete" not in crates
     # Keep ordering without making the earlier registry's result a gate.
-    assert "needs: [preflight, publish-release, publish-pypi]" in _job_block("publish-crates")
+    assert "needs: [preflight, publish-release, publish-pypi]" in _job_block(
+        "publish-crates"
+    )
 
 
 def test_manual_dispatch_proceeds_even_when_the_release_already_exists() -> None:
     """Recovery is always a manual dispatch, so detect-bump must not skip it on
     the grounds that the tag/release from the failed attempt is already there."""
     detect = _job_block("detect-bump")
-    dispatch_arm = detect[detect.index('if [ "$EVENT_NAME" = "workflow_dispatch" ]') :][:300]
+    dispatch_arm = detect[detect.index('if [ "$EVENT_NAME" = "workflow_dispatch" ]') :][
+        :300
+    ]
 
     assert "should_release=true" in dispatch_arm
     # It has to short-circuit before the "release already exists" check below it.

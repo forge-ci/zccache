@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 import re
+import tomllib
 from pathlib import Path
 
-import tomllib
 import yaml
 
+from ci import local_gate
 from ci import typed_env as _env
 from ci.env_keys import EnvKey
-from ci import local_gate
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -80,7 +80,9 @@ def test_product_clippy_1967_rides_the_hosted_union() -> None:
     assert not any("ci/check_log_audit_registry.py" in argv for argv in argvs)
 
 
-def test_shared_target_dir_is_per_checkout_per_lane_and_off_on_ci(tmp_path: Path) -> None:
+def test_shared_target_dir_is_per_checkout_per_lane_and_off_on_ci(
+    tmp_path: Path,
+) -> None:
     env = {"SOLDR_HOME": "/s"}
     a, b = tmp_path / "zccache", tmp_path / "zccache2"
     dir_a = local_gate.shared_target_dir("lint", env, a)
@@ -90,12 +92,16 @@ def test_shared_target_dir_is_per_checkout_per_lane_and_off_on_ci(tmp_path: Path
     assert dir_a != local_gate.shared_target_dir("lint", env, b)
     assert local_gate.shared_target_dir("docs", env, a) != dir_a
     assert local_gate.shared_target_dir("lint", {**env, "CI": "true"}) is None
-    assert local_gate.shared_target_dir("lint", {**env, "CARGO_TARGET_DIR": "/t"}) is None
+    assert (
+        local_gate.shared_target_dir("lint", {**env, "CARGO_TARGET_DIR": "/t"}) is None
+    )
 
 
 def test_dylint_library_tests_run_in_ci_never_skipped() -> None:
     metadata = tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]["metadata"]
-    assert not any("--dylint-libraries" in extra for extra in metadata["soldr"]["lint"]["extra"])
+    assert not any(
+        "--dylint-libraries" in extra for extra in metadata["soldr"]["lint"]["extra"]
+    )
     job = _job_block("ci.yml", "dylint-libraries")
     assert "ci.lint --dylint-libraries-run" in job
     assert "skip_dylint-libraries" not in job and "outputs.skip_" not in job
@@ -115,14 +121,29 @@ def test_compile_targets_match_hosted_selections() -> None:
     coverage = (WORKFLOWS / "coverage.yml").read_text()
     integration = yaml.safe_load((WORKFLOWS / "integration.yml").read_text())
     assert "soldr cargo test --workspace --lib --bins" in unit
-    assert "soldr cargo llvm-cov --no-rustc-wrapper --workspace --lib --bins" in coverage
+    assert (
+        "soldr cargo llvm-cov --no-rustc-wrapper --workspace --lib --bins" in coverage
+    )
     checks = local_gate.compile_checks()
     assert all(check.argv[2] == "check" for check in checks)
     assert checks[0].argv[-1] == integration["env"]["ZCCACHE_INTEGRATION_FEATURES"]
     for target in local_gate.UNIT_CROSS_TARGETS:
-        assert any(check.argv == ("soldr", "cargo", "check", "--profile", "test",
-                                  "--workspace", "--lib", "--bins", "--target", target)
-                   for check in checks)
+        assert any(
+            check.argv
+            == (
+                "soldr",
+                "cargo",
+                "check",
+                "--profile",
+                "test",
+                "--workspace",
+                "--lib",
+                "--bins",
+                "--target",
+                target,
+            )
+            for check in checks
+        )
 
 
 def test_linux_check_lane_matches_hosted_commands(monkeypatch) -> None:
@@ -183,7 +204,11 @@ def test_single_lint_job_requires_complete_soldr_and_py_static_attestations() ->
     assert trust["covered-by"][key] == ["lint", "py-static"]
     gates = policy["jobs"][key]
     assert "rust/all/lint" in gates
-    assert {"python/all/basedpyright", "python/all/ruff-check", "python/all/ruff-format"} <= set(gates)
+    assert {
+        "python/all/basedpyright",
+        "python/all/ruff-check",
+        "python/all/ruff-format",
+    } <= set(gates)
     platforms = tomllib.loads((ROOT / "ci.toml").read_text())["platforms"]
     for platform in platforms.values():
         assert f"rust/{platform['target']}/clippy" in gates
@@ -249,25 +274,42 @@ def test_rustc_argfile_regressions_run_in_hosted_ci() -> None:
 
 def test_integration_workflow_summary_handles_colored_nextest(tmp_path) -> None:
     import subprocess
-    block = _job_block('integration.yml', 'integration')
-    script = block.split('          if [ $status -ne 0 ]; then', 1)[1].split('          exit $status', 1)[0]
-    (tmp_path / 'test-output.txt').write_text('\x1b[31;1m        FAIL\x1b[0m [0.3s] crate test_name\n')
-    summary = tmp_path / 'summary'
-    proc = subprocess.run(['bash', '-c', 'status=100\nif [ $status -ne 0 ]; then' + script], cwd=tmp_path,
-                          env=_env.child_env(values={EnvKey.GITHUB_STEP_SUMMARY: str(summary)}), timeout=10)
+
+    block = _job_block("integration.yml", "integration")
+    script = block.split("          if [ $status -ne 0 ]; then", 1)[1].split(
+        "          exit $status", 1
+    )[0]
+    (tmp_path / "test-output.txt").write_text(
+        "\x1b[31;1m        FAIL\x1b[0m [0.3s] crate test_name\n"
+    )
+    summary = tmp_path / "summary"
+    proc = subprocess.run(
+        ["bash", "-c", "status=100\nif [ $status -ne 0 ]; then" + script],
+        cwd=tmp_path,
+        env=_env.child_env(values={EnvKey.GITHUB_STEP_SUMMARY: str(summary)}),
+        timeout=10,
+    )
     assert proc.returncode == 0
-    assert 'FAIL [0.3s] crate test_name' in ' '.join(summary.read_text().split())
+    assert "FAIL [0.3s] crate test_name" in " ".join(summary.read_text().split())
 
 
 def test_integration_workflow_unknown_failure_is_explicit(tmp_path) -> None:
     import subprocess
-    block = _job_block('integration.yml', 'integration')
-    script = block.split('          if [ $status -ne 0 ]; then', 1)[1].split('          exit $status', 1)[0]
-    (tmp_path / 'test-output.txt').write_text('runner disappeared\n')
-    summary = tmp_path / 'summary'
-    subprocess.run(['bash', '-c', 'status=137\nif [ $status -ne 0 ]; then' + script], cwd=tmp_path,
-                   env=_env.child_env(values={EnvKey.GITHUB_STEP_SUMMARY: str(summary)}), timeout=10, check=True)
-    assert 'unknown failure (exit 137)' in summary.read_text()
+
+    block = _job_block("integration.yml", "integration")
+    script = block.split("          if [ $status -ne 0 ]; then", 1)[1].split(
+        "          exit $status", 1
+    )[0]
+    (tmp_path / "test-output.txt").write_text("runner disappeared\n")
+    summary = tmp_path / "summary"
+    subprocess.run(
+        ["bash", "-c", "status=137\nif [ $status -ne 0 ]; then" + script],
+        cwd=tmp_path,
+        env=_env.child_env(values={EnvKey.GITHUB_STEP_SUMMARY: str(summary)}),
+        timeout=10,
+        check=True,
+    )
+    assert "unknown failure (exit 137)" in summary.read_text()
 
 
 def test_soldr_lint_covers_the_skipped_lint_jobs() -> None:
@@ -316,8 +358,11 @@ def test_hosted_test_jobs_do_not_depend_on_local_attestations() -> None:
     assert all("pytest" not in check.argv for check in local_gate.checks())
     assert all(check.argv[0] != "bosn" for check in local_gate.checks())
     assert all("bosn" not in lane["tools"] for lane in gate["lanes"].values())
-    for workflow, job in (("ci.yml", "msrv"), ("ci.yml", "linux"),
-                          ("integration.yml", "integration")):
+    for workflow, job in (
+        ("ci.yml", "msrv"),
+        ("ci.yml", "linux"),
+        ("integration.yml", "integration"),
+    ):
         key = f"{workflow}:{job}"
         assert key not in gate["trust"]["skip"]
         assert key not in attestations["jobs"]

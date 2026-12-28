@@ -34,7 +34,9 @@ class ToolResolution:
     fetched: tuple[str, ...]
 
 
-def resolve_tools(lint_input: LintInput, *, search_path: str | None = None) -> ToolResolution:
+def resolve_tools(
+    lint_input: LintInput, *, search_path: str | None = None
+) -> ToolResolution:
     """Resolve the tool paths needed for this LintInput.
 
     Only resolves tools the input actually uses — clang-query iff
@@ -135,4 +137,10 @@ def _fetch_missing(tool_names: list[str]) -> dict[str, str]:
     return out
 
 
-__all__ = ["TOOL_CLANG_QUERY", "TOOL_IWYU", "TOOL_FIX_INCLUDES", "ToolResolution", "resolve_tools"]
+__all__ = [
+    "TOOL_CLANG_QUERY",
+    "TOOL_IWYU",
+    "TOOL_FIX_INCLUDES",
+    "ToolResolution",
+    "resolve_tools",
+]

@@ -18,7 +18,6 @@ import time
 import urllib.error
 import urllib.request
 from datetime import datetime
-
 from pathlib import Path
 
 if not __package__:
@@ -93,8 +92,9 @@ def runtime_violations(jobs: list[dict]) -> list[str]:
             errors.append(f"{job['name']}: missing or invalid runtime evidence")
             continue
         elapsed = end - start
-        elapsed_ns = ((elapsed.days * 86400 + elapsed.seconds) * 1_000_000_000
-                      + elapsed.microseconds * 1000)
+        elapsed_ns = (
+            elapsed.days * 86400 + elapsed.seconds
+        ) * 1_000_000_000 + elapsed.microseconds * 1000
         timeout_min, budget_min = JOB_RUNTIME_BUDGET_MINUTES.get(
             job["name"], (25, DYLINT_RUNTIME_BUDGET_NS // (60 * 1_000_000_000))
         )

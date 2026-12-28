@@ -51,7 +51,9 @@ def fat_macho(*slices: bytes) -> bytes:
     body = b""
     offset = len(header)
     for index, thin in enumerate(slices):
-        struct.pack_into(">IIIII", header, 8 + index * 20, 0, 0, offset + len(body), len(thin), 0)
+        struct.pack_into(
+            ">IIIII", header, 8 + index * 20, 0, 0, offset + len(body), len(thin), 0
+        )
         body += thin
     return bytes(header) + body
 
@@ -95,29 +97,44 @@ def wheel(members: dict[str, bytes]) -> tuple[str, int, zipfile.ZipFile]:
 
 
 def test_elf_with_dwarf_is_rejected() -> None:
-    kind, debug = wheel_check.debug_sections(elf64([".text", ".debug_info", ".debug_line"]))
+    parsed = wheel_check.debug_sections(elf64([".text", ".debug_info", ".debug_line"]))
+    assert parsed is not None
+    kind, debug = parsed
     assert kind == "ELF"
     assert debug == [".debug_info", ".debug_line"]
 
 
 def test_stripped_elf_passes_and_keeps_gdb_scripts_exemption() -> None:
-    assert wheel_check.debug_sections(elf64([".text", ".symtab", ".debug_gdb_scripts"])) == ("ELF", [])
+    assert wheel_check.debug_sections(
+        elf64([".text", ".symtab", ".debug_gdb_scripts"])
+    ) == ("ELF", [])
 
 
 def test_compressed_elf_debug_is_rejected() -> None:
-    assert wheel_check.debug_sections(elf64([".zdebug_info"]))[1] == [".zdebug_info"]
+    parsed = wheel_check.debug_sections(elf64([".zdebug_info"]))
+    assert parsed is not None
+    assert parsed[1] == [".zdebug_info"]
 
 
 def test_macho_dwarf_segment_is_rejected_thin_and_fat() -> None:
-    assert wheel_check.debug_sections(macho64(["__TEXT", "__DWARF"])) == ("Mach-O", ["__DWARF"])
-    assert wheel_check.debug_sections(macho64(["__TEXT", "__LINKEDIT"])) == ("Mach-O", [])
+    assert wheel_check.debug_sections(macho64(["__TEXT", "__DWARF"])) == (
+        "Mach-O",
+        ["__DWARF"],
+    )
+    assert wheel_check.debug_sections(macho64(["__TEXT", "__LINKEDIT"])) == (
+        "Mach-O",
+        [],
+    )
     fat = fat_macho(macho64(["__TEXT"]), macho64(["__TEXT", "__DWARF"]))
     assert wheel_check.debug_sections(fat) == ("Mach-O", ["__DWARF"])
 
 
 def test_pe_debug_sections_including_long_names() -> None:
     assert wheel_check.debug_sections(pe([".text", ".rdata"])) == ("PE", [])
-    assert wheel_check.debug_sections(pe([".text"], long_names=[".debug_info"])) == ("PE", [".debug_info"])
+    assert wheel_check.debug_sections(pe([".text"], long_names=[".debug_info"])) == (
+        "PE",
+        [".debug_info"],
+    )
 
 
 def test_non_binaries_are_ignored() -> None:
@@ -126,28 +143,42 @@ def test_non_binaries_are_ignored() -> None:
 
 def test_wheel_with_unstripped_binary_fails() -> None:
     problems = wheel_check.check_wheels(
-        [wheel({"zccache/_native.so": elf64([".debug_info"]), "zccache/__init__.py": b"x = 1\n"})]
+        [
+            wheel(
+                {
+                    "zccache/_native.so": elf64([".debug_info"]),
+                    "zccache/__init__.py": b"x = 1\n",
+                }
+            )
+        ]
     )
     assert len(problems) == 1
     assert "zccache/_native.so" in problems[0] and ".debug_info" in problems[0]
 
 
 def test_clean_wheel_passes() -> None:
-    assert wheel_check.check_wheels([wheel({"zccache/_native.so": elf64([".text"])})]) == []
+    assert (
+        wheel_check.check_wheels([wheel({"zccache/_native.so": elf64([".text"])})])
+        == []
+    )
 
 
 def test_wheel_and_release_budgets(monkeypatch) -> None:
     candidate = wheel({"zccache/_native.so": elf64([".text"])})
     monkeypatch.setattr(wheel_check, "MAX_WHEEL_BYTES", candidate[1] - 1)
     monkeypatch.setattr(wheel_check, "MAX_RELEASE_BYTES", 2 * candidate[1] - 1)
-    problems = wheel_check.check_wheels([candidate, wheel({"zccache/_native.so": elf64([".text"])})])
+    problems = wheel_check.check_wheels(
+        [candidate, wheel({"zccache/_native.so": elf64([".text"])})]
+    )
     assert sum("budget is" in problem for problem in problems) == 3
 
 
 def test_release_workflow_runs_the_check_before_upload() -> None:
     from pathlib import Path
 
-    workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/auto-release.yml").read_text()
+    workflow = (
+        Path(__file__).resolve().parents[2] / ".github/workflows/auto-release.yml"
+    ).read_text()
     build = workflow.index("python -m ci.release_workflow build-wheels")
     check = workflow.index("ci/wheel_check.py dist/wheels/*.whl")
     upload = workflow.index("name: pypi-wheels")

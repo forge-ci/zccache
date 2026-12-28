@@ -6,7 +6,7 @@ fn cook_partitioned_export_excludes_cook_owned_outputs() {
     synthetic_target(temp.path());
     let mut plan = sample_plan(temp.path(), RustPlanMode::Thin);
     plan.cache_schema_version = 3;
-    plan.packages.ownership_policy = Some(THIN_V3_OWNERSHIP_POLICY_ID.to_string());
+    plan.packages.ownership_policy = Some(RustPlanOwnershipPolicy::ThinV3LifetimePartitionV1);
     plan.packages.ownership_mode = Some(RustPlanOwnershipMode::CookPartitionedV1);
     plan.packages.ownership_complete = true;
     plan.packages.artifact_owners = vec![
@@ -44,7 +44,7 @@ fn cook_partitioned_plan_rejects_incomplete_ownership() {
     let temp = tempfile::tempdir().unwrap();
     let mut plan = sample_plan(temp.path(), RustPlanMode::Thin);
     plan.cache_schema_version = 3;
-    plan.packages.ownership_policy = Some(THIN_V3_OWNERSHIP_POLICY_ID.to_string());
+    plan.packages.ownership_policy = Some(RustPlanOwnershipPolicy::ThinV3LifetimePartitionV1);
     plan.packages.ownership_mode = Some(RustPlanOwnershipMode::CookPartitionedV1);
     assert!(plan
         .validate()
@@ -59,7 +59,7 @@ fn zccache_all_mode_exports_without_partition_filter() {
     synthetic_target(temp.path());
     let mut plan = sample_plan(temp.path(), RustPlanMode::Thin);
     plan.cache_schema_version = 3;
-    plan.packages.ownership_policy = Some(THIN_V3_OWNERSHIP_POLICY_ID.to_string());
+    plan.packages.ownership_policy = Some(RustPlanOwnershipPolicy::ThinV3LifetimePartitionV1);
     plan.packages.ownership_mode = Some(RustPlanOwnershipMode::ZccacheAllV1);
 
     save_rust_plan_local(&plan, temp.path()).unwrap();
@@ -83,7 +83,7 @@ fn materialization_rejects_owner_tampered_bundle() {
     synthetic_target(temp.path());
     let mut plan = sample_plan(temp.path(), RustPlanMode::Thin);
     plan.cache_schema_version = 3;
-    plan.packages.ownership_policy = Some(THIN_V3_OWNERSHIP_POLICY_ID.to_string());
+    plan.packages.ownership_policy = Some(RustPlanOwnershipPolicy::ThinV3LifetimePartitionV1);
     plan.packages.ownership_mode = Some(RustPlanOwnershipMode::ZccacheAllV1);
     save_rust_plan_local(&plan, temp.path()).unwrap();
 

@@ -15,11 +15,18 @@ def test_manifest_relaxation_requires_evidence():
 
     assert len(perf_history.manifest_relaxations(old, new)) == 2
     assert perf_history.validate_ratchet(old, new, None)
-    assert perf_history.validate_ratchet(
-        old,
-        new,
-        {"issue": "#1093", "samples": ["run-1", "run-2"], "rationale": "runner variance"},
-    ) == []
+    assert (
+        perf_history.validate_ratchet(
+            old,
+            new,
+            {
+                "issue": "#1093",
+                "samples": ["run-1", "run-2"],
+                "rationale": "runner variance",
+            },
+        )
+        == []
+    )
 
 
 def test_tracked_paths_cover_the_hosted_perf_guard_ratio_floors():
@@ -53,7 +60,11 @@ def test_history_inventory_uses_tracked_surfaces(monkeypatch, tmp_path):
             "threshold_lines": ["+ minimum_speedup: 4.5"],
         }
     ]
-    assert any(".github/workflows/perf-rust-cluster.yml" in args for call in calls for args in call)
+    assert any(
+        ".github/workflows/perf-rust-cluster.yml" in args
+        for call in calls
+        for args in call
+    )
 
 
 def test_regenerating_the_inventory_keeps_hand_recorded_provenance(tmp_path):
@@ -64,7 +75,9 @@ def test_regenerating_the_inventory_keeps_hand_recorded_provenance(tmp_path):
         '[{"kind": "warm-floor-provenance", "issue": 1807}, {"commit": "abc", "subject": "x"}]'
     )
 
-    assert perf_history.curated_entries(path) == [{"kind": "warm-floor-provenance", "issue": 1807}]
+    assert perf_history.curated_entries(path) == [
+        {"kind": "warm-floor-provenance", "issue": 1807}
+    ]
     assert perf_history.curated_entries(tmp_path / "missing.json") == []
     path.write_text("not json")
     assert perf_history.curated_entries(path) == []

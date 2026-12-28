@@ -7,8 +7,8 @@ use std::path::{Component, Path};
 use zccache_core::NormalizedPath;
 
 use super::schema::{
-    RustArtifactClass, RustArtifactPlanV1, RustPlanArtifactOwnerKind, RustPlanError, RustPlanMode,
-    RustPlanOwnershipMode, RustPlanPackages,
+    RustArtifactClass, RustArtifactPlanV1, RustPlanArtifactOwnerKind, RustPlanCacheProfile,
+    RustPlanError, RustPlanMode, RustPlanOwnershipMode, RustPlanPackages,
 };
 use super::summary::RustPlanSummary;
 
@@ -29,7 +29,7 @@ pub(super) fn select_artifacts(
     let dropped: BTreeSet<RustArtifactClass> =
         plan.dropped_artifact_classes.iter().copied().collect();
     let excluded_names = excluded_package_names(&plan.packages);
-    let thin_v2 = plan.cache_profile.as_deref() == Some("thin-v2");
+    let thin_v2 = plan.cache_profile == Some(RustPlanCacheProfile::ThinV2);
     let hydrated = thin_v2 && plan.cargo_artifacts_complete;
     let mut selected = Vec::new();
 

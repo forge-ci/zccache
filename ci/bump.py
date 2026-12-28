@@ -27,15 +27,16 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 CARGO_TOML = ROOT / "Cargo.toml"
 
-VERSION_RE = re.compile(
-    r'(\[workspace\.package\]\s*\nversion\s*=\s*")([^"]+)(")'
-)
+VERSION_RE = re.compile(r'(\[workspace\.package\]\s*\nversion\s*=\s*")([^"]+)(")')
 
 
 def read_version() -> str:
     match = VERSION_RE.search(CARGO_TOML.read_text())
     if not match:
-        print("ERROR: Could not find [workspace.package] version in Cargo.toml", file=sys.stderr)
+        print(
+            "ERROR: Could not find [workspace.package] version in Cargo.toml",
+            file=sys.stderr,
+        )
         sys.exit(1)
     return match.group(2)
 
@@ -43,7 +44,10 @@ def read_version() -> str:
 def bump(current: str, part: str) -> str:
     parts = list(map(int, current.split(".")))
     if len(parts) != 3:
-        print(f"ERROR: Current version {current!r} is not semver (major.minor.patch)", file=sys.stderr)
+        print(
+            f"ERROR: Current version {current!r} is not semver (major.minor.patch)",
+            file=sys.stderr,
+        )
         sys.exit(1)
     if part == "patch":
         parts[2] += 1
@@ -65,7 +69,9 @@ def write_version(new_version: str) -> None:
     # Update [workspace.package] version
     text, count = VERSION_RE.subn(rf"\g<1>{new_version}\3", text)
     if count != 1:
-        print("ERROR: Failed to update workspace version in Cargo.toml", file=sys.stderr)
+        print(
+            "ERROR: Failed to update workspace version in Cargo.toml", file=sys.stderr
+        )
         sys.exit(1)
     CARGO_TOML.write_text(text)
 

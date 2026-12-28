@@ -397,12 +397,7 @@ pub fn inputs_stat_match(inputs: &[PchInput]) -> bool {
 /// mtime is then rebuilt instead of served.
 #[must_use]
 pub fn pch_mtime_replay_enabled(value: Option<&str>) -> bool {
-    !value.is_some_and(|value| {
-        matches!(
-            value.trim().to_ascii_lowercase().as_str(),
-            "0" | "false" | "off" | "no"
-        )
-    })
+    !zccache_core::config::is_off(value)
 }
 
 /// The environment variable read by [`pch_mtime_replay_enabled`].

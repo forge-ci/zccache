@@ -64,13 +64,9 @@ def parse_compile_commands(path: Path) -> tuple[CompileEntry, ...]:
                 raise ValueError(f"{path}[{i}]: `command` must be a string")
             arguments = tuple(shlex.split(cmd, posix=True))
         else:
-            raise ValueError(
-                f"{path}[{i}]: must have either `arguments` or `command`"
-            )
+            raise ValueError(f"{path}[{i}]: must have either `arguments` or `command`")
 
-        out.append(
-            CompileEntry(file=file, directory=directory, arguments=arguments)
-        )
+        out.append(CompileEntry(file=file, directory=directory, arguments=arguments))
     return tuple(out)
 
 

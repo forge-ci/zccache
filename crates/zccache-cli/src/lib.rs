@@ -247,17 +247,7 @@ impl From<zccache::download::DownloadDaemonStatus> for NativeDownloadDaemonStatu
 }
 
 fn parse_archive_format(value: &str) -> zccache::download_client::ArchiveFormat {
-    match value.to_ascii_lowercase().as_str() {
-        "none" => zccache::download_client::ArchiveFormat::None,
-        "zst" => zccache::download_client::ArchiveFormat::Zst,
-        "zip" => zccache::download_client::ArchiveFormat::Zip,
-        "xz" => zccache::download_client::ArchiveFormat::Xz,
-        "tar.gz" | "targz" => zccache::download_client::ArchiveFormat::TarGz,
-        "tar.xz" | "tarxz" => zccache::download_client::ArchiveFormat::TarXz,
-        "tar.zst" | "tarzst" => zccache::download_client::ArchiveFormat::TarZst,
-        "7z" | "sevenz" => zccache::download_client::ArchiveFormat::SevenZip,
-        _ => zccache::download_client::ArchiveFormat::Auto,
-    }
+    zccache::download_client::ArchiveFormat::parse_lossy(value)
 }
 
 #[pyclass(module = "zccache._native")]

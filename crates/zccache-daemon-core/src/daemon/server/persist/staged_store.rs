@@ -222,20 +222,18 @@ pub(in crate::daemon::server) fn staged_lane_enabled(
 }
 
 fn staged_artifacts_enabled_for(value: Option<&str>) -> bool {
-    value.is_none_or(|value| {
-        !matches!(
-            value.trim().to_ascii_lowercase().as_str(),
-            "" | "0" | "false" | "off" | "no"
-        )
-    })
+    !zccache_core::config::is_empty_or_off(value)
 }
 
 fn staged_lane_enabled_for(value: Option<&str>, family: crate::compiler::CompilerFamily) -> bool {
     let Some(value) = value else {
         return family == crate::compiler::CompilerFamily::Rustc;
     };
+    if zccache_core::config::is_truthy(Some(value)) {
+        return true;
+    }
     match value.trim().to_ascii_lowercase().as_str() {
-        "all" | "1" | "true" | "yes" | "on" => true,
+        "all" => true,
         "rust" => family == crate::compiler::CompilerFamily::Rustc,
         "c" | "cc" | "c-cpp" | "cpp" => matches!(
             family,
@@ -269,18 +267,16 @@ fn staged_archive_lane_enabled_for(value: Option<&str>) -> bool {
     let Some(value) = value else {
         return true;
     };
-    matches!(
-        value.trim().to_ascii_lowercase().as_str(),
-        "all" | "1" | "true" | "yes" | "on" | "c" | "cc" | "c-cpp" | "cpp"
-    )
+    zccache_core::config::is_truthy(Some(value))
+        || matches!(
+            value.trim().to_ascii_lowercase().as_str(),
+            "all" | "c" | "cc" | "c-cpp" | "cpp"
+        )
 }
 
 fn staged_link_lane_enabled_for(value: Option<&str>) -> bool {
     value.is_some_and(|value| {
-        matches!(
-            value.trim().to_ascii_lowercase().as_str(),
-            "all" | "1" | "true" | "yes" | "on"
-        )
+        zccache_core::config::is_truthy(Some(value)) || value.trim().eq_ignore_ascii_case("all")
     })
 }
 
@@ -295,10 +291,8 @@ pub(in crate::daemon::server) fn staged_exec_lane_enabled() -> bool {
 
 fn staged_exec_lane_enabled_for(value: Option<&str>) -> bool {
     value.is_some_and(|value| {
-        matches!(
-            value.trim().to_ascii_lowercase().as_str(),
-            "all" | "1" | "true" | "yes" | "on" | "exec"
-        )
+        zccache_core::config::is_truthy(Some(value))
+            || matches!(value.trim().to_ascii_lowercase().as_str(), "all" | "exec")
     })
 }
 

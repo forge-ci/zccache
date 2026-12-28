@@ -46,27 +46,34 @@ import platform
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
+import tomllib
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
-
-import tomllib
-
-import sys
 
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from ci import typed_env as _env
+from ci.env_keys import EnvKey
 
 ROOT = Path(__file__).resolve().parent.parent
 # Workflow checkouts use the same pin (guarded by ci/tests/test_local_gate.py).
 CI_LINT_REF = tomllib.loads((ROOT / "ci.toml").read_text(encoding="utf-8"))[
     "linter"
 ].split("@", 1)[1]
-LANES = ("py-static", "lint", "docs", "rust-lint", "dylint-libraries", "linux-check", "test-compile")
+LANES = (
+    "py-static",
+    "lint",
+    "docs",
+    "rust-lint",
+    "dylint-libraries",
+    "linux-check",
+    "test-compile",
+)
 PY = ("uv", "run", "--no-project", "--python", "3.13")
 # ci.yml's and integration.yml's workflow-level env: warnings are errors. It
 # also replaces .cargo/config.toml's build.rustflags, exactly as on CI.
@@ -98,48 +105,164 @@ def compile_checks() -> list[Check]:
     cargo = ("soldr", "cargo")
     test_profile = (*cargo, "check", "--profile", "test")
     commands = [
-        ("Integration test targets", (*test_profile, "--workspace", "--all-targets",
-                                     "--target", "x86_64-unknown-linux-gnu",
-                                     "--features", INTEGRATION_FEATURES)),
-        ("Integration CI binary", (*cargo, "check", "-p", "zccache",
-                                   "--features", "ci-bin", "--bin", "zccache-ci")),
+        (
+            "Integration test targets",
+            (
+                *test_profile,
+                "--workspace",
+                "--all-targets",
+                "--target",
+                "x86_64-unknown-linux-gnu",
+                "--features",
+                INTEGRATION_FEATURES,
+            ),
+        ),
+        (
+            "Integration CI binary",
+            (
+                *cargo,
+                "check",
+                "-p",
+                "zccache",
+                "--features",
+                "ci-bin",
+                "--bin",
+                "zccache-ci",
+            ),
+        ),
         *(
-            (f"Unit and coverage test targets ({target})",
-             (*test_profile, "--workspace", "--lib", "--bins", "--target", target))
+            (
+                f"Unit and coverage test targets ({target})",
+                (*test_profile, "--workspace", "--lib", "--bins", "--target", target),
+            )
             for target in UNIT_CROSS_TARGETS
         ),
         *(
-            (f"Linux integration tests ({features or 'default'})",
-             (*test_profile, "-p", "zccache", "--test", "integration",
-              *(("--features", features) if features else ())))
+            (
+                f"Linux integration tests ({features or 'default'})",
+                (
+                    *test_profile,
+                    "-p",
+                    "zccache",
+                    "--test",
+                    "integration",
+                    *(("--features", features) if features else ()),
+                ),
+            )
             for features in ("", "zccache-bin", "test-support")
         ),
-        ("Linux fetch-lock tests", (*test_profile, "-p", "zccache-cli-core",
-                                    "--lib", "--features", "download-client")),
-        ("Windows named-pipe tests", (*test_profile, "-p", "zccache-cli-core",
-                                      "--lib", "--features", "cli",
-                                      "--target", "x86_64-pc-windows-msvc")),
-        ("Windows integration tests (test-support)", (*test_profile, "-p", "zccache",
-                                        "--test", "integration", "--features", "test-support",
-                                        "--target", "x86_64-pc-windows-msvc")),
-        ("Windows integration tests (zccache-bin)", (*test_profile, "-p", "zccache",
-                                     "--test", "integration", "--features", "zccache-bin",
-                                     "--target", "x86_64-pc-windows-msvc")),
-        ("Legacy path tests", (*test_profile, "-p", "zccache-daemon-core",
-                               "--test", "legacy_path_validation")),
-        ("Daemon materialization tests", (*test_profile, "-p", "zccache-daemon-core",
-                                           "--lib", "--features", "test-support")),
+        (
+            "Linux fetch-lock tests",
+            (
+                *test_profile,
+                "-p",
+                "zccache-cli-core",
+                "--lib",
+                "--features",
+                "download-client",
+            ),
+        ),
+        (
+            "Windows named-pipe tests",
+            (
+                *test_profile,
+                "-p",
+                "zccache-cli-core",
+                "--lib",
+                "--features",
+                "cli",
+                "--target",
+                "x86_64-pc-windows-msvc",
+            ),
+        ),
+        (
+            "Windows integration tests (test-support)",
+            (
+                *test_profile,
+                "-p",
+                "zccache",
+                "--test",
+                "integration",
+                "--features",
+                "test-support",
+                "--target",
+                "x86_64-pc-windows-msvc",
+            ),
+        ),
+        (
+            "Windows integration tests (zccache-bin)",
+            (
+                *test_profile,
+                "-p",
+                "zccache",
+                "--test",
+                "integration",
+                "--features",
+                "zccache-bin",
+                "--target",
+                "x86_64-pc-windows-msvc",
+            ),
+        ),
+        (
+            "Legacy path tests",
+            (
+                *test_profile,
+                "-p",
+                "zccache-daemon-core",
+                "--test",
+                "legacy_path_validation",
+            ),
+        ),
+        (
+            "Daemon materialization tests",
+            (
+                *test_profile,
+                "-p",
+                "zccache-daemon-core",
+                "--lib",
+                "--features",
+                "test-support",
+            ),
+        ),
         *(
-            (f"Materialization tests ({package})", (*test_profile, "-p", package, "--lib"))
+            (
+                f"Materialization tests ({package})",
+                (*test_profile, "-p", package, "--lib"),
+            )
             for package in ("zccache-core", "zccache-artifact")
         ),
-        ("Python test CLI", (*cargo, "check", "--release", "-p", "zccache",
-                             "--features", "zccache-bin", "--bin", "zccache")),
-        ("Python CLI extension", (*cargo, "check", "--release", "-p", "zccache-cli",
-                                   "--features", "python", "--lib")),
+        (
+            "Python test CLI",
+            (
+                *cargo,
+                "check",
+                "--release",
+                "-p",
+                "zccache",
+                "--features",
+                "zccache-bin",
+                "--bin",
+                "zccache",
+            ),
+        ),
+        (
+            "Python CLI extension",
+            (
+                *cargo,
+                "check",
+                "--release",
+                "-p",
+                "zccache-cli",
+                "--features",
+                "python",
+                "--lib",
+            ),
+        ),
         *(
-            (f"Python extension ({package})",
-             (*cargo, "check", "--release", "-p", package, "--lib"))
+            (
+                f"Python extension ({package})",
+                (*cargo, "check", "--release", "-p", package, "--lib"),
+            )
             for package in ("zccache-watcher-py", "zccache-fingerprint-py")
         ),
     ]
@@ -224,6 +347,16 @@ def checks() -> list[Check]:
             "lint",
         ),
         Check(
+            "EnvKey & docs/env.json registry sync (GEN-035)",
+            ("uv", "run", "--no-project", "python", "ci/gen_env_keys_py.py", "--check"),
+            "lint",
+        ),
+        Check(
+            "Anti-stringly & boolean env parser guard (STR-06 / ENV-05)",
+            ("uv", "run", "--no-project", "python", "ci/lint_stringly.py"),
+            "lint",
+        ),
+        Check(
             "kernal-api migration inventory",
             ("uv", "run", "--no-project", "python", "ci/check_kernal_api_baseline.py"),
             "lint",
@@ -291,14 +424,35 @@ def checks() -> list[Check]:
         ),
     ]
     static = [
-        Check("Format Dylint libraries",
-              (*PY, "python", "-m", "ci.lint", "--dylint-libraries-format"), "lint"),
+        Check(
+            "Format Dylint libraries",
+            (*PY, "python", "-m", "ci.lint", "--dylint-libraries-format"),
+            "lint",
+        ),
         Check("Wire stability", (*PY, "python", "ci/check_wire_stability.py"), "lint"),
-        Check("Feature matrix",
-              (*PY, "--with", "pyyaml", "python", "ci/render_feature_matrix.py", "--check"),
-              "lint"),
+        Check(
+            "Feature matrix",
+            (
+                *PY,
+                "--with",
+                "pyyaml",
+                "python",
+                "ci/render_feature_matrix.py",
+                "--check",
+            ),
+            "lint",
+        ),
     ]
-    return py_static + lint + static + rust + rust_lint + [dylint_libraries] + linux_checks + compile_checks()
+    return (
+        py_static
+        + lint
+        + static
+        + rust
+        + rust_lint
+        + [dylint_libraries]
+        + linux_checks
+        + compile_checks()
+    )
 
 
 @dataclass(frozen=True)
@@ -340,8 +494,10 @@ def _run(check: Check) -> Result:
     if tool is None:
         return Result(check, 127, 0.0, f"{check.argv[0]}: not found on PATH")
     target = shared_target_dir(check.lane)
-    extra = {**dict(check.env), **({"CARGO_TARGET_DIR": target} if target else {})}
-    env = {**_env.snapshot(), **extra} if extra else None
+    values = {EnvKey(k): v for k, v in check.env}
+    if target:
+        values[EnvKey.CARGO_TARGET_DIR] = target
+    env = _env.child_env(values=values) if values else None
     proc = run_captured(list(check.argv), env)
     return Result(check, proc.returncode, time.monotonic() - start, proc.output)
 

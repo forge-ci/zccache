@@ -2,18 +2,28 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 import sys
 import tomllib
-
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 INVENTORY = ROOT / "docs" / "architecture" / "kernal-api-migration.toml"
-BACKENDS = {"tokio", "tokio-util", "running-process", "interprocess", "crash-handler", "memmap2", "fs2", "blake3", "libc", "windows-sys"}
+BACKENDS = {
+    "tokio",
+    "tokio-util",
+    "running-process",
+    "interprocess",
+    "crash-handler",
+    "memmap2",
+    "fs2",
+    "blake3",
+    "libc",
+    "windows-sys",
+}
 VALID_DISPOSITIONS = {"reuse", "extend", "move", "retain"}
 VALID_BASELINE_STATUSES = {"captured"}
 CAPTURE_PROVENANCE_FIELDS = {"capture", "captured_at", "host", "revision", "toolchain"}
-COMPILER_TOOLCHAIN_PREFIX = "r" "ustc "
+COMPILER_TOOLCHAIN_PREFIX = "rustc "
 REQUIRED_BASELINE_ARTIFACTS = {
     "clean-build-timing.html",
     "incremental-build-timing.html",
@@ -49,8 +59,16 @@ def _crate_key(name: str) -> str:
 def _dependency_tables(manifest: dict) -> list[tuple[str, dict]]:
     tables = [(kind, manifest.get(kind, {})) for kind in DEPENDENCY_TABLES]
     for target, spec in manifest.get("target", {}).items():
-        tables += [(f"target.{target}.{kind}", spec.get(kind, {})) for kind in DEPENDENCY_TABLES]
-    tables.append(("workspace.dependencies", manifest.get("workspace", {}).get("dependencies", {})))
+        tables += [
+            (f"target.{target}.{kind}", spec.get(kind, {}))
+            for kind in DEPENDENCY_TABLES
+        ]
+    tables.append(
+        (
+            "workspace.dependencies",
+            manifest.get("workspace", {}).get("dependencies", {}),
+        )
+    )
     return tables
 
 
@@ -59,10 +77,16 @@ def workspace_manifests(root: Path) -> list[Path]:
     root_manifest = root / "Cargo.toml"
     if not root_manifest.is_file():
         return []
-    workspace = tomllib.loads(root_manifest.read_text(encoding="utf-8")).get("workspace", {})
+    workspace = tomllib.loads(root_manifest.read_text(encoding="utf-8")).get(
+        "workspace", {}
+    )
     manifests = {root_manifest}
     for pattern in workspace.get("members", []):
-        manifests |= {member / "Cargo.toml" for member in root.glob(pattern) if (member / "Cargo.toml").is_file()}
+        manifests |= {
+            member / "Cargo.toml"
+            for member in root.glob(pattern)
+            if (member / "Cargo.toml").is_file()
+        }
     return sorted(manifests)
 
 
@@ -75,14 +99,18 @@ def forbidden_direct_dependencies(root: Path) -> list[str]:
         parsed = tomllib.loads(manifest.read_text(encoding="utf-8"))
         for table_name, table in _dependency_tables(parsed):
             for key, spec in table.items():
-                package = _crate_key(spec.get("package", key) if isinstance(spec, dict) else key)
+                package = _crate_key(
+                    spec.get("package", key) if isinstance(spec, dict) else key
+                )
                 if package in FORBIDDEN_DIRECT_DEPENDENCIES:
                     errors.append(
                         f"forbidden direct dependency: {relative}: [{table_name}] {key} -> {package} {reason}"
                     )
     lockfile = root / "Cargo.lock"
     if lockfile.is_file():
-        for package in tomllib.loads(lockfile.read_text(encoding="utf-8")).get("package", []):
+        for package in tomllib.loads(lockfile.read_text(encoding="utf-8")).get(
+            "package", []
+        ):
             # Registry and git packages carry a `source`; only workspace
             # packages are ours, so kernal-api's own dependency is fine.
             if "source" in package:
@@ -128,7 +156,9 @@ def check(root: Path = ROOT) -> list[str]:
     result_files = set(baseline.get("result_files", []))
     missing_artifacts = sorted(REQUIRED_BASELINE_ARTIFACTS - result_files)
     if missing_artifacts:
-        errors.append(f"baseline lacks result filenames: {', '.join(missing_artifacts)}")
+        errors.append(
+            f"baseline lacks result filenames: {', '.join(missing_artifacts)}"
+        )
     if baseline_status == "captured":
         for field in sorted(CAPTURE_PROVENANCE_FIELDS):
             if not baseline.get(field):
@@ -141,10 +171,14 @@ def check(root: Path = ROOT) -> list[str]:
             else:
                 for artifact in sorted(REQUIRED_BASELINE_ARTIFACTS):
                     if not (capture_root / artifact).is_file():
-                        errors.append(f"baseline capture artifact missing: {capture}: {artifact}")
+                        errors.append(
+                            f"baseline capture artifact missing: {capture}: {artifact}"
+                        )
                 capture_readme = capture_root / "README.md"
                 if not capture_readme.is_file():
-                    errors.append(f"baseline capture provenance missing: {capture}: README.md")
+                    errors.append(
+                        f"baseline capture provenance missing: {capture}: README.md"
+                    )
                 else:
                     provenance = capture_readme.read_text(encoding="utf-8")
                     for field, label in (
@@ -153,12 +187,14 @@ def check(root: Path = ROOT) -> list[str]:
                         ("revision", "Revision"),
                         ("toolchain", "Toolchain"),
                     ):
-                        actual = evidence_label_value(provenance, label)
-                        if field == "toolchain" and actual is not None:
+                        actual_value = evidence_label_value(provenance, label)
+                        if field == "toolchain" and actual_value is not None:
                             # Captures preserve the compiler command spelling. The
                             # inventory omits only this exact documented prefix.
-                            actual = actual.removeprefix(COMPILER_TOOLCHAIN_PREFIX)
-                        if actual != baseline[field]:
+                            actual_value = actual_value.removeprefix(
+                                COMPILER_TOOLCHAIN_PREFIX
+                            )
+                        if actual_value != baseline[field]:
                             errors.append(
                                 f"baseline capture provenance mismatch: {capture}: {field}"
                             )
@@ -166,7 +202,9 @@ def check(root: Path = ROOT) -> list[str]:
                         errors.append(f"baseline capture status missing: {capture}")
     expected: set[tuple[str, str]] = set()
     backend_mappings: dict[tuple[str, str], tuple[str | None, int]] = {}
-    for dependency_index, dependency in enumerate(data.get("backend_dependency", []), start=1):
+    for dependency_index, dependency in enumerate(
+        data.get("backend_dependency", []), start=1
+    ):
         name, disposition = dependency.get("name"), dependency.get("disposition")
         if name not in BACKENDS:
             errors.append(f"unknown backend dependency: {name!r}")

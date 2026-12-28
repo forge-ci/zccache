@@ -125,7 +125,9 @@ def test_distribution_mode_holds_every_attempt_to_its_own_floor() -> None:
 
     assert status.passed
     assert not report.status_passed(status)
-    assert perf_guard._selected_sample(report, status).attempt == 2
+    selected = perf_guard._selected_sample(report, status)
+    assert selected is not None
+    assert selected.attempt == 2
 
 
 def test_report_json_records_the_floor_each_sample_was_held_to() -> None:
@@ -211,6 +213,7 @@ def test_dev_profile_level_warm_ratio_now_fails_the_ratchet() -> None:
     # ratio used to clear the flat 1.5x floor; it must not clear the
     # release-profile ratchet, which is what makes the ratchet meaningful.
     floor = perf_floor.warm_ratio_floor("c-inline", "Single-file, Warm", "bare")
+    assert floor is not None
     dev_profile_ratio = 2.2 / 0.104
     assert dev_profile_ratio < floor
 

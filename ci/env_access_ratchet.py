@@ -63,9 +63,7 @@ PY_OS_ENV_NAMES = frozenset({"environ", "getenv", "putenv", "unsetenv"})
 
 def mask_rust(source: str) -> str:
     """Blank comments and string/char literals, keeping newlines."""
-    return RUST_MASK_RE.sub(
-        lambda match: re.sub(r"[^\n]", " ", match.group(0)), source
-    )
+    return RUST_MASK_RE.sub(lambda match: re.sub(r"[^\n]", " ", match.group(0)), source)
 
 
 def rust_count(source: str) -> int:
@@ -142,7 +140,9 @@ def python_count(source: str) -> int:
         for alias in statement.names
         if alias.name == "typed_env"
     }
-    parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+    parents = {
+        child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)
+    }
     found = 0
     for node in ast.walk(tree):
         if (
@@ -152,7 +152,11 @@ def python_count(source: str) -> int:
             and node.value.id == "os"
         ):
             found += 1
-        elif isinstance(node, ast.Name) and node.id in imported and isinstance(node.ctx, ast.Load):
+        elif (
+            isinstance(node, ast.Name)
+            and node.id in imported
+            and isinstance(node.ctx, ast.Load)
+        ):
             found += 1
         elif isinstance(node, ast.keyword) and node.arg == "env":
             value = node.value
@@ -175,9 +179,11 @@ FIXTURE_SHA256 = {
 
 def pinned_fixture(path: str, source: str) -> bool:
     expected = FIXTURE_SHA256.get(path)
-    return expected is not None and hashlib.sha256(
-        source.replace("\r\n", "\n").encode()
-    ).hexdigest() == expected
+    return (
+        expected is not None
+        and hashlib.sha256(source.replace("\r\n", "\n").encode()).hexdigest()
+        == expected
+    )
 
 
 def count(path: str, source: str | None) -> int:
@@ -206,7 +212,9 @@ class Growth:
     after: int
 
     def describe(self) -> str:
-        origin = "" if self.base_path in (None, self.path) else f" (from {self.base_path})"
+        origin = (
+            "" if self.base_path in (None, self.path) else f" (from {self.base_path})"
+        )
         return (
             f"{self.path}{origin}: raw env access {self.before} -> {self.after}. "
             "Read through the typed zccache_core::config accessors instead."
@@ -268,7 +276,9 @@ def evaluate(base_ref: str) -> tuple[list[Growth], int]:
     files = changed_files(base)
     for path, base_path in files:
         after = count(path, read_worktree(path))
-        before = 0 if base_path is None else count(base_path, read_at_ref(base, base_path))
+        before = (
+            0 if base_path is None else count(base_path, read_at_ref(base, base_path))
+        )
         if after > before:
             growth.append(Growth(path, base_path, before, after))
     return growth, len(files)
@@ -297,7 +307,9 @@ def main(argv: list[str] | None = None) -> int:
             source = read_worktree(path)
             if source and pinned_fixture(path, source):
                 print(f"  {rust_count(source):5d} pinned fixture reads in {path}")
-        print(f"env_access_ratchet: {sum(n for _, n in rows)} raw sites in {len(rows)} files")
+        print(
+            f"env_access_ratchet: {sum(n for _, n in rows)} raw sites in {len(rows)} files"
+        )
         for path, found in rows:
             print(f"  {found:5d} {path}")
         if rows and not args.list_all:
@@ -309,7 +321,10 @@ def main(argv: list[str] | None = None) -> int:
     try:
         growth, checked = evaluate(base_ref)
     except NoMergeBase:
-        print(f"env_access_ratchet: zero raw sites, no merge base with {base_ref}.", file=sys.stderr)
+        print(
+            f"env_access_ratchet: zero raw sites, no merge base with {base_ref}.",
+            file=sys.stderr,
+        )
         return 0
     if not growth:
         print(f"env_access_ratchet: {checked} changed file(s) checked, no growth.")

@@ -435,5 +435,7 @@ def test_data_heredoc_then_shell_heredoc_still_blocks():
 
 
 def test_heredoc_body_mentioning_a_test_path_is_data():
-    command = "gh issue create --body-file - <<'EOF'\npython tests/foo.py is blocked\nEOF"
+    command = (
+        "gh issue create --body-file - <<'EOF'\npython tests/foo.py is blocked\nEOF"
+    )
     assert _check(command) is None

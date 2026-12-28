@@ -4,7 +4,6 @@ import importlib.util
 import sys
 from pathlib import Path
 
-
 MODULE_PATH = Path(__file__).resolve().parents[1] / "check_wire_stability.py"
 SPEC = importlib.util.spec_from_file_location("check_wire_stability", MODULE_PATH)
 assert SPEC is not None
@@ -60,8 +59,7 @@ def test_write_snapshot_retains_dual_reserved_historical_field(
 ) -> None:
     snapshot_path = tmp_path / "wire_stability_snapshot.txt"
     snapshot_path.write_text(
-        check_wire_stability.SNAPSHOT_HEADER
-        + "Sample\t7\tretired_field\tstring\n",
+        check_wire_stability.SNAPSHOT_HEADER + "Sample\t7\tretired_field\tstring\n",
         encoding="utf-8",
     )
     monkeypatch.setattr(check_wire_stability, "SNAPSHOT_PATH", snapshot_path)

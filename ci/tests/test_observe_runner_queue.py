@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 import pytest
+
 from ci import observe_runner_queue
 
 NOW = datetime(2026, 8, 28, 6, 0, tzinfo=UTC)
@@ -36,8 +37,12 @@ def test_queued_job_reports_age_and_crosses_the_bound() -> None:
 
     assert observation.state is observe_runner_queue.QueueState.QUEUED
     assert observation.queue_age == timedelta(minutes=30)
-    assert observe_runner_queue.queue_violations([observation], timedelta(minutes=15)) == [observation]
-    summary = observe_runner_queue.render_summary([observation], repository="zackees/zccache", run_id=123)
+    assert observe_runner_queue.queue_violations(
+        [observation], timedelta(minutes=15)
+    ) == [observation]
+    summary = observe_runner_queue.render_summary(
+        [observation], repository="zackees/zccache", run_id=123
+    )
     assert "Workflow: `zackees/zccache` run `123`" in summary
     assert "| `matrix (macos-15)` | `macos-15` | `queued` |" in summary
 
@@ -64,7 +69,9 @@ def test_started_and_completed_jobs_are_not_queue_failures() -> None:
         observe_runner_queue.QueueState.STARTED,
         observe_runner_queue.QueueState.COMPLETED,
     ]
-    assert observe_runner_queue.queue_violations(observations, timedelta(seconds=1)) == []
+    assert (
+        observe_runner_queue.queue_violations(observations, timedelta(seconds=1)) == []
+    )
 
 
 def test_immediate_start_is_reported_as_zero_queue_seconds() -> None:
@@ -76,7 +83,10 @@ def test_immediate_start_is_reported_as_zero_queue_seconds() -> None:
         configured_runner="macos-15",
     )[0]
 
-    assert "| `matrix (macos-15)` | `macos-15` | `started` | 0s |" in observe_runner_queue.render_summary([observation])
+    assert (
+        "| `matrix (macos-15)` | `macos-15` | `started` | 0s |"
+        in observe_runner_queue.render_summary([observation])
+    )
 
 
 def test_missing_job_uses_workflow_queue_age() -> None:
@@ -90,8 +100,15 @@ def test_missing_job_uses_workflow_queue_age() -> None:
 
     assert observation.state is observe_runner_queue.QueueState.MISSING
     assert observation.queue_age is None
-    assert observe_runner_queue.queue_violations([observation], timedelta(seconds=1), missing_visible=False) == []
-    assert observe_runner_queue.queue_violations([observation], timedelta(seconds=1), missing_visible=True) == [observation]
+    assert (
+        observe_runner_queue.queue_violations(
+            [observation], timedelta(seconds=1), missing_visible=False
+        )
+        == []
+    )
+    assert observe_runner_queue.queue_violations(
+        [observation], timedelta(seconds=1), missing_visible=True
+    ) == [observation]
 
 
 def test_late_job_visibility_uses_the_target_job_created_at_not_old_run_age() -> None:
@@ -116,9 +133,19 @@ def test_late_job_visibility_uses_the_target_job_created_at_not_old_run_age() ->
     )[0]
 
     assert missing.queue_age is None
-    assert observe_runner_queue.queue_violations([missing], timedelta(seconds=1), missing_visible=False) == []
+    assert (
+        observe_runner_queue.queue_violations(
+            [missing], timedelta(seconds=1), missing_visible=False
+        )
+        == []
+    )
     assert present.queue_age == timedelta(seconds=30)
-    assert observe_runner_queue.queue_violations([present], timedelta(minutes=1), missing_visible=True) == []
+    assert (
+        observe_runner_queue.queue_violations(
+            [present], timedelta(minutes=1), missing_visible=True
+        )
+        == []
+    )
 
 
 def test_fetches_every_job_page_before_matching_an_expected_job() -> None:
@@ -145,7 +172,8 @@ def test_fetches_every_job_page_before_matching_an_expected_job() -> None:
 
 def test_api_error_is_loud_and_distinct_from_a_queued_job() -> None:
     class BrokenApi:
-        def get_json(self, _path: str) -> object:
+        def get_json(self, path: str) -> dict[str, object]:
+            del path
             raise observe_runner_queue.GitHubApiError("HTTP 503")
 
     with pytest.raises(observe_runner_queue.GitHubApiError, match="HTTP 503"):
@@ -154,18 +182,38 @@ def test_api_error_is_loud_and_distinct_from_a_queued_job() -> None:
 
 def test_missing_job_is_pending_while_an_upstream_job_is_unfinished() -> None:
     jobs = [
-        {"name": "Observe macOS runner queue", "runner_name": "GitHub Actions 7", "completed_at": None},
-        {"name": "Cache pre-prune barrier / Wait", "runner_name": "GitHub Actions 3", "completed_at": None},
+        {
+            "name": "Observe macOS runner queue",
+            "runner_name": "GitHub Actions 7",
+            "completed_at": None,
+        },
+        {
+            "name": "Cache pre-prune barrier / Wait",
+            "runner_name": "GitHub Actions 3",
+            "completed_at": None,
+        },
     ]
-    assert observe_runner_queue.upstream_pending(jobs, ["macos / Test"], self_runner="GitHub Actions 7")
+    assert observe_runner_queue.upstream_pending(
+        jobs, ["macos / Test"], self_runner="GitHub Actions 7"
+    )
 
 
 def test_missing_job_is_a_violation_once_only_the_observer_remains() -> None:
     jobs = [
-        {"name": "Observe macOS runner queue", "runner_name": "GitHub Actions 7", "completed_at": None},
-        {"name": "Cache pre-prune barrier / Wait", "runner_name": "GitHub Actions 3", "completed_at": "2026-09-29T04:41:00Z"},
+        {
+            "name": "Observe macOS runner queue",
+            "runner_name": "GitHub Actions 7",
+            "completed_at": None,
+        },
+        {
+            "name": "Cache pre-prune barrier / Wait",
+            "runner_name": "GitHub Actions 3",
+            "completed_at": "2026-09-29T04:41:00Z",
+        },
     ]
-    assert not observe_runner_queue.upstream_pending(jobs, ["macos / Test"], self_runner="GitHub Actions 7")
+    assert not observe_runner_queue.upstream_pending(
+        jobs, ["macos / Test"], self_runner="GitHub Actions 7"
+    )
 
 
 def test_started_at_without_an_acquired_runner_is_still_queued() -> None:
@@ -183,7 +231,9 @@ def test_started_at_without_an_acquired_runner_is_still_queued() -> None:
 
     assert observation.state is observe_runner_queue.QueueState.QUEUED
     assert observation.queue_age == timedelta(minutes=30)
-    assert observe_runner_queue.queue_violations([observation], timedelta(minutes=15)) == [observation]
+    assert observe_runner_queue.queue_violations(
+        [observation], timedelta(minutes=15)
+    ) == [observation]
 
 
 # Decision-function fixtures for the wrapper-e2e false-cancel (run 41507829143).
@@ -191,10 +241,22 @@ _MAX = timedelta(minutes=15)
 V = observe_runner_queue.Verdict
 
 
-def _decide(job: dict[str, object] | None, *, deadline_expired: bool, missing_visible: bool = False) -> observe_runner_queue.Verdict:
+def _decide(
+    job: dict[str, object] | None,
+    *,
+    deadline_expired: bool,
+    missing_visible: bool = False,
+) -> observe_runner_queue.Verdict:
     jobs = [job] if job is not None else []
-    observations = observe_runner_queue.observe_once(RUN, jobs, ["matrix (macos-15)"], now=NOW, configured_runner="macos-15")
-    return observe_runner_queue.decide(observations, _MAX, missing_visible=missing_visible, deadline_expired=deadline_expired)[0]
+    observations = observe_runner_queue.observe_once(
+        RUN, jobs, ["matrix (macos-15)"], now=NOW, configured_runner="macos-15"
+    )
+    return observe_runner_queue.decide(
+        observations,
+        _MAX,
+        missing_visible=missing_visible,
+        deadline_expired=deadline_expired,
+    )[0]
 
 
 def test_never_acquired_is_named_starvation() -> None:
@@ -202,12 +264,22 @@ def test_never_acquired_is_named_starvation() -> None:
 
 
 def test_acquired_and_passed_exits_clean_even_at_deadline() -> None:
-    job = _job(status="completed", conclusion="success", started_at="2026-08-28T05:31:00Z", completed_at="2026-08-28T05:50:00Z")
+    job = _job(
+        status="completed",
+        conclusion="success",
+        started_at="2026-08-28T05:31:00Z",
+        completed_at="2026-08-28T05:50:00Z",
+    )
     assert _decide(job, deadline_expired=True) is V.PASS
 
 
 def test_acquired_and_failed_is_not_the_observers_failure() -> None:
-    job = _job(status="completed", conclusion="failure", started_at="2026-08-28T05:31:00Z", completed_at="2026-08-28T05:50:00Z")
+    job = _job(
+        status="completed",
+        conclusion="failure",
+        started_at="2026-08-28T05:31:00Z",
+        completed_at="2026-08-28T05:50:00Z",
+    )
     assert _decide(job, deadline_expired=True) is V.PASS
 
 

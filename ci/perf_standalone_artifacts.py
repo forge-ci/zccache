@@ -65,7 +65,9 @@ def artifact_paths(campaign_dir: Path, sample_dir: Path) -> dict[str, Any]:
         "summary_markdown": relative(sample_dir / "perf-guard-summary.md"),
         "result": relative(sample_dir / "perf-guard-result.txt"),
         "resource_usage": relative(sample_dir / "resource-usage.txt"),
-        "raw_logs": [relative(path) for path in sorted(sample_dir.glob("attempt-*.log"))],
+        "raw_logs": [
+            relative(path) for path in sorted(sample_dir.glob("attempt-*.log"))
+        ],
         "attempt_json": [
             relative(path) for path in sorted(sample_dir.glob("attempt-*.json"))
         ],
@@ -81,7 +83,9 @@ def _write_json(path: Path, payload: dict[str, Any]) -> None:
     # owns its parent directory. Publish a replacement without opening the
     # container's inode for writing. Keep the previous evidence on failure.
     serialized = json.dumps(payload, indent=2, sort_keys=True) + "\n"
-    with tempfile.TemporaryDirectory(prefix=f".{path.name}.", dir=path.parent) as directory:
+    with tempfile.TemporaryDirectory(
+        prefix=f".{path.name}.", dir=path.parent
+    ) as directory:
         staged = Path(directory) / "payload.json"
         staged.write_text(serialized, encoding="utf-8")
         staged.replace(path)
@@ -105,10 +109,14 @@ def _sample_cache_telemetry(sample_dir: Path) -> dict[str, Any]:
             if not isinstance(row, dict):
                 continue
             mode = row.get("mode")
-            cache_phase = {
-                "warm": "warm-hit-path",
-                "cold": "cold-miss-path",
-            }.get(mode, "unknown")
+            cache_phase = (
+                {
+                    "warm": "warm-hit-path",
+                    "cold": "cold-miss-path",
+                }.get(mode, "unknown")
+                if isinstance(mode, str)
+                else "unknown"
+            )
             rows.append(
                 {
                     "attempt": attempt.get("attempt"),
@@ -171,5 +179,3 @@ def _enrich_summary(
     }
     _write_json(path, summary)
     return summary
-
-

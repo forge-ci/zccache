@@ -5,7 +5,6 @@ import pytest
 
 from ci import benchmark_stats
 
-
 SAMPLE_LOG = """
 ## C Benchmark: 50 .c files, 5 warm trials
 
@@ -154,7 +153,9 @@ def test_parse_benchmark_log_extracts_all_tables():
         "rust-sibling-remap",
     }
 
-    c_warm = [row for row in rows if row["benchmark"] == "c-inline" and row["mode"] == "warm"][0]
+    c_warm = [
+        row for row in rows if row["benchmark"] == "c-inline" and row["mode"] == "warm"
+    ][0]
     assert c_warm["language"] == "c"
     assert c_warm["zccache_vs_bare_ratio"] == 60.0
 
@@ -178,7 +179,10 @@ def test_parse_benchmark_log_extracts_all_tables():
     assert [row["zccache_vs_sccache_ratio"] for row in cpp_remaps] == [1.0, 30.808]
 
     cpp_link = [row for row in rows if row["benchmark"] == "cpp-driver-link"]
-    assert [row["scenario"] for row in cpp_link] == ["Driver link, Cold", "Driver link, Warm"]
+    assert [row["scenario"] for row in cpp_link] == [
+        "Driver link, Cold",
+        "Driver link, Warm",
+    ]
     assert cpp_link[1]["bare_label"] == "Bare clang++"
 
     rust_remap = [row for row in rows if row["benchmark"] == "rust-sibling-remap"][0]
@@ -186,14 +190,18 @@ def test_parse_benchmark_log_extracts_all_tables():
     assert rust_remap["language"] == "rust"
     assert rust_remap["zccache_seconds"] == 0.127
 
-    em_warm = [row for row in rows if row["benchmark"] == "emscripten" and row["mode"] == "warm"][
-        0
-    ]
+    em_warm = [
+        row
+        for row in rows
+        if row["benchmark"] == "emscripten" and row["mode"] == "warm"
+    ][0]
     assert em_warm["language"] == "emscripten"
     assert em_warm["bare_label"] == "Bare em++"
     assert em_warm["zccache_seconds"] == 0.061
 
-    em_remap = [row for row in rows if row["benchmark"] == "emscripten-sibling-remap"][0]
+    em_remap = [row for row in rows if row["benchmark"] == "emscripten-sibling-remap"][
+        0
+    ]
     assert em_remap["mode"] == "warm"
     assert em_remap["language"] == "emscripten"
     assert em_remap["zccache_seconds"] == 0.063
@@ -243,7 +251,9 @@ def test_write_outputs_appends_history_with_cache_fields(tmp_path):
 
     rows = [
         json.loads(line)
-        for line in (tmp_path / "history.jsonl").read_text(encoding="utf-8").splitlines()
+        for line in (tmp_path / "history.jsonl")
+        .read_text(encoding="utf-8")
+        .splitlines()
     ]
     assert len(rows) == 1
     assert rows[0]["sha"] == "abcdef1234567890"
@@ -425,7 +435,9 @@ def test_image_rows_cover_c_cpp_and_rust_stats():
         "Emscripten",
         "Rust",
     }
-    assert any("C inline args - Single-file, Warm" == row["scenario"] for row in image_rows)
+    assert any(
+        "C inline args - Single-file, Warm" == row["scenario"] for row in image_rows
+    )
     assert any(
         row["compact_label"] == "inline args"
         and row["compact_scenario"] == "Single-file"
@@ -445,8 +457,12 @@ def test_image_rows_cover_c_cpp_and_rust_stats():
         "C static-library link - Static archive, Warm" == row["scenario"]
         for row in image_rows
     )
-    assert any("C++ driver link - Driver link, Warm" == row["scenario"] for row in image_rows)
-    assert any("Emscripten link - Wasm link, Warm" == row["scenario"] for row in image_rows)
+    assert any(
+        "C++ driver link - Driver link, Warm" == row["scenario"] for row in image_rows
+    )
+    assert any(
+        "Emscripten link - Wasm link, Warm" == row["scenario"] for row in image_rows
+    )
     assert any(
         "Rust workspace link - Workspace staticlib link, Warm" == row["scenario"]
         for row in image_rows
@@ -584,10 +600,14 @@ def test_chart_value_labels_do_not_overlap(tmp_path, monkeypatch):
         for right_text, right in boxes[index + 1 :]:
             if left[0] < right[2] and right[0] < left[2]:
                 gap = max(left[1] - right[3], right[1] - left[3])
-                assert gap >= 40, f"crowded labels: {left_text!r} and {right_text!r} ({gap}px)"
+                assert gap >= 40, (
+                    f"crowded labels: {left_text!r} and {right_text!r} ({gap}px)"
+                )
 
 
-def test_all_four_final_resolution_images_keep_text_inside_canvas(tmp_path, monkeypatch):
+def test_all_four_final_resolution_images_keep_text_inside_canvas(
+    tmp_path, monkeypatch
+):
     """#1754: layout golden for each language, including long and warm-only rows."""
     pytest.importorskip("PIL")
     from PIL import Image, ImageDraw
@@ -628,9 +648,7 @@ def test_strip_mode_suffix_handles_cold_warm_and_canonical_forms():
     # Mixed case still strips.
     assert f("Build, cold") == "Build"
     # Names that embed __FILE__ should keep their internals.
-    assert (
-        f("Sibling-workspace no __FILE__, Warm") == "Sibling-workspace no __FILE__"
-    )
+    assert f("Sibling-workspace no __FILE__, Warm") == "Sibling-workspace no __FILE__"
     # No marker -> unchanged.
     assert f("Already-canonical scenario") == "Already-canonical scenario"
     # Empty -> empty.
@@ -784,7 +802,9 @@ def test_percent_delta_format_covers_faster_slower_and_missing():
     assert benchmark_stats._format_percent_delta(None) == "n/a"
 
 
-def test_benchmarks_run_and_publish_an_explicit_materialization_chain(tmp_path, monkeypatch):
+def test_benchmarks_run_and_publish_an_explicit_materialization_chain(
+    tmp_path, monkeypatch
+):
     # #1792: the published numbers name the delivery chain they measured.
     env = benchmark_stats.benchmark_env(tmp_path)
     assert env["ZCCACHE_MODE"] == "REFLINK_OR_LINK_OR_COPY"

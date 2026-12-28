@@ -64,7 +64,9 @@ def test_the_stated_crate_count_is_right() -> None:
 def test_the_root_doc_agrees_on_the_crate_count() -> None:
     """`CLAUDE.md` states the same number in its opening sentence, and is loaded
     every session, so it drifts independently."""
-    stated = re.search(r"compiler cache \((\d+) crates\)", ROOT_DOC.read_text(encoding="utf-8"))
+    stated = re.search(
+        r"compiler cache \((\d+) crates\)", ROOT_DOC.read_text(encoding="utf-8")
+    )
     assert stated, "CLAUDE.md no longer states a crate count"
 
     assert int(stated.group(1)) == len(_workspace_members())

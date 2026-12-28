@@ -45,7 +45,7 @@ enum Command {
         #[arg(long)]
         expected_sha256: Option<String>,
         #[arg(long, default_value = "auto")]
-        archive_format: String,
+        archive_format: ArchiveFormat,
         #[arg(long)]
         no_wait: bool,
         #[arg(long)]
@@ -68,7 +68,7 @@ enum Command {
         #[arg(long)]
         expected_sha256: Option<String>,
         #[arg(long, default_value = "auto")]
-        archive_format: String,
+        archive_format: ArchiveFormat,
     },
     Wait {
         url: String,
@@ -179,7 +179,7 @@ fn main() -> std::process::ExitCode {
             let mut request = FetchRequest::new(source, destination);
             request.destination_path_expanded = expanded.map(Into::into);
             request.expected_sha256 = expected_sha256;
-            request.archive_format = parse_archive_format(&archive_format);
+            request.archive_format = archive_format;
             request.wait_mode = if no_wait {
                 WaitMode::NoWait
             } else {
@@ -223,7 +223,7 @@ fn main() -> std::process::ExitCode {
             let mut request = FetchRequest::new(source, destination);
             request.destination_path_expanded = expanded.map(Into::into);
             request.expected_sha256 = expected_sha256;
-            request.archive_format = parse_archive_format(&archive_format);
+            request.archive_format = archive_format;
             match client.exists(&request) {
                 Ok(state) => {
                     print_fetch_state(&state, cli.json);
@@ -451,20 +451,6 @@ fn print_fetch_state(state: &FetchState, json: bool) {
         if let Some(reason) = &state.reason {
             println!("reason={reason}");
         }
-    }
-}
-
-fn parse_archive_format(value: &str) -> ArchiveFormat {
-    match value.to_ascii_lowercase().as_str() {
-        "none" => ArchiveFormat::None,
-        "zst" => ArchiveFormat::Zst,
-        "zip" => ArchiveFormat::Zip,
-        "xz" => ArchiveFormat::Xz,
-        "tar.gz" | "targz" => ArchiveFormat::TarGz,
-        "tar.xz" | "tarxz" => ArchiveFormat::TarXz,
-        "tar.zst" | "tarzst" => ArchiveFormat::TarZst,
-        "7z" | "sevenz" => ArchiveFormat::SevenZip,
-        _ => ArchiveFormat::Auto,
     }
 }
 

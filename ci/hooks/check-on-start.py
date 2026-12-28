@@ -42,10 +42,12 @@ def get_current_fingerprint():
 def save_session_fingerprint(fingerprint):
     SESSION_FINGERPRINT_FILE.parent.mkdir(parents=True, exist_ok=True)
     SESSION_FINGERPRINT_FILE.write_text(
-        json.dumps({
-            "fingerprint": fingerprint,
-            "description": "Captured at session start",
-        })
+        json.dumps(
+            {
+                "fingerprint": fingerprint,
+                "description": "Captured at session start",
+            }
+        )
     )
 
 

@@ -4,7 +4,9 @@ import pytest
 
 from ci import save_cache_policy as policy
 
-GITHUB_ENV = {"ACTIONS_CACHE_URL": "https://artifactcache.actions.githubusercontent.com/abc/"}
+GITHUB_ENV = {
+    "ACTIONS_CACHE_URL": "https://artifactcache.actions.githubusercontent.com/abc/"
+}
 
 
 def _save(mode: str, event: str, env: dict) -> bool:
@@ -44,7 +46,12 @@ def test_local_cache_endpoint_is_local_runner(var: str, url: str) -> None:
 
 @pytest.mark.parametrize(
     "url",
-    ["", "https://results-receiver.actions.githubusercontent.com/", "http://20.1.2.3/", "not a url"],
+    [
+        "",
+        "https://results-receiver.actions.githubusercontent.com/",
+        "http://20.1.2.3/",
+        "not a url",
+    ],
 )
 def test_public_or_missing_cache_endpoint_is_github(url: str) -> None:
     assert policy.detect_runner({"ACTIONS_CACHE_URL": url})[0] == "github"
@@ -78,7 +85,11 @@ def test_log_line_names_runner_and_decision() -> None:
 
 
 def test_main_prints_resolved_value_and_logs_once(capsys) -> None:
-    env = {"INPUT_SAVE_CACHE": "auto", "GITHUB_EVENT_NAME": "pull_request", "ACT": "true"}
+    env = {
+        "INPUT_SAVE_CACHE": "auto",
+        "GITHUB_EVENT_NAME": "pull_request",
+        "ACT": "true",
+    }
     assert policy.main(env) == 0
     out = capsys.readouterr()
     assert out.out.strip() == "true"

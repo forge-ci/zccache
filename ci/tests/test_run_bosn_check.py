@@ -7,7 +7,6 @@ the documented usage string before Bosn gets a chance to run it.
 
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "ci/docker/profile/run_bosn_check.sh"
 
@@ -17,14 +16,14 @@ def test_mode_capture_does_not_embed_braced_usage_text() -> None:
 
     assert 'MODE="${1:-}"' in text
     assert "MODE=${1:?usage:" not in text
-    validation = '''case "${MODE}" in
+    validation = """case "${MODE}" in
     test)
         ;;
     *)
         echo "usage: run_bosn_check.sh {test}" >&2
         exit 2
         ;;
-esac'''
+esac"""
     assert validation in text
     assert text.index(validation) < text.index("seed_soldr_home")
 

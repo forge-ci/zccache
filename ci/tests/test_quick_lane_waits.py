@@ -91,7 +91,7 @@ def test_cleanup_barrier_is_bounded_when_the_api_hangs(tmp_path: Path) -> None:
 
 def test_cleanup_barrier_is_bounded_when_every_call_is_slow(tmp_path: Path) -> None:
     """Each call succeeds just before its timeout and main never settles."""
-    active = f"p\\tCI\\tin_progress\\tnone\\t0"
+    active = "p\\tCI\\tin_progress\\tnone\\t0"
     stubs = {
         "gh": f'case "$2" in */branches/main) echo {SHA};; *) printf "{active}\\n";; esac',
         "sleep": 'echo "wait $1" >> "$LOG"',

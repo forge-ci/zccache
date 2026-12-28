@@ -45,7 +45,10 @@ def test_command_that_fails_warns_and_later_dirs_are_still_removed(tmp_path, cap
 
     assert removed == [good]
     assert not Path(good).exists()
-    assert f"::warning::reclaim_runner_disk: deleting {bad} exited 3" in capsys.readouterr().out
+    assert (
+        f"::warning::reclaim_runner_disk: deleting {bad} exited 3"
+        in capsys.readouterr().out
+    )
 
 
 def test_timeout_on_one_dir_still_deletes_the_next(tmp_path, monkeypatch):
@@ -70,7 +73,10 @@ def test_missing_delete_command_warns_and_does_not_raise(tmp_path, capsys):
     command = (str(tmp_path / "no-such-binary"),)
 
     assert reclaim_mod.reclaim(dirs, GENEROUS_S, GENEROUS_S, command) == []
-    assert "::warning::reclaim_runner_disk: could not run delete" in capsys.readouterr().out
+    assert (
+        "::warning::reclaim_runner_disk: could not run delete"
+        in capsys.readouterr().out
+    )
 
 
 def test_spent_budget_skips_remaining_dirs(tmp_path, capsys):

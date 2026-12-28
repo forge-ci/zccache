@@ -21,10 +21,7 @@ def test_format_stream_line_zero_nanoseconds():
 
 
 def test_format_stream_line_sub_second_nanoseconds():
-    assert (
-        host_diag.format_stream_line(123_456_000, "tick")
-        == "[+00000.123456s] tick"
-    )
+    assert host_diag.format_stream_line(123_456_000, "tick") == "[+00000.123456s] tick"
 
 
 def test_format_stream_line_large_value():
@@ -163,7 +160,9 @@ def test_summarize_journal_empty_in_window_yields_no_aggregate():
         {"ts": 1, "session_id": "s", "outcome": "hit"},
     ]
 
-    summary = host_diag.summarize_journal(records, window_start_ns=100, window_end_ns=200)
+    summary = host_diag.summarize_journal(
+        records, window_start_ns=100, window_end_ns=200
+    )
 
     assert summary["total"] == 1
     assert summary["in_window"] == 0

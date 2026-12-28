@@ -580,7 +580,7 @@ def test_forge_routed_job_may_cook_into_node_cache(tmp_path: Path) -> None:
         "  lint:\n    runs-on: ${{ fromJSON(needs.pool-lint.outputs.runs-on) }}\n"
         "    steps:\n      - run: uv run --no-project python ci/node_cache_domain.py acquire\n"
         f"      - uses: zackees/setup-soldr@{CURRENT}\n        with:\n"
-        f"          prebuild-deps: \"{guard.FORGE_NODE_CACHE_COOK}\"\n"
+        f'          prebuild-deps: "{guard.FORGE_NODE_CACHE_COOK}"\n'
     )
     _workflow(tmp_path, "ci.yml", body)
     (step,) = guard.collect(tmp_path)

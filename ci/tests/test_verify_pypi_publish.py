@@ -17,6 +17,7 @@ import importlib.util
 import json
 import sys
 import urllib.error
+from email.message import Message
 from pathlib import Path
 
 import pytest
@@ -51,8 +52,10 @@ def _json_body(filenames: list[str]) -> bytes:
 
 
 def test_fetch_returns_filenames_from_json(rw) -> None:
-    expected = ["zccache-1.0-cp310-cp310-manylinux_2_17_x86_64.whl",
-                "zccache-1.0-cp310-cp310-win_amd64.whl"]
+    expected = [
+        "zccache-1.0-cp310-cp310-manylinux_2_17_x86_64.whl",
+        "zccache-1.0-cp310-cp310-win_amd64.whl",
+    ]
     captured: list[str] = []
 
     def fake_fetch(url: str) -> bytes:
@@ -68,7 +71,11 @@ def test_fetch_returns_filenames_from_json(rw) -> None:
 def test_fetch_treats_404_as_empty_release(rw) -> None:
     def fake_fetch(_url: str) -> bytes:
         raise urllib.error.HTTPError(
-            url=_url, code=404, msg="Not Found", hdrs=None, fp=None  # type: ignore[arg-type]
+            url=_url,
+            code=404,
+            msg="Not Found",
+            hdrs=Message(),
+            fp=None,
         )
 
     result = rw.fetch_pypi_release_filenames("zccache", "9.9.9", fetch=fake_fetch)
@@ -78,7 +85,11 @@ def test_fetch_treats_404_as_empty_release(rw) -> None:
 def test_fetch_propagates_non_404_http_errors(rw) -> None:
     def fake_fetch(_url: str) -> bytes:
         raise urllib.error.HTTPError(
-            url=_url, code=503, msg="Service Unavailable", hdrs=None, fp=None  # type: ignore[arg-type]
+            url=_url,
+            code=503,
+            msg="Service Unavailable",
+            hdrs=Message(),
+            fp=None,
         )
 
     with pytest.raises(urllib.error.HTTPError):
@@ -108,7 +119,9 @@ def test_verify_returns_immediately_when_all_wheels_visible(rw) -> None:
         sleep=lambda s: sleeps.append(s),
     )
 
-    assert len(fetches) == 1, "should not poll twice when everything visible on first try"
+    assert len(fetches) == 1, (
+        "should not poll twice when everything visible on first try"
+    )
     assert sleeps == [], "should not sleep when first poll succeeds"
 
 
@@ -223,7 +236,11 @@ def test_verify_tolerates_initial_404(rw) -> None:
         state["calls"] += 1
         if state["calls"] == 1:
             raise urllib.error.HTTPError(
-                url=_url, code=404, msg="Not Found", hdrs=None, fp=None  # type: ignore[arg-type]
+                url=_url,
+                code=404,
+                msg="Not Found",
+                hdrs=Message(),
+                fp=None,
             )
         return _json_body(expected)
 

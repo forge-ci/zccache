@@ -342,15 +342,12 @@ fn restore_manifest_artifacts(
 }
 
 fn restore_verify_blake3_enabled() -> bool {
-    zccache_core::config::EnvKey::ZccacheRustPlanRestoreVerifyBlake3
-        .var()
-        .ok()
-        .is_some_and(|value| {
-            matches!(
-                value.trim().to_ascii_lowercase().as_str(),
-                "1" | "true" | "yes" | "on"
-            )
-        })
+    zccache_core::config::is_truthy(
+        zccache_core::config::EnvKey::ZccacheRustPlanRestoreVerifyBlake3
+            .var()
+            .ok()
+            .as_deref(),
+    )
 }
 
 enum RestoreArtifactOutcome {
