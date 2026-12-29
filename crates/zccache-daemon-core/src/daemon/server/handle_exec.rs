@@ -37,7 +37,7 @@ static EXEC_STAGE_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::Ato
 pub(super) struct ExecStagedPlan {
     outputs: Vec<(NormalizedPath, NormalizedPath)>,
     rewritten_args: Vec<String>,
-    root: PathBuf,
+    root: NormalizedPath,
 }
 
 impl ExecStagedPlan {
@@ -53,7 +53,7 @@ impl ExecStagedPlan {
         if output_files.is_empty() {
             return StagedPlanOutcome::Unsupported(StagedPlanReason::NoDeclaredOutputs);
         }
-        let root = staging_dir.join(format!(
+        let root = NormalizedPath::new(staging_dir).join(format!(
             ".exec-{}-{}",
             std::process::id(),
             EXEC_STAGE_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
@@ -68,11 +68,11 @@ impl ExecStagedPlan {
             let mut outputs = Vec::with_capacity(output_files.len());
             let mut rewritten_args = args.to_vec();
             for declared in output_files {
-                let requested: NormalizedPath = absolutize(declared.as_path(), cwd).into();
+                let requested = absolutize(declared.as_path(), cwd);
                 let Some(filename) = requested.file_name() else {
                     return StagedPlanOutcome::Unsupported(StagedPlanReason::OutputMissingFilename);
                 };
-                let staged: NormalizedPath = root.join(filename).into();
+                let staged = root.join(filename);
                 if outputs
                     .iter()
                     .any(|(_, existing): &(NormalizedPath, NormalizedPath)| existing == &staged)
@@ -251,7 +251,7 @@ pub(super) async fn handle_generic_tool_exec(
     //    from the tool's perspective.
     let mut input_pairs: Vec<(String, ContentHash)> = Vec::with_capacity(input_files.len());
     for input in input_files {
-        let abs: PathBuf = absolutize(input.as_path(), cwd);
+        let abs = absolutize(input.as_path(), cwd);
         let hash = match hash_file_via_cache(state, &abs) {
             Some(h) => h,
             None => {
@@ -649,7 +649,7 @@ fn snapshot_output_files(
     let mut cache_outputs: Vec<ArtifactOutput> = Vec::with_capacity(output_files.len());
     let mut all_captured = true;
     for (declared, actual) in output_files.iter().zip(actual_paths) {
-        let abs: PathBuf = absolutize(actual.as_path(), cwd);
+        let abs = absolutize(actual.as_path(), cwd);
         match std::fs::read(&abs) {
             Ok(bytes) => {
                 let payload = ArtifactPayload::Bytes(Arc::new(bytes));
@@ -692,7 +692,7 @@ async fn try_exec_cache_hit(
     };
     let work_state = Arc::clone(state);
     let key_hex = key_hex.to_owned();
-    let cwd = cwd.to_path_buf();
+    let cwd = NormalizedPath::new(cwd);
     let output_files = output_files.to_vec();
     match state
         .launch_blocking_with_root(root, move || {
@@ -745,7 +745,7 @@ fn try_exec_cache_hit_blocking(
         let abs: NormalizedPath = if declared.as_path().is_absolute() {
             declared.clone()
         } else {
-            cwd.join(declared.as_path()).into()
+            NormalizedPath::new(cwd).join(declared.as_path())
         };
         paired.push((abs, payload));
     }
@@ -914,17 +914,16 @@ pub(super) async fn store_exec_artifact_with_handoff_gate(
 
 // ─── Path normalization ─────────────────────────────────────────────────
 
-fn absolutize(p: &Path, cwd: &Path) -> PathBuf {
+fn absolutize(p: &Path, cwd: &Path) -> NormalizedPath {
     if p.is_absolute() {
-        p.to_path_buf()
+        NormalizedPath::new(p)
     } else {
-        cwd.join(p)
+        NormalizedPath::new(cwd).join(p)
     }
 }
 
 fn absolutize_norm(p: &NormalizedPath, cwd: &Path) -> NormalizedPath {
-    let ap = absolutize(p.as_path(), cwd);
-    NormalizedPath::from(ap.as_path())
+    absolutize(p.as_path(), cwd)
 }
 
 /// Stable forward-slash-only path representation for use in cache keys.

@@ -173,7 +173,10 @@ pub fn parse_show_includes(stderr: &[u8], source: &Path, cwd: &Path) -> (ScanRes
                     let abs_path = if dep_path.is_absolute() {
                         canonicalize_path(dep_path, cwd)
                     } else {
-                        canonicalize_path(&cwd.join(dep_path), cwd)
+                        canonicalize_path(
+                            &zccache_core::NormalizedPath::new(cwd).join(dep_path),
+                            cwd,
+                        )
                     };
 
                     if abs_path != source_canonical && seen.insert(abs_path.clone()) {

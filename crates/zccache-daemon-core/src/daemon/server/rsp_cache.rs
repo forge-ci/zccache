@@ -53,7 +53,7 @@ pub(super) fn expand_args_cached(
             let resolved: NormalizedPath = if Path::new(filename).is_absolute() {
                 filename.into()
             } else {
-                cwd.join(filename).into()
+                NormalizedPath::new(cwd).join(filename)
             };
 
             match expand_rsp_arg_cached(state, &resolved, family) {
@@ -76,13 +76,11 @@ pub(super) fn expand_rsp_arg_cached(
     resolved: &Path,
     family: crate::compiler::CompilerFamily,
 ) -> Result<Vec<String>, ResponseFileError> {
-    let canonical: NormalizedPath = resolved
-        .canonicalize()
-        .map_err(|source| ResponseFileError::ReadError {
+    let canonical =
+        NormalizedPath::canonicalize(resolved).map_err(|source| ResponseFileError::ReadError {
             path: resolved.into(),
             source,
-        })?
-        .into();
+        })?;
 
     if let Some(cached) = state.rsp_cache.get(&canonical) {
         let fresh = cached.family == family
@@ -129,13 +127,11 @@ pub(super) fn expand_rsp_recursive(
         return Err(ResponseFileError::TooDeep { path: path.into() });
     }
 
-    let canonical: NormalizedPath = path
-        .canonicalize()
-        .map_err(|e| ResponseFileError::ReadError {
+    let canonical =
+        NormalizedPath::canonicalize(path).map_err(|e| ResponseFileError::ReadError {
             path: path.into(),
             source: e,
-        })?
-        .into();
+        })?;
 
     if !seen.insert(canonical.clone()) {
         return Err(ResponseFileError::CircularReference {
@@ -177,7 +173,7 @@ pub(super) fn expand_rsp_recursive(
             let child_path: NormalizedPath = if Path::new(filename).is_absolute() {
                 filename.into()
             } else {
-                base_dir.join(filename).into()
+                NormalizedPath::new(base_dir).join(filename)
             };
             expanded.extend(expand_rsp_recursive(
                 state,

@@ -11,8 +11,8 @@ impl OutputScope {
     pub(in crate::daemon::server) fn for_state(state: &SharedState) -> io::Result<Self> {
         Ok(Self {
             cache_roots: Arc::from([
-                NormalizedPath::from(std::fs::canonicalize(&state.cache_dir)?),
-                NormalizedPath::from(std::fs::canonicalize(state.staging.path())?),
+                NormalizedPath::canonicalize(&state.cache_dir)?,
+                NormalizedPath::canonicalize(state.staging.path())?,
             ]),
         })
     }
@@ -136,12 +136,12 @@ fn resolve_destination(path: &Path) -> io::Result<NormalizedPath> {
     let mut existing = path;
     let mut suffix = Vec::new();
     loop {
-        match std::fs::canonicalize(existing) {
+        match NormalizedPath::canonicalize(existing) {
             Ok(mut resolved) => {
                 for component in suffix.into_iter().rev() {
-                    resolved.push(component);
+                    resolved = resolved.join(component);
                 }
-                return Ok(resolved.into());
+                return Ok(resolved);
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 let name = existing.file_name().ok_or(error)?;

@@ -59,7 +59,9 @@ pub fn rust_plan_identity_hash(plan: &RustArtifactPlanV1) -> String {
 /// Bundle directory for a plan cache key.
 #[must_use]
 pub fn rust_plan_bundle_dir(cache_dir: &Path, cache_key: &str) -> NormalizedPath {
-    NormalizedPath::new(cache_dir.join("rust-plan").join(cache_key))
+    NormalizedPath::new(cache_dir)
+        .join("rust-plan")
+        .join(cache_key)
 }
 
 /// Stamp `cache_dir` so `zccache clear` and the retired-store sweep of
@@ -252,7 +254,7 @@ fn restore_manifest_artifacts(
     summary: &mut RustPlanSummary,
     allow_overwrite_existing: bool,
 ) -> Result<(), RustPlanError> {
-    let files_dir = bundle_dir.join(BUNDLE_FILES_DIR);
+    let files_dir = NormalizedPath::new(bundle_dir).join(BUNDLE_FILES_DIR);
     for deleted_path in &manifest.deleted_paths {
         let dst = match safe_join(plan.target_dir.as_path(), deleted_path) {
             Ok(path) => path,
@@ -731,7 +733,7 @@ fn remove_tree(path: &Path) -> std::io::Result<()> {
 fn clear_readonly(path: &Path) -> std::io::Result<()> {
     for entry in std::fs::read_dir(path)? {
         let entry = entry?;
-        let child = entry.path();
+        let child = NormalizedPath::from_dir_entry(&entry);
         if entry.file_type()?.is_dir() {
             clear_readonly(&child)?;
         } else {

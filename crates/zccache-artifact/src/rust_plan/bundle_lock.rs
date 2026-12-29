@@ -56,9 +56,9 @@ pub(super) fn abandoned_removals(parent: &Path) -> Vec<(NormalizedPath, OwnedFil
         .filter_map(|entry| {
             let name = entry.file_name();
             let key = name.to_str()?.strip_suffix(".removing")?;
-            let file = open_for_lock(&lock_path(&parent.join(key))).ok()?;
+            let file = open_for_lock(&lock_path(&NormalizedPath::new(parent).join(key))).ok()?;
             let lock = kernal_api::platform::fs::try_lock_exclusive_owned(file).ok()?;
-            Some((NormalizedPath::new(entry.path()), lock))
+            Some((NormalizedPath::from_dir_entry(&entry), lock))
         })
         .collect()
 }

@@ -196,13 +196,13 @@ pub fn resolve_include(
     match &directive.kind {
         IncludeKind::Quoted => {
             // 1. Directory of the including file.
-            let candidate = including_file_dir.join(&directive.path);
+            let candidate = NormalizedPath::new(including_file_dir).join(&directive.path);
             if candidate.is_file() {
                 return Some(normalize(&candidate));
             }
             // 2. Search paths for quoted includes.
             for dir in search.quoted_search_dirs() {
-                let candidate = dir.join(&directive.path);
+                let candidate = NormalizedPath::new(dir).join(&directive.path);
                 if candidate.is_file() {
                     return Some(normalize(&candidate));
                 }
@@ -211,7 +211,7 @@ pub fn resolve_include(
         }
         IncludeKind::AngleBracket => {
             for dir in search.angle_search_dirs() {
-                let candidate = dir.join(&directive.path);
+                let candidate = NormalizedPath::new(dir).join(&directive.path);
                 if candidate.is_file() {
                     return Some(normalize(&candidate));
                 }
@@ -255,7 +255,7 @@ fn resolve_include_next<'a>(
         .map(|(index, _)| index);
     let start = current_root.map_or(0, |index| index + 1);
     dirs.into_iter().skip(start).find_map(|dir| {
-        let candidate = dir.join(path);
+        let candidate = NormalizedPath::new(dir).join(path);
         candidate.is_file().then(|| normalize(&candidate))
     })
 }
@@ -516,10 +516,8 @@ fn try_normalize(path: &Path) -> Option<NormalizedPath> {
     // Use canonicalize which resolves symlinks and produces an absolute path.
     // On Windows, canonicalize produces \\?\ extended-length paths which must
     // be stripped to match the watcher's path format for journal lookups.
-    let p = path.canonicalize().ok()?;
-    Some(NormalizedPath::new(
-        zccache_core::path::strip_verbatim_prefix(&p),
-    ))
+    let p = NormalizedPath::canonicalize(path).ok()?;
+    Some(zccache_core::path::strip_verbatim_prefix(&p))
 }
 
 #[cfg(test)]

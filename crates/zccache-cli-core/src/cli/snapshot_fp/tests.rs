@@ -1,5 +1,6 @@
 use super::*;
 use std::io::Write;
+use std::path::PathBuf;
 
 fn write(path: &Path, content: &str) {
     if let Some(p) = path.parent() {

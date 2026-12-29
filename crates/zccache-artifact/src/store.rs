@@ -302,7 +302,7 @@ impl ArtifactStore {
             // Deferred loading fills holes without overwriting a live publication.
             self.entries.entry(key).or_insert(value);
         }
-        if legacy_loaded || self.path.as_path().with_extension("entries").exists() {
+        if legacy_loaded || self.path.with_extension("entries").exists() {
             self.migration_requested
                 .store(true, std::sync::atomic::Ordering::Release);
         }
@@ -440,7 +440,7 @@ impl ArtifactStore {
         // durable. Restored on failure, since nothing was actually persisted.
         self.dirty
             .store(false, std::sync::atomic::Ordering::Relaxed);
-        let result = if self.path.as_path().with_extension("entries").exists() {
+        let result = if self.path.with_extension("entries").exists() {
             self.checkpoint_incremental_locked()
         } else {
             self.flush_locked()
@@ -496,7 +496,6 @@ impl ArtifactStore {
             .unwrap_or_else(|| "index.bin".into());
         let tmp = self
             .path
-            .as_path()
             .with_file_name(format!(".{name}.tmp-{}", std::process::id()));
         let target = self.path.as_path();
         let result = write_atomic(&tmp, target, &bytes);

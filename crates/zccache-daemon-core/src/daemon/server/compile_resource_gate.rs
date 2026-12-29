@@ -388,9 +388,9 @@ pub(super) fn requires_exclusive_access_from_args(
         })
         .any(|path| {
             let source = if path.is_absolute() {
-                path.to_path_buf()
+                crate::core::NormalizedPath::new(path)
             } else {
-                cwd.join(path)
+                crate::core::NormalizedPath::new(cwd).join(path)
             };
             requires_exclusive_access(family, args, &source)
         })

@@ -151,18 +151,18 @@ fn find_daemon_binary() -> Result<Option<NormalizedPath>, String> {
                         dest.display()
                     )
                 })?;
-            return Ok(deployed.map(Into::into));
+            return Ok(deployed);
         }
 
-        if let Some(dir) = exe.parent() {
+        if let Some(dir) = exe.parent_normalized() {
             let candidate = dir.join(&name);
             if candidate.exists() {
-                return Ok(Some(candidate.into()));
+                return Ok(Some(candidate));
             }
         }
     }
 
-    Ok(crate::platform::executable::find_on_path(&name).map(Into::into))
+    Ok(crate::platform::executable::find_on_path(&name))
 }
 
 #[cfg(feature = "cli")]
@@ -175,7 +175,7 @@ fn is_multicall_host(exe: &Path) -> bool {
 fn materialize_multicall_download_daemon(
     exe: &Path,
     dest: &Path,
-) -> Result<Option<std::path::PathBuf>, std::io::Error> {
+) -> Result<Option<NormalizedPath>, std::io::Error> {
     if !is_multicall_host(exe) {
         return Ok(None);
     }

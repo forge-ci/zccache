@@ -111,7 +111,7 @@ fn run(cli: Cli) -> Result<ExitCode, FingerprintError> {
 }
 
 fn run_check(
-    cache_file: &Path,
+    cache_file: &NormalizedPath,
     cache_type: &CacheType,
     root: &Path,
     ext: &[String],
@@ -120,8 +120,8 @@ fn run_check(
 ) -> Result<ExitCode, FingerprintError> {
     // Try dir-mtime fast-path first (no file walking needed).
     let fast = match cache_type {
-        CacheType::Hash => HashCache::new(cache_file.to_path_buf()).try_skip_fast(root)?,
-        CacheType::TwoLayer => TwoLayerCache::new(cache_file.to_path_buf()).try_skip_fast(root)?,
+        CacheType::Hash => HashCache::new(cache_file.clone()).try_skip_fast(root)?,
+        CacheType::TwoLayer => TwoLayerCache::new(cache_file.clone()).try_skip_fast(root)?,
     };
     if let Some(decision) = fast {
         eprintln!("{decision}");
@@ -146,8 +146,8 @@ fn run_check(
     eprintln!("scanned {} files from {}", files.len(), root.display());
 
     let decision = match cache_type {
-        CacheType::Hash => HashCache::new(cache_file.to_path_buf()).check(&files)?,
-        CacheType::TwoLayer => TwoLayerCache::new(cache_file.to_path_buf()).check(&files)?,
+        CacheType::Hash => HashCache::new(cache_file.clone()).check(&files)?,
+        CacheType::TwoLayer => TwoLayerCache::new(cache_file.clone()).check(&files)?,
     };
 
     eprintln!("{decision}");
@@ -160,7 +160,7 @@ fn run_check(
 }
 
 fn run_mark(
-    cache_file: &Path,
+    cache_file: &NormalizedPath,
     cache_type: &CacheType,
     success: bool,
 ) -> Result<ExitCode, FingerprintError> {
@@ -172,24 +172,23 @@ fn run_mark(
         _ => cache_type.clone(),
     };
     match (&cache_type, success) {
-        (CacheType::Hash, true) => HashCache::new(cache_file.to_path_buf()).mark_success()?,
-        (CacheType::Hash, false) => HashCache::new(cache_file.to_path_buf()).mark_failure()?,
-        (CacheType::TwoLayer, true) => {
-            TwoLayerCache::new(cache_file.to_path_buf()).mark_success()?
-        }
-        (CacheType::TwoLayer, false) => {
-            TwoLayerCache::new(cache_file.to_path_buf()).mark_failure()?
-        }
+        (CacheType::Hash, true) => HashCache::new(cache_file.clone()).mark_success()?,
+        (CacheType::Hash, false) => HashCache::new(cache_file.clone()).mark_failure()?,
+        (CacheType::TwoLayer, true) => TwoLayerCache::new(cache_file.clone()).mark_success()?,
+        (CacheType::TwoLayer, false) => TwoLayerCache::new(cache_file.clone()).mark_failure()?,
     }
     let label = if success { "success" } else { "failure" };
     eprintln!("marked {label}");
     Ok(ExitCode::SUCCESS)
 }
 
-fn run_invalidate(cache_file: &Path, cache_type: &CacheType) -> Result<ExitCode, FingerprintError> {
+fn run_invalidate(
+    cache_file: &NormalizedPath,
+    cache_type: &CacheType,
+) -> Result<ExitCode, FingerprintError> {
     match cache_type {
-        CacheType::Hash => HashCache::new(cache_file.to_path_buf()).invalidate()?,
-        CacheType::TwoLayer => TwoLayerCache::new(cache_file.to_path_buf()).invalidate()?,
+        CacheType::Hash => HashCache::new(cache_file.clone()).invalidate()?,
+        CacheType::TwoLayer => TwoLayerCache::new(cache_file.clone()).invalidate()?,
     }
     eprintln!("cache invalidated");
     Ok(ExitCode::SUCCESS)

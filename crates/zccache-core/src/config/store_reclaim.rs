@@ -59,7 +59,7 @@ const LEFTOVER_PREFIX: &str = ".reclaim-";
 /// # Errors
 /// Returns any I/O error from creating the marker or setting its mtime.
 pub fn touch_fetch_activity_marker(store: &Path) -> io::Result<()> {
-    touch_cli_cache_marker(&store.join(FETCH_DIR_NAME))
+    touch_cli_cache_marker(&NormalizedPath::new(store).join(FETCH_DIR_NAME))
 }
 
 /// Record that a CLI is using the cache in `cache_dir`, creating it.
@@ -72,7 +72,7 @@ pub fn touch_cli_cache_marker(cache_dir: &Path) -> io::Result<()> {
         .create(true)
         .write(true)
         .truncate(true)
-        .open(cache_dir.join(FETCH_LAST_USED_MARKER_FILE))?;
+        .open(NormalizedPath::new(cache_dir).join(FETCH_LAST_USED_MARKER_FILE))?;
     file.set_modified(SystemTime::now())
 }
 
@@ -93,9 +93,9 @@ pub(super) fn rust_artifact_dirs(store: &Path) -> io::Result<Vec<NormalizedPath>
         match std::fs::read_dir(root.join("daemon-state")) {
             Ok(entries) => {
                 for entry in entries {
-                    dirs.push(NormalizedPath::new(
-                        entry?.path().join(RUST_ARTIFACTS_DIR_NAME),
-                    ));
+                    dirs.push(
+                        NormalizedPath::from_dir_entry(&entry?).join(RUST_ARTIFACTS_DIR_NAME),
+                    );
                 }
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -109,11 +109,14 @@ pub(super) fn rust_artifact_dirs(store: &Path) -> io::Result<Vec<NormalizedPath>
 /// Whether the sweep may reclaim the `fetch/` cache of `root`: its marker is
 /// `max_age` old, or it has none and was first seen 30 days ago.
 pub(super) fn fetch_reclaimable(root: &Path, now: SystemTime, max_age: Duration) -> bool {
-    let marker = root.join(FETCH_DIR_NAME).join(FETCH_LAST_USED_MARKER_FILE);
+    let root_norm = NormalizedPath::new(root);
+    let marker = root_norm
+        .join(FETCH_DIR_NAME)
+        .join(FETCH_LAST_USED_MARKER_FILE);
     if may_exist(&marker) {
         !marker_in_use(&marker, now, max_age, true)
     } else {
-        let first_seen = root.join(FETCH_FIRST_SEEN_MARKER_FILE);
+        let first_seen = root_norm.join(FETCH_FIRST_SEEN_MARKER_FILE);
         !marker_in_use(&first_seen, now, UNMARKED_FETCH_GRACE, true)
     }
 }
@@ -122,8 +125,14 @@ pub(super) fn fetch_reclaimable(root: &Path, now: SystemTime, max_age: Duration)
 /// that the cleanup keeps for now, so their bytes cannot be reclaimed.
 #[must_use]
 pub fn retained_cache_dirs(tree: &Path, now: SystemTime, max_age: Duration) -> Vec<NormalizedPath> {
-    let stamped =
-        |dir: &Path| marker_in_use(&dir.join(FETCH_LAST_USED_MARKER_FILE), now, max_age, false);
+    let stamped = |dir: &Path| {
+        marker_in_use(
+            &NormalizedPath::new(dir).join(FETCH_LAST_USED_MARKER_FILE),
+            now,
+            max_age,
+            false,
+        )
+    };
     if stamped(tree) {
         return vec![NormalizedPath::new(tree)];
     }
@@ -175,7 +184,7 @@ pub(super) fn fetch_in_use(
     max_age: Duration,
     unmarked: bool,
 ) -> bool {
-    let fetch = root.join(FETCH_DIR_NAME);
+    let fetch = NormalizedPath::new(root).join(FETCH_DIR_NAME);
     match std::fs::symlink_metadata(&fetch) {
         Ok(_) => marker_in_use(
             &fetch.join(FETCH_LAST_USED_MARKER_FILE),
@@ -190,8 +199,9 @@ pub(super) fn fetch_in_use(
 /// The directories of `store` that can each have their own user: the store
 /// itself and every `scopes/<id>`.
 pub(super) fn store_roots(store: &Path) -> io::Result<Vec<NormalizedPath>> {
-    let mut roots = vec![NormalizedPath::new(store)];
-    let scopes = store.join(SCOPES_DIR);
+    let store_norm = NormalizedPath::new(store);
+    let mut roots = vec![store_norm.clone()];
+    let scopes = store_norm.join(SCOPES_DIR);
     match kernal_api::platform::fs::classify(&scopes) {
         Ok(LinkKind::Regular) => {}
         Ok(_) => return Ok(roots),
@@ -201,7 +211,7 @@ pub(super) fn store_roots(store: &Path) -> io::Result<Vec<NormalizedPath>> {
     for entry in std::fs::read_dir(&scopes)? {
         let entry = entry?;
         if entry.file_type()?.is_dir() {
-            roots.push(entry.path().into());
+            roots.push(NormalizedPath::from_dir_entry(&entry));
         }
     }
     Ok(roots)
@@ -284,7 +294,8 @@ pub(super) fn remove_aside(
 ) -> Removal {
     static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
-    let Ok(_reclaim) = try_lock_file(&top.join(RECLAIM_LOCK_FILE_NAME)) else {
+    let top_norm = NormalizedPath::new(top);
+    let Ok(_reclaim) = try_lock_file(&top_norm.join(RECLAIM_LOCK_FILE_NAME)) else {
         return Removal::InUse;
     };
     if crate::host::is_windows() {
@@ -294,7 +305,7 @@ pub(super) fn remove_aside(
     }
     #[cfg(test)]
     hook::fire(path);
-    let aside = top.join(format!(
+    let aside = top_norm.join(format!(
         "{LEFTOVER_PREFIX}{}-{}",
         std::process::id(),
         SEQUENCE.fetch_add(1, Ordering::Relaxed)
@@ -337,12 +348,12 @@ pub(super) fn remove_leftovers(top: &Path) {
         .flatten()
         .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
         .filter(|entry| is_reclaim_leftover_name(&entry.file_name().to_string_lossy()))
-        .map(|entry| entry.path().into())
+        .map(|entry| NormalizedPath::from_dir_entry(&entry))
         .collect();
     if leftovers.is_empty() {
         return;
     }
-    let Ok(_reclaim) = try_lock_file(&top.join(RECLAIM_LOCK_FILE_NAME)) else {
+    let Ok(_reclaim) = try_lock_file(&NormalizedPath::new(top).join(RECLAIM_LOCK_FILE_NAME)) else {
         return;
     };
     for leftover in leftovers {
@@ -382,7 +393,7 @@ fn any_cli_cache_in_use(store: &Path) -> bool {
     let now = SystemTime::now();
     let stamped = |dir: &Path| {
         marker_in_use(
-            &dir.join(FETCH_LAST_USED_MARKER_FILE),
+            &NormalizedPath::new(dir).join(FETCH_LAST_USED_MARKER_FILE),
             now,
             FETCH_IDLE_AGE,
             false,

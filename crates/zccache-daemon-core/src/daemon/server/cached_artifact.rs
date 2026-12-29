@@ -464,7 +464,7 @@ pub(super) fn migrate_meta_files(
     let meta_paths: Vec<NormalizedPath> = match std::fs::read_dir(artifact_dir) {
         Ok(entries) => entries
             .flatten()
-            .map(|e| e.path().into())
+            .map(|e| NormalizedPath::from_dir_entry(&e))
             .filter(|p: &NormalizedPath| p.extension().and_then(|e| e.to_str()) == Some("meta"))
             .collect(),
         Err(_) => return (0, retired),

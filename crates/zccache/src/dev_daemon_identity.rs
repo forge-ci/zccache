@@ -5,6 +5,7 @@ use std::io;
 use std::path::Path;
 
 use crate::core::config::EnvKey;
+use crate::core::NormalizedPath;
 
 const HASH_PREFIX_BYTES: usize = 8;
 
@@ -33,7 +34,7 @@ where
     let Some(before) = file_identity(exe) else {
         return hash();
     };
-    let memo = memo_dir.join(memo_file_name(exe));
+    let memo = NormalizedPath::new(memo_dir).join(memo_file_name(exe));
     if let Some(digest) = read_memo(&memo, &before) {
         return Ok(digest);
     }
@@ -163,7 +164,7 @@ pub fn initialize() -> io::Result<()> {
         return Ok(());
     }
 
-    let current_exe = kernal_api::platform::executable::current_image().map_err(|error| {
+    let current_exe = NormalizedPath::current_image().map_err(|error| {
         io::Error::new(
             error.kind(),
             format!("cannot locate the development zccache executable: {error}"),

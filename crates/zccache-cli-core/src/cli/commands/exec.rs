@@ -99,7 +99,7 @@ pub(crate) fn cmd_exec(params: ExecParams) -> ExitCode {
     // depends only on what the caller declared.
     let env_pairs = zccache_core::config::DeclaredInputs::snapshot(&input_env);
 
-    let cwd_norm: NormalizedPath = std::env::current_dir().unwrap_or_default().into();
+    let cwd_norm = NormalizedPath::current_dir().unwrap_or_default();
 
     // Issue #837: expand `--input-file-list` / `--input-file-stdin` into the
     // same path set as repeated `--input-file`. This is purely a delivery
@@ -244,10 +244,10 @@ fn resolve_tool_path(tool: &str) -> Option<NormalizedPath> {
         return Some(absolute_path(tool));
     }
     let path_env = zccache_core::config::EnvKey::Path.get_os()?;
-    for dir in std::env::split_paths(&path_env) {
+    for dir in split_env_paths(&path_env) {
         let candidate = dir.join(tool);
         if candidate.is_file() {
-            return Some(candidate.into());
+            return Some(candidate);
         }
         // Windows: try common executable extensions when the user didn't
         // type one. Mirrors what cmd.exe / PowerShell expand.
@@ -255,12 +255,19 @@ fn resolve_tool_path(tool: &str) -> Option<NormalizedPath> {
             for ext in [".exe", ".bat", ".cmd"] {
                 let with_ext = dir.join(format!("{tool}{ext}"));
                 if with_ext.is_file() {
-                    return Some(with_ext.into());
+                    return Some(with_ext);
                 }
             }
         }
     }
     None
+}
+
+#[allow(unknown_lints, ban_std_pathbuf)]
+fn split_env_paths(path_env: &std::ffi::OsStr) -> Vec<NormalizedPath> {
+    std::env::split_paths(path_env)
+        .map(NormalizedPath::new)
+        .collect()
 }
 
 fn parse_hex_32(s: &str) -> Option<[u8; 32]> {

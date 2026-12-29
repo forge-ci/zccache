@@ -36,7 +36,7 @@ pub const STORE_LOCK: &str = ".store.lock";
 
 /// `<artifact_dir>/.staged-v2`.
 pub fn staged_root(artifact_dir: &Path) -> NormalizedPath {
-    artifact_dir.join(STAGED_ROOT).into()
+    NormalizedPath::new(artifact_dir).join(STAGED_ROOT)
 }
 
 /// Whether the entry at `path` is a symlink (unix) or any reparse point
@@ -99,7 +99,7 @@ fn open_store_lock(root: &Path) -> io::Result<File> {
         .write(true)
         .create(true)
         .truncate(false)
-        .open(root.join(STORE_LOCK))
+        .open(NormalizedPath::new(root).join(STORE_LOCK))
 }
 
 /// Shared (reader) ownership of the staged store.

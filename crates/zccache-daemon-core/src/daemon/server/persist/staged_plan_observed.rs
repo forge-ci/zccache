@@ -34,14 +34,14 @@ impl StagedCompilePlan {
             };
             let mut prefix = declared_name.to_os_string();
             prefix.push(".");
-            let candidates: Vec<_> = std::fs::read_dir(&self.root)?
+            let candidates: Vec<NormalizedPath> = std::fs::read_dir(&self.root)?
                 .filter_map(Result::ok)
-                .map(|entry| entry.path())
+                .map(|entry| NormalizedPath::from_dir_entry(&entry))
                 .filter(|path| {
                     path.is_file()
                         && !declared_staged_paths
                             .iter()
-                            .any(|declared| declared.as_path() == path)
+                            .any(|declared| declared.as_path() == path.as_path())
                         && path.file_name().is_some_and(|name| {
                             name.to_string_lossy()
                                 .starts_with(prefix.to_string_lossy().as_ref())
@@ -55,10 +55,10 @@ impl StagedCompilePlan {
             let Some(observed_name) = observed.file_name() else {
                 continue;
             };
-            output.staged = observed.into();
-            output.requested = output.requested.parent().map_or_else(
+            output.staged = observed.clone();
+            output.requested = output.requested.parent_normalized().map_or_else(
                 || output.requested.clone(),
-                |parent| parent.join(observed_name).into(),
+                |parent| parent.join(observed_name),
             );
         }
         Ok(())

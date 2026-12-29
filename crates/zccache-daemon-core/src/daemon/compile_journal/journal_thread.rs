@@ -180,7 +180,7 @@ pub(super) fn journal_thread(
 /// Returns the new file handle and initial size, or `None` on failure.
 pub(super) fn rotate_journal(path: &Path) -> Option<(std::fs::File, u64)> {
     let ts = super::log_io::format_timestamp(std::time::SystemTime::now()).replace(':', "-");
-    let rotated = path.with_file_name(format!("compile_journal.jsonl.{ts}"));
+    let rotated = NormalizedPath::new(path).with_file_name(format!("compile_journal.jsonl.{ts}"));
     // Rename current file to rotated name.
     if fs::rename(path, &rotated).is_err() {
         return None;
@@ -204,7 +204,7 @@ pub(super) fn gc_journal_files(path: &Path) {
         .filter_map(|e| {
             let name = e.file_name().to_string_lossy().into_owned();
             if name.starts_with("compile_journal.jsonl.") {
-                Some(e.path().into())
+                Some(NormalizedPath::from_dir_entry(&e))
             } else {
                 None
             }

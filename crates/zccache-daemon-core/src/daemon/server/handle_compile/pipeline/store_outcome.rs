@@ -117,11 +117,10 @@ async fn collect_compile_outputs_blocking(
                             size: metadata.len(),
                         });
                     } else if metadata.is_dir() {
-                        let Some(parent) = path.parent() else {
+                        let Some(parent) = path.parent_normalized() else {
                             continue;
                         };
-                        let archive_path: NormalizedPath =
-                            parent.join(format!(".zccache-dir-{name}.bundle")).into();
+                        let archive_path = parent.join(format!(".zccache-dir-{name}.bundle"));
                         let archive_size = crate::daemon::server::persist::pack_directory_output(
                             path.as_path(),
                             archive_path.as_path(),

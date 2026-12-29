@@ -48,10 +48,10 @@
 //!   cache entries don't collide with the new key layout.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::ExitCode;
 
-use crate::core::config;
+use crate::core::{config, NormalizedPath};
 
 /// Cache-key version. **v3 bump (issue #710)** invalidates v2 entries that
 /// had captured the *entire* build dir (including built `*.pch`, `*.obj`,
@@ -106,9 +106,9 @@ pub(crate) fn input_env_names(extra_input_env: &[String]) -> Vec<String> {
 const MESON_INPUT_FILENAMES: &[&str] = &["meson.build", "meson.options", "meson_options.txt"];
 
 pub(crate) fn cmd_configure(
-    source_dir: PathBuf,
-    build_dir: PathBuf,
-    meson_bin: Option<PathBuf>,
+    source_dir: NormalizedPath,
+    build_dir: NormalizedPath,
+    meson_bin: Option<NormalizedPath>,
     extra_input_env: Vec<String>,
     extra_input_file: Vec<String>,
     no_walk: bool,
@@ -125,7 +125,7 @@ pub(crate) fn cmd_configure(
     // the `\\?\` UNC prefix that subprocesses generally don't like.
     let source_abs = absolutise(&source_dir);
     let build_abs = absolutise(&build_dir);
-    let meson_bin = meson_bin.unwrap_or_else(|| PathBuf::from("meson"));
+    let meson_bin = meson_bin.unwrap_or_else(|| NormalizedPath::new("meson"));
 
     let meson_version = match capture_meson_version(&meson_bin) {
         Ok(v) => v,
@@ -191,9 +191,7 @@ pub(crate) fn cmd_configure(
     };
 
     let cache_root = config::daemon_state_dir();
-    let entry_dir = Path::new(cache_root.as_path())
-        .join("meson-configure")
-        .join(&key_hex);
+    let entry_dir = cache_root.join("meson-configure").join(&key_hex);
     let payload_path = entry_dir.join("build-dir.tar");
     let stdout_path = entry_dir.join("stdout.bin");
     let stderr_path = entry_dir.join("stderr.bin");
@@ -288,11 +286,11 @@ pub(crate) fn cmd_configure(
     ExitCode::SUCCESS
 }
 
-fn absolutise(p: &Path) -> PathBuf {
+fn absolutise(p: &Path) -> NormalizedPath {
     if p.is_absolute() {
-        p.to_path_buf()
+        NormalizedPath::new(p)
     } else {
-        std::env::current_dir().unwrap_or_default().join(p)
+        NormalizedPath::current_dir().unwrap_or_default().join(p)
     }
 }
 
@@ -331,7 +329,7 @@ fn capture_meson_version(meson_bin: &Path) -> std::io::Result<String> {
 /// [`compute_cache_key`] — keeping discovery and hashing separate so
 /// the discovery list can also drive the "is this list stable?" debug
 /// output if added later.
-fn discover_meson_inputs(root: &Path) -> std::io::Result<BTreeMap<String, PathBuf>> {
+fn discover_meson_inputs(root: &Path) -> std::io::Result<BTreeMap<String, NormalizedPath>> {
     let mut out = BTreeMap::new();
     walk_meson_dir(root, root, &mut out)?;
     Ok(out)
@@ -340,11 +338,11 @@ fn discover_meson_inputs(root: &Path) -> std::io::Result<BTreeMap<String, PathBu
 fn walk_meson_dir(
     root: &Path,
     dir: &Path,
-    acc: &mut BTreeMap<String, PathBuf>,
+    acc: &mut BTreeMap<String, NormalizedPath>,
 ) -> std::io::Result<()> {
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
-        let path = entry.path();
+        let path = NormalizedPath::from_dir_entry(&entry);
         if path.is_dir() {
             // Skip common scratch / dependency / VCS directories. These
             // are the dirs every real project has in tree that meson
@@ -392,7 +390,7 @@ fn walk_meson_dir(
 }
 
 fn compute_cache_key(
-    inputs: &BTreeMap<String, PathBuf>,
+    inputs: &BTreeMap<String, NormalizedPath>,
     source_abs: &Path,
     build_abs: &Path,
     meson_version: &str,
@@ -480,7 +478,7 @@ fn persist_to_cache(
     build_abs: &Path,
 ) -> std::io::Result<()> {
     std::fs::create_dir_all(entry_dir)?;
-    let tmp = payload_path.with_extension("tar.tmp");
+    let tmp = NormalizedPath::new(payload_path).with_extension("tar.tmp");
     {
         let f = std::fs::File::create(&tmp)?;
         let mut writer = std::io::BufWriter::new(f);
@@ -525,7 +523,7 @@ fn archive_dir(
 ) -> std::io::Result<()> {
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
-        let path = entry.path();
+        let path = NormalizedPath::from_dir_entry(&entry);
         let rel = path
             .strip_prefix(root)
             .unwrap_or(&path)
@@ -571,10 +569,11 @@ fn restore_from_cache(
     // mutated *after* the whole payload parses cleanly, and the
     // mutation is restricted to paths the cache actually owns —
     // anything else in the build dir survives untouched.
+    let build_abs = NormalizedPath::new(build_abs);
     if !build_abs.exists() {
-        std::fs::create_dir_all(build_abs)?;
+        std::fs::create_dir_all(&build_abs)?;
     }
-    let parent = build_abs.parent().ok_or_else(|| {
+    let parent = build_abs.parent_normalized().ok_or_else(|| {
         std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
             "build_abs has no parent — cannot stage restore",
@@ -643,6 +642,7 @@ fn restore_from_cache(
 /// build dir.
 fn extract_payload_into(payload_path: &Path, staging: &Path) -> std::io::Result<Vec<String>> {
     use std::io::Read;
+    let staging = NormalizedPath::new(staging);
     let f = std::fs::File::open(payload_path)?;
     let mut reader = std::io::BufReader::new(f);
     let mut staged = Vec::new();

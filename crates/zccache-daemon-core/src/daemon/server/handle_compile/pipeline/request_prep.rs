@@ -163,9 +163,9 @@ pub(super) async fn prepare_dylint_request(
         let inner_rustc = {
             let path = Path::new(inner_rustc);
             if path.is_absolute() {
-                path.to_path_buf()
+                NormalizedPath::new(path)
             } else {
-                cwd.join(path)
+                NormalizedPath::new(cwd).join(path)
             }
         };
         let driver_identity = state

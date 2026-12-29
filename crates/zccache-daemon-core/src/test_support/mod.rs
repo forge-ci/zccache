@@ -15,6 +15,18 @@ use zccache_core::config::CommandEnvExt as _;
 
 pub mod miss_overhead;
 
+#[allow(unknown_lints, ban_std_pathbuf)]
+fn split_env_paths(value: &std::ffi::OsStr) -> Vec<NormalizedPath> {
+    std::env::split_paths(value)
+        .map(NormalizedPath::new)
+        .collect()
+}
+
+#[allow(unknown_lints, ban_std_pathbuf)]
+fn process_temp_dir() -> NormalizedPath {
+    NormalizedPath::new(std::env::temp_dir())
+}
+
 // ─── Tool discovery ─────────────────────────────────────────────────────────
 
 /// Ensure the clang-tool-chain bin directory is on PATH, then find a tool by name.
@@ -34,7 +46,7 @@ pub fn ensure_clang_tool_chain_on_path() {
                     .get_os()
                     .unwrap_or_default();
                 let mut paths = vec![bin_dir];
-                paths.extend(std::env::split_paths(&path_var).map(Into::into));
+                paths.extend(split_env_paths(&path_var));
                 let new_path = std::env::join_paths(paths).unwrap();
                 zccache_core::config::EnvKey::Path.set_var(&new_path);
             }
@@ -98,17 +110,17 @@ fn clang_tool_chain_bin_dir() -> Option<NormalizedPath> {
 /// binaries discoverable.
 pub fn find_on_path(name: &str) -> Option<NormalizedPath> {
     let path_var = zccache_core::config::EnvKey::Path.get_os()?;
-    for dir in std::env::split_paths(&path_var) {
+    for dir in split_env_paths(&path_var) {
         let candidate = dir.join(name);
         if candidate.is_file() {
-            return Some(candidate.into());
+            return Some(candidate);
         }
         // On Windows, also try with .exe suffix
         #[cfg(windows)]
         if std::path::Path::new(name).extension().is_none() {
             let with_exe = dir.join(format!("{name}.exe"));
             if with_exe.is_file() {
-                return Some(with_exe.into());
+                return Some(with_exe);
             }
         }
     }
@@ -146,12 +158,12 @@ pub fn find_rustc() -> Option<NormalizedPath> {
         .filter(|output| output.status.success())
         .and_then(|output| String::from_utf8(output.stdout).ok())
         .map(|sysroot| {
-            std::path::Path::new(sysroot.trim())
+            NormalizedPath::new(sysroot.trim())
                 .join("bin")
                 .join(format!("rustc{}", std::env::consts::EXE_SUFFIX))
         })
         .filter(|path| path.is_file());
-    Some(real.map_or(dispatcher, NormalizedPath::from))
+    Some(real.unwrap_or(dispatcher))
 }
 
 // ─── Integration test timeout ───────────────────────────────────────────────
@@ -205,14 +217,14 @@ pub fn temp_cache_dir() -> std::io::Result<tempfile::TempDir> {
 }
 
 fn cleanup_stale_temp_dirs(prefix: &str, stale_after: Duration) {
-    let root = std::env::temp_dir();
+    let root = process_temp_dir();
     let Ok(entries) = std::fs::read_dir(&root) else {
         return;
     };
     let now = SystemTime::now();
 
     for entry in entries.flatten() {
-        let path = entry.path();
+        let path = NormalizedPath::from_dir_entry(&entry);
         let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
             continue;
         };
@@ -336,6 +348,7 @@ impl TestProject {
     /// Creates `include/`, `src/`, and `obj/` directories.
     /// Returns the list of (source_path, object_path) compilation units.
     pub fn generate(&self, root: &Path) -> Vec<(NormalizedPath, NormalizedPath)> {
+        let root = NormalizedPath::new(root);
         let incdir = root.join("include");
         let srcdir = root.join("src");
         let objdir = root.join("obj");
@@ -350,8 +363,8 @@ impl TestProject {
         (0..self.source_count)
             .map(|i| {
                 (
-                    srcdir.join(format!("unit_{i:04}.cpp")).into(),
-                    objdir.join(format!("unit_{i:04}.o")).into(),
+                    srcdir.join(format!("unit_{i:04}.cpp")),
+                    objdir.join(format!("unit_{i:04}.o")),
                 )
             })
             .collect()
@@ -359,10 +372,10 @@ impl TestProject {
 
     /// Delete all `.o` files in the project (simulates `ninja -t clean`).
     pub fn clean_objects(root: &Path) {
-        let objdir = root.join("obj");
+        let objdir = NormalizedPath::new(root).join("obj");
         if let Ok(entries) = std::fs::read_dir(&objdir) {
             for entry in entries.flatten() {
-                let p = entry.path();
+                let p = NormalizedPath::from_dir_entry(&entry);
                 if p.extension().and_then(|e| e.to_str()) == Some("o") {
                     let _ = std::fs::remove_file(&p);
                 }
@@ -385,6 +398,7 @@ impl TestProject {
     ///
     /// Returns a `MesonProject` with methods to run meson setup and ninja.
     pub fn generate_meson(&self, root: &Path) -> MesonProject {
+        let root = NormalizedPath::new(root);
         let incdir = root.join("include");
         let srcdir = root.join("src");
         std::fs::create_dir_all(&incdir).unwrap();
@@ -416,12 +430,13 @@ static_library('testlib', sources, include_directories: inc)
         std::fs::write(root.join("meson.build"), meson_build).unwrap();
 
         MesonProject {
-            source_dir: root.to_path_buf().into(),
+            source_dir: root,
             source_count: self.source_count,
         }
     }
 
     fn write_shared_headers(&self, incdir: &Path) {
+        let incdir = NormalizedPath::new(incdir);
         for h in 0..self.header_count {
             let content = format!(
                 r#"#pragma once
@@ -461,6 +476,7 @@ inline int compute_{h}(int n) {{
     }
 
     fn write_private_headers(&self, incdir: &Path) {
+        let incdir = NormalizedPath::new(incdir);
         for h in 0..self.private_header_count {
             let content = format!(
                 r#"#pragma once
@@ -491,6 +507,7 @@ inline int private_func_{h}(int x) {{
     }
 
     fn write_sources(&self, srcdir: &Path, _incdir: &Path) {
+        let srcdir = NormalizedPath::new(srcdir);
         for i in 0..self.source_count {
             let content = self.generate_source(i);
             std::fs::write(srcdir.join(format!("unit_{i:04}.cpp")), content).unwrap();

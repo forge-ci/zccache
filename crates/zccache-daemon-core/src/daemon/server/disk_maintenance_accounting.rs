@@ -49,7 +49,7 @@ fn add_tree_until(
     for entry in entries {
         check_deadline(deadline)?;
         if let Some(entry) = entry_if_present(entry)? {
-            paths.push(entry.path());
+            paths.push(NormalizedPath::from_dir_entry(&entry));
         }
     }
     for path in paths {

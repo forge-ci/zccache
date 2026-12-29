@@ -52,7 +52,7 @@ pub struct ReleaseMarker {
 /// (dev build), or the file can't be read.
 #[must_use]
 pub fn read_marker_from_current_exe() -> Option<ReleaseMarker> {
-    let exe = std::env::current_exe().ok()?;
+    let exe = zccache_core::NormalizedPath::current_exe().ok()?;
     read_marker_from_path(&exe)
 }
 

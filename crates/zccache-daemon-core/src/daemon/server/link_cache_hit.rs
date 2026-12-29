@@ -44,7 +44,7 @@ pub(super) fn materialize_link_cache_hit(
     let output_path = if declared_output.is_absolute() {
         declared_output.clone()
     } else {
-        cwd_path.join(declared_output).into()
+        NormalizedPath::new(cwd_path).join(declared_output)
     };
     if is_directory {
         let valid_bundle =
@@ -85,14 +85,13 @@ pub(super) fn materialize_link_cache_hit(
                 if secondary.is_absolute() {
                     secondary.clone()
                 } else {
-                    cwd_path.join(secondary).into()
+                    NormalizedPath::new(cwd_path).join(secondary)
                 }
             } else {
                 output_path
-                    .parent()
-                    .unwrap_or(cwd_path)
+                    .parent_normalized()
+                    .unwrap_or_else(|| NormalizedPath::new(cwd_path))
                     .join(&names[i])
-                    .into()
             }
         })
         .collect();

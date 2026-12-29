@@ -29,6 +29,8 @@
 use std::fs;
 use std::path::Path;
 
+use crate::core::NormalizedPath;
+
 /// Unlock the running daemon binary on Windows so it can be replaced by
 /// `pip install --upgrade zccache` while we keep running. Verbatim port of
 /// clud's `unlock_exe()` (`crates/clud-bin/src/trampoline.rs:141`):
@@ -76,9 +78,8 @@ pub fn unlock_exe() {
     }
 
     // GC stale .old files in background. Fire and forget.
-    let parent = match my_exe.parent() {
-        Some(p) => p.to_path_buf(),
-        None => return,
+    let Some(parent) = my_exe.parent_normalized() else {
+        return;
     };
     let stem = match my_exe.file_name().and_then(|n| n.to_str()) {
         Some(s) => s.to_string(),
@@ -114,7 +115,12 @@ pub fn release_cwd() {
             return;
         }
     }
-    let _ = std::env::set_current_dir(std::env::temp_dir());
+    let _ = std::env::set_current_dir(fallback_temp_dir());
+}
+
+#[allow(unknown_lints, ban_std_pathbuf)]
+fn fallback_temp_dir() -> NormalizedPath {
+    NormalizedPath::new(std::env::temp_dir())
 }
 
 /// `~/.zccache/` resolved from `$HOME` (Unix) or `%USERPROFILE%`
@@ -124,8 +130,8 @@ pub fn release_cwd() {
 /// can legitimately point into a workspace (perf scenarios use a
 /// project-local cache), and the whole point of [`release_cwd`] is to
 /// chdir OUT of any workspace so its directory handle is released.
-fn zccache_home_dir() -> Option<std::path::PathBuf> {
-    crate::platform::host::home_dir().map(|home| home.join(".zccache").into_path_buf())
+fn zccache_home_dir() -> Option<NormalizedPath> {
+    crate::platform::host::home_dir().map(|home| home.join(".zccache"))
 }
 
 /// Detach inherited stdio (stdin/stdout/stderr) by re-opening them to the
@@ -170,7 +176,7 @@ pub fn redirect_stdio_to_log(log_path: &Path) {
 /// robust to symlinks and short-name (8.3) tilde expansion on Windows.
 fn exe_is_deployed_daemon(exe: &Path) -> bool {
     let cache_dir = crate::core::config::default_cache_dir();
-    let cache_canon = match fs::canonicalize(cache_dir.as_path()) {
+    let cache_canon = match NormalizedPath::canonicalize(cache_dir.as_path()) {
         Ok(p) => p,
         Err(_) => return false,
     };
@@ -178,7 +184,7 @@ fn exe_is_deployed_daemon(exe: &Path) -> bool {
         Some(p) => p,
         None => return false,
     };
-    let exe_parent_canon = match fs::canonicalize(exe_parent) {
+    let exe_parent_canon = match NormalizedPath::canonicalize(exe_parent) {
         Ok(p) => p,
         Err(_) => return false,
     };
@@ -195,7 +201,7 @@ fn gc_old_files(dir: &Path, stem: &str) {
         let name = entry.file_name();
         let name_str = name.to_string_lossy();
         if name_str.starts_with(stem) && name_str.contains(".old") {
-            let _ = fs::remove_file(entry.path());
+            let _ = fs::remove_file(NormalizedPath::from_dir_entry(&entry));
         }
     }
 }

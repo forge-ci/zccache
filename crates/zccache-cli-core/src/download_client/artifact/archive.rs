@@ -102,28 +102,45 @@ pub(crate) fn extract_archive_at(
     }
 }
 
-pub(super) fn extract_7z(archive_path: &Path, destination: &Path) -> Result<(), String> {
-    fs::create_dir_all(destination).map_err(|e| e.to_string())?;
-    let base = NormalizedPath::new(destination);
+#[allow(unknown_lints, ban_std_pathbuf)]
+fn decompress_7z_entries(
+    archive_path: &Path,
+    destination: &Path,
+    mut on_entry: impl FnMut(
+        &sevenz_rust::ArchiveEntry,
+        &mut dyn Read,
+    ) -> Result<bool, sevenz_rust::Error>,
+) -> Result<(), sevenz_rust::Error> {
     sevenz_rust::decompress_file_with_extract_fn(
         archive_path,
         destination,
-        move |entry, reader, _default_dest| {
-            let relative = Path::new(entry.name());
-            let out_path = safe_join(&base, relative).map_err(std::io::Error::other)?;
-            if entry.is_directory() {
-                fs::create_dir_all(&out_path)?;
-                return Ok(true);
-            }
-            if let Some(parent) = out_path.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            let mut output = File::create(&out_path)?;
-            io::copy(reader, &mut output)?;
-            output.flush()?;
-            Ok(true)
-        },
+        move |entry, reader, _| on_entry(entry, reader),
     )
+}
+
+#[allow(unknown_lints, ban_std_pathbuf)]
+fn zip_entry_enclosed_name(entry: &zip::read::ZipFile<'_, File>) -> Option<NormalizedPath> {
+    entry.enclosed_name().map(NormalizedPath::new)
+}
+
+pub(super) fn extract_7z(archive_path: &Path, destination: &Path) -> Result<(), String> {
+    fs::create_dir_all(destination).map_err(|e| e.to_string())?;
+    let base = NormalizedPath::new(destination);
+    decompress_7z_entries(archive_path, destination, move |entry, reader| {
+        let relative = Path::new(entry.name());
+        let out_path = safe_join(&base, relative).map_err(std::io::Error::other)?;
+        if entry.is_directory() {
+            fs::create_dir_all(&out_path)?;
+            return Ok(true);
+        }
+        if let Some(parent) = out_path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let mut output = File::create(&out_path)?;
+        io::copy(reader, &mut output)?;
+        output.flush()?;
+        Ok(true)
+    })
     .map_err(|e| e.to_string())
 }
 
@@ -159,7 +176,7 @@ pub(super) fn extract_zip(archive_path: &Path, destination: &Path) -> Result<(),
                 String::from_utf8_lossy(entry.name_raw())
             ));
         }
-        let name = entry.enclosed_name().ok_or_else(|| {
+        let name = zip_entry_enclosed_name(&entry).ok_or_else(|| {
             format!(
                 "unsafe zip entry: {}",
                 String::from_utf8_lossy(entry.name_raw())

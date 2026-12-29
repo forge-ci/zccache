@@ -1,6 +1,6 @@
 #![cfg(feature = "python")]
 
-use std::path::PathBuf;
+use std::path::Path;
 
 use pyo3::exceptions::{PyOSError, PyRuntimeError};
 use pyo3::prelude::*;
@@ -12,6 +12,7 @@ use zccache::cli::{
     fingerprint_check, fingerprint_invalidate, fingerprint_mark_failure, fingerprint_mark_success,
     run_ino_convert_cached, DownloadParams, DownloadSource, InoConvertOptions, WaitMode,
 };
+use zccache::core::NormalizedPath;
 
 mod exec_cached;
 
@@ -421,7 +422,7 @@ impl NativeDownloadApi {
         };
         let handle = self
             .client
-            .download(&source_url, PathBuf::from(destination).as_path(), options)
+            .download(&source_url, Path::new(&destination), options)
             .map_err(runtime_to_py_err)?;
         let initiator = handle.initiator();
         let download_id = handle.download_id().to_string();
@@ -461,8 +462,8 @@ impl NativeDownloadApi {
         let source = parse_download_source(source)?;
         let request = build_download_request(DownloadParams {
             source,
-            archive_path: destination.map(PathBuf::from),
-            unarchive_path: expanded.map(PathBuf::from),
+            archive_path: destination.map(NormalizedPath::new),
+            unarchive_path: expanded.map(NormalizedPath::new),
             expected_sha256,
             archive_format: parse_archive_format(&archive_format),
             max_connections,
@@ -499,8 +500,8 @@ impl NativeDownloadApi {
         let source = parse_download_source(source)?;
         let request = build_download_request(DownloadParams {
             source,
-            archive_path: destination.map(PathBuf::from),
-            unarchive_path: expanded.map(PathBuf::from),
+            archive_path: destination.map(NormalizedPath::new),
+            unarchive_path: expanded.map(NormalizedPath::new),
             expected_sha256,
             archive_format: parse_archive_format(&archive_format),
             max_connections: None,
@@ -572,8 +573,8 @@ impl NativeClient {
             self.endpoint.as_deref(),
             DownloadParams {
                 source,
-                archive_path: destination.map(PathBuf::from),
-                unarchive_path: expanded.map(PathBuf::from),
+                archive_path: destination.map(NormalizedPath::new),
+                unarchive_path: expanded.map(NormalizedPath::new),
                 expected_sha256,
                 archive_format: zccache::download_client::ArchiveFormat::Auto,
                 max_connections,
@@ -609,8 +610,8 @@ impl NativeClient {
             self.endpoint.as_deref(),
             DownloadParams {
                 source,
-                archive_path: destination.map(PathBuf::from),
-                unarchive_path: expanded.map(PathBuf::from),
+                archive_path: destination.map(NormalizedPath::new),
+                unarchive_path: expanded.map(NormalizedPath::new),
                 expected_sha256,
                 archive_format: zccache::download_client::ArchiveFormat::Auto,
                 max_connections: None,
@@ -632,15 +633,12 @@ impl NativeClient {
         track_stats: bool,
         journal_path: Option<String>,
     ) -> PyResult<NativeSessionStart> {
-        let cwd = PathBuf::from(cwd);
-        let log_file = log_file.map(PathBuf::from);
-        let journal_path = journal_path.map(PathBuf::from);
         client_session_start(
             self.endpoint.as_deref(),
-            cwd.as_path(),
-            log_file.as_deref(),
+            Path::new(&cwd),
+            log_file.as_deref().map(Path::new),
             track_stats,
-            journal_path.as_deref(),
+            journal_path.as_deref().map(Path::new),
         )
         .map(|result| NativeSessionStart {
             session_id: result.session_id,
@@ -680,9 +678,9 @@ impl NativeClient {
     ) -> PyResult<NativeFingerprintCheck> {
         fingerprint_check(
             self.endpoint.as_deref(),
-            PathBuf::from(cache_file).as_path(),
+            Path::new(&cache_file),
             &cache_type,
-            PathBuf::from(root).as_path(),
+            Path::new(&root),
             &extensions,
             &include_globs,
             &exclude,
@@ -696,27 +694,18 @@ impl NativeClient {
     }
 
     fn fingerprint_mark_success(&self, cache_file: String) -> PyResult<()> {
-        fingerprint_mark_success(
-            self.endpoint.as_deref(),
-            PathBuf::from(cache_file).as_path(),
-        )
-        .map_err(runtime_to_py_err)
+        fingerprint_mark_success(self.endpoint.as_deref(), Path::new(&cache_file))
+            .map_err(runtime_to_py_err)
     }
 
     fn fingerprint_mark_failure(&self, cache_file: String) -> PyResult<()> {
-        fingerprint_mark_failure(
-            self.endpoint.as_deref(),
-            PathBuf::from(cache_file).as_path(),
-        )
-        .map_err(runtime_to_py_err)
+        fingerprint_mark_failure(self.endpoint.as_deref(), Path::new(&cache_file))
+            .map_err(runtime_to_py_err)
     }
 
     fn fingerprint_invalidate(&self, cache_file: String) -> PyResult<()> {
-        fingerprint_invalidate(
-            self.endpoint.as_deref(),
-            PathBuf::from(cache_file).as_path(),
-        )
-        .map_err(runtime_to_py_err)
+        fingerprint_invalidate(self.endpoint.as_deref(), Path::new(&cache_file))
+            .map_err(runtime_to_py_err)
     }
 }
 
@@ -734,8 +723,8 @@ fn convert_ino(
     inject_arduino_include: bool,
 ) -> PyResult<NativeInoConvertResult> {
     run_ino_convert_cached(
-        PathBuf::from(input).as_path(),
-        PathBuf::from(output).as_path(),
+        Path::new(&input),
+        Path::new(&output),
         &InoConvertOptions {
             clang_args,
             inject_arduino_include,

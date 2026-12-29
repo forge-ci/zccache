@@ -240,11 +240,11 @@ pub(super) struct LinkPathRemapKeyPlan {
     pub(super) root_specific: bool,
 }
 
-pub(super) fn link_path_to_absolute(path: &Path, cwd: &Path) -> PathBuf {
+pub(super) fn link_path_to_absolute(path: &Path, cwd: &Path) -> NormalizedPath {
     if path.is_absolute() {
-        path.to_path_buf()
+        NormalizedPath::new(path)
     } else {
-        cwd.join(path)
+        NormalizedPath::new(cwd).join(path)
     }
 }
 
@@ -361,7 +361,7 @@ pub(super) fn resolve_link_library(
         for name in &candidate_names {
             let candidate = abs_dir.join(name);
             if candidate.is_file() {
-                return Some(candidate.into());
+                return Some(candidate);
             }
         }
     }
@@ -398,7 +398,7 @@ pub(super) fn build_link_path_remap_key_plan(
             Some(path) => {
                 let abs_path = link_path_to_absolute(path.as_path(), cwd);
                 if path_is_under_root(&abs_path, root) {
-                    extra_input_files.push(abs_path.into());
+                    extra_input_files.push(abs_path);
                 } else if root_local_search {
                     root_specific = true;
                 }

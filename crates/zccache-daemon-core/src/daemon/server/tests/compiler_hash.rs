@@ -283,8 +283,8 @@ async fn dylint_driver_identity_uses_version_not_executable_bytes() {
         crate::hash::hash_file(&second).unwrap()
     );
     assert_eq!(
-        hash_dylint_driver_identity_async(first, Vec::new()).await,
-        hash_dylint_driver_identity_async(second, Vec::new()).await
+        hash_dylint_driver_identity_async(first.into(), Vec::new()).await,
+        hash_dylint_driver_identity_async(second.into(), Vec::new()).await
     );
 }
 

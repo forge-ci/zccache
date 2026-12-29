@@ -5,6 +5,7 @@ use super::{
     validate_staged_artifact_root, StagedCommitGuard, STORE_LOCK,
 };
 use crate::core::scan_entry::{entry_if_present, listed_entry};
+use crate::core::NormalizedPath;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{self, Read};
@@ -82,7 +83,9 @@ fn staged_tree_stats(path: &Path) -> io::Result<Option<(u64, SystemTime)>> {
             let Some(entry) = entry_if_present(entry)? else {
                 continue;
             };
-            if let Some((child_size, child_mtime)) = staged_tree_stats(&entry.path())? {
+            if let Some((child_size, child_mtime)) =
+                staged_tree_stats(&NormalizedPath::from_dir_entry(&entry))?
+            {
                 size = size.saturating_add(child_size);
                 mtime = mtime.max(child_mtime);
             }
@@ -112,7 +115,7 @@ fn scan_staged_disk_artifacts_observed(
         let Some(entry) = entry_if_present(entry)? else {
             continue;
         };
-        let key_root = entry.path();
+        let key_root = NormalizedPath::from_dir_entry(&entry);
         #[cfg(test)]
         super::hook::pause(&key_root, super::StagedHookPoint::ScanEntryListed);
         let Some(key_metadata) = listed_entry(&key_root, |entry| fs::symlink_metadata(entry))?
@@ -313,7 +316,7 @@ pub(in crate::daemon::server) fn detach_staged_artifacts_for_clear(
         if entry.file_name() == STORE_LOCK || entry.file_name() == super::trash::STAGED_TRASH {
             continue;
         }
-        detached.detach(&entry.path())?;
+        detached.detach(&NormalizedPath::from_dir_entry(&entry))?;
     }
     Ok(detached)
 }
@@ -360,7 +363,7 @@ pub(crate) fn detach_orphaned_staged_paths_for(
         let Some(entry) = entry_if_present(entry)? else {
             continue;
         };
-        let path = entry.path();
+        let path = NormalizedPath::from_dir_entry(&entry);
         let name = entry.file_name().to_string_lossy().into_owned();
         if name == STORE_LOCK || name == super::trash::STAGED_TRASH {
             continue;
@@ -390,7 +393,7 @@ pub(crate) fn detach_orphaned_staged_paths_for(
                 if child_name == super::PUBLISH_LOCK {
                     continue;
                 }
-                let child_path = child.path();
+                let child_path = NormalizedPath::from_dir_entry(&child);
                 let Some(metadata) =
                     listed_entry(&child_path, |entry| fs::symlink_metadata(entry))?
                 else {

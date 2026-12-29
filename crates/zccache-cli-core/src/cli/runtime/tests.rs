@@ -26,7 +26,7 @@ fn dead_endpoint() -> &'static str {
 #[test]
 fn spawn_slot_first_caller_wins_second_parks() {
     let dir = tempfile::tempdir().unwrap();
-    let slot = dir.path().join("daemon.lock.spawn");
+    let slot = NormalizedPath::new(dir.path()).join("daemon.lock.spawn");
     let winner = acquire_spawn_slot_at(slot.clone(), Duration::from_secs(20));
     assert!(winner.is_some(), "first caller must win the slot");
     assert!(
@@ -43,7 +43,7 @@ fn spawn_slot_first_caller_wins_second_parks() {
 #[test]
 fn spawn_slot_stale_holder_is_reclaimed() {
     let dir = tempfile::tempdir().unwrap();
-    let slot = dir.path().join("daemon.lock.spawn");
+    let slot = NormalizedPath::new(dir.path()).join("daemon.lock.spawn");
     std::fs::write(&slot, "12345\n").unwrap();
     // A zero staleness window means any existing slot is abandoned;
     // sleep a few ms so the file's mtime age is strictly positive.

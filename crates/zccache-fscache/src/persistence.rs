@@ -228,7 +228,8 @@ impl MetadataCache {
         // (#1652), so the temp name must be unique per write, not per pid.
         static WRITE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let seq = WRITE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let tmp = path.with_file_name(format!(".{name}.tmp-{}-{seq}", std::process::id()));
+        let tmp = NormalizedPath::new(path)
+            .with_file_name(format!(".{name}.tmp-{}-{seq}", std::process::id()));
 
         let result = write_atomic(&tmp, path, &bytes);
         if result.is_err() {

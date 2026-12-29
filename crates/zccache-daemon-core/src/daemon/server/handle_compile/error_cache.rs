@@ -21,7 +21,9 @@ fn rustc_depinfo_exists(rustc_args: &crate::depgraph::RustcParsedArgs, cwd: &Pat
     let name = rustc_args.effective_crate_name();
     let ext_suffix = rustc_args.extra_filename.as_deref().unwrap_or("");
     let dir = rustc_args.out_dir.as_deref().unwrap_or(cwd);
-    dir.join(format!("{name}{ext_suffix}.d")).exists()
+    NormalizedPath::new(dir)
+        .join(format!("{name}{ext_suffix}.d"))
+        .exists()
 }
 
 fn should_cache_rustc_error(

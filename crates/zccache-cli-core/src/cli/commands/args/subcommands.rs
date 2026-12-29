@@ -5,8 +5,8 @@
 //! cap. The public path (`cli::commands::args::<Name>`) is preserved via
 //! re-exports in `args/mod.rs`.
 
+use crate::core::NormalizedPath;
 use clap::{Subcommand, ValueEnum};
-use std::path::PathBuf;
 
 /// `zccache daemon` subcommands.
 #[derive(Debug, Subcommand)]
@@ -96,10 +96,10 @@ pub(crate) enum CacheCommands {
 pub(crate) struct CacheSnapshotArgs {
     /// Source store for export; new private store for import.
     #[arg(long, value_name = "DIR")]
-    pub(crate) root: crate::core::NormalizedPath,
+    pub(crate) root: NormalizedPath,
     /// New snapshot for export; completed snapshot for import.
     #[arg(long, value_name = "DIR")]
-    pub(crate) snapshot: crate::core::NormalizedPath,
+    pub(crate) snapshot: NormalizedPath,
     /// Expected compiler/target/ABI/profile compatibility identity (64 hex).
     #[arg(long, value_name = "HASH")]
     pub(crate) compatibility: String,
@@ -126,13 +126,13 @@ pub(crate) enum MesonCommands {
     Configure {
         /// Project source directory containing the root `meson.build`.
         #[arg(long = "source-dir", value_name = "DIR")]
-        source_dir: PathBuf,
+        source_dir: NormalizedPath,
         /// Build directory meson will populate.
         #[arg(long = "build-dir", value_name = "DIR")]
-        build_dir: PathBuf,
+        build_dir: NormalizedPath,
         /// Path to the meson executable. Defaults to `meson` on PATH.
         #[arg(long = "meson-bin", value_name = "PATH")]
-        meson_bin: Option<PathBuf>,
+        meson_bin: Option<NormalizedPath>,
         /// Extra environment variable names whose values feed the cache
         /// key. The current process env is queried at request time.
         /// Repeatable. The variables meson reads (CC, CXX, CPPFLAGS, CFLAGS,
@@ -191,7 +191,7 @@ pub(crate) enum SymbolsCommands {
         /// Install into this directory instead of the directory containing
         /// the running zccache executable.
         #[arg(long)]
-        prefix: Option<PathBuf>,
+        prefix: Option<NormalizedPath>,
         /// Re-download even if matching sidecars are already present.
         #[arg(long)]
         force: bool,
@@ -207,7 +207,7 @@ pub(crate) enum SymbolsCommands {
     Symbolicate {
         /// One or more crash dump paths (`crash-*.txt` or `crash-*.dmp`).
         #[arg(required = true)]
-        dumps: Vec<PathBuf>,
+        dumps: Vec<NormalizedPath>,
     },
 }
 

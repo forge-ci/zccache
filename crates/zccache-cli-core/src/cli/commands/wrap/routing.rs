@@ -148,9 +148,9 @@ fn is_probe_shape(tool_args: &[String], cwd: &std::path::Path) -> bool {
     // which the wrapper has already moved to the temp dir (#1909).
     let source_path = std::path::Path::new(sources[0]);
     let resolved = if source_path.is_absolute() {
-        source_path.to_path_buf()
+        crate::core::NormalizedPath::new(source_path)
     } else {
-        cwd.join(source_path)
+        crate::core::NormalizedPath::new(cwd).join(source_path)
     };
     let size = match std::fs::metadata(resolved) {
         Ok(metadata) if metadata.is_file() => metadata.len(),

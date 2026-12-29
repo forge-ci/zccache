@@ -493,7 +493,7 @@ fn build_config(
     include_globs: &[String],
     excluded_patterns: &[String],
 ) -> std::io::Result<ScanConfig> {
-    let root = NormalizedPath::new(root.canonicalize()?);
+    let root = NormalizedPath::canonicalize(root)?;
 
     let include_folders = if include_folders.is_empty() {
         vec![root.clone()]
@@ -502,13 +502,11 @@ fn build_config(
             .iter()
             .map(|folder| {
                 let absolute = if folder.is_absolute() {
-                    folder.clone().into_path_buf()
+                    folder.clone()
                 } else {
-                    root.join(folder).into_path_buf()
+                    root.join(folder)
                 };
-                Ok(NormalizedPath::new(
-                    absolute.canonicalize().unwrap_or(absolute),
-                ))
+                Ok(NormalizedPath::canonicalize(&absolute).unwrap_or(absolute))
             })
             .collect::<std::io::Result<Vec<_>>>()?
     };
@@ -591,7 +589,7 @@ fn scan_snapshot(
         let exclude_names = config.excluded_names.clone();
         let exclude_globs = config.exclude_globs.clone();
 
-        let walker = kernal_api::platform::fs::DirectoryWalk::new(base.to_path_buf())
+        let walker = NormalizedPath::directory_walk(base)
             .follow_symbolic_links(false)
             .include_hidden_entries(true)
             .parallelism(parallelism)

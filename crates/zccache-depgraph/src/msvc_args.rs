@@ -305,7 +305,7 @@ fn resolve_path(path: &str, cwd: &Path) -> NormalizedPath {
     if p.is_absolute() {
         NormalizedPath::new(p)
     } else {
-        NormalizedPath::new(cwd.join(p))
+        NormalizedPath::new(cwd).join(p)
     }
 }
 

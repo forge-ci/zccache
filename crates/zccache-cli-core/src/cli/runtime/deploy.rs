@@ -109,8 +109,8 @@ pub fn deployed_daemon_path() -> NormalizedPath {
 /// Hashing needs no build-time constant here because the daemon *is* a copy of
 /// the running CLI (multi-call binary, `argv[0]` dispatch), so the source is
 /// its own reference.
-pub fn materialize_daemon_exe(source: &Path) -> Result<std::path::PathBuf, std::io::Error> {
-    let dest = deployed_daemon_path().as_path().to_path_buf();
+pub fn materialize_daemon_exe(source: &Path) -> Result<NormalizedPath, std::io::Error> {
+    let dest = deployed_daemon_path();
     materialize_daemon_exe_to(source, &dest)
 }
 
@@ -209,14 +209,15 @@ fn ensure_deploy_dir_private(dir: &Path) -> std::io::Result<()> {
 pub fn materialize_daemon_exe_to(
     source: &Path,
     dest: &Path,
-) -> Result<std::path::PathBuf, std::io::Error> {
+) -> Result<NormalizedPath, std::io::Error> {
+    let dest = NormalizedPath::new(dest);
     // Integrity gate (#1172): an existing dest is reused only when its bytes
     // hash equal to the source. Size alone let a same-length, different-content
     // file be executed as the daemon. Size is still checked first as a cheap
     // reject so the common "already correct" path hashes once, not twice.
-    if let (Ok(dm), Ok(sm)) = (std::fs::metadata(dest), std::fs::metadata(source)) {
-        if dm.is_file() && dm.len() == sm.len() && files_have_equal_contents(source, dest) {
-            return Ok(dest.to_path_buf());
+    if let (Ok(dm), Ok(sm)) = (std::fs::metadata(&dest), std::fs::metadata(source)) {
+        if dm.is_file() && dm.len() == sm.len() && files_have_equal_contents(source, &dest) {
+            return Ok(dest);
         }
     }
     if let Some(parent) = dest.parent() {
@@ -237,15 +238,15 @@ pub fn materialize_daemon_exe_to(
     let tmp = dest.with_file_name(format!("zccache-daemon.tmp.{rand_id}"));
     std::fs::copy(source, &tmp)?;
     let _ = crate::platform::fs::permissions::make_executable(&tmp);
-    match std::fs::rename(&tmp, dest) {
-        Ok(()) => Ok(dest.to_path_buf()),
+    match std::fs::rename(&tmp, &dest) {
+        Ok(()) => Ok(dest),
         Err(e) => {
             // A concurrent materializer may have won the rename (or Windows is
             // refusing to replace a dest another process just created). Drop
             // our temp; if a usable dest now exists, use it.
             let _ = std::fs::remove_file(&tmp);
             if dest.is_file() {
-                Ok(dest.to_path_buf())
+                Ok(dest)
             } else {
                 Err(e)
             }
@@ -266,7 +267,7 @@ const DAEMON_SPAWN_LOGS_SUBDIR: &str = "logs";
 /// The directory is created lazily; if creation fails we still hand back a
 /// path — the daemon's own opener will see the error and fall back to
 /// `Stdio::null` after warning.
-fn allocate_daemon_spawn_log_path() -> std::path::PathBuf {
+fn allocate_daemon_spawn_log_path() -> NormalizedPath {
     let dir = crate::core::config::daemon_state_dir().join(DAEMON_SPAWN_LOGS_SUBDIR);
     // Private creation, not plain `create_dir_all`: log GC runs before
     // `materialize_daemon_exe`, so on a cold cache this can be what first
@@ -282,7 +283,7 @@ fn allocate_daemon_spawn_log_path() -> std::path::PathBuf {
         Some(namespace) => format!("daemon-spawn-{namespace}-{pid}-{nanos}.log"),
         None => format!("daemon-spawn-{pid}-{nanos}.log"),
     };
-    dir.as_path().join(file_name)
+    dir.join(file_name)
 }
 
 /// Default age cutoff for entries swept by [`gc_log_directory`]. Files
@@ -347,7 +348,7 @@ pub fn gc_log_directory_in(dir: &Path, cutoff: std::time::Duration) {
             .and_then(|t| now.duration_since(t).ok());
         if let Some(age) = modified {
             if age > cutoff {
-                let _ = std::fs::remove_file(entry.path());
+                let _ = std::fs::remove_file(NormalizedPath::from_dir_entry(&entry));
             }
         }
     }
@@ -415,7 +416,7 @@ pub fn spawn_daemon(endpoint: &str) -> Result<(), String> {
     // copy fails — the daemon's own `unlock_exe()` then handles the rename.
     let self_exe = crate::platform::executable::current_image()
         .map_err(|e| format!("cannot resolve current executable to deploy daemon: {e}"))?;
-    let bin_owned: std::path::PathBuf;
+    let bin_owned: NormalizedPath;
     // `spawned_as_daemon` is true when we run the materialized copy, whose
     // argv[0] file stem is `zccache-daemon` so #998's dispatch routes it to
     // the daemon. On the fallback we run THIS exe in place (argv[0] =

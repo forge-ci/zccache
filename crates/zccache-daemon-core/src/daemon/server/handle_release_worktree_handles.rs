@@ -99,14 +99,12 @@ pub(super) async fn handle_release_worktree_handles(
 /// cannot be canonicalized (deleted, permission error, etc.) — callers
 /// fall back to the as-supplied path so a soldr teardown of a partially
 /// deleted worktree still sweeps sessions whose working_dir is gone.
-fn canonicalize_for_match(p: &Path) -> Option<std::path::PathBuf> {
-    std::fs::canonicalize(p).ok()
+fn canonicalize_for_match(p: &Path) -> Option<NormalizedPath> {
+    NormalizedPath::canonicalize(p).ok()
 }
 
 fn normalized_for_match(path: &NormalizedPath) -> NormalizedPath {
-    canonicalize_for_match(path.as_path())
-        .map(NormalizedPath::new)
-        .unwrap_or_else(|| path.clone())
+    canonicalize_for_match(path.as_path()).unwrap_or_else(|| path.clone())
 }
 
 /// True iff `candidate` resolves to a path under `target`. Both sides are

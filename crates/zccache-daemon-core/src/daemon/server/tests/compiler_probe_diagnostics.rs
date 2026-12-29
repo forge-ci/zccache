@@ -88,7 +88,9 @@ fn async_probe_retains_failing_tool_stderr() {
         .enable_all()
         .build()
         .unwrap();
-    assert!(runtime.block_on(hash_cc_identity_async(tool)).is_some());
+    assert!(runtime
+        .block_on(hash_cc_identity_async(tool.into()))
+        .is_some());
 
     let events = diagnostics(dir.path());
     assert_eq!(events.len(), 1, "{events:?}");
@@ -116,7 +118,9 @@ fn successful_probe_keeps_stdout_identity_and_retains_stderr() {
         .build()
         .unwrap();
     let binary = crate::hash::hash_file(&noisy).unwrap();
-    let noisy_hash = runtime.block_on(hash_rustc_identity_async(noisy)).unwrap();
+    let noisy_hash = runtime
+        .block_on(hash_rustc_identity_async(noisy.into()))
+        .unwrap();
     let expected_stdout: &[u8] = if crate::platform::host::is_windows() {
         b"rustc 1.95.0\r\n"
     } else {

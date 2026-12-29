@@ -23,6 +23,11 @@ struct Snapshot {
     files: Vec<(NormalizedPath, Option<NormalizedPath>)>,
 }
 
+#[allow(unknown_lints, ban_std_pathbuf)]
+fn keep_tempdir(dir: tempfile::TempDir) -> NormalizedPath {
+    NormalizedPath::new(dir.keep())
+}
+
 impl Snapshot {
     fn capture(
         root: &Path,
@@ -37,7 +42,7 @@ impl Snapshot {
         for (index, path) in outputs.iter().enumerate() {
             let saved = match std::fs::symlink_metadata(path.as_path()) {
                 Ok(metadata) if metadata.is_file() => {
-                    let saved: NormalizedPath = root.path().join(index.to_string()).into();
+                    let saved = NormalizedPath::new(root.path()).join(index.to_string());
                     std::fs::copy(path.as_path(), saved.as_path())?;
                     Some(saved)
                 }
@@ -50,7 +55,7 @@ impl Snapshot {
         // Never let a file left by the remote compile masquerade as local output.
         clear_outputs(cleanup)?;
         Ok(Self {
-            root: root.keep().into(),
+            root: keep_tempdir(root),
             retirer,
             files,
         })

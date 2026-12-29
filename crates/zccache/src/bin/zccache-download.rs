@@ -1,6 +1,5 @@
-use std::path::PathBuf;
-
 use clap::{Parser, Subcommand};
+use zccache::core::NormalizedPath;
 use zccache::download::DownloadOptions;
 use zccache::download_client::{
     is_terminal, ArchiveFormat, DownloadClient, DownloadSource, FetchRequest, FetchResult,
@@ -24,7 +23,7 @@ struct Cli {
 enum Command {
     Get {
         url: String,
-        destination: PathBuf,
+        destination: NormalizedPath,
         #[arg(long)]
         detach: bool,
         #[arg(long)]
@@ -39,9 +38,9 @@ enum Command {
         url: Option<String>,
         #[arg(long = "part-url")]
         part_urls: Vec<String>,
-        destination: PathBuf,
+        destination: NormalizedPath,
         #[arg(long)]
-        expanded: Option<PathBuf>,
+        expanded: Option<NormalizedPath>,
         #[arg(long)]
         expected_sha256: Option<String>,
         #[arg(long, default_value = "auto")]
@@ -62,9 +61,9 @@ enum Command {
         url: Option<String>,
         #[arg(long = "part-url")]
         part_urls: Vec<String>,
-        destination: PathBuf,
+        destination: NormalizedPath,
         #[arg(long)]
-        expanded: Option<PathBuf>,
+        expanded: Option<NormalizedPath>,
         #[arg(long)]
         expected_sha256: Option<String>,
         #[arg(long, default_value = "auto")]
@@ -72,17 +71,17 @@ enum Command {
     },
     Wait {
         url: String,
-        destination: PathBuf,
+        destination: NormalizedPath,
         #[arg(long)]
         timeout_ms: u64,
     },
     Status {
         url: String,
-        destination: PathBuf,
+        destination: NormalizedPath,
     },
     Cancel {
         url: String,
-        destination: PathBuf,
+        destination: NormalizedPath,
     },
     Daemon {
         #[command(subcommand)]
@@ -177,7 +176,7 @@ fn main() -> std::process::ExitCode {
                 }
             };
             let mut request = FetchRequest::new(source, destination);
-            request.destination_path_expanded = expanded.map(Into::into);
+            request.destination_path_expanded = expanded;
             request.expected_sha256 = expected_sha256;
             request.archive_format = archive_format;
             request.wait_mode = if no_wait {
@@ -221,7 +220,7 @@ fn main() -> std::process::ExitCode {
                 }
             };
             let mut request = FetchRequest::new(source, destination);
-            request.destination_path_expanded = expanded.map(Into::into);
+            request.destination_path_expanded = expanded;
             request.expected_sha256 = expected_sha256;
             request.archive_format = archive_format;
             match client.exists(&request) {

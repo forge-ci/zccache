@@ -134,7 +134,7 @@ pub fn prune(primary: &Path) -> usize {
                 return None;
             }
             let modified = entry.metadata().ok()?.modified().ok()?;
-            Some((modified, NormalizedPath::new(entry.path())))
+            Some((modified, NormalizedPath::from_dir_entry(&entry)))
         })
         .collect();
     if candidates.len() <= MAX_QUARANTINED_SNAPSHOTS {

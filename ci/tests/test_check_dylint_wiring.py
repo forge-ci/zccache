@@ -50,6 +50,37 @@ def test_check_rejects_stale_allowlist_scope(tmp_path: Path) -> None:
     )
 
 
+def test_check_rejects_duplicate_allowlist_entries(tmp_path: Path) -> None:
+    _scaffold(tmp_path)
+    _write(tmp_path, "crates/app/src/lib.rs")
+    _write(
+        tmp_path,
+        "dylints/example/src/allowlist.txt",
+        "crates/app/src/lib.rs\ncrates/app/src/lib.rs\n",
+    )
+
+    assert any(
+        "duplicate allowlist path" in error
+        for error in check_dylint_wiring.check(tmp_path)
+    )
+
+
+def test_check_rejects_ban_std_pathbuf_allowlist_growth(tmp_path: Path) -> None:
+    _scaffold(tmp_path)
+    _write(tmp_path, "crates/zccache-core/src/path.rs")
+    _write(tmp_path, "crates/app/src/lib.rs")
+    _write(
+        tmp_path,
+        "dylints/ban_std_pathbuf/src/allowlist.txt",
+        "crates/zccache-core/src/path.rs\ncrates/app/src/lib.rs\n",
+    )
+
+    assert any(
+        "ban_std_pathbuf allowlist may only contain" in error
+        for error in check_dylint_wiring.check(tmp_path)
+    )
+
+
 def test_check_rejects_missing_exclude_and_stale_source_prefix(
     tmp_path: Path,
 ) -> None:

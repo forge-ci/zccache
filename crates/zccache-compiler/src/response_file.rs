@@ -127,7 +127,7 @@ pub fn parse_response_file_content(content: &str) -> Vec<String> {
 /// Resolves relative `@file` paths against the process's current working
 /// directory. Use [`expand_response_files_in`] to specify a custom base directory.
 pub fn expand_response_files(args: &[String]) -> Result<Vec<String>, ResponseFileError> {
-    let cwd = std::env::current_dir().map_err(|e| ResponseFileError::ReadError {
+    let cwd = NormalizedPath::current_dir().map_err(|e| ResponseFileError::ReadError {
         path: NormalizedPath::new("."),
         source: e,
     })?;
@@ -169,14 +169,14 @@ fn expand_recursive(
             let resolved = if raw_path.is_absolute() {
                 NormalizedPath::new(raw_path)
             } else {
-                base_dir.join(raw_path).into()
+                NormalizedPath::new(base_dir).join(raw_path)
             };
-            let canonical = NormalizedPath::new(resolved.canonicalize().map_err(|e| {
+            let canonical = NormalizedPath::canonicalize(&resolved).map_err(|e| {
                 ResponseFileError::ReadError {
                     path: resolved.clone(),
                     source: e,
                 }
-            })?);
+            })?;
 
             if !seen.insert(canonical.clone()) {
                 return Err(ResponseFileError::CircularReference { path: resolved });

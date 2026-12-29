@@ -156,7 +156,7 @@ where
     let mut cleaned = 0;
     let mut lock_files = Vec::new();
     for entry in entries.flatten() {
-        let path = NormalizedPath::new(entry.path());
+        let path = NormalizedPath::from_dir_entry(&entry);
         let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
             continue;
         };
@@ -165,7 +165,7 @@ where
         };
         if !path.is_dir() {
             if let Some(dir_name) = name.strip_suffix(LOCK_SUFFIX) {
-                lock_files.push(NormalizedPath::new(base.join(dir_name)));
+                lock_files.push(NormalizedPath::new(base).join(dir_name));
             }
             continue;
         }
@@ -257,7 +257,7 @@ fn dir_is_older_than(path: &Path, max_age: Duration) -> bool {
 }
 
 fn cleanup_legacy_temp_cache_dir(temp_root: &Path, current_cache_dir: &Path) -> usize {
-    let legacy_cache_dir = temp_root.join(".zccache");
+    let legacy_cache_dir = NormalizedPath::new(temp_root).join(".zccache");
     if path_is_or_contains(&legacy_cache_dir, current_cache_dir) {
         return 0;
     }
@@ -292,7 +292,7 @@ where
 
     let mut cleaned = 0;
     for entry in entries.flatten() {
-        let path = entry.path();
+        let path = NormalizedPath::from_dir_entry(&entry);
         let file_name = entry.file_name();
         let name = match file_name.to_str() {
             Some(name) if name.starts_with("zccache-depfiles-") => name,
@@ -344,11 +344,11 @@ fn path_is_or_contains(parent: &Path, child: &Path) -> bool {
         return true;
     }
 
-    let parent = match std::fs::canonicalize(parent) {
+    let parent = match NormalizedPath::canonicalize(parent) {
         Ok(parent) => parent,
         Err(_) => return false,
     };
-    std::fs::canonicalize(child)
+    NormalizedPath::canonicalize(child)
         .map(|child| child.starts_with(parent))
         .unwrap_or(false)
 }

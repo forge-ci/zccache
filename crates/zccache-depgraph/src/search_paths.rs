@@ -44,9 +44,7 @@ impl IncludeSearchPaths {
             paths
                 .iter()
                 .map(|path| {
-                    std::fs::canonicalize(path.as_path())
-                        .map(NormalizedPath::from)
-                        .unwrap_or_else(|_| path.clone())
+                    NormalizedPath::canonicalize(path.as_path()).unwrap_or_else(|_| path.clone())
                 })
                 .collect()
         }

@@ -1,12 +1,11 @@
 //! Python `zccache.exec_cached` bridge (#1433).
 
-use std::path::PathBuf;
-
 use pyo3::exceptions::PyTypeError;
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 
 use zccache::cli::{client_exec_probe, client_exec_store};
+use zccache::core::NormalizedPath;
 
 use super::runtime_to_py_err;
 
@@ -24,7 +23,8 @@ fn exec_cached(
     extra_key: Vec<u8>,
     runner: Py<PyAny>,
 ) -> PyResult<Py<PyBytes>> {
-    let input_files: Vec<PathBuf> = input_files.into_iter().map(PathBuf::from).collect();
+    let input_files: Vec<NormalizedPath> =
+        input_files.into_iter().map(NormalizedPath::new).collect();
     let probe = py
         .allow_threads(|| {
             client_exec_probe(None, &name, &input_files, &input_env, extra_key.as_slice())

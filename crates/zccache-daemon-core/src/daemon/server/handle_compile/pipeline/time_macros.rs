@@ -109,7 +109,7 @@ fn absolute_path(path: &NormalizedPath, cwd: &Path) -> NormalizedPath {
     if path.is_absolute() {
         path.clone()
     } else {
-        cwd.join(path).into()
+        NormalizedPath::new(cwd).join(path)
     }
 }
 

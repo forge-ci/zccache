@@ -601,7 +601,7 @@ fn scan_artifact_usage(artifact_dir: &Path) -> io::Result<(Vec<DiskArtifact>, u6
         let Some(entry) = entry_if_present(entry)? else {
             continue;
         };
-        let path = entry.path();
+        let path = NormalizedPath::from_dir_entry(&entry);
         #[cfg(test)]
         staged_hook_pause(&path, StagedHookPoint::ScanEntryListed);
         if !entry_if_present(entry.file_type())?.is_some_and(|kind| kind.is_file()) {
@@ -648,10 +648,10 @@ fn scan_artifact_usage(artifact_dir: &Path) -> io::Result<(Vec<DiskArtifact>, u6
             &mut seen,
         )?;
         artifact.last_access = last_access;
-        artifact.legacy_files.push(path.into());
+        artifact.legacy_files.push(path);
     }
 
-    let staged_root = artifact_dir.join(".staged-v2");
+    let staged_root = NormalizedPath::new(artifact_dir).join(".staged-v2");
     for staged in scan_v2_disk_artifacts(artifact_dir)? {
         let key = staged.key;
         let artifact = groups.entry(key.clone()).or_insert_with(|| DiskArtifact {
@@ -948,7 +948,7 @@ fn maintain_disk_artifacts_with_barrier(
 }
 
 fn full_marker_path(cache_dir: &Path) -> NormalizedPath {
-    cache_dir.join(FULL_MARKER).into()
+    NormalizedPath::new(cache_dir).join(FULL_MARKER)
 }
 
 fn full_maintenance_due(cache_dir: &Path, now: SystemTime) -> bool {
@@ -968,7 +968,8 @@ fn full_maintenance_due(cache_dir: &Path, now: SystemTime) -> bool {
 fn record_full_maintenance(cache_dir: &Path, now: SystemTime) -> io::Result<()> {
     std::fs::create_dir_all(cache_dir)?;
     let marker = full_marker_path(cache_dir);
-    let temp = cache_dir.join(format!("{FULL_MARKER}.{}.tmp", std::process::id()));
+    let temp =
+        NormalizedPath::new(cache_dir).join(format!("{FULL_MARKER}.{}.tmp", std::process::id()));
     let now_secs = now
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap_or_default()

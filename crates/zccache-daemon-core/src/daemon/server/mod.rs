@@ -29,7 +29,9 @@ use crate::watcher::{NotifyWatcher, SettleBuffer, SettledEvent};
 use dashmap::DashMap;
 use kernal_api::async_engine::Notify;
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(test)]
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -103,9 +105,9 @@ pub(crate) struct EmbeddedDaemon {
 }
 
 pub(crate) struct EmbeddedCompileRequest {
-    pub(crate) compiler: PathBuf,
+    pub(crate) compiler: NormalizedPath,
     pub(crate) args: Vec<String>,
-    pub(crate) cwd: PathBuf,
+    pub(crate) cwd: NormalizedPath,
     pub(crate) env: Option<Vec<(String, String)>>,
     pub(crate) stdin: Vec<u8>,
     /// The host's explicit `--test` harness policy (zccache#1550); `None`

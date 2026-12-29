@@ -214,6 +214,13 @@ fn discover_libclang_path() -> Option<NormalizedPath> {
         .clone()
 }
 
+#[allow(unknown_lints, ban_std_pathbuf)]
+fn split_env_paths(paths: &std::ffi::OsStr) -> Vec<std::ffi::OsString> {
+    std::env::split_paths(paths)
+        .map(|p| p.into_os_string())
+        .collect()
+}
+
 fn ensure_libclang_env() -> Result<(), ArduinoError> {
     let path = libclang_path().ok_or(ArduinoError::MissingLibClang)?;
     if let Some(parent) = path.parent() {
@@ -227,13 +234,14 @@ fn ensure_libclang_env() -> Result<(), ArduinoError> {
             .get_os()
             .unwrap_or_default();
         let parent_os = parent.as_os_str();
-        let needs_path = !std::env::split_paths(&current_path).any(|entry| entry == parent);
+        let current_entries = split_env_paths(&current_path);
+        let needs_path = !current_entries
+            .iter()
+            .any(|entry| std::path::Path::new(entry) == parent);
         if needs_path {
-            let joined = std::env::join_paths(
-                std::iter::once(parent_os.to_owned())
-                    .chain(std::env::split_paths(&current_path).map(|p| p.into_os_string())),
-            )
-            .map_err(|_| ArduinoError::MissingLibClang)?;
+            let joined =
+                std::env::join_paths(std::iter::once(parent_os.to_owned()).chain(current_entries))
+                    .map_err(|_| ArduinoError::MissingLibClang)?;
             zccache_core::config::EnvKey::Path.set_var(joined);
         }
     }

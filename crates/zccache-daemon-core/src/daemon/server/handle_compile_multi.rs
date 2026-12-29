@@ -44,11 +44,11 @@ fn requires_cached_depfile(
 /// Where the compiler writes a batch unit's `-MD` depfile: gcc and clang both
 /// use `<cwd>/<source stem>.d`, wherever the source lives.
 fn batch_depfile_path(source: &Path, cwd: &Path) -> NormalizedPath {
-    let name = source
+    let name = NormalizedPath::new(source)
         .with_extension("d")
         .file_name()
         .map_or_else(|| "deps.d".into(), std::ffi::OsStr::to_os_string);
-    cwd.join(name).into()
+    NormalizedPath::new(cwd).join(name)
 }
 
 /// Handle a multi-file compile: check cache per-unit in parallel, serve hits, batch misses.

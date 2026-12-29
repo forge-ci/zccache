@@ -316,7 +316,7 @@ impl CompilerHashCache {
         hasher: F,
     ) -> Option<ContentHash>
     where
-        F: FnOnce(std::path::PathBuf) -> Fut,
+        F: FnOnce(NormalizedPath) -> Fut,
         Fut: std::future::Future<Output = Option<ContentHash>>,
     {
         let stamp = CompilerFileStamp::read(path)?;
@@ -341,7 +341,7 @@ impl CompilerHashCache {
             }
         }
 
-        let hash = hasher(path.to_path_buf()).await?;
+        let hash = hasher(NormalizedPath::new(path)).await?;
         if previous.is_some_and(|entry| entry.hash != hash) {
             crate::daemon::compile_journal::record_miss_reason(
                 crate::daemon::compile_journal::miss_reason::VERSION_SKEW,
@@ -388,7 +388,7 @@ impl CompilerHashCache {
         if let Some(hash) = self.cached_codegen_backend(path, stamp) {
             return Some(hash);
         }
-        let owned = path.to_path_buf();
+        let owned = NormalizedPath::new(path);
         let hash = tokio::task::spawn_blocking(move || crate::hash::hash_file(&owned).ok())
             .await
             .ok()
@@ -574,7 +574,8 @@ impl CompilerHashCache {
             }
         }
         let identity =
-            versioned_identity_with_env_async(path.to_path_buf(), "-vV", key.2.clone()).await?;
+            versioned_identity_with_env_async(NormalizedPath::new(path), "-vV", key.2.clone())
+                .await?;
         let hash = identity.hash();
         if CompilerFileStamp::read(path)? != stamp {
             return None;
@@ -621,7 +622,7 @@ impl CompilerHashCache {
             }
         }
 
-        let identity = versioned_identity_async(path.to_path_buf(), version_flag).await?;
+        let identity = versioned_identity_async(NormalizedPath::new(path), version_flag).await?;
         let hash = identity.hash();
         if previous.is_some_and(|entry| entry.reusable && entry.hash != hash) {
             crate::daemon::compile_journal::record_miss_reason(
@@ -897,14 +898,14 @@ fn versioned_identity_with_env(
 }
 
 async fn versioned_identity_async(
-    path: std::path::PathBuf,
+    path: NormalizedPath,
     version_flag: &'static str,
 ) -> Option<RustcIdentity> {
     versioned_identity_with_env_async(path, version_flag, Vec::new()).await
 }
 
 async fn versioned_identity_with_env_async(
-    path: std::path::PathBuf,
+    path: NormalizedPath,
     version_flag: &'static str,
     client_env: Vec<(String, String)>,
 ) -> Option<RustcIdentity> {
@@ -974,7 +975,7 @@ pub(super) fn hash_cc_identity(path: &Path) -> Option<ContentHash> {
 
 /// Async sibling of [`hash_cc_identity`]. See that function's doc comment
 /// for the rationale (issue #1166).
-pub(super) async fn hash_cc_identity_async(path: std::path::PathBuf) -> Option<ContentHash> {
+pub(super) async fn hash_cc_identity_async(path: NormalizedPath) -> Option<ContentHash> {
     let cmd = super::compiler_spawn::compiler_identity_probe_spawn(&path, "--version");
     let timeout = rustc_probe_timeout();
     match output_within_async(&path, cmd, timeout).await {
@@ -1000,7 +1001,7 @@ pub(super) async fn hash_cc_identity_async(path: std::path::PathBuf) -> Option<C
 /// and every loaded lint-library content hash are independently included in
 /// the Dylint cache-input fingerprint.
 pub(super) async fn hash_dylint_driver_identity_async(
-    path: std::path::PathBuf,
+    path: NormalizedPath,
     client_env: Vec<(String, String)>,
 ) -> Option<ContentHash> {
     let cmd = super::client_env::overlay_probe_env(
@@ -1021,7 +1022,7 @@ pub(super) async fn hash_dylint_driver_identity_async(
 }
 
 #[cfg(test)]
-pub(super) async fn hash_rustc_identity_async(path: std::path::PathBuf) -> Option<ContentHash> {
+pub(super) async fn hash_rustc_identity_async(path: NormalizedPath) -> Option<ContentHash> {
     versioned_identity_async(path, "-vV")
         .await
         .map(RustcIdentity::hash)

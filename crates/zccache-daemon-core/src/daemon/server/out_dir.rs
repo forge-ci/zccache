@@ -365,7 +365,7 @@ pub(super) fn rebase_into_current_out_dir(
     let marker = format!("/{suffix}/");
     let index = text.find(&marker)?;
     let rest = &text[index + marker.len()..];
-    Some(NormalizedPath::new(current.join(rest)))
+    Some(NormalizedPath::new(current).join(rest))
 }
 
 /// True when no compiler output other than dep-info contains `text`, in
@@ -460,10 +460,8 @@ fn path_only_certificate_matches(
     let Some(manifest) = client_env_value(client_env, "CARGO_MANIFEST_DIR") else {
         return false;
     };
-    let manifest = Path::new(manifest);
-    if !manifest.is_absolute()
-        || NormalizedPath::new(source_path) != NormalizedPath::new(manifest.join("src/lib.rs"))
-    {
+    let manifest = NormalizedPath::new(manifest);
+    if !manifest.is_absolute() || NormalizedPath::new(source_path) != manifest.join("src/lib.rs") {
         return false;
     }
 
@@ -482,7 +480,7 @@ fn path_only_certificate_matches(
             }
         }
         SourceAttestation::RustTreeSha256(expected) => {
-            if rust_source_tree_sha256(manifest).as_deref() != Some(*expected) {
+            if rust_source_tree_sha256(manifest.as_path()).as_deref() != Some(*expected) {
                 return false;
             }
         }
@@ -491,12 +489,11 @@ fn path_only_certificate_matches(
     let Some(out_dir) = rustc_env_dep_value(client_env, "OUT_DIR") else {
         return false;
     };
-    let out_dir = Path::new(out_dir);
+    let out_dir = NormalizedPath::new(out_dir);
     if !out_dir.is_absolute() {
         return false;
     }
-    let generated = out_dir.join(certificate.generated_name);
-    let generated_path = NormalizedPath::new(&generated);
+    let generated_path = out_dir.join(certificate.generated_name);
     if !resolved_includes.contains(&generated_path) {
         return false;
     }
@@ -508,12 +505,12 @@ fn path_only_certificate_matches(
             return false;
         }
         let attested = match &certificate.sources {
-            SourceAttestation::Listed(files) => files.iter().any(|(relative, _)| {
-                include == &NormalizedPath::new(manifest.join(relative))
-            }),
+            SourceAttestation::Listed(files) => {
+                files.iter().any(|(relative, _)| include == &manifest.join(relative))
+            }
             SourceAttestation::RustTreeSha256(_) => include
                 .as_path()
-                .strip_prefix(manifest)
+                .strip_prefix(manifest.as_path())
                 .ok()
                 .is_some_and(|relative| {
                     relative.extension().is_some_and(|extension| extension == "rs")
@@ -529,11 +526,11 @@ fn path_only_certificate_matches(
     if certificate
         .required_includes
         .iter()
-        .any(|relative| !resolved_includes.contains(&NormalizedPath::new(manifest.join(relative))))
+        .any(|relative| !resolved_includes.contains(&manifest.join(relative)))
     {
         return false;
     }
-    let Ok(generated_bytes) = std::fs::read(&generated) else {
+    let Ok(generated_bytes) = std::fs::read(&generated_path) else {
         return false;
     };
     // Exact generated output attestation closes lexical bypasses such as
@@ -567,7 +564,7 @@ fn path_only_certificate_matches(
 /// by name. Symlinks and unreadable files fail closed. This pins every macro
 /// definition in the audited Serde releases, not just their crate root.
 fn rust_source_tree_sha256(manifest: &Path) -> Option<String> {
-    let mut directories = vec![manifest.to_path_buf()];
+    let mut directories = vec![NormalizedPath::new(manifest)];
     let mut files = Vec::new();
     while let Some(directory) = directories.pop() {
         for entry in std::fs::read_dir(directory).ok()? {
@@ -576,13 +573,13 @@ fn rust_source_tree_sha256(manifest: &Path) -> Option<String> {
             if kind.is_symlink() {
                 return None;
             }
-            let path = entry.path();
+            let path = NormalizedPath::from_dir_entry(&entry);
             if kind.is_dir() {
                 if entry.file_name() != "target" && entry.file_name() != ".git" {
                     directories.push(path);
                 }
             } else if path.extension().is_some_and(|extension| extension == "rs") {
-                let relative = path.strip_prefix(manifest).ok()?;
+                let relative = path.as_path().strip_prefix(manifest).ok()?;
                 files.push((relative.to_string_lossy().replace('\\', "/"), path));
             }
         }

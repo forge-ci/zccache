@@ -518,13 +518,19 @@ impl MaintenanceSchedule {
         )
     }
 
+    #[allow(unknown_lints, ban_std_pathbuf)]
+    fn process_temp_dir() -> NormalizedPath {
+        NormalizedPath::new(std::env::temp_dir())
+    }
+
     fn start_legacy_temp_root_cleanup(&self) -> &'static str {
         let cache_dir = self.state.cache_dir.clone();
         let runtime_handle = self.runtime_handle.clone();
         self.spawn(async move {
             let cleaned = launch_maintenance_blocking(runtime_handle.as_ref(), move || {
+                let temp_dir = Self::process_temp_dir();
                 crate::core::config::cleanup_legacy_temp_root_state(
-                    &std::env::temp_dir(),
+                    temp_dir.as_path(),
                     cache_dir.as_path(),
                     crate::ipc::is_process_alive,
                 )

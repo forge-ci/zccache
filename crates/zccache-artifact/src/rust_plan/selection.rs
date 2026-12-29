@@ -313,7 +313,7 @@ pub(super) fn collect_files(
     entries.sort_by_key(|entry| entry.file_name());
 
     for entry in entries {
-        let path = NormalizedPath::new(entry.path());
+        let path = NormalizedPath::from_dir_entry(&entry);
         let file_type = entry.file_type()?;
         if file_type.is_dir() {
             collect_files(path.as_path(), files)?;

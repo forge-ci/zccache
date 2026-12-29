@@ -296,7 +296,7 @@ pub(crate) fn queue_orphaned_objects(artifact_dir: &Path) -> io::Result<usize> {
         if !entry.file_type()?.is_file() {
             continue;
         }
-        if let Ok(value) = fs::read_to_string(entry.path()) {
+        if let Ok(value) = fs::read_to_string(NormalizedPath::from_dir_entry(&entry)) {
             if let Some(id) = ArtifactObjectId::parse(value.trim()) {
                 live.insert(id);
             }
@@ -310,7 +310,7 @@ pub(crate) fn queue_orphaned_objects(artifact_dir: &Path) -> io::Result<usize> {
             continue;
         }
         let bucket_name = bucket.file_name().to_string_lossy().to_string();
-        for entry in fs::read_dir(bucket.path())? {
+        for entry in fs::read_dir(NormalizedPath::from_dir_entry(&bucket))? {
             let entry = entry?;
             if !entry.file_type()?.is_file() {
                 continue;
@@ -323,7 +323,7 @@ pub(crate) fn queue_orphaned_objects(artifact_dir: &Path) -> io::Result<usize> {
                 continue;
             }
             let target = deleting_object_path(artifact_dir, id);
-            match fs::rename(entry.path(), target) {
+            match fs::rename(NormalizedPath::from_dir_entry(&entry), target) {
                 Ok(()) => queued += 1,
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
                 Err(error) => return Err(error),

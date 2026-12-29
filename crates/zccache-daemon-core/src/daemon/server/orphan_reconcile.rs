@@ -2,6 +2,7 @@
 
 use super::persist::{DetachedStagedTrash, PinnedName};
 use super::{IndexWriterCommand, SharedState};
+use crate::core::NormalizedPath;
 use std::collections::HashMap;
 use std::io;
 use std::time::{Duration, Instant};
@@ -34,7 +35,8 @@ fn legacy_orphans(
             continue;
         };
         if !known(state, key) {
-            match PinnedName::open_owned(state.artifact_dir.as_path(), &entry.path()) {
+            let entry_path = NormalizedPath::from_dir_entry(&entry);
+            match PinnedName::open_owned(state.artifact_dir.as_path(), entry_path.as_path()) {
                 Ok(pin) => orphans.push((key.to_string(), pin)),
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
                 Err(error) => return Err(error),

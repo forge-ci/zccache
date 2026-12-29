@@ -318,23 +318,22 @@ fn generation_dir(artifact_dir: &Path, key_hex: &str, generation_hex: &str) -> N
 }
 
 fn output_path(generation_dir: &Path, index: usize) -> NormalizedPath {
-    generation_dir.join(format!("output-{index}")).into()
+    NormalizedPath::new(generation_dir).join(format!("output-{index}"))
 }
 
 fn manifest_path(generation_dir: &Path) -> NormalizedPath {
-    generation_dir.join("manifest.bin").into()
+    NormalizedPath::new(generation_dir).join("manifest.bin")
 }
 
 pub(super) fn temporary_path(path: &Path, suffix: &str) -> NormalizedPath {
     let nonce = STAGED_ARTIFACT_TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-    path.with_file_name(format!(
+    NormalizedPath::new(path).with_file_name(format!(
         ".{}.{}.{}-{}",
         path.file_name().unwrap_or_default().to_string_lossy(),
         std::process::id(),
         nonce,
         suffix
     ))
-    .into()
 }
 
 #[cfg(test)]

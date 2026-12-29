@@ -274,13 +274,30 @@ def check(root: Path = ROOT) -> list[str]:
                         f"stale Dylint source prefix: {lint_dir.as_posix()}: {prefix}"
                     )
     for allowlist in (root / "dylints").glob("*/src/allowlist.txt"):
+        seen_entries: set[str] = set()
+        entries: list[str] = []
         for line in allowlist.read_text(encoding="utf-8").splitlines():
             entry = line.strip()
             if not entry or entry.startswith("#"):
                 continue
+            if entry in seen_entries:
+                errors.append(
+                    f"duplicate allowlist path: {allowlist.relative_to(root)}: {entry}"
+                )
+            seen_entries.add(entry)
+            entries.append(entry)
             if entry.startswith("crates/") and not (root / entry).exists():
                 errors.append(
                     f"stale allowlist path: {allowlist.relative_to(root)}: {entry}"
+                )
+        if allowlist.parent.parent.name == "ban_std_pathbuf":
+            disallowed_entries = [
+                e for e in entries if e != "crates/zccache-core/src/path.rs"
+            ]
+            for extra in disallowed_entries:
+                errors.append(
+                    "ban_std_pathbuf allowlist may only contain "
+                    f"crates/zccache-core/src/path.rs, found: {extra}"
                 )
     for baseline in (root / "dylints").glob("*/src/baseline.txt"):
         errors.extend(check_platform_baseline(root, baseline))

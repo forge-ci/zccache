@@ -1,4 +1,5 @@
 use super::*;
+use std::path::PathBuf;
 
 #[cfg(unix)]
 fn version_probe_fixture(body: &str) -> (tempfile::TempDir, PathBuf) {
