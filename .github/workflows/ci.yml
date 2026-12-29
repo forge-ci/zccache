@@ -116,6 +116,7 @@ jobs:
       pull-requests: read
     outputs:
       plan: ${{ steps.plan.outputs.plan }}
+      skip_lint: ${{ steps.gate.outputs.skip_lint }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -208,7 +209,7 @@ jobs:
   lint:
     name: Lint (soldr lint)
     needs: [cache-pre-prune, ci-mode, pool-lint]
-    if: ${{ !cancelled() && fromJSON(needs.ci-mode.outputs.plan || '{}').run_lint }}
+    if: ${{ !cancelled() && fromJSON(needs.ci-mode.outputs.plan || '{}').run_lint && needs.ci-mode.outputs.skip_lint != 'true' }} # ci-lint: allow GEN-043 GATE-008 requires skip_lint alongside GEN-043f guarded plan
     runs-on: ${{ fromJSON(needs.pool-lint.outputs.runs-on || '"ubuntu-24.04"') }}
     timeout-minutes: 85
     env:
@@ -216,6 +217,9 @@ jobs:
       SOLDR_S3_CACHE_SECRET_KEY: ${{ secrets.SOLDR_S3_CACHE_SECRET_KEY }}
     steps:
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          filter: blob:none
       - uses: astral-sh/setup-uv@v6
         with:
           # Avoid the anonymous latest-release API lookup in isolated replay.
