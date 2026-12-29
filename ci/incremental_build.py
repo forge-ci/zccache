@@ -189,6 +189,8 @@ def _unix_process_rss() -> dict[int, tuple[int, int]]:
         check=False,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     rows: dict[int, tuple[int, int]] = {}
     for line in result.stdout.splitlines():
@@ -233,6 +235,8 @@ def run_build(command: list[str], root: Path) -> tuple[int, int | None, str, str
             stdout=stdout_file,
             stderr=stderr_file,
             text=True,
+            encoding="utf-8",
+            errors="replace",
         )
         rss_result: list[int] = []
         monitor = threading.Thread(
@@ -270,7 +274,13 @@ def build_command(package: str, profile: str, jobs: int | None) -> list[str]:
 
 def git_output(root: Path, *args: str) -> str:
     return subprocess.run(
-        ["git", *args], cwd=root, check=True, capture_output=True, text=True
+        ["git", *args],
+        cwd=root,
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
     ).stdout.strip()
 
 

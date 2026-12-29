@@ -26,6 +26,8 @@ def test_generated_module_matches_the_registry():
         [sys.executable, str(REPO / "ci" / "gen_env_keys_py.py"), "--check"],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr

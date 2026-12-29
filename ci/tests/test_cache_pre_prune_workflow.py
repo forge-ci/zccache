@@ -27,6 +27,8 @@ def _plan_cook_prune(
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     return json.loads(result.stdout)
 
@@ -272,6 +274,8 @@ def test_lock_transition_forecast_selects_only_measured_buildcache_fallbacks() -
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     plan = json.loads(result.stdout)
 
@@ -295,6 +299,8 @@ def test_transition_forecast_ignores_required_profiles_that_no_cache_carries() -
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     plan = json.loads(result.stdout)
     assert plan["ok"] is True
@@ -357,6 +363,8 @@ def test_no_lock_change_deletes_orphaned_old_lock_build_caches() -> None:
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     plan = json.loads(result.stdout)
     assert plan["ok"] is True
@@ -393,6 +401,8 @@ def test_transition_forecast_does_not_double_reserve_existing_native_python_f9()
             check=True,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
         )
         return json.loads(result.stdout)
 
@@ -429,6 +439,8 @@ def test_lock_transition_forecast_fails_closed_for_unknown_buildcache_key() -> N
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     plan = json.loads(result.stdout)
     assert plan["ok"] is False
@@ -471,6 +483,8 @@ def test_lock_transition_forecast_fails_closed_above_peak_target() -> None:
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     plan = json.loads(result.stdout)
     assert plan["ok"] is False
@@ -489,6 +503,8 @@ def test_transition_forecast_uses_maximum_live_cache_usage_view() -> None:
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     plan = json.loads(result.stdout)
     assert plan["ok"] is False
@@ -527,6 +543,8 @@ def test_transition_forecast_keeps_case_sensitive_cook_suffix_profiles_distinct(
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     plan = json.loads(result.stdout)
     assert plan["ok"] is True
@@ -568,6 +586,8 @@ def test_windows_lf_cache_is_stale_when_main_writers_normalize_to_crlf() -> None
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     plans = json.loads(result.stdout)
     # The CRLF-keyed current build supersedes the LF-keyed row 3. The Windows
@@ -738,6 +758,8 @@ def _plan_live_lock_transition() -> dict:
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     return {"plan": json.loads(result.stdout), "caches": fixture["caches"]}
 
@@ -779,6 +801,8 @@ def test_non_linux_cook_bases_are_retired_main_keys() -> None:
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     assert json.loads(result.stdout) == [True, True, False]
 
@@ -831,6 +855,8 @@ def _barrier_skip(
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     return json.loads(result.stdout)
 
@@ -923,6 +949,8 @@ def test_in_flight_reserve_counts_each_per_sha_shape_once_at_its_largest() -> No
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     assert int(result.stdout) == 1_500_000_000 + 900_000_000
 
@@ -987,6 +1015,8 @@ def _node_json(expr: str, payload: dict) -> dict:
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     return json.loads(result.stdout)
 

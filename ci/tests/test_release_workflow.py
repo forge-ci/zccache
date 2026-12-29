@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 import csv
 import io
 import os
@@ -160,7 +161,7 @@ def test_command_check_registries_writes_registry_completion_outputs(
     output_path = tmp_path / "github-output"
     monkeypatch.setenv("GITHUB_OUTPUT", str(output_path))
 
-    release_workflow.command_check_registries(None)  # type: ignore[arg-type]
+    release_workflow.command_check_registries(argparse.Namespace())
 
     assert output_path.read_text(encoding="utf-8") == (
         "pypi_complete=true\ncrates_complete=true\n"

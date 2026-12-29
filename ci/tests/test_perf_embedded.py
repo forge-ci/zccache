@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shlex
 from pathlib import Path
 
 from ci import perf_embedded
@@ -349,7 +350,7 @@ def test_runtime_is_offline_and_uses_exact_soldr_binary(tmp_path: Path) -> None:
         jobs=2,
         sample_index=1,
     )
-    joined = " ".join(command)
+    joined = shlex.join(command)
 
     assert "--network none" in joined
     assert "/usr/local/bin/soldr:ro" in joined

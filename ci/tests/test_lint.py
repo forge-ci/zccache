@@ -1,5 +1,6 @@
 import os
 import re
+import shlex
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -48,7 +49,7 @@ def test_ci_lint_job_installs_targets_for_every_os_and_proves_fixture():
     assert "soldr lint --check --host-only" in job
     cargo = (lint.SCRIPT_DIR / "Cargo.toml").read_text(encoding="utf-8")
     assert '"--ci-extras"' in cargo
-    extras = [" ".join(cmd) for _, cmd in lint.CI_EXTRAS]
+    extras = [shlex.join(cmd) for _, cmd in lint.CI_EXTRAS]
     assert any("--dylint-fixture" in extra for extra in extras)
 
 
@@ -528,7 +529,7 @@ def test_ci_extras_runs_all_waves_and_honors_skip_env(monkeypatch):
 
     monkeypatch.setattr(lint.subprocess, "run", fake_run)
     assert lint.lint_ci_extras() == 0
-    ran_cmds = [" ".join(cmd) for cmd, _ in ran]
+    ran_cmds = [shlex.join(cmd) for cmd, _ in ran]
     for expected in (
         "ci.lint --static-checks",
         "ci.lint --docs",

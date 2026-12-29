@@ -44,6 +44,7 @@ import hashlib
 import os
 import platform
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -324,7 +325,7 @@ def checks() -> list[Check]:
                 "--with",
                 "pillow",
                 "--with",
-                "https://github.com/forge-ci/pyrighter/releases/download/v0.3.0/pyrighter-0.3.0-py3-none-any.whl",
+                "https://github.com/forge-ci/pyrighter/releases/download/v0.4.0/pyrighter-0.4.0-py3-none-any.whl",
                 "pyrighter",
                 "--threads",
                 "4",
@@ -566,7 +567,7 @@ def main(argv: list[str] | None = None) -> int:
         for check in selected:
             env = " ".join(f"{k}={v!r}" for k, v in check.env)
             print(
-                f"[{check.lane}] {check.name}: {env + ' ' if env else ''}{' '.join(check.argv)}"
+                f"[{check.lane}] {check.name}: {env + ' ' if env else ''}{shlex.join(check.argv)}"
             )
         return 0
 
@@ -586,7 +587,7 @@ def main(argv: list[str] | None = None) -> int:
     failed = [r for r in results if r.code != 0]
     for result in failed:
         print(f"\n===== FAIL: {result.check.name} (exit {result.code}) =====")
-        print(f"$ {' '.join(result.check.argv)}")
+        print(f"$ {shlex.join(result.check.argv)}")
         print(result.output.rstrip()[-20000:])
         # The tail can miss the cause (nextest prints a failing test's output
         # where it fails, not at the end), so keep the whole log.

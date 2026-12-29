@@ -86,7 +86,9 @@ def _api(method: str, url: str, token: str, body: dict | None = None) -> object:
 def find_open_issue(repo: str, title: str, token: str) -> int | None:
     q = urllib.parse.urlencode({"labels": LABEL, "state": "open", "per_page": 100})
     issues = _api("GET", f"https://api.github.com/repos/{repo}/issues?{q}", token)
-    for issue in issues or []:  # type: ignore[union-attr]
+    if not isinstance(issues, list):
+        return None
+    for issue in issues:
         if issue.get("title") == title and "pull_request" not in issue:
             return int(issue["number"])
     return None

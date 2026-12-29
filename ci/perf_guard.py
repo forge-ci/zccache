@@ -325,6 +325,8 @@ def audit_cache_logs(
             cwd=REPO_ROOT,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             check=False,
         )
     except OSError as error:
@@ -1017,6 +1019,8 @@ def collect_run_metadata(command: list[str]) -> dict[str, Any]:
         cwd=REPO_ROOT,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
     )
     metadata["dirty"] = dirty.returncode != 0 or bool(dirty.stdout.strip())

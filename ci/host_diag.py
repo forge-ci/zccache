@@ -23,6 +23,7 @@ import argparse
 import hashlib
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -410,7 +411,7 @@ def run_gate(
     started_monotonic_ns = time.monotonic_ns()
     started_utc = datetime.now(timezone.utc)
 
-    status(f"[host-diag] gate '{name}' starting: {' '.join(cmd)}")
+    status(f"[host-diag] gate '{name}' starting: {shlex.join(cmd)}")
 
     line_count = 0
     exit_code: int

@@ -47,6 +47,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import shlex
 import shutil
 import statistics
 import subprocess
@@ -127,8 +128,12 @@ if __package__:
     from . import perf_local_pins
     from . import perf_local_results as _results
 else:
-    import perf_local_pins
-    import perf_local_results as _results
+    try:
+        from ci import perf_local_pins
+        from ci import perf_local_results as _results
+    except ImportError:
+        import perf_local_pins
+        import perf_local_results as _results
 
 
 def __getattr__(name: str):
@@ -141,7 +146,7 @@ def __getattr__(name: str):
 
 def run(cmd: list[str], *, check: bool = True) -> subprocess.CompletedProcess[bytes]:
     """Run a command, mirroring stdout/stderr to this process."""
-    print(f"$ {' '.join(cmd)}", file=sys.stderr, flush=True)
+    print(f"$ {shlex.join(cmd)}", file=sys.stderr, flush=True)
     return subprocess.run(cmd, check=check)
 
 
@@ -153,6 +158,8 @@ def docker_available() -> bool:
             ["docker", "info"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=10,
             check=False,
         )
@@ -167,6 +174,8 @@ def image_exists(tag: str) -> bool:
         ["docker", "images", "-q", tag],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
     )
     return result.returncode == 0 and bool(result.stdout.strip())
@@ -231,6 +240,8 @@ def managed_image_count() -> int:
         ],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
     )
     return len(set(result.stdout.split())) if result.returncode == 0 else 0
@@ -241,6 +252,8 @@ def buildkit_record_count() -> int:
         ["docker", "buildx", "du", "--builder", BUILDER_NAME, "--format", "{{json .}}"],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
     )
     return len(result.stdout.splitlines()) if result.returncode == 0 else 0
@@ -328,12 +341,19 @@ def enforce_volume_budget() -> None:
             ["docker", "ps", "-q", "--filter", f"volume={volume}"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             check=False,
         )
         if active.returncode != 0 or active.stdout.strip():
             return
     result = subprocess.run(
-        volume_usage_command(), capture_output=True, text=True, check=False
+        volume_usage_command(),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
     )
     if result.returncode != 0:
         print(
@@ -418,6 +438,8 @@ def git_head(repo: Path) -> str:
         ["git", "-C", str(repo), "rev-parse", "HEAD"],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=True,
     ).stdout.strip()
 
@@ -429,6 +451,8 @@ def git_is_dirty(repo: Path) -> bool:
             ["git", "-C", str(repo), "status", "--porcelain"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             check=True,
         ).stdout.strip()
     )
@@ -445,6 +469,8 @@ def git_is_worktree_root(repo: Path) -> bool:
         ["git", "-C", str(repo), "rev-parse", "--show-toplevel"],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     if result.returncode != 0:
         return False
@@ -576,6 +602,8 @@ def ensure_soldr_source(soldr_ref: str = SOLDR_REF) -> Path:
             ["git", "-C", str(src), "rev-parse", "FETCH_HEAD"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             check=True,
         ).stdout.strip()
         source_changed = git_head(src) != requested_sha
@@ -641,6 +669,8 @@ def soldr_build_identity(layout: dict[str, Path]) -> dict[str, object]:
         ["docker", "image", "inspect", "--format", "{{.Id}}", IMAGE_SOLDR],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=True,
     ).stdout.strip()
     return {
@@ -799,7 +829,7 @@ def run_zccache_docker_cmd(cmd: list[str]) -> int:
             file=sys.stderr,
         )
         return 2
-    print(f"$ {' '.join(cmd)}", file=sys.stderr, flush=True)
+    print(f"$ {shlex.join(cmd)}", file=sys.stderr, flush=True)
     env = _env.snapshot()
     env.setdefault("MSYS_NO_PATHCONV", "1")
     return subprocess.run(cmd, check=False, env=_env.child_env(env)).returncode
@@ -887,7 +917,7 @@ def run_shell(args: list[str]) -> int:
     )
     # Skip the image_exists check — the user gets a clean docker error
     # if the image isn't built yet, which is the right signal here.
-    print(f"$ {' '.join(cmd)}", file=sys.stderr, flush=True)
+    print(f"$ {shlex.join(cmd)}", file=sys.stderr, flush=True)
     env = _env.snapshot()
     env.setdefault("MSYS_NO_PATHCONV", "1")
     return subprocess.run(cmd, check=False, env=_env.child_env(env)).returncode

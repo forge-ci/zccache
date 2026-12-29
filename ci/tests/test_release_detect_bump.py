@@ -153,6 +153,8 @@ def _run(
         env=_env.child_env(env),
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
     )
     # A crashed script yields empty output, which would otherwise read as

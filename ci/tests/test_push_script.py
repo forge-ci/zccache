@@ -3,29 +3,21 @@
 
 from __future__ import annotations
 
-import importlib.util
 import os
 import re
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
 import yaml
 
+from ci import push_gate
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
 def _push_gate():
-    spec = importlib.util.spec_from_file_location(
-        "zccache_push_gate", ROOT / "ci" / "push_gate.py"
-    )
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    sys.path.insert(0, str(ROOT / "ci"))
-    spec.loader.exec_module(module)
-    return module
+    return push_gate
 
 
 def test_push_execs_prooft_from_one_pin() -> None:
@@ -105,7 +97,11 @@ def test_push_gate_stamps_tree_bound_local_gate_trailer_in_temp_repo(
         check=True,
     )
     tree = subprocess.check_output(
-        ["git", "rev-parse", "HEAD^{tree}"], cwd=repo, text=True
+        ["git", "rev-parse", "HEAD^{tree}"],
+        cwd=repo,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
     ).strip()
 
     ran: list[tuple[list[str], dict[str, str]]] = []
@@ -125,13 +121,19 @@ def test_push_gate_stamps_tree_bound_local_gate_trailer_in_temp_repo(
     assert "SOLDR_PORCELAIN" not in ran[0][1]
 
     msg = subprocess.check_output(
-        ["git", "log", "-1", "--format=%B"], cwd=repo, text=True
+        ["git", "log", "-1", "--format=%B"],
+        cwd=repo,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     assert "Ci-Attestation:" not in msg
     trailer = subprocess.check_output(
         ["git", "show", "-s", "--format=%(trailers:key=Local-Gate,valueonly)", "HEAD"],
         cwd=repo,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     ).strip()
     assert trailer.startswith(f"v1 tree={tree} ")
     assert "lanes=lint:run" in trailer

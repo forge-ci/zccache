@@ -47,6 +47,8 @@ def bash_executable() -> str:
             check=False,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
         )
         system = probe.stdout.strip()
         if probe.returncode == 0 and (
@@ -127,6 +129,8 @@ exit "$final_status"
         env=_env.child_env(env),
         check=False,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         capture_output=True,
     )
     assert completed.returncode == expected_status, completed.stderr

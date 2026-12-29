@@ -147,6 +147,8 @@ def _run_publish(isolated: Path, build_cache_path: str) -> subprocess.CompletedP
         env=_env.child_env(env),
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
     )
 

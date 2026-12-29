@@ -1,5 +1,6 @@
 import json
 import os
+import shlex
 import subprocess
 from argparse import Namespace
 
@@ -78,7 +79,7 @@ def test_docker_command_uses_read_only_source_and_named_build_volumes(tmp_path):
         container_name="campaign-test",
         entrypoint_args=["verify"],
     )
-    joined = " ".join(command)
+    joined = shlex.join(command)
 
     assert f"type=bind,src={tmp_path / 'source'},dst=/src,readonly" in joined
     assert f"type=bind,src={tmp_path / 'results'},dst=/results" in joined
@@ -244,10 +245,11 @@ def test_verify_requires_hashes_for_every_reused_executable(tmp_path, monkeypatc
         "perf_bench_test": "a" * 64,
         "zccache-ci": "b" * 64,
     }
-    assert f"type=bind,src={tmp_path / 'fixture'},dst=/artifacts,readonly" in " ".join(
-        command
+    assert (
+        f"type=bind,src={tmp_path / 'fixture'},dst=/artifacts,readonly"
+        in shlex.join(command)
     )
-    assert f"type=bind,src={tmp_path},dst=/results,readonly" in " ".join(command)
+    assert f"type=bind,src={tmp_path},dst=/results,readonly" in shlex.join(command)
 
     for artifact, missing_field in perf_standalone.FIXTURE_HASH_FIELDS.items():
         incomplete = dict(valid_versions)

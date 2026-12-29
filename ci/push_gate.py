@@ -15,6 +15,7 @@ required by `gh-runner/scripts/remote-gate.py` (`verifier: local_gate`) and
 
 from __future__ import annotations
 
+import shlex
 import subprocess
 import sys
 import time
@@ -96,6 +97,8 @@ def _git(
         cwd=cwd,
         input=input_text,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         capture_output=True,
         check=True,
     )
@@ -140,7 +143,7 @@ def main(cwd: Path = ROOT) -> int:
 
     argv = lint_argv()
     env = LintEnv.from_environ().as_dict()
-    print(f"soldr lint: starting ({' '.join(argv)})", flush=True)
+    print(f"soldr lint: starting ({shlex.join(argv)})", flush=True)
     started = time.monotonic()
     code = subprocess.run(
         argv, cwd=cwd, env=_env.child_env(env), check=False

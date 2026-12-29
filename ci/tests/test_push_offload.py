@@ -351,6 +351,8 @@ def test_subprocess_push_exec_contract(tmp_path: Path) -> None:
             env=_env.child_env(env),
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             check=False,
         )
         events = (
@@ -428,6 +430,8 @@ def _git(cwd: Path, *args: str) -> str:
         ["git", "-C", str(cwd), *args],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=True,
     ).stdout.strip()
 

@@ -44,6 +44,8 @@ def _node(expression: str, caches: list[dict[str, Any]]) -> Any:
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     ).stdout
     return json.loads(out)
 

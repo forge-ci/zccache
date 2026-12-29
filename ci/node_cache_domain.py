@@ -401,9 +401,11 @@ def attach_dylint(runner_temp: Path, workspace: Path, *, reuse: bool = False) ->
             _link(path, dest)
         (runner_temp / DYLINT_ATTACHED).touch()
         return True
+    except KeyboardInterrupt:
+        raise
     # Cache population is optional, including on unexpected failures.
     # pylint: disable-next=broad-exception-caught
-    except (Exception, KeyboardInterrupt) as exc:
+    except Exception as exc:
         print(f"::warning::node cache: could not attach Dylint trees: {exc}")
         return False
 
