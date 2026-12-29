@@ -14,7 +14,7 @@ pub(super) fn artifact_ready_for_request(
     state: &SharedState,
     key_hex: &str,
     verdict_keys: Option<&crate::depgraph::RustcVerdictKeys>,
-    requested_outputs: Option<&[NormalizedPath]>,
+    requested_outputs: Option<&[ExpectedRustcOutput]>,
 ) -> bool {
     let Some(cached) = state.artifacts.get(key_hex) else {
         return false;
@@ -29,8 +29,10 @@ pub(super) fn artifact_ready_for_request(
     }
     if let Some(outputs) = requested_outputs {
         outputs.iter().all(|output| {
-            rustc_compat_payload_index_for(&cached.meta.output_names, output)
-                .is_some_and(|index| cached.materialization_payload_ready(index))
+            match rustc_compat_payload_index_for(&cached.meta.output_names, &output.path) {
+                Some(index) => cached.materialization_payload_ready(index),
+                None => output.is_optional(),
+            }
         })
     } else {
         (0..cached.meta.output_names.len()).all(|index| cached.materialization_payload_ready(index))
@@ -41,7 +43,7 @@ pub(super) async fn await_artifact_publication_if_needed(
     state: &SharedState,
     key_hex: &str,
     verdict_keys: Option<&crate::depgraph::RustcVerdictKeys>,
-    requested_outputs: Option<&[NormalizedPath]>,
+    requested_outputs: Option<&[ExpectedRustcOutput]>,
 ) {
     let deadline = tokio::time::Instant::now() + pending_writes::PENDING_PAYLOAD_WAIT_TIMEOUT;
     while state.pending_cache_writes.contains_key(key_hex)
@@ -653,9 +655,9 @@ fn rustc_requested_outputs(
     output_path: &NormalizedPath,
     cwd: &Path,
     client_env: Option<&[(String, String)]>,
-) -> Option<Vec<NormalizedPath>> {
+) -> Option<Vec<ExpectedRustcOutput>> {
     let parsed = crate::depgraph::parse_rustc_args(effective_args, cwd);
-    let outputs = crate::daemon::server::rustc_expected_output_paths(
+    let outputs = crate::daemon::server::rustc_expected_outputs(
         &parsed,
         output_path.as_path(),
         cwd,
