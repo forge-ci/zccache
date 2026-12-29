@@ -15,10 +15,10 @@ const RETIRED_MAIN_PATTERNS = [
   // Cook bases run on Linux only (zackees/ci.yml#5, RUST-010; zccache#1758).
   // The macOS and Windows generations (~3 GB) pushed a full lock-transition
   // re-seed past the target, so the pre-prune failed closed on every push.
-  /^cook-base-v[23]-(?:macos|windows)-/i,
+  /^cook-base-v[234]-(?:macos|windows)-/i,
   // #1852: the #1838 test-deps cook runs on Linux x64 only; the arm64 leg
   // (277 MB) pushed the transition forecast over the target and is retired.
-  /^cook-base-v[23]-linux-arm64-glibc-rustc[0-9.]+-f6cafa616-l[0-9a-f]{16}-soldrv?[0-9.]+$/i,
+  /^cook-base-v[234]-linux-arm64-glibc-rustc[0-9.]+-f6cafa616-l[0-9a-f]{16}-soldrv?[0-9.]+(?:_[a-z0-9._]+)?$/i,
   /^cook-base-v2-windows-x64-msvc-rustc1\.95\.0-f9e7e4902-l[0-9a-f]{16}-soldrv0\.9\.23$/i,
   /^cook-base-v2-linux-x64-glibc-rustc1\.95\.0-f9e7e4902-l[0-9a-f]{16}-soldrv0\.9\.23-xdylint$/i,
   // Auto-Release builds save nothing (2026-10-02: 3.41 GB of cross-target
@@ -86,6 +86,7 @@ const MAIN_CACHE_WRITER_WORKFLOW_NAMES = [
 const CACHE_PREFIXES = [
   ...RETIRED_MAIN_PREFIXES,
   "cook-delta-v2-",
+  "cook-delta-v3-",
   "zccache-Linux-X64-test-",
   "zccache-Linux-ARM64-test-",
   "zccache-Windows-X64-test-",
@@ -119,7 +120,7 @@ function cacheShape(key) {
     // generation. This handles the historical macOS capitalization too.
     return key.replace(/-[0-9a-f]{40}$/i, "");
   }
-  if (key.startsWith("cook-delta-v2-")) {
+  if (/^cook-delta-v[23]-/.test(key)) {
     return key.replace(/-g[0-9a-f]{8,40}$/i, "");
   }
   if (/-bench-/.test(key)) {
@@ -167,28 +168,43 @@ function parseCookBaseKey(key) {
   // The in-action cook writes `-soldrv0.9.25`; the standalone
   // `setup-soldr/cook` sub-action writes `-soldr0.9.25` (no `v`). Both name the
   // same release, so `v` is optional and the captured version excludes it.
-  // setup-soldr#627 (v3) moved the soldr segment after the optional `-x<suffix>`
-  // so a soldr release restores across versions; the dimensions are unchanged.
+  // setup-soldr#627 (v3) and v4 moved the soldr segment after the optional
+  // `-x<suffix>` so a soldr release restores across versions; the dimensions
+  // are unchanged. Patched/fleet soldr versions sanitize `+` to `_` (e.g.
+  // `0.9.68_patch.f4e073915414`, `0.9.69_dell.5824733c2976`) with no hyphens.
   const v2 =
-    /^cook-base-v2-(linux|macos|windows)-(x64|arm64)-([a-z0-9]+)-rustc([0-9.]+)-f([a-z0-9]+)-l([0-9a-f]{16})-soldrv?([0-9.]+)(?:-([a-z0-9][a-z0-9._-]*))?$/i.exec(
+    /^cook-base-v2-(linux|macos|windows)-(x64|arm64)-([a-z0-9]+)-rustc([0-9.]+)-f([a-z0-9]+)-l([0-9a-f]{16})-soldrv?([0-9.]+(?:_[a-z0-9._]+)?)(?:-([a-z0-9][a-z0-9._-]*))?$/i.exec(
       key,
     );
-  const v3 = v2 ? null :
-    /^cook-base-v3-(linux|macos|windows)-(x64|arm64)-([a-z0-9]+)-rustc([0-9.]+)-f([a-z0-9]+)-l([0-9a-f]{16})(?:-(x[a-z0-9][a-z0-9._-]*?))?-soldrv?([0-9.]+)$/i.exec(
+  const v34 = v2 ? null :
+    /^cook-base-v([34])-(linux|macos|windows)-(x64|arm64)-([a-z0-9]+)-rustc([0-9.]+)-f([a-z0-9]+)-l([0-9a-f]{16})(?:-(x[a-z0-9][a-z0-9._-]*?))?-soldrv?([0-9.]+(?:_[a-z0-9._]+)?)$/i.exec(
       key,
     );
-  const match = v2 || v3;
+  const match = v2 || v34;
   if (!match) return null;
+  if (v2) {
+    return {
+      format: 2,
+      os: match[1].toLowerCase(),
+      arch: match[2].toLowerCase(),
+      libc: match[3].toLowerCase(),
+      rustc: match[4],
+      flags: match[5].toLowerCase(),
+      lockHash: match[6].toLowerCase(),
+      soldr: match[7],
+      suffix: match[8] || "",
+    };
+  }
   return {
-    format: v2 ? 2 : 3,
-    os: match[1].toLowerCase(),
-    arch: match[2].toLowerCase(),
-    libc: match[3].toLowerCase(),
-    rustc: match[4],
-    flags: match[5].toLowerCase(),
-    lockHash: match[6].toLowerCase(),
-    soldr: v2 ? match[7] : match[8],
-    suffix: (v2 ? match[8] : match[7]) || "",
+    format: Number.parseInt(match[1], 10),
+    os: match[2].toLowerCase(),
+    arch: match[3].toLowerCase(),
+    libc: match[4].toLowerCase(),
+    rustc: match[5],
+    flags: match[6].toLowerCase(),
+    lockHash: match[7].toLowerCase(),
+    soldr: match[9],
+    suffix: match[8] || "",
   };
 }
 
@@ -304,9 +320,12 @@ function profileBytes(rows, parseParts, currentHashes, shapeFor, requiredProfile
 }
 
 // #1850: dotted-version compare ("1.95.0" vs "1.100.0"); missing parts are 0.
+// Strips sanitized build metadata (`_patch.<hash>`, `_dell.<hash>`, `+...`)
+// before comparing numeric components.
 function compareDotted(a, b) {
-  const pa = String(a).split(".").map((n) => Number.parseInt(n, 10) || 0);
-  const pb = String(b).split(".").map((n) => Number.parseInt(n, 10) || 0);
+  const base = (v) => String(v).split(/[_+]/)[0];
+  const pa = base(a).split(".").map((n) => Number.parseInt(n, 10) || 0);
+  const pb = base(b).split(".").map((n) => Number.parseInt(n, 10) || 0);
   for (let i = 0; i < Math.max(pa.length, pb.length); i += 1) {
     const d = (pa[i] || 0) - (pb[i] || 0);
     if (d !== 0) return d;
@@ -355,12 +374,18 @@ function supersededGenerationIds(caches) {
   for (const cache of caches) {
     if (cache.ref !== "refs/heads/main" || typeof cache.key !== "string") continue;
     let shape = null;
-    const mini = /^(soldr-mini-v2-[a-z0-9]+-[a-z0-9]+-[a-z0-9]+)-v([0-9.]+)$/i.exec(cache.key);
+    const mini = /^(soldr-mini-v2-[a-z0-9]+-[a-z0-9]+-[a-z0-9]+)-v([0-9.]+(?:[_+][a-z0-9._]+)?)$/i.exec(cache.key);
     const prepare = /^(setup-soldr-prepare-v3-.+?-)s[0-9a-f]{16}((?:-.+)?)$/i.exec(cache.key);
+    const cataloguePlan =
+      /^(setup-soldr-catalogue-plan-v1-(?:linux|macos|windows)-(?:x64|arm64)-[a-z0-9]+-(?:host|container)-j[0-9a-f]{16})-/i.exec(
+        cache.key,
+      );
     if (mini) {
       shape = mini[1];
     } else if (prepare) {
       shape = prepare[1] + "\u0000" + prepare[2];
+    } else if (cataloguePlan) {
+      shape = cataloguePlan[1];
     } else {
       continue;
     }
@@ -399,7 +424,7 @@ function dylintFoundationKeyParts(key) {
 function soldrGenerationEpoch(mainRows) {
   let best = null;
   for (const cache of mainRows) {
-    const mini = /^soldr-mini-v2-[a-z0-9]+-[a-z0-9]+-[a-z0-9]+-v([0-9.]+)$/i.exec(cache.key);
+    const mini = /^soldr-mini-v2-[a-z0-9]+-[a-z0-9]+-[a-z0-9]+-v([0-9.]+(?:[_+][a-z0-9._]+)?)$/i.exec(cache.key);
     const created = Date.parse(cache.created_at);
     if (!mini || !Number.isFinite(created)) continue;
     const cmp = best ? compareDotted(mini[1], best.version) : 1;
@@ -521,9 +546,12 @@ const IGNORED_OWNED_KEY_PATTERNS = [
   /^setup-soldr-dylint-v[12]-(?:linux|macos|windows)-(?:x64|arm64)-[a-z0-9_]+(?:-[a-z0-9_]+)+?-[0-9a-f]{16}(?:-[a-z0-9._-]+)?$/i,
   // cross-compiler prepare archives: target, soldr repo, soldr version.
   /^setup-soldr-prepare-v3-(?:linux|macos|windows)-(?:x64|arm64)-[a-z0-9_-]+?-r[0-9a-f]{16}-s[0-9a-f]{16}(?:-x[a-z0-9._-]+)?$/i,
-  /^soldr-mini-v2-[a-z0-9]+-[a-z0-9]+-[a-z0-9]+-v[0-9.]+$/i,
+  // setup-soldr#805/#819 catalogue asset bundles and per-job plans (lock-independent).
+  /^setup-soldr-catalogue-v2-(?:linux|macos|windows)-(?:x64|arm64)-[a-z0-9]+-(?:host|container)-s[0-9a-f]{16}$/i,
+  /^setup-soldr-catalogue-plan-v1-(?:linux|macos|windows)-(?:x64|arm64)-[a-z0-9]+-(?:host|container)-j[0-9a-f]{16}-soldr[0-9.]+(?:[_+-][a-z0-9._+-]*)?-g[a-z0-9._+-]*-s[0-9a-f]{16}$/i,
+  /^soldr-mini-v2-[a-z0-9]+-[a-z0-9]+-[a-z0-9]+-v[0-9.]+(?:[_+][a-z0-9._]+)?$/i,
   // Retired producer; deleted by planCountPrune, never re-seeded.
-  /^cook-delta-v2-/i,
+  /^cook-delta-v[23]-/i,
 ];
 
 // Owned namespaces: a main-ref key here must match a known family, or the
@@ -608,7 +636,7 @@ function planLockTransitionPrePruneOnce(
 
   const mainRows = caches.filter((cache) => cache.ref === "refs/heads/main" && typeof cache.key === "string");
   for (const cache of mainRows) {
-    if (/^cook-base-v[23]-/.test(cache.key) && !parseCookBaseKey(cache.key)) {
+    if (/^cook-base-v[234]-/.test(cache.key) && !parseCookBaseKey(cache.key)) {
       return fail(`unknown cook-base key format: ${cache.key}`);
     }
     if (cache.key.startsWith("setup-soldr-cargoregistry-") && !setupSoldrCargoRegistryKeyParts(cache.key)) {
@@ -954,7 +982,7 @@ function planCountPrune(caches, keepPerShape = 1, currentRootLockHashes = null) 
     // setup-soldr#528 disabled this layer at every first-party call site.
     // No current workflow restores it, so every remaining delta archive is
     // an obsolete generation rather than a reusable shape.
-    if (cache.key.startsWith("cook-delta-v2-")) {
+    if (/^cook-delta-v[23]-/.test(cache.key)) {
       stale.push(cache);
       continue;
     }
