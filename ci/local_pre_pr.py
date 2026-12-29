@@ -8,6 +8,7 @@ authoritative performance harness.
 from __future__ import annotations
 
 import argparse
+import shlex
 import subprocess
 import time
 from pathlib import Path
@@ -20,7 +21,7 @@ SUITES = ("integration", "cargo-registry", "wrapper-e2e", "gha-cache")
 
 def run_perf_local(*args: str) -> None:
     command = [UV, "run", "--no-project", "python", str(PERF_LOCAL), *args]
-    print("$ " + " ".join(command), flush=True)
+    print("$ " + shlex.join(command), flush=True)
     subprocess.run(command, cwd=REPO_ROOT, check=True)
 
 

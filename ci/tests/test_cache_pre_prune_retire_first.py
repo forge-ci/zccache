@@ -132,6 +132,8 @@ def _run_transition(caches: list[dict[str, Any]], extra: int = 0) -> dict[str, A
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     return json.loads(result.stdout)
 
@@ -338,6 +340,8 @@ def _plan_1996(caches: list[dict[str, Any]]) -> dict[str, Any]:
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     return json.loads(result.stdout)
 

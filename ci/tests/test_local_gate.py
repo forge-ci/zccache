@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import shlex
 import tomllib
 from pathlib import Path
 
@@ -68,7 +69,7 @@ def test_unified_lint_job_runs_soldr_lint_and_local_gate_lanes_are_wired() -> No
             "--with",
             "pillow",
             "--with",
-            "https://github.com/forge-ci/pyrighter/releases/download/v0.3.0/pyrighter-0.3.0-py3-none-any.whl",
+            "https://github.com/forge-ci/pyrighter/releases/download/v0.4.0/pyrighter-0.4.0-py3-none-any.whl",
             "pyrighter",
             "--threads",
             "4",
@@ -359,7 +360,7 @@ def test_soldr_lint_covers_the_skipped_lint_jobs() -> None:
     extras = [" ".join(extra) for extra in config["extra"]]
     assert any("ci/check_dylint_wiring.py" in extra for extra in extras), extras
     assert any("ci.lint --ci-extras" in extra for extra in extras), extras
-    orchestrated = [" ".join(cmd) for _, cmd in lint.CI_EXTRAS]
+    orchestrated = [shlex.join(cmd) for _, cmd in lint.CI_EXTRAS]
     for command in (
         "ci.lint --static-checks",
         "ci.lint --docs",

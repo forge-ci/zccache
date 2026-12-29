@@ -53,6 +53,8 @@ def _run(tmp_path: Path, step: dict, stubs: dict[str, str], env: dict[str, str])
         ),
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=30,
         check=False,
     )
@@ -171,5 +173,7 @@ def test_cleanup_barrier_producers_match_the_planner() -> None:
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     ).stdout
     assert _barrier_step()["env"]["PRODUCERS"].split("\n") == [*planner.split("\n"), ""]

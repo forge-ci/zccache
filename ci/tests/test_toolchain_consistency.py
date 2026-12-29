@@ -99,6 +99,8 @@ def _tracked_files_with_legacy() -> set[str]:
         cwd=ROOT,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=True,
     )
     return {line.replace("\\", "/") for line in result.stdout.splitlines()}

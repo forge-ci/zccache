@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -164,7 +165,13 @@ def clear_zccache(tools: dict[str, str]) -> None:
 def ensure_zccache_daemon(tools: dict[str, str]) -> None:
     """Ensure zccache daemon is running (for warm scenarios)."""
     zccache = tools["zccache"]
-    result = subprocess.run([zccache, "status"], capture_output=True, text=True)
+    result = subprocess.run(
+        [zccache, "status"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
     if result.returncode != 0:
         subprocess.run([zccache, "start"], capture_output=True)
         time.sleep(1)
@@ -186,11 +193,17 @@ def time_command(
 ) -> float:
     """Run a command, return wall-clock seconds. Raises on failure."""
     run_env = {**_env.snapshot(), **(env or {})}
-    log(f"  [{label}] {' '.join(cmd[:6])}{'...' if len(cmd) > 6 else ''}")
+    log(f"  [{label}] {shlex.join(cmd[:6])}{'...' if len(cmd) > 6 else ''}")
 
     start = time.perf_counter()
     result = subprocess.run(
-        cmd, cwd=cwd, capture_output=True, text=True, env=_env.child_env(run_env)
+        cmd,
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env=_env.child_env(run_env),
     )
     elapsed = time.perf_counter() - start
 

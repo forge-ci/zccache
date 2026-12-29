@@ -325,6 +325,8 @@ def _image_digest(image: str = IMAGE) -> str:
         ["docker", "image", "inspect", "--format", "{{.Id}}", image],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=True,
     ).stdout.strip()
 
@@ -344,6 +346,8 @@ def build_images(*, rebuild: bool) -> list[str]:
         ],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
     )
     try:
@@ -516,6 +520,8 @@ def run_embedded_campaign(
         ["docker", "volume", "create", SOLDR_HOME_VOLUME],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=True,
     )
     host = perf_standalone._host_identity()

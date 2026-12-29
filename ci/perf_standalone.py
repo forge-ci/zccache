@@ -354,6 +354,8 @@ def _build_image(rebuild: bool) -> None:
         ],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
     )
     current_recipe = inspected.stdout.strip() if inspected.returncode == 0 else None
@@ -406,6 +408,8 @@ def _process_names() -> list[str]:
                 ["tasklist", "/fo", "csv", "/nh"],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 check=False,
                 timeout=HOST_PROCESS_ENUMERATION_TIMEOUT_SECONDS,
             )
@@ -419,6 +423,8 @@ def _process_names() -> list[str]:
         ["ps", "-eo", "comm="],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
     ).stdout
     return [line.strip() for line in output.splitlines() if line.strip()]
@@ -429,6 +435,8 @@ def _sample_container_process_ids(container_name: str) -> set[int]:
         ["docker", "top", container_name, "-eo", "pid"],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
         timeout=HOST_PROCESS_ENUMERATION_TIMEOUT_SECONDS,
     )
@@ -445,6 +453,8 @@ def _linux_sample_process_names(container_name: str) -> list[str]:
         ["ps", "-eo", "pid=,ppid=,comm="],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
         timeout=HOST_PROCESS_ENUMERATION_TIMEOUT_SECONDS,
     )
@@ -538,6 +548,8 @@ def _windows_process_snapshot() -> dict[int, tuple[str, float]] | None:
             ["tasklist", "/fo", "csv", "/nh"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             check=False,
             timeout=HOST_PROCESS_ENUMERATION_TIMEOUT_SECONDS,
         )

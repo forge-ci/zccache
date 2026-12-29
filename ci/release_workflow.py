@@ -11,6 +11,7 @@ import io
 import json
 import os
 import platform as platform_module
+import shlex
 import shutil
 import stat
 import subprocess
@@ -107,7 +108,7 @@ def log(message: str) -> None:
 
 
 def run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[Any]:
-    log(f"  $ {' '.join(cmd)}")
+    log(f"  $ {shlex.join(cmd)}")
     kwargs.setdefault("env", clean_env())
     return subprocess.run(cmd, check=True, **kwargs)
 
@@ -843,6 +844,8 @@ def command_resolve_release(_args: argparse.Namespace) -> None:
             ],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             check=False,
         )
         if result.returncode != 0:

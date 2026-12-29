@@ -16,6 +16,7 @@ import json
 import os
 import platform
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -386,7 +387,7 @@ def collect_metadata() -> BenchmarkMetadataDict:
         "runner": asdict(runner),
         "versions": asdict(versions),
         "benchmark_command": " ; ".join(
-            " ".join(command) for command in benchmark_commands_for_all()
+            shlex.join(command) for command in benchmark_commands_for_all()
         ),
         "pages_url": _env.get(EnvKey.ZCCACHE_BENCHMARK_PAGES_URL, DEFAULT_PAGES_URL),
         "materialization_mode": BENCHMARK_MATERIALIZATION_MODE,

@@ -61,6 +61,8 @@ def read_workspace_metadata() -> dict[str, Any]:
         cwd=ROOT,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=True,
     )
     return json.loads(result.stdout)

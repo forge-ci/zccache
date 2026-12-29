@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -63,7 +64,7 @@ DIST_DIR = Path("dist")
 
 def run(cmd: list[str], **kwargs) -> subprocess.CompletedProcess:
     """Run a command, print it, and return the result."""
-    print(f"  $ {' '.join(cmd)}", file=sys.stderr)
+    print(f"  $ {shlex.join(cmd)}", file=sys.stderr)
     return subprocess.run(cmd, check=True, **kwargs)
 
 
@@ -197,6 +198,8 @@ def download_failed_logs(repo: str, run_id: int) -> list[Path]:
             ["gh", "run", "view", str(run_id), "--repo", repo, "--log-failed"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=120,
         )
         raw_output = result.stdout or result.stderr or ""

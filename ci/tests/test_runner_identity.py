@@ -95,6 +95,8 @@ def test_probe_script_output_round_trips(tmp_path: Path):
             env=_env.child_env(env),
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             check=True,
         ).stdout
 

@@ -4884,14 +4884,6 @@
             {
                 "code": "reportTupleRecord",
                 "range": {
-                    "startColumn": 5,
-                    "endColumn": 57,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportTupleRecord",
-                "range": {
                     "startColumn": 11,
                     "endColumn": 35,
                     "lineCount": 1
@@ -4911,38 +4903,6 @@
                     "startColumn": 8,
                     "endColumn": 27,
                     "lineCount": 1
-                }
-            },
-            {
-                "code": "reportTupleRecord",
-                "range": {
-                    "startColumn": 14,
-                    "endColumn": 38,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportTupleRecord",
-                "range": {
-                    "startColumn": 4,
-                    "endColumn": 29,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportTupleRecord",
-                "range": {
-                    "startColumn": 16,
-                    "endColumn": 41,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportTupleRecord",
-                "range": {
-                    "startColumn": 28,
-                    "endColumn": 13,
-                    "lineCount": 3
                 }
             },
             {
@@ -5260,14 +5220,6 @@
                 "range": {
                     "startColumn": 11,
                     "endColumn": 26,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportTypeIgnoreComment",
-                "range": {
-                    "startColumn": 34,
-                    "endColumn": 58,
                     "lineCount": 1
                 }
             },
@@ -10162,16 +10114,6 @@
                 "range": {
                     "startColumn": 38,
                     "endColumn": 62,
-                    "lineCount": 1
-                }
-            }
-        ],
-        "./ci/tests/test_release_workflow.py": [
-            {
-                "code": "reportTypeIgnoreComment",
-                "range": {
-                    "startColumn": 55,
-                    "endColumn": 77,
                     "lineCount": 1
                 }
             }

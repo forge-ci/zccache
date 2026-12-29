@@ -26,7 +26,13 @@ EXEMPT = {".cargo"}
 
 def _directories_with_tracked_files() -> set[str]:
     listed = subprocess.run(
-        ["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True
+        ["git", "ls-files"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=True,
     )
     directories = set()
     for rel in listed.stdout.splitlines():
@@ -54,6 +60,8 @@ def test_the_exemption_list_is_still_justified() -> None:
         cwd=ROOT,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=True,
     )
     tracked = [line for line in listed.stdout.splitlines() if line]

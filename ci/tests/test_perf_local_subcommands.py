@@ -15,6 +15,7 @@ or zccache daemon (which is the point of #477 in the first place).
 from __future__ import annotations
 
 import importlib.util
+import shlex
 import sys
 from pathlib import Path
 
@@ -43,7 +44,7 @@ def pl():
 
 def test_build_cmd_mounts_named_target_volume(pl) -> None:
     cmd = pl.build_zccache_docker_cmd(entrypoint="cargo", cargo_args=["--version"])
-    joined = " ".join(cmd)
+    joined = shlex.join(cmd)
     assert f"{pl.VOLUME_TARGET_ZCCACHE}:/target" in joined
     assert f"{pl.VOLUME_CARGO_HOME_ZCCACHE}:/cargo-home" in joined
     assert f"{pl.VOLUME_RUST_STATE}:/root/.rustup" in joined

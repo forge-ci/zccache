@@ -8,28 +8,11 @@ container.
 from __future__ import annotations
 
 import importlib
-import importlib.util
 import json
 import subprocess
-import sys
 from pathlib import Path
 
-
-def _load_perf_local():
-    module_path = Path(__file__).resolve().parents[1] / "perf_local.py"
-    spec = importlib.util.spec_from_file_location("perf_local", module_path)
-    assert spec is not None
-    assert spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.path.insert(0, str(module_path.parent))
-    try:
-        spec.loader.exec_module(module)
-    finally:
-        sys.path.pop(0)
-    return module
-
-
-perf_local = _load_perf_local()
+from ci import perf_local
 
 
 def test_perf_local_supports_package_import() -> None:
