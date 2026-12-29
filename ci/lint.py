@@ -27,6 +27,7 @@ import time
 import tomllib
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass
 from pathlib import Path
 from shutil import which
 
@@ -301,11 +302,25 @@ def _dylint_command_prefix() -> list[str]:
     return ["soldr", "dylint", "--all", "--fail-on-no-libraries", "--"]
 
 
+@dataclass(frozen=True)
+class _DylintFindingKey:
+    path: str
+    message: str
+
+
+@dataclass(frozen=True)
+class _DylintTargetOutcome:
+    rc: int
+    findings: Counter[_DylintFindingKey]
+    strict: list[str]
+    output: str
+
+
 def _run_dylint_product_target(
     target: str | None,
     prefix: list[str],
     capped_env: dict[str, str],
-) -> tuple[int, Counter[tuple[str, str]], list[str], str]:
+) -> _DylintTargetOutcome:
     command = [
         *prefix,
         "--workspace",
@@ -325,7 +340,7 @@ def _run_dylint_product_target(
             command, cwd=SCRIPT_DIR, env=_env.child_env(run_env)
         )
         if rc != 0:
-            return rc, Counter(), [], output
+            return _DylintTargetOutcome(rc, Counter(), [], output)
         found, strict, seen = parse_json_findings(output)
         if seen or run_env.get("SOLDR_VERDICTS") == "off":
             break
@@ -333,70 +348,10 @@ def _run_dylint_product_target(
         # every finding fixed. Cargo replays its cached diagnostics, so a
         # verdict-off rerun on the same target dir is cheap.
         run_env = {**capped_env, "SOLDR_VERDICTS": "off"}
-    return 0, found, strict, output
-
-
-def _run_dylint_product_wave(
-    targets: list[str | None],
-    prefix: list[str],
-    capped: dict[str, str],
-    workers: int,
-) -> tuple[int, Counter[tuple[str, str]]]:
-    """Run one wave of product Dylint targets on disjoint `CARGO_TARGET_DIR`s."""
-    findings: Counter[tuple[str, str]] = Counter()
-    if workers <= 1 or len(targets) == 1:
-        for target in targets:
-            target_env = (
-                _isolated_target_env(capped, f"dylint-product-{target}", 1)
-                if target is not None
-                else capped
-            )
-            rc, found, strict, output = _run_dylint_product_target(
-                target, prefix, target_env
-            )
-            if rc != 0:
-                print(output)
-                return rc, Counter()
-            if strict:
-                for line in strict:
-                    print(
-                        f"dylint product features: deny-level finding: {line}",
-                        file=sys.stderr,
-                    )
-                return 1, Counter()
-            findings |= found
-        return 0, findings
-
-    results_by_idx: dict[int, tuple[int, Counter[tuple[str, str]], list[str], str]] = {}
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        future_to_idx = {}
-        for idx, target in enumerate(targets):
-            # Keep the host OS pass on the warm default target dir
-            # (target/dylint/target/<nightly>/, disjoint from Clippy's
-            # target/debug/) and isolate only cross-OS targets (#4519).
-            target_env = (
-                _budgeted_env(capped, workers)
-                if target is None
-                else _isolated_target_env(capped, f"dylint-product-{target}", workers)
-            )
-            future = pool.submit(_run_dylint_product_target, target, prefix, target_env)
-            future_to_idx[future] = idx
-        for future in as_completed(future_to_idx):
-            results_by_idx[future_to_idx[future]] = future.result()
-    for idx in range(len(targets)):
-        rc, found, strict, output = results_by_idx[idx]
-        if rc != 0:
-            print(output)
-            return rc, Counter()
-        if strict:
-            for line in strict:
-                print(
-                    f"dylint product features: deny-level finding: {line}",
-                    file=sys.stderr,
-                )
-            return 1, Counter()
-        findings |= found
-    return 0, findings
+    keyed: Counter[_DylintFindingKey] = Counter(
+        {_DylintFindingKey(key[0], key[1]): count for key, count in found.items()}
+    )
+    return _DylintTargetOutcome(0, keyed, strict, output)
 
 
 def dylint_product_pass(
@@ -424,36 +379,83 @@ def dylint_product_pass(
         return 0
     capped = {**env, "DYLINT_RUSTFLAGS": "--cap-lints=warn"}
     prefix = _dylint_command_prefix()
-    findings: Counter[tuple[str, str]] = Counter()
-
+    keyed_findings: Counter[_DylintFindingKey] = Counter()
     if libraries_warm and len(targets) > 1:
-        workers = resolve_lint_parallelism(len(targets))
-        rc, found = _run_dylint_product_wave(targets, prefix, capped, workers)
-        if rc != 0:
-            return rc
-        findings |= found
+        remaining = list(targets)
     else:
         first, *remaining = targets
-        rc, found, strict, output = _run_dylint_product_target(first, prefix, capped)
-        if rc != 0:
-            print(output)
-            return rc
-        if strict:
-            for line in strict:
+        res = _run_dylint_product_target(first, prefix, capped)
+        if res.rc != 0:
+            print(res.output)
+            return res.rc
+        if res.strict:
+            for line in res.strict:
                 print(
                     f"dylint product features: deny-level finding: {line}",
                     file=sys.stderr,
                 )
             return 1
-        findings |= found
+        keyed_findings |= res.findings
 
-        if remaining:
-            workers = resolve_lint_parallelism(len(remaining))
-            rc, found = _run_dylint_product_wave(remaining, prefix, capped, workers)
-            if rc != 0:
-                return rc
-            findings |= found
+    if remaining:
+        workers = resolve_lint_parallelism(len(remaining))
+        if workers <= 1 or len(remaining) == 1:
+            for target in remaining:
+                target_env = (
+                    _isolated_target_env(capped, f"dylint-product-{target}", 1)
+                    if target is not None
+                    else capped
+                )
+                res = _run_dylint_product_target(target, prefix, target_env)
+                if res.rc != 0:
+                    print(res.output)
+                    return res.rc
+                if res.strict:
+                    for line in res.strict:
+                        print(
+                            f"dylint product features: deny-level finding: {line}",
+                            file=sys.stderr,
+                        )
+                    return 1
+                keyed_findings |= res.findings
+        else:
+            results_by_idx: dict[int, _DylintTargetOutcome] = {}
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                future_to_idx = {}
+                for idx, target in enumerate(remaining):
+                    # Keep the host OS pass on the warm default target dir
+                    # (target/dylint/target/<nightly>/, disjoint from Clippy's
+                    # target/debug/) and isolate only cross-OS targets (#4519).
+                    target_env = (
+                        _budgeted_env(capped, workers)
+                        if target is None
+                        else _isolated_target_env(
+                            capped, f"dylint-product-{target}", workers
+                        )
+                    )
+                    future = pool.submit(
+                        _run_dylint_product_target, target, prefix, target_env
+                    )
+                    future_to_idx[future] = idx
+                for future in as_completed(future_to_idx):
+                    results_by_idx[future_to_idx[future]] = future.result()
+            for idx in range(len(remaining)):
+                res = results_by_idx[idx]
+                if res.rc != 0:
+                    print(res.output)
+                    return res.rc
+                if res.strict:
+                    for line in res.strict:
+                        print(
+                            f"dylint product features: deny-level finding: {line}",
+                            file=sys.stderr,
+                        )
+                    return 1
+                keyed_findings |= res.findings
 
+    findings = Counter(
+        {(item.path, item.message): count for item, count in keyed_findings.items()}
+    )
     errors = compare_feature_findings(
         findings, load_feature_baseline(DYLINT_FEATURE_BASELINE)
     )
@@ -637,12 +639,14 @@ def lint_dylint_only(pass_name: str = "all", *, all_platforms: bool = False):
             *cross_targets,
         ]
     )
+    libraries_warm = False
     if pass_name == "product":
         # zccache#2433: `soldr lint` no longer runs a duplicate default-feature
         # Linux Dylint pass ahead of `--ci-extras`. Warm/rebuild all declared
         # `.so` libraries once via `soldr dylint list --all` (0.15s warm) so
         # `dylint_product_pass` can fan out Linux, Windows, and macOS in
         # parallel without running a redundant Linux lint pass.
+        libraries_warm = True
         commands.append(["soldr", "dylint", "list", "--all"])
     if pass_name != "product":
         commands.extend([*workspace, "--target", target] for target in cross_targets)
@@ -676,7 +680,7 @@ def lint_dylint_only(pass_name: str = "all", *, all_platforms: bool = False):
         )
         if active_targets.returncode != 0:
             return active_targets.returncode
-    if pass_name == "product":
+    if libraries_warm:
         return dylint_product_pass(env, [None, *cross_targets], libraries_warm=True)
     return dylint_product_pass(env, [None, *cross_targets])
 
