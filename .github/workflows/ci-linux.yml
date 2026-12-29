@@ -45,7 +45,7 @@ jobs:
         uses: actions/checkout@v6
         with:
           repository: forge-ci/ci.yml
-          ref: 544ee39de9a9d6e0829668c8de6861ce845349c0
+          ref: 788865a5f41a6394bf3923ed4e38e2444c9b5be3
           path: .ci-lint
           persist-credentials: false
       - name: Verified reuse decision (GEN-021, shadow)
