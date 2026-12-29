@@ -18,9 +18,9 @@ def _captured_envs(monkeypatch, configured: str | None) -> list[dict[str, str]]:
     monkeypatch.setenv("SOLDR_DYLINT_TOOLCHAIN", "leaked-from-parent")
     monkeypatch.setattr(lint, "which", lambda name: f"/usr/bin/{name}")
     monkeypatch.setattr(lint, "dylint_cross_targets", lambda: [])
-    monkeypatch.setattr(lint, "dylint_product_pass", lambda env, targets: 0)
+    monkeypatch.setattr(lint, "dylint_product_pass", lambda env, targets, **kwargs: 0)
     monkeypatch.setattr(lint.subprocess, "run", fake_run)
-    assert lint.lint_dylint_only() == 0
+    assert lint.lint_product_baseline() == 0
     assert envs
     return envs
 
@@ -145,26 +145,3 @@ def test_json_findings_split_ratcheted_from_strict() -> None:
     assert findings == {("crates/a/src/x.rs", "use NormalizedPath"): 2}
     assert strict == ["crates/b/src/y.rs: guard (ban_guard_across_await)"]
     assert seen
-
-
-def test_clippy_only_entrypoint_runs_both_feature_selections(monkeypatch) -> None:
-    commands = []
-    monkeypatch.setenv("PATH", "")
-    monkeypatch.setattr(lint, "cargo_command", lambda *args: ["soldr", "cargo", *args])
-
-    def capture(command):
-        commands.append(command)
-        return subprocess.CompletedProcess(command, 0)
-
-    monkeypatch.setattr(lint.sys, "argv", ["lint", "--clippy-only"])
-    monkeypatch.setattr(lint, "validate_release_metadata", lambda: None)
-    monkeypatch.setattr(lint.check_kernal_api_baseline, "check", lambda: [])
-    monkeypatch.setattr(lint, "lint_workspace", lambda: 99)
-    monkeypatch.setattr(lint, "run_cmd", capture)
-    assert lint.main() == 0
-    assert len(commands) == 2
-    assert all(
-        "clippy" in command and "--all-targets" in command for command in commands
-    )
-    assert "--features" not in commands[0]
-    assert ",".join(lint.CLIPPY_HOSTED_FEATURES) in commands[1]

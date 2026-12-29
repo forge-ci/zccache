@@ -107,7 +107,7 @@ When `--include` is used, `--exclude` values are glob patterns (e.g., `target/**
 ```bash
 # Check if Rust files changed, run lint if so
 if zccache-fingerprint --cache-file .cache/lint.json check --ext rs --exclude target; then
-    cargo clippy
+    soldr lint --check
     zccache-fingerprint --cache-file .cache/lint.json mark-success
 fi
 

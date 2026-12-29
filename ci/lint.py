@@ -4,11 +4,7 @@ Usage:
     ./lint                  # `soldr lint --check` with client-side `zccache fp` caching
     ./lint --no-cache       # bypass `zccache fp` cache (or set SOLDR_LINT_NO_CACHE=1)
     ./lint --fix            # auto-fix Rust + Python formatting via `soldr lint --fix`
-    ./lint <file.rs>        # single-file rustfmt + per-crate clippy (no Dylint)
-    ./lint --dylint-only    # Dylint for the host and every other OS target
-    ./lint --dylint-only --pass default  # CI default-feature shard
-    ./lint --dylint-only --pass product  # CI shipped-feature shard
-    ./lint --clippy-only    # default and shipped-product clippy passes
+    ./lint <file.rs>        # per-crate formatting + clippy (no Dylint)
 
 `soldr lint` (Cargo.toml [workspace.metadata.soldr.lint]) is the sole lint
 engine for BOTH Rust and Python (forge-ci/ci.yml#775). Warm lint target is
@@ -16,7 +12,6 @@ engine for BOTH Rust and Python (forge-ci/ci.yml#775). Warm lint target is
 via `zccache fp` in < 1s. Lint never runs under bosn.
 """
 
-import argparse
 import json
 import os
 import re
@@ -36,11 +31,10 @@ from ci import typed_env as _env
 from ci.env import clean_env
 from ci.env_keys import EnvKey
 from ci.release_checks import ReleaseCheckError, validate_release_metadata
-from ci.soldr import cargo_command, rust_tool_command, self_build_env
+from ci.soldr import rust_tool_command, self_build_env
 
 SCRIPT_DIR = Path(__file__).parent.parent.resolve()
 DYLINT_TOOLCHAIN = "nightly-2026-11-13"
-DYLINT_COMPONENTS = ["llvm-tools-preview", "rust-src", "rustc-dev"]
 # Dylint's late lints only see cfg-selected code, so a host-only pass misses
 # the other operating systems' modules (#1740). One triple per OS is enough:
 # ci/check_dylint_wiring.py rejects first-party cfg gates on anything but
@@ -51,11 +45,6 @@ DYLINT_OS_TARGETS = {
     "windows": "x86_64-pc-windows-msvc",
     "macos": "aarch64-apple-darwin",
 }
-
-
-def release_targets() -> list[str]:
-    config = tomllib.loads((SCRIPT_DIR / "ci.toml").read_text(encoding="utf-8"))
-    return [platform["target"] for platform in config["platforms"].values()]
 
 
 # Late lints only see cfg-selected code too, so the default-feature pass misses
@@ -82,25 +71,6 @@ DYLINT_EXCLUDED_FEATURES = {
     "zccache-daemon-core/tokio-console": "diagnostic build; requires --cfg tokio_unstable",
 }
 DYLINT_FEATURE_BASELINE = SCRIPT_DIR / "ci" / "dylint_feature_baseline.txt"
-# clippy.yml's ZCCACHE_CLIPPY_FEATURES (guarded by ci/tests/test_lint.py):
-# the selection that makes `--all-targets` compile the feature-gated tests.
-CLIPPY_HOSTED_FEATURES = [
-    "zccache/zccache-bin",
-    "zccache/daemon-bin",
-    "zccache/download-bin",
-    "zccache/download-daemon-bin",
-    "zccache/fingerprint-bin",
-    "zccache/stamp-bin",
-    "zccache/ci-bin",
-    "zccache/crash-tools",
-    "zccache/tokio-console",
-    "zccache/test-support",
-    "zccache/heap-profile",
-    # The shipped product selection (#1967) not already above: one Clippy run
-    # over the union replaces a separate product-feature pass.
-    "zccache/mimalloc-allocator",
-    "zccache-cli/python",
-]
 DYLINT_FIXTURE = SCRIPT_DIR / "ci" / "dylint-target-fixture"
 DYLINT_FIXTURE_FINDING = (
     "use zccache_core::path::NormalizedPath instead of std::path::PathBuf"
@@ -290,6 +260,11 @@ def _run_to_output(
         return result.returncode, out.read().decode("utf-8", errors="replace")
 
 
+# Backend of the soldr lint extra. JSON diagnostics power the baseline and
+# deliberate fixture findings. prepare/list also provision dylint_testing.
+DYLINT_DRIVER = ("soldr", "dylint")
+
+
 def _dylint_command_prefix() -> list[str]:
     """`soldr dylint` loading every library the workspace metadata declares.
 
@@ -299,7 +274,12 @@ def _dylint_command_prefix() -> list[str]:
     under that lock (zccache#2471). `--all` with metadata loads only declared
     libraries, not stale ones another checkout left in the shared store.
     """
-    return ["soldr", "dylint", "--all", "--fail-on-no-libraries", "--"]
+    return [
+        *DYLINT_DRIVER,
+        "--all",
+        "--fail-on-no-libraries",
+        "--",
+    ]
 
 
 @dataclass(frozen=True)
@@ -473,7 +453,11 @@ def dylint_manifests() -> list[str]:
 
 
 def is_soldr_cargo_command(cmd):
-    return len(cmd) >= 2 and Path(cmd[0]).name.startswith("soldr") and cmd[1] == "cargo"
+    return (
+        len(cmd) >= 2
+        and Path(cmd[0]).name.startswith("soldr")
+        and cmd[1] in ("cargo", "lint")
+    )
 
 
 def run_cmd(cmd, *, env_overrides=None):
@@ -503,88 +487,6 @@ def run_cmd_capture(cmd):
     )
 
 
-def dylint_env():
-    """Run cargo-dylint through rustup's shim with the pinned nightly selected.
-
-    Dylint deliberately removes ``RUSTUP_TOOLCHAIN`` before building its
-    temporary driver crate. The child ``cargo`` must therefore be rustup's
-    shim, which rehydrates the variable from that crate's ``rust-toolchain``
-    file. A direct toolchain ``cargo`` binary cannot do that, and the Soldr
-    front-door shim would route the nested build back through the host wrapper.
-    """
-    env = self_build_env()
-    env["RUSTUP_TOOLCHAIN"] = DYLINT_TOOLCHAIN
-    rustup = which("rustup")
-    if rustup is None:
-        raise FileNotFoundError("rustup is required for workspace dylint")
-    rustup_shim_dir = str(Path(rustup).parent)
-    env["PATH"] = os.pathsep.join([rustup_shim_dir, env.get("PATH", "")])
-    return env
-
-
-def dylint_command() -> list[str]:
-    """Run the Dylint executable while preserving its Cargo subcommand argv."""
-    executable = which("cargo-dylint")
-    if executable is None:
-        raise FileNotFoundError("cargo-dylint is required for workspace linting")
-    # The standalone executable parses the same argv shape as the Cargo plugin.
-    # Keep the subcommand: without it, Clap delegates `--all` to Cargo itself.
-    return [executable, "dylint", "--all", "--workspace"]
-
-
-def ensure_dylint_components():
-    """Install the Rust components required to build the workspace dylint."""
-    if which("rustup") is None:
-        print(
-            "rustup is required for workspace dylint setup.",
-            file=sys.stderr,
-        )
-        return 1
-
-    result = run_cmd_capture(
-        [
-            "rustup",
-            "component",
-            "list",
-            "--toolchain",
-            DYLINT_TOOLCHAIN,
-            "--installed",
-        ]
-    )
-    if result.returncode != 0:
-        sys.stdout.write(result.stdout)
-        sys.stderr.write(result.stderr)
-        return result.returncode
-
-    installed = result.stdout.splitlines()
-    missing = []
-    for component in DYLINT_COMPONENTS:
-        installed_name = component.removesuffix("-preview")
-        if not any(
-            line == installed_name or line.startswith(f"{installed_name}-")
-            for line in installed
-        ):
-            missing.append(component)
-    if not missing:
-        return 0
-
-    print(
-        "Installing missing Rust components for dylint: " + ", ".join(missing),
-        file=sys.stderr,
-    )
-    result = run_cmd(
-        [
-            "rustup",
-            "component",
-            "add",
-            "--toolchain",
-            DYLINT_TOOLCHAIN,
-            *missing,
-        ]
-    )
-    return result.returncode
-
-
 def skip_dylint_on_windows():
     # Retained as a routing seam for callers and tests; every native host now
     # runs the custom late lint, including Windows.
@@ -597,96 +499,31 @@ def dylint_cross_targets() -> list[str]:
     return [target for os_name, target in DYLINT_OS_TARGETS.items() if os_name != host]
 
 
-def lint_dylint_only(pass_name: str = "all", *, all_platforms: bool = False):
-    """Run the pinned, published Dylint toolchain for every supported OS.
-
-    The native host pass runs first, then one cross-target check per other
-    OS. Cross checks never link target code; only build scripts and proc
-    macros link, for the host. CI can run default and product selections
-    concurrently; the ordinary local entry point still runs both (#2202).
-    """
+def lint_product_baseline() -> int:
+    """Compare JSON findings over all default and shipping features, once per OS."""
     if which("soldr") is None:
-        print("soldr is required for Dylint; install it globally", file=sys.stderr)
+        print("soldr is required for Dylint", file=sys.stderr)
         return 1
-    env = self_build_env()
-    env.pop("RUSTFLAGS", None)  # Preserve each lint crate's dylint-link config.
-    env.pop("RUSTUP_TOOLCHAIN", None)  # setup-soldr exports stable for CI.
-    if env.get("SOLDR_DYLINT_CONFIGURED_TOOLCHAIN"):
-        # setup-soldr (dylint: true) already configured the pinned toolchain.
-        # SOLDR_DYLINT_TOOLCHAIN is soldr's *nested-scope* marker: setting it
-        # here made every `soldr dylint` look recursive, so soldr never wrote
-        # the success marker and setup-soldr skipped both Dylint cache saves.
-        env.pop("SOLDR_DYLINT_TOOLCHAIN", None)
-    else:
-        env["SOLDR_DYLINT_TOOLCHAIN"] = DYLINT_TOOLCHAIN
-    env["SOLDR_FORCE_MANAGED_CARGO_SUBCOMMANDS"] = "1"
-    workspace = ["soldr", "dylint", "--all", "--", "--workspace", "--lib", "--bins"]
+    env = dylint_tool_env()
     cross_targets = dylint_cross_targets()
-    if all_platforms:
-        cross_targets = release_targets()
-    commands = [["soldr", "dylint", "prepare"]]
-    # `cross`: `soldr lint`'s built-in Dylint step already ran the host pass.
-    if pass_name not in ("product", "cross"):
-        commands.append(workspace)
-    commands.append(
-        [
-            "soldr",
-            "rustup",
-            "target",
-            "add",
-            "--toolchain",
-            DYLINT_TOOLCHAIN,
-            *cross_targets,
-        ]
-    )
-    libraries_warm = False
-    if pass_name == "product":
-        # zccache#2433: `soldr lint` no longer runs a duplicate default-feature
-        # Linux Dylint pass ahead of `--ci-extras`. Warm/rebuild all declared
-        # `.so` libraries once via `soldr dylint list --all` (0.15s warm) so
-        # `dylint_product_pass` can fan out Linux, Windows, and macOS in
-        # parallel without running a redundant Linux lint pass.
-        libraries_warm = True
-        commands.append(["soldr", "dylint", "list", "--all"])
-    if pass_name != "product":
-        commands.extend([*workspace, "--target", target] for target in cross_targets)
-    for command in commands:
-        result = subprocess.run(
-            command,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            cwd=str(SCRIPT_DIR),
-            env=_env.child_env(env),
-        )
-        if result.returncode != 0:
-            return result.returncode
-    if pass_name in ("default", "cross"):
-        return 0
+    # Prepare the driver, then rebuild libraries once before parallel analyses.
+    commands = [[*DYLINT_DRIVER, "prepare"]]
     if cross_targets:
-        # Pre-install cross targets on the workspace's active toolchain once
-        # serially before `dylint_product_pass` fans out across OS targets in
-        # parallel: `cargo-dylint` re-enters soldr's cargo front door, which
-        # ensures targets against `rust-toolchain.toml`, and concurrent
-        # `rustup target add` runs race `multirust-config.toml` writes and
-        # leave orphaned `rust-std` rlibs that fail `Dylint (fixture)`.
-        active_targets = subprocess.run(
-            ["soldr", "rustup", "target", "add", *cross_targets],
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            cwd=str(SCRIPT_DIR),
-            env=_env.child_env(env),
-        )
-        if active_targets.returncode != 0:
-            return active_targets.returncode
-    if libraries_warm:
-        return dylint_product_pass(env, [None, *cross_targets], libraries_warm=True)
-    return dylint_product_pass(env, [None, *cross_targets])
+        for toolchain in (["--toolchain", DYLINT_TOOLCHAIN], []):
+            # Install serially to avoid concurrent multirust-config.toml writes.
+            commands.append(
+                ["soldr", "rustup", "target", "add", *toolchain, *cross_targets]
+            )
+    commands.append([*DYLINT_DRIVER, "list", "--all"])
+    for command in commands:
+        result = subprocess.run(command, cwd=str(SCRIPT_DIR), env=_env.child_env(env))
+        if result.returncode:
+            return result.returncode
+    return dylint_product_pass(env, [None, *cross_targets], libraries_warm=True)
 
 
 def dylint_tool_env() -> dict[str, str]:
-    """The environment `lint_dylint_only` gives `soldr dylint`."""
+    """Keep the nested toolchain marker unset when setup-soldr owns the pin."""
     env = self_build_env()
     env.pop("RUSTFLAGS", None)
     env.pop("RUSTUP_TOOLCHAIN", None)
@@ -874,7 +711,7 @@ def lint_dylint_libraries(*, compile_only: bool = False) -> int:
     drivers.mkdir(parents=True, exist_ok=True)
     env["DYLINT_DRIVER_PATH"] = str(drivers)
     prepare = subprocess.run(
-        ["soldr", "dylint", "prepare"],
+        [*DYLINT_DRIVER, "prepare"],
         text=True,
         encoding="utf-8",
         errors="replace",
@@ -944,126 +781,22 @@ def lint_single_file(file_path):
         print(f"File not found: {file_path}", file=sys.stderr)
         return 1
 
-    result = run_cmd(rust_tool_command("rustfmt", file_path))
-    if result.returncode != 0:
-        return result.returncode
-
     crate = detect_crate(file_path)
-    cmd = cargo_command("clippy")
-    if crate:
-        cmd += ["-p", crate]
-    else:
-        cmd += ["--workspace"]
-    cmd += ["--all-targets", "--", "-D", "warnings"]
-
-    result = run_cmd(cmd)
-    return result.returncode
-
-
-def lint_clippy_only() -> int:
-    """Check both default and shipped feature selections through one owner."""
-    for features in ([], ["--features", ",".join(CLIPPY_HOSTED_FEATURES)]):
-        result = run_cmd(
-            cargo_command(
-                "clippy",
-                "--workspace",
-                "--all-targets",
-                *features,
-                "--",
-                "-D",
-                "warnings",
-            )
-        )
-        if result.returncode != 0:
-            return result.returncode
-    return 0
-
-
-def lint_clippy_hosted(*, all_platforms: bool = False) -> int:
-    """clippy.yml's Clippy job: hosted features, then spawn ownership.
-
-    Runs independent passes concurrently with disjoint `CARGO_TARGET_DIR`s
-    (soldr#4519) so the `--features test-support` spawn-ownership pass never
-    thrashes the workspace hosted-feature Cargo fingerprint.
-    """
-    targets = (
-        [("--target", target) for target in release_targets()]
-        if all_platforms
-        else [()]
-    )
-    passes = [
-        (
-            "workspace",
-            [
-                "--workspace",
-                "--all-targets",
-                "--features",
-                ",".join(CLIPPY_HOSTED_FEATURES),
-                "--",
-                "-D",
-                "warnings",
-            ],
-        ),
-        # #2027: crates/zccache-daemon-core/clippy.toml bans
-        # kernal_api::SpawnSpec::new outside daemon::server::compiler_spawn.
-        (
-            "spawn-ownership",
-            [
-                "-p",
-                "zccache-daemon-core",
-                "--all-targets",
-                "--features",
-                "test-support",
-                "--",
-                "-A",
-                "clippy::all",
-                "-D",
-                "clippy::disallowed_methods",
-            ],
-        ),
-    ]
-    jobs: list[tuple[str, list[str]]] = []
-    for pass_name, args in passes:
-        for target_args in targets:
-            suffix = f"{pass_name}-{target_args[1]}" if target_args else pass_name
-            jobs.append((suffix, cargo_command("clippy", *target_args, *args)))
-
-    workers = resolve_lint_parallelism(len(jobs))
-    if workers <= 1:
-        for _, cmd in jobs:
-            result = run_cmd(cmd)
-            if result.returncode != 0:
-                return result.returncode
-        return 0
-
-    base_env = self_build_env()
-
-    def _run_one(item: tuple[str, list[str]]) -> tuple[str, int, str]:
-        suffix, cmd = item
-        # Keep the host workspace Clippy pass on the warm default target dir
-        # (reusing host artifacts from `soldr lint`), and isolate the
-        # `--features test-support` spawn-ownership pass and cross targets.
-        env = (
-            _budgeted_env(base_env, workers)
-            if suffix == "workspace"
-            else _isolated_target_env(base_env, f"clippy-hosted-{suffix}", workers)
-        )
-        rc, output = _run_to_output(cmd, cwd=SCRIPT_DIR, env=_env.child_env(env))
-        return suffix, rc, output
-
-    results: dict[str, tuple[int, str]] = {}
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        future_to_suffix = {pool.submit(_run_one, job): job[0] for job in jobs}
-        for future in as_completed(future_to_suffix):
-            suffix, rc, output = future.result()
-            results[suffix] = (rc, output)
-    for suffix, _ in jobs:
-        rc, output = results[suffix]
-        if rc != 0:
-            if output:
-                print(output)
-            return rc
-    return 0
+    scope = ["--package", crate] if crate else ["--workspace"]
+    return run_cmd(
+        [
+            "soldr",
+            "lint",
+            "rust",
+            "--host-only",
+            "--only",
+            "fmt",
+            "--only",
+            "clippy",
+            "--all-targets",
+            *scope,
+        ]
+    ).returncode
 
 
 CI_EXTRAS: tuple[tuple[str, tuple[str, ...]], ...] = (
@@ -1096,10 +829,6 @@ CI_EXTRAS: tuple[tuple[str, tuple[str, ...]], ...] = (
         ),
     ),
     (
-        "Clippy (hosted + spawn ownership)",
-        ("uv", "run", "--no-project", "python", "-m", "ci.lint", "--clippy-hosted"),
-    ),
-    (
         "Dylint (product)",
         (
             "uv",
@@ -1108,9 +837,7 @@ CI_EXTRAS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "python",
             "-m",
             "ci.lint",
-            "--dylint-only",
-            "--pass",
-            "product",
+            "--product-baseline",
         ),
     ),
     (
@@ -1123,7 +850,7 @@ CI_EXTRAS: tuple[tuple[str, tuple[str, ...]], ...] = (
 def lint_ci_extras() -> int:
     """Run all `[workspace.metadata.soldr.lint]` repo extras concurrently (soldr#4519).
 
-    Independent tracks (static checks, rustdoc, hosted Clippy, and product
+    Independent tracks (static checks, rustdoc, and product
     Dylint -> fixture) run in parallel with disjoint `CARGO_TARGET_DIR`s so a
     13-CPU runner overlaps them instead of idling at ~1 CPU across a 40-minute
     serial chain.
@@ -1138,7 +865,7 @@ def lint_ci_extras() -> int:
                     "Static checks",
                     list(CI_EXTRAS[0][1]),
                     _isolated_target_env(
-                        base_env, "static-checks", 4, base_root=base_root
+                        base_env, "static-checks", 3, base_root=base_root
                     ),
                 )
             ],
@@ -1149,24 +876,7 @@ def lint_ci_extras() -> int:
                 (
                     "Docs (rustdoc)",
                     list(CI_EXTRAS[1][1]),
-                    _isolated_target_env(base_env, "docs", 4, base_root=base_root),
-                )
-            ],
-        ),
-        (
-            "Clippy (hosted)",
-            [
-                (
-                    "Clippy (hosted)",
-                    list(CI_EXTRAS[2][1]),
-                    {
-                        **base_env,
-                        # Bound inner fan-out so Clippy + Dylint don't oversubscribe RAM.
-                        "SOLDR_LINT_PARALLELISM": _env.get(
-                            EnvKey.SOLDR_LINT_PARALLELISM
-                        )
-                        or "2",
-                    },
+                    _isolated_target_env(base_env, "docs", 3, base_root=base_root),
                 )
             ],
         ),
@@ -1175,7 +885,7 @@ def lint_ci_extras() -> int:
             [
                 (
                     "Dylint (product)",
-                    list(CI_EXTRAS[3][1]),
+                    list(CI_EXTRAS[2][1]),
                     {
                         **base_env,
                         "SOLDR_LINT_PARALLELISM": _env.get(
@@ -1184,7 +894,7 @@ def lint_ci_extras() -> int:
                         or "3",
                     },
                 ),
-                ("Dylint (fixture)", list(CI_EXTRAS[4][1]), base_env),
+                ("Dylint (fixture)", list(CI_EXTRAS[3][1]), base_env),
             ],
         ),
     ]
@@ -1372,21 +1082,6 @@ def main():
     if "--check" in args:
         args.remove("--check")
 
-    if (
-        _env.get(EnvKey.ZCCACHE_LINT_SKIP_EXTRA) == "1"
-        and args
-        and args[0]
-        in {
-            "--ci-extras",
-            "--clippy-hosted",
-            "--dylint-only",
-            "--dylint-fixture",
-            "--static-checks",
-            "--docs",
-        }
-    ):
-        return 0
-
     if "--fix" in args:
         args.remove("--fix")
         if not args:
@@ -1395,29 +1090,11 @@ def main():
     if args and args[0].endswith(".rs"):
         return lint_single_file(args[0])
 
-    if args and args[0] == "--dylint-only":
-        parser = argparse.ArgumentParser(description="Dylint for every OS")
-        parser.add_argument("--dylint-only", action="store_true")
-        parser.add_argument(
-            "--pass",
-            dest="pass_name",
-            choices=("all", "default", "product", "cross"),
-            default="all",
-        )
-        parser.add_argument("--all-platforms", action="store_true")
-        options = parser.parse_args(args)
-        if options.all_platforms:
-            return lint_dylint_only(options.pass_name, all_platforms=True)
-        return lint_dylint_only(options.pass_name)
+    if args == ["--product-baseline"]:
+        return lint_product_baseline()
 
     if args == ["--ci-extras"]:
         return lint_ci_extras()
-    if args == ["--clippy-only"]:
-        return lint_clippy_only()
-    if args == ["--clippy-hosted"]:
-        return lint_clippy_hosted()
-    if args == ["--clippy-hosted", "--all-platforms"]:
-        return lint_clippy_hosted(all_platforms=True)
     if args == ["--dylint-libraries"]:
         return format_dylint_libraries() or lint_dylint_libraries()
     if args == ["--dylint-libraries-format"]:

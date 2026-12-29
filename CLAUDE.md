@@ -183,7 +183,7 @@ Hooks are in `ci/hooks/` (Python) and `crates/zccache-ci` (Rust):
 - **PostToolUse** (Edit|Write and Bash): `ci/hooks/workflow_guard.py` runs `ci/check_cache_footprint.py` whenever a workflow, composite action, `action.yml` or the cache planner is edited or dirty, and fails the call on a cache-footprint violation (#1760)
 - **PostToolUse**: `ci/hooks/loc_guard.py` warns when an edited source file exceeds 1,000 LOC and hard-blocks (exit 2) above 1,500 LOC — split into focused submodules before the file crosses the threshold
 - **SessionStart**: `ci/hooks/check-on-start.py` captures git fingerprint
-- **Not registered by default:** the `ci/hooks/lint.py` format/clippy pass and the `zccache-ci` Stop hook were removed from `.claude/settings.json` (#309, Windows console pop-ups). Run `./lint` and `soldr cargo clippy --workspace --all-targets -- -D warnings` yourself before reporting Rust changes done, or re-enable them in a gitignored `.claude/settings.local.json`
+- **Not registered by default:** the `ci/hooks/lint.py` format/clippy pass and the `zccache-ci` Stop hook were removed from `.claude/settings.json` (#309, Windows console pop-ups). Run `./lint` (`soldr lint --check`) yourself before reporting Rust changes done, or re-enable them in a gitignored `.claude/settings.local.json`
 
 ## Language Policy
 
