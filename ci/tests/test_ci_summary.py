@@ -159,7 +159,8 @@ class SummaryNeedsEveryJobTest(unittest.TestCase):
         self.assertEqual(summary["name"], "CI summary")
         # Survives upstream failure; skips only cancelled and closing-PR runs.
         self.assertEqual(
-            summary["if"], "${{ !cancelled() && github.event.action != 'closed' }}"
+            summary["if"],
+            "${{ !cancelled() && fromJSON(needs.ci-mode.outputs.plan || '{}').run_ci_summary }}",
         )
 
 
@@ -187,7 +188,7 @@ class JanitorOrderTest(unittest.TestCase):
         # A dead queue attempt must not hold the janitor group.
         self.assertEqual(
             self.jobs["cache-janitor"]["if"],
-            "always() && !cancelled() && github.event_name != 'pull_request'",
+            "${{ always() && !cancelled() && fromJSON(needs.ci-mode.outputs.plan || '{}').run_cache_janitor }}",
         )
 
 

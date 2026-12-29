@@ -264,7 +264,10 @@ def test_release_tests_exec_cached_in_every_native_wheel_family() -> None:
         "needs: [preflight, publish-release, build-wheels, test-wheels, build-sdist]"
         in workflow
     )
-    assert "needs.test-wheels.result == 'success'" in workflow
+    assert (
+        "fromJSON(needs.publish-pypi-gate.outputs.plan || '{}').allow_publish_pypi"
+        in workflow
+    )
 
 
 def test_cross_builds_go_through_the_blessed_soldr_surface() -> None:
@@ -383,8 +386,19 @@ def test_release_workflow_dry_run_builds_without_publishing() -> None:
 
     assert "dry-run:" in workflow
     assert "type: boolean" in workflow
-    assert "if: inputs['dry-run'] != true" in workflow
-    assert workflow.count("inputs['dry-run'] != true") >= 3
+    assert "--dry-run \"${{ inputs['dry-run'] }}\"" in workflow
+    assert (
+        "fromJSON(needs.pre-publish-gate.outputs.plan || '{}').should_publish_github_release"
+        in workflow
+    )
+    assert (
+        "fromJSON(needs.publish-pypi-gate.outputs.plan || '{}').allow_publish_pypi"
+        in workflow
+    )
+    assert (
+        "fromJSON(needs.publish-crates-gate.outputs.plan || '{}').allow_publish_crates"
+        in workflow
+    )
 
 
 def test_build_target_forces_msvc_host_toolchain_for_windows() -> None:

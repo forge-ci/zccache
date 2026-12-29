@@ -27,7 +27,10 @@ def test_integration_publishes_its_own_store_after_all_consumers() -> None:
     )
     assert setup["with"]["job-status"] == "${{ job.status }}"
     assert setup["with"]["save-cache"] == "auto"
-    assert "github.event_name == 'push'" in setup["with"]["save-cache-remote"]
+    assert (
+        setup["with"]["save-cache-remote"]
+        == "${{ fromJSON(needs.plan.outputs.plan || '{}').is_main_push && env.ZCCACHE_CACHE_WRITES == 'true' && 'auto' || 'false' }}"
+    )
     isolated = setup["with"]["seed-isolated-build-cache"]
     publications = [
         index

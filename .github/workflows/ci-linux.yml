@@ -32,7 +32,7 @@ jobs:
   reuse-shadow:
     needs: pool
     name: Verified reuse decision (shadow)
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: ${{ fromJSON(needs.pool.outputs.plan || '{}').run_reuse_shadow }}
     runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && needs.pool.outputs.pool-unavailable != 'true' && fromJSON(inputs.priority-runner || vars.FORGE_POOL_LABELS) || 'ubuntu-24.04' }}
     timeout-minutes: 5
     continue-on-error: true
@@ -45,7 +45,7 @@ jobs:
         uses: actions/checkout@v6
         with:
           repository: forge-ci/ci.yml
-          ref: 544ee39de9a9d6e0829668c8de6861ce845349c0
+          ref: 788865a5f41a6394bf3923ed4e38e2444c9b5be3
           path: .ci-lint
           persist-credentials: false
       - name: Verified reuse decision (GEN-021, shadow)
@@ -68,16 +68,22 @@ jobs:
       contents: read
 
 
+  # ci-plan: .github/scripts/linux_plan.py::LinuxPlan
   pool:
     name: Check Dell dispatcher availability
     # The probe must run even when the Dell pool is unavailable.
     runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}
     timeout-minutes: 2
-    permissions: {}
+    permissions:
+      contents: read
     outputs:
       pool-unavailable: ${{ steps.signal.outputs.pool-unavailable }}
-      runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && steps.signal.outputs.pool-unavailable != 'true' && (inputs.priority-runner || vars.FORGE_POOL_LABELS) || '"ubuntu-latest"' }}
+      plan: ${{ steps.plan.outputs.plan }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github
+          persist-credentials: false
       - name: Check Signal
         id: signal
         if: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) }}
@@ -91,6 +97,23 @@ jobs:
             https://raw.githubusercontent.com/forge-ci/soldr/ba0886d12539ce9f98cd41cbe4c9ed86366a187c/.github/scripts/fleet_route.py \
             && python3 "$RUNNER_TEMP/fleet_route.py" \
             || echo '::warning::Dell dispatcher status unknown; queueing on forge-pool'
+      - name: Compute typed Linux workflow plan
+        id: plan
+        env:
+          POOL_LABELS: ${{ vars.FORGE_POOL_LABELS }}
+          PRIORITY_RUNNER: ${{ inputs.priority-runner }}
+        run: >-
+          python3 .github/scripts/linux_plan.py
+          --event-name "${{ github.event_name }}"
+          --ref "${{ github.ref }}"
+          --pool-mode "${{ vars.FORGE_POOL_MODE }}"
+          --pool-labels "$POOL_LABELS"
+          --priority-runner "$PRIORITY_RUNNER"
+          --pool-unavailable "${{ steps.signal.outputs.pool-unavailable }}"
+          --repository "${{ github.repository }}"
+          --pr-head-repo "${{ github.event.pull_request.head.repo.full_name }}"
+          --workflow-run-head-repo "${{ github.event.workflow_run.head_repository.full_name }}"
+          --github-output "$GITHUB_OUTPUT"
 
   x86:
     needs: [cache-pre-prune, pool]
@@ -101,16 +124,16 @@ jobs:
       os: ubuntu-latest
       # The pool's runs-on JSON, or "ubuntu-latest"; `os` keeps naming the
       # lane (cache keys and Linux-only steps read it).
-      runner: ${{ needs.pool.outputs.runs-on }}
+      runner: ${{ fromJSON(needs.pool.outputs.plan || '{}').runs_on_json }}
 
   arm:
-    needs: cache-pre-prune
+    needs: [cache-pre-prune, pool]
     # Native arm64 is off the PR and main-push paths: its cook/registry/build
     # caches were ~1 GB of the repo's 10 GB on main. It runs only on a manual
     # dispatch (ci-full equivalent), which never saves caches (save-cache is
     # main-push-only). The arm64 musl cross check below still runs on every
     # PR and push (cheap, compiles the aarch64 target from the x64 runner).
-    if: github.event_name == 'workflow_dispatch'
+    if: ${{ fromJSON(needs.pool.outputs.plan || '{}').run_arm }}
     uses: ./.github/workflows/ci-check.yml
     secrets: inherit # SOLDR_S3_CACHE_* for setup-soldr's S3 build cache
     with:
@@ -118,18 +141,18 @@ jobs:
 
   x86-musl:
     needs: [cache-pre-prune, pool]
-    if: github.event_name != 'pull_request' && github.event_name != 'merge_group'
+    if: ${{ fromJSON(needs.pool.outputs.plan || '{}').run_musl_cross }}
     uses: ./.github/workflows/ci-check-cross.yml
     secrets: inherit # SOLDR_S3_CACHE_* for setup-soldr's S3 build cache
     with:
       os: ubuntu-latest
-      runner: ${{ needs.pool.outputs.runs-on }}
+      runner: ${{ fromJSON(needs.pool.outputs.plan || '{}').runs_on_json }}
       target: x86_64-unknown-linux-musl
       label: linux-x86-musl
 
   arm-musl:
-    needs: cache-pre-prune
-    if: github.event_name != 'pull_request' && github.event_name != 'merge_group'
+    needs: [cache-pre-prune, pool]
+    if: ${{ fromJSON(needs.pool.outputs.plan || '{}').run_musl_cross }}
     uses: ./.github/workflows/ci-check-cross.yml
     secrets: inherit # SOLDR_S3_CACHE_* for setup-soldr's S3 build cache
     with:
