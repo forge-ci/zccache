@@ -16,7 +16,9 @@ lanes:
     run: [uv, run, --no-project, --python, "3.13", python, ci/push_gate.py]
   py-static:
     stage: lint
-    run: [soldr, lint, python]
+    # The direct Soldr adapter stamps Rust steps only. The local lane runs
+    # soldr lint python --check and lets prooft bind all three Python gates.
+    run: [uv, run, --no-project, --python, "3.13", python, -m, ci.local_gate, --lane, py-static]
 gates:
   rust/all/lint: {lane: lint}
   rust/all/fmt: {lane: lint}

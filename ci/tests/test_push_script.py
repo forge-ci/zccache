@@ -49,6 +49,12 @@ def test_lint_lane_runs_only_soldr_lint_not_ci_lint_local_gate() -> None:
     assert "  lint:\n    stage: lint" in text
     policy = yaml.safe_load(text)
     assert list(policy["lanes"]) == ["lint", "py-static"]
+    assert policy["lanes"]["py-static"]["run"][-4:] == [
+        "-m",
+        "ci.local_gate",
+        "--lane",
+        "py-static",
+    ]
     assert {spec["lane"] for spec in policy["gates"].values()} == {"lint", "py-static"}
 
 

@@ -266,12 +266,10 @@ jobs:
       - name: Attach Dylint trees to the node cache slot
         if: env.FORGE_NODE_CACHE_HELD == '1' && env.FORGE_NODE_CACHE_WARM != '1'
         run: uv run --no-project python ci/node_cache_domain.py attach-dylint --runner-temp "${{ runner.temp }}" --workspace "$GITHUB_WORKSPACE"
-      - name: Prepare Dylint tools and Rust targets
+      - name: Prepare Rust components and targets
         env:
           RUSTUP_PERMIT_COPY_RENAME: "1"
         run: |
-          env -u RUSTUP_TOOLCHAIN SOLDR_DYLINT_TOOLCHAIN=nightly-2026-11-13 soldr dylint prepare 2>&1 | tee "$RUNNER_TEMP/dylint-prepare.log"
-          sed -n 's/^soldr: dylint prepare: tool bin dir //p' "$RUNNER_TEMP/dylint-prepare.log" >> "$GITHUB_PATH"
           soldr rustup component add rustfmt clippy
           soldr rustup toolchain install nightly-2026-11-13 \
             --component llvm-tools-preview \

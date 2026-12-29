@@ -133,6 +133,30 @@ targets = [
     "aarch64-apple-darwin",
 ]
 
+# All-target Clippy includes shipped binaries and the test-support spawn
+# ownership checks (#2027). The daemon crate denies disallowed_methods.
+[workspace.metadata.soldr.cargo]
+packages = "workspace"
+dev-targets = true
+clippy-args = ["-D", "warnings"]
+features = [
+    "zccache/zccache-bin",
+    "zccache/daemon-bin",
+    "zccache/download-bin",
+    "zccache/download-daemon-bin",
+    "zccache/fingerprint-bin",
+    "zccache/stamp-bin",
+    "zccache/ci-bin",
+    "zccache/crash-tools",
+    "zccache/tokio-console",
+    "zccache/test-support",
+    "zccache/heap-profile",
+    # The shipped product selection (#1967) not already above: one Clippy run
+    # over the union replaces a separate product-feature pass.
+    "zccache/mimalloc-allocator",
+    "zccache-cli/python",
+]
+
 [workspace.metadata.dylint]
 libraries = [{ path = "dylints/*" }]
 
@@ -141,48 +165,20 @@ libraries = [{ path = "dylints/*" }]
 # zccache#2433), running on the host (never under bosn). Warm lint target is
 # < 120s (~12s target), backed locally by client-side `zccache fp` caching in
 # `ci/lint.py` (< 1s on unchanged trees).
-# Built-in `fmt` checks workspace Rust formatting and `python` runs pinned
-# Ruff (`format --check`, `check --extend-select I`) while `basedpyright` is
-# disabled in favor of pinned `pyrighter` in `extra` (forge-ci/pyrighter#8/#14);
-# built-in default-feature `clippy` and host-only `dylint` are omitted because
-# `ci.lint --ci-extras` runs their strict additive supersets once each in
-# parallel: hosted+product Clippy (`--all-targets` + spawn ownership),
-# all-3-OS product-feature Dylint (Linux/Windows/macOS; additive superset of
-# default features since no product feature is negated by
-# `#[cfg(not(feature = ...))]`), per-OS Dylint fixture proof, rustdoc, and
-# static policy checks.
+# Built-in Python lint uses the locked Pyrighter baseline and pinned Ruff.
+# The product Dylint pass compares JSON diagnostics
+# on all three OSes and includes the default features.
 [workspace.metadata.soldr.lint]
-steps = ["fmt", "python", "shell"]
+steps = ["fmt", "python", "shell", "clippy"]
 dylint_targets = ["lib", "bins"]
 extra = [
-    [
-        "uv",
-        "run",
-        "--no-project",
-        "--python",
-        "3.13",
-        "--with",
-        "pytest>=8.0",
-        "--with",
-        "PyYAML",
-        "--with",
-        "types-PyYAML",
-        "--with",
-        "pillow",
-        "--with",
-        "https://github.com/forge-ci/pyrighter/releases/download/v0.4.0/pyrighter-0.4.0-py3-none-any.whl",
-        "pyrighter",
-        "--threads",
-        "4",
-        "--baselinemode",
-        "lock",
-    ],
     ["uv", "run", "--no-project", "python", "ci/check_dylint_wiring.py"],
     ["uv", "run", "--no-project", "--python", "3.13", "python", "-m", "ci.lint", "--ci-extras"],
 ]
 
-[workspace.metadata.soldr.lint.python.basedpyright]
-mode = "off"
+[workspace.metadata.soldr.lint.python.pyrighter]
+version = "0.4.0"
+with = ["pytest>=8.0", "PyYAML", "types-PyYAML", "pillow"]
 
 # The workspace MSRV tracks rust-toolchain.toml. Lint configuration is also
 # enforced via CI clippy flags.

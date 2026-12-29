@@ -22,6 +22,6 @@ an error.
 ## Running
 
 ```bash
-uv run python -m ci.lint --dylint-only
+soldr lint --check
 soldr rustup run nightly-2026-11-13 cargo test --manifest-path dylints/enforce_platform_boundary/Cargo.toml
 ```

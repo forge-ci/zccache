@@ -19,9 +19,9 @@ mode = "shadow"
 
 # Single host `soldr lint` attestation lane (RUST-034, GATE-016/019, #622/#775):
 # `soldr lint --check` is the sole Rust + Python lint engine, owning fmt,
-# pinned Python lint (ruff + basedpyright), and Cargo.toml's
-# `[workspace.metadata.soldr.lint].extra` (static policy checks, docs, hosted
-# Clippy, 3-OS product Dylint, and Dylint fixture proof). Product tests run in
+# pinned Python lint (ruff + pyrighter), hosted Clippy, and Cargo.toml's
+# `[workspace.metadata.soldr.lint].extra` (static policy checks, docs,
+# 3-OS product Dylint, and Dylint fixture proof). Product tests run in
 # CI. Lint never runs under bosn.
 [gate.lanes.lint]
 run = ["soldr", "lint", "--check"]
@@ -29,7 +29,7 @@ tools = ["soldr", "uv"]
 
 # GATE-020 Python static lint (delegated exclusively to `soldr lint python`).
 [gate.lanes.py-static]
-run = ["soldr", "lint", "python"]
+run = ["soldr", "lint", "python", "--check"]
 tools = ["soldr", "uv"]
 
 # GATE-008/010: an attested PR head skips `ci.yml:lint` when every gate in

@@ -44,7 +44,7 @@ documented inline in that file:
 ## Scope note
 
 The workspace dylint runner (`cargo dylint --all --workspace`, via
-`python3 -m ci.lint --dylint-only`) checks production targets; `#[cfg(test)]`
+`soldr lint --check`) checks production targets; `#[cfg(test)]`
 modules and integration tests are compiled only under `--all-targets`, which
 the runner does not currently pass (a pre-existing property shared by all
 dylints in this repo). The allowlist nevertheless carries the test-side legacy
@@ -55,7 +55,7 @@ files so the lint stays clean if the runner ever gains `--all-targets`.
 From the repository root:
 
 ```bash
-cargo dylint --lib ban_tmp_literal --workspace
+soldr lint --check
 ```
 
 The UI test is `#[ignore]`d until `.stderr` snapshots are captured, matching
