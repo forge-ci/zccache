@@ -104,7 +104,7 @@ def _check_job_writers(
             assert values.get("save-cache") in {"false", "auto"}, label
             assert (
                 values.get("save-cache") == "false"
-                or values.get("save-cache-remote") == guard.REMOTE_SAVE_CACHE_POLICY
+                or values.get("save-cache-remote") in guard.VALID_REMOTE_SAVE_POLICIES
             ), label
         if writes_cache or writes_uv or writes_action or direct_api:
             if requires_wait:
@@ -167,7 +167,7 @@ def test_perf_guard_preserves_independent_build_cache_writer_barrier() -> None:
     assert all(
         step.get("with", {}).get("save-cache") == "auto"
         and step.get("with", {}).get("save-cache-remote")
-        == guard.REMOTE_SAVE_CACHE_POLICY
+        in guard.VALID_REMOTE_SAVE_POLICIES
         for step in setup
     )
     # Cache=false disables setup/cook and registry, but build-cache is independent.

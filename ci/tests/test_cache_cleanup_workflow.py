@@ -33,10 +33,15 @@ def test_cache_cleanup_runs_daily_on_main_before_budget_check() -> None:
         "types": ["completed"],
     }
     assert not {"push", "pull_request", "pull_request_target"} & set(triggers)
+    wait_job = workflow["jobs"]["wait-for-main-settled"]
+    assert "fromJSON(needs.plan.outputs.plan || '{}').run_cleanup" in wait_job["if"]
     job = workflow["jobs"]["prune-per-commit-caches"]
-    assert "github.ref == 'refs/heads/main'" in job["if"]
-    assert "github.event.workflow_run.head_branch == 'main'" in job["if"]
-    assert "github.event.workflow_run.event == 'push'" in job["if"]
+    assert "needs.wait-for-main-settled.outputs.ready == 'true'" in job["if"]
+    planner = (ROOT / ".github/scripts/cache_cleanup_plan.py").read_text(
+        encoding="utf-8"
+    )
+    assert 'MAIN_REF = "refs/heads/main"' in planner
+    assert 'MAIN_BRANCH = "main"' in planner
 
 
 def test_producer_completion_cleanup_follows_trailing_main_head_and_waits_for_quiescence() -> (
@@ -122,7 +127,10 @@ def test_manual_cleanup_defaults_to_dry_run_and_lists_exact_targets() -> None:
         == "${{ needs.wait-for-main-settled.outputs.expected-main-sha }}"
     )
     for step in (count_prune, hard_cap):
-        assert step["env"]["DRY_RUN"] == "${{ inputs['dry-run'] }}"
+        assert (
+            step["env"]["DRY_RUN"]
+            == "${{ fromJSON(needs.plan.outputs.plan || '{}').dry_run }}"
+        )
         assert "deleteActionsCacheById" in step["with"]["script"]
     assert "Would delete ${c.key} (id ${c.id}," in count_prune["with"]["script"]
     assert "Would hard-cap delete ${c.key} (id ${c.id}," in hard_cap["with"]["script"]

@@ -30,7 +30,7 @@ WORKFLOW = ROOT / ".github" / "workflows" / "auto-release.yml"
 
 RETRY_WARNING_MARKER = "::warning title=Release skipped"
 UNRELEASED_WARNING_MARKER = "::warning title=Version"
-NEXT_JOB_RE = re.compile(r"^  [a-z][a-z0-9-]*:$")
+NEXT_JOB_RE = re.compile(r"^  (?:[a-z][a-z0-9-]*:|#)")
 
 
 def _bash() -> str | None:

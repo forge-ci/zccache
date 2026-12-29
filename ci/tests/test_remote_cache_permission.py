@@ -104,9 +104,9 @@ def test_repository_savers_use_published_remote_permission() -> None:
             assert step.inputs.get("save-cache") == "${{ inputs.save_cache }}"
         elif str(step.inputs.get("save-cache", "")).lower() != "false":
             assert step.inputs.get("save-cache") == "auto", step.where
-            assert step.inputs.get("save-cache-remote") == guard.MAIN_PUSH_ONLY_SAVE, (
-                step.where
-            )
+            assert (
+                step.inputs.get("save-cache-remote") in guard.VALID_REMOTE_SAVE_POLICIES
+            ), step.where
         assert "env.ACT" not in str(step.inputs), step.where
 
 

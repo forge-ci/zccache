@@ -56,7 +56,7 @@ def test_measured_cache_cuts_cannot_be_reintroduced(tmp_path: Path) -> None:
         (
             # Hosted-only job: the forge node-cache cook expression is not allowed.
             "ci.yml",
-            "runs-on: ${{ fromJSON(needs.pool-lint.outputs.runs-on) }}",
+            "runs-on: ${{ fromJSON(needs.pool-lint.outputs.runs-on || '\"ubuntu-24.04\"') }}",
             "runs-on: ubuntu-latest",
             "measured cook policy",
         ),
@@ -439,7 +439,7 @@ def test_repository_setup_soldr_steps_use_the_published_policy() -> None:
         assert step.inputs.get("save-cache") == expected, step.where
         if not step.where.startswith("actions/"):
             assert (
-                step.inputs.get("save-cache-remote") == guard.REMOTE_SAVE_CACHE_POLICY
+                step.inputs.get("save-cache-remote") in guard.VALID_REMOTE_SAVE_POLICIES
             ), step.where
 
 

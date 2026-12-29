@@ -20,8 +20,33 @@ permissions:
   id-token: write
 
 jobs:
+  # ci-plan: .github/scripts/benchmark_stats_plan.py::BenchmarkStatsPlan
+  plan:
+    name: Plan benchmark stats
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      plan: ${{ steps.plan.outputs.plan }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github
+          persist-credentials: false
+      - name: Compute typed benchmark-stats plan
+        id: plan
+        run: |
+          python3 .github/scripts/benchmark_stats_plan.py \
+            --event-name "${{ github.event_name }}" \
+            --ref "${{ github.ref }}" \
+            --default-branch "${{ github.event.repository.default_branch }}" \
+            --docker-campaign "${{ inputs.docker-campaign }}" \
+            --github-output "$GITHUB_OUTPUT"
+
   benchmark:
-    if: ${{ !inputs.docker-campaign }}
+    needs: [plan]
+    if: ${{ fromJSON(needs.plan.outputs.plan || '{}').run_benchmark }}
     name: Generate benchmark stats
     # Keep the scheduled benchmark on its existing GitHub-hosted baseline.
     runs-on: ubuntu-24.04
@@ -101,7 +126,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Publish benchmark-stats branch
-        if: ${{ success() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+        if: ${{ success() && fromJSON(needs.plan.outputs.plan || '{}').publish_stats }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -119,19 +144,19 @@ jobs:
           git -C "$publish_dir" push --force origin benchmark-stats
 
       - name: Configure GitHub Pages
-        if: ${{ success() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+        if: ${{ success() && fromJSON(needs.plan.outputs.plan || '{}').publish_stats }}
         uses: actions/configure-pages@v5
 
       - name: Upload GitHub Pages artifact
-        if: ${{ success() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+        if: ${{ success() && fromJSON(needs.plan.outputs.plan || '{}').publish_stats }}
         uses: actions/upload-pages-artifact@v4
         with:
           path: benchmark-stats
 
   deploy-pages:
     name: Deploy benchmark report
-    needs: benchmark
-    if: ${{ needs.benchmark.result == 'success' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+    needs: [plan, benchmark]
+    if: ${{ fromJSON(needs.plan.outputs.plan || '{}').publish_stats }}
     # Pages deployment uses GitHub-hosted OIDC.
     runs-on: ubuntu-24.04
     environment:
@@ -147,7 +172,8 @@ jobs:
 
   docker-campaign:
     name: Full Docker campaign
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.docker-campaign }}
+    needs: [plan]
+    if: ${{ fromJSON(needs.plan.outputs.plan || '{}').run_docker_campaign }}
     # Keep the campaign on GitHub-hosted Docker for its existing storage and isolation assumptions.
     runs-on: ubuntu-24.04
     timeout-minutes: 360

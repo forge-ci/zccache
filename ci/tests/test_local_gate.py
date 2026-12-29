@@ -215,7 +215,7 @@ def test_ci_mode_checks_out_only_what_the_gate_reads() -> None:
 
 def test_skippable_jobs_consume_their_ci_mode_decision() -> None:
     block = _job_block("ci.yml", "lint")
-    assert "needs.ci-mode.outputs.skip_lint != 'true'" in block
+    assert "fromJSON(needs.ci-mode.outputs.plan || '{}').run_lint" in block
     assert "ci-mode" in block.split("if:", 1)[0]
 
 
@@ -237,10 +237,12 @@ def test_single_lint_job_requires_complete_soldr_and_py_static_attestations() ->
     for platform in platforms.values():
         assert f"rust/{platform['target']}/clippy" in gates
         assert f"rust/{platform['target']}/dylint" in gates
-    assert mode["outputs"]["skip_lint"] == "${{ steps.gate.outputs.skip_lint }}"
+    assert mode["outputs"]["plan"] == "${{ steps.plan.outputs.plan }}"
     assert mode["permissions"]["pull-requests"] == "read"
     verify = next(step for step in mode["steps"] if step.get("id") == "gate")
     assert verify["env"]["GITHUB_TOKEN"] == "${{ github.token }}"
+    plan_step = next(step for step in mode["steps"] if step.get("id") == "plan")
+    assert '--skip-lint "${{ steps.gate.outputs.skip_lint }}"' in plan_step["run"]
 
 
 def test_legacy_harness_runs_every_integration_test_command() -> None:

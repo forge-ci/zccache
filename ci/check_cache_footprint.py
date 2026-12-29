@@ -143,6 +143,21 @@ MAIN_PUSH_ONLY_SAVE = (
 # local cache disable. Explicit global false remains read-only everywhere.
 SAVE_CACHE_POLICY = "auto"
 REMOTE_SAVE_CACHE_POLICY = MAIN_PUSH_ONLY_SAVE
+TYPED_PLAN_CI_MODE_SAVE = (
+    "${{ fromJSON(needs.ci-mode.outputs.plan || '{}').is_main_push "
+    "&& env.ZCCACHE_CACHE_WRITES == 'true' && 'auto' || 'false' }}"
+)
+TYPED_PLAN_JOB_SAVE = (
+    "${{ fromJSON(needs.plan.outputs.plan || '{}').is_main_push "
+    "&& env.ZCCACHE_CACHE_WRITES == 'true' && 'auto' || 'false' }}"
+)
+VALID_REMOTE_SAVE_POLICIES: frozenset[str] = frozenset(
+    {
+        REMOTE_SAVE_CACHE_POLICY,
+        TYPED_PLAN_CI_MODE_SAVE,
+        TYPED_PLAN_JOB_SAVE,
+    }
+)
 COMPOSITE_SAVE_CACHE_POLICY = "${{ inputs.save_cache }}"
 REMOTE_SAVE_CACHE_REFS: dict[str, str] = {
     "5ec869715f2363846d7b35e6ed4340f6cb4caa5d": "setup-soldr v0 with default soldr 0.9.70 (#860), empty cross-prepare fix (#792), and isolated verdict dirs (#859)",
@@ -331,7 +346,8 @@ COOK_OFF_CALLS = {
 # but only while the slot is held. On the hosted fallback the slot is never
 # acquired and the expression resolves to the measured #1677 policy, `none`.
 FORGE_LEASE_RUNS_ON = re.compile(
-    r"\$\{\{\s*fromJSON\(needs\.pool-[\w-]+\.outputs\.runs-on\)\s*\}\}"
+    r"\$\{\{\s*fromJSON\(needs\.pool-[\w-]+\.outputs\.runs-on"
+    r"(?:\s*\|\|\s*'\"ubuntu-[\w.-]+\"')?\)\s*\}\}"
 )
 FORGE_NODE_CACHE_ACQUIRE = "ci/node_cache_domain.py acquire"
 FORGE_NODE_CACHE_COOK = (
@@ -446,17 +462,22 @@ def _oses(job: Mapping[str, YamlValue]) -> frozenset[str]:
         "needs.select-pool.outputs.priority || vars.FORGE_POOL_LABELS",
         "inputs.priority-runner || vars.FORGE_POOL_LABELS",
     )
-    if runs_on.endswith(
-        tuple(
-            f"fromJSON({labels}) || '{hosted}' }}}}"
-            for labels in dell_labels
-            for hosted in ("ubuntu-latest", "ubuntu-24.04")
+    if (
+        runs_on.endswith(
+            tuple(
+                f"fromJSON({labels}) || '{hosted}' }}}}"
+                for labels in dell_labels
+                for hosted in ("ubuntu-latest", "ubuntu-24.04")
+            )
         )
-    ) or runs_on in (
-        "${{ fromJSON(needs.select-pool.outputs.runs-on) }}",
-        # zccache#2360: leased Linux x64 Dell selectors with a Linux hosted fallback.
-        "${{ fromJSON(needs.pool-lint.outputs.runs-on) }}",
-        "${{ fromJSON(needs.pool-dylint-libraries.outputs.runs-on) }}",
+        or runs_on
+        in (
+            "${{ fromJSON(needs.select-pool.outputs.runs-on) }}",
+            # zccache#2360: leased Linux x64 Dell selectors with a Linux hosted fallback.
+            "${{ fromJSON(needs.pool-lint.outputs.runs-on) }}",
+            "${{ fromJSON(needs.pool-dylint-libraries.outputs.runs-on) }}",
+        )
+        or FORGE_LEASE_RUNS_ON.fullmatch(runs_on.strip()) is not None
     ):
         return frozenset({"ubuntu-latest"})
     if "${{" in runs_on:
@@ -560,7 +581,7 @@ def _cannot_save_on_pr(step: Step) -> bool:
         return True
     return value in {
         "false",
-        _normal_expression(MAIN_PUSH_ONLY_SAVE),
+        *(_normal_expression(policy) for policy in VALID_REMOTE_SAVE_POLICIES),
         (
             "${{github.event_name=='push'&&github.ref=='refs/heads/main'"
             "&&env.ZCCACHE_CACHE_WRITES=='true'}}"
