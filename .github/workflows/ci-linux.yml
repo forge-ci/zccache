@@ -102,18 +102,18 @@ jobs:
         env:
           POOL_LABELS: ${{ vars.FORGE_POOL_LABELS }}
           PRIORITY_RUNNER: ${{ inputs.priority-runner }}
-        run: |
-          python3 .github/scripts/linux_plan.py \
-            --event-name "${{ github.event_name }}" \
-            --ref "${{ github.ref }}" \
-            --pool-mode "${{ vars.FORGE_POOL_MODE }}" \
-            --pool-labels "$POOL_LABELS" \
-            --priority-runner "$PRIORITY_RUNNER" \
-            --pool-unavailable "${{ steps.signal.outputs.pool-unavailable }}" \
-            --repository "${{ github.repository }}" \
-            --pr-head-repo "${{ github.event.pull_request.head.repo.full_name }}" \
-            --workflow-run-head-repo "${{ github.event.workflow_run.head_repository.full_name }}" \
-            --github-output "$GITHUB_OUTPUT"
+        run: >-
+          python3 .github/scripts/linux_plan.py
+          --event-name "${{ github.event_name }}"
+          --ref "${{ github.ref }}"
+          --pool-mode "${{ vars.FORGE_POOL_MODE }}"
+          --pool-labels "$POOL_LABELS"
+          --priority-runner "$PRIORITY_RUNNER"
+          --pool-unavailable "${{ steps.signal.outputs.pool-unavailable }}"
+          --repository "${{ github.repository }}"
+          --pr-head-repo "${{ github.event.pull_request.head.repo.full_name }}"
+          --workflow-run-head-repo "${{ github.event.workflow_run.head_repository.full_name }}"
+          --github-output "$GITHUB_OUTPUT"
 
   x86:
     needs: [cache-pre-prune, pool]

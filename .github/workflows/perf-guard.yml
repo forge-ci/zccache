@@ -42,11 +42,11 @@ jobs:
           persist-credentials: false
       - name: Compute typed Perf Guard plan
         id: plan
-        run: |
-          python3 .github/scripts/perf_guard_plan.py \
-            --event-name "${{ github.event_name }}" \
-            --ref "${{ github.ref }}" \
-            --github-output "$GITHUB_OUTPUT"
+        run: >-
+          python3 .github/scripts/perf_guard_plan.py
+          --event-name "${{ github.event_name }}"
+          --ref "${{ github.ref }}"
+          --github-output "$GITHUB_OUTPUT"
 
   pool-status:
     name: Check Dell dispatcher availability

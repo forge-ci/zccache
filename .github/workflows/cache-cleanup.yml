@@ -64,14 +64,14 @@ jobs:
           persist-credentials: false
       - name: Compute typed cache-cleanup plan
         id: plan
-        run: |
-          python3 .github/scripts/cache_cleanup_plan.py \
-            --event-name "${{ github.event_name }}" \
-            --ref "${{ github.ref }}" \
-            --workflow-run-head-branch "${{ github.event.workflow_run.head_branch }}" \
-            --workflow-run-event "${{ github.event.workflow_run.event }}" \
-            --dry-run "${{ inputs['dry-run'] }}" \
-            --github-output "$GITHUB_OUTPUT"
+        run: >-
+          python3 .github/scripts/cache_cleanup_plan.py
+          --event-name "${{ github.event_name }}"
+          --ref "${{ github.ref }}"
+          --workflow-run-head-branch "${{ github.event.workflow_run.head_branch }}"
+          --workflow-run-event "${{ github.event.workflow_run.event }}"
+          --dry-run "${{ inputs['dry-run'] }}"
+          --github-output "$GITHUB_OUTPUT"
 
   pool-status:
     name: Check Dell dispatcher availability

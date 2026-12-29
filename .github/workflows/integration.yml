@@ -60,11 +60,11 @@ jobs:
           persist-credentials: false
       - name: Compute typed Integration plan
         id: plan
-        run: |
-          python3 .github/scripts/integration_plan.py \
-            --event-name "${{ github.event_name }}" \
-            --ref "${{ github.ref }}" \
-            --github-output "$GITHUB_OUTPUT"
+        run: >-
+          python3 .github/scripts/integration_plan.py
+          --event-name "${{ github.event_name }}"
+          --ref "${{ github.ref }}"
+          --github-output "$GITHUB_OUTPUT"
 
   pool-status:
     name: Check Dell dispatcher availability

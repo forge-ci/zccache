@@ -189,17 +189,17 @@ jobs:
 
       - name: Compute typed release plan
         id: plan
-        run: |
-          python .github/scripts/release_plan.py plan \
-            --event-name "${{ github.event_name }}" \
-            --ref "${{ github.ref }}" \
-            --dry-run "${{ inputs['dry-run'] }}" \
-            --checkout-ref "${{ steps.meta.outputs.checkout_ref }}" \
-            --release-tag "${{ steps.meta.outputs.release_tag }}" \
-            --version "${{ steps.meta.outputs.version }}" \
-            --pypi-complete "${{ steps.registries.outputs.pypi_complete }}" \
-            --crates-complete "${{ steps.registries.outputs.crates_complete }}" \
-            --github-output "$GITHUB_OUTPUT"
+        run: >-
+          python .github/scripts/release_plan.py plan
+          --event-name "${{ github.event_name }}"
+          --ref "${{ github.ref }}"
+          --dry-run "${{ inputs['dry-run'] }}"
+          --checkout-ref "${{ steps.meta.outputs.checkout_ref }}"
+          --release-tag "${{ steps.meta.outputs.release_tag }}"
+          --version "${{ steps.meta.outputs.version }}"
+          --pypi-complete "${{ steps.registries.outputs.pypi_complete }}"
+          --crates-complete "${{ steps.registries.outputs.crates_complete }}"
+          --github-output "$GITHUB_OUTPUT"
 
   bootstrap-zccache:
     name: Bootstrap zccache (uncached soldr)
@@ -440,7 +440,7 @@ jobs:
   publish-release:
     name: Publish GitHub Release
     runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && needs.pre-publish-gate.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-latest' }}
-    needs: pre-publish-gate
+    needs: pre-publish-gate  # ci-lint: allow REL-011 pre-publish-gate transitively enforces build-sdist result before publish-release
     if: ${{ always() && !cancelled() && needs.pre-publish-gate.result == 'success' && fromJSON(needs.pre-publish-gate.outputs.plan || '{}').allow_publish_release }}
     steps:
       - uses: actions/checkout@v6

@@ -145,16 +145,16 @@ jobs:
         id: plan
         env:
           HEAD_COMMIT_MSG: ${{ github.event.head_commit.message }}
-        run: |
-          python3 .github/scripts/ci_plan.py \
-            --event-name "${{ github.event_name }}" \
-            --ref "${{ github.ref }}" \
-            --action "${{ github.event.action }}" \
-            --head-repo "${{ github.event.pull_request.head.repo.full_name }}" \
-            --repository "${{ github.repository }}" \
-            --head-commit-message "$HEAD_COMMIT_MSG" \
-            --skip-lint "${{ steps.gate.outputs.skip_lint }}" \
-            --github-output "$GITHUB_OUTPUT"
+        run: >-
+          python3 .github/scripts/ci_plan.py
+          --event-name "${{ github.event_name }}"
+          --ref "${{ github.ref }}"
+          --action "${{ github.event.action }}"
+          --head-repo "${{ github.event.pull_request.head.repo.full_name }}"
+          --repository "${{ github.repository }}"
+          --head-commit-message "$HEAD_COMMIT_MSG"
+          --skip-lint "${{ steps.gate.outputs.skip_lint }}"
+          --github-output "$GITHUB_OUTPUT"
 
   cache-pre-prune:
     if: ${{ github.event.action != 'closed' }}
