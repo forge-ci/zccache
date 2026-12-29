@@ -18,7 +18,7 @@ def test_single_soldr_lint_job_replaces_sharded_dylint_and_clippy_jobs():
         "fromJSON(needs.pool-lint.outputs.runs-on)" in job
     )  # zccache#2360 leased runner
     assert "needs.ci-mode.outputs.skip_lint != 'true'" in job
-    assert "forge-ci/setup-soldr@8b802fd904bd0881985af22e9d19239249f3145e" in job
+    assert "forge-ci/setup-soldr@5ec869715f2363846d7b35e6ed4340f6cb4caa5d" in job
     assert "soldr dylint prepare" in job
     assert "soldr lint --check --host-only" in job
     for retired in (
@@ -200,7 +200,7 @@ def test_split_dylint_passes_preserve_every_os_and_product_check(
         calls.append(command)
         return SimpleNamespace(returncode=0)
 
-    def product(env, targets):
+    def product(env, targets, **_kwargs):
         product_targets.extend(targets)
         return 7  # A product finding must propagate through either entry point.
 
@@ -392,7 +392,7 @@ def test_lint_job_uses_pinned_forge_ci_setup_soldr():
     )
     start = workflow.split("\n  lint:\n", 1)[1]
     block = re.split(r"\n  \S", start, maxsplit=1)[0]
-    assert "forge-ci/setup-soldr@8b802fd904bd0881985af22e9d19239249f3145e" in block
+    assert "forge-ci/setup-soldr@5ec869715f2363846d7b35e6ed4340f6cb4caa5d" in block
     assert "soldr lint --check --host-only" in block
 
 
@@ -472,6 +472,41 @@ def test_dylint_product_pass_isolates_target_dirs(monkeypatch, tmp_path):
     assert len(target_dirs) == 3
     assert all("DYLINT_LIBRARY_PATH" not in env for _, env in calls)
     assert all("--all" in cmd and "--no-metadata" not in cmd for cmd, _ in calls)
+
+
+def test_dylint_product_pass_libraries_warm_fans_out_all_targets_in_one_wave(
+    monkeypatch, tmp_path
+):
+    import threading
+
+    baseline = tmp_path / "baseline.txt"
+    baseline.write_text("", encoding="utf-8")
+    monkeypatch.setattr(lint, "DYLINT_FEATURE_BASELINE", baseline)
+    monkeypatch.setenv("SOLDR_LINT_PARALLELISM", "3")
+
+    barrier = threading.Barrier(3, timeout=5)
+    target_dirs: set[str] = set()
+    lock = threading.Lock()
+
+    def fake_run(command, **kwargs):
+        with lock:
+            target_dirs.add(kwargs["env"]["CARGO_TARGET_DIR"])
+        # All 3 targets (host + Windows + macOS) must run concurrently in one wave.
+        if kwargs["env"].get("SOLDR_VERDICTS") != "off":
+            barrier.wait()
+        return SimpleNamespace(returncode=0, stdout="")
+
+    monkeypatch.setattr(lint.subprocess, "run", fake_run)
+    targets = [None, "x86_64-pc-windows-msvc", "aarch64-apple-darwin"]
+    assert (
+        lint.dylint_product_pass(
+            {"CARGO_TARGET_DIR": str(tmp_path / "target")},
+            targets,
+            libraries_warm=True,
+        )
+        == 0
+    )
+    assert len(target_dirs) == 3
 
 
 def test_ci_extras_runs_all_waves_and_honors_skip_env(monkeypatch):

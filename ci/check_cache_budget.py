@@ -36,7 +36,7 @@ TOP = 10
 # Main-ref key prefix of each budgeted family (ci.yml's `[cache.family]`
 # shapes, docs/ci-toml.md "Family resolution table").
 FAMILY_PREFIXES: dict[str, tuple[str, ...]] = {
-    "cook-base": ("cook-base-v2-", "cook-base-v3-"),
+    "cook-base": ("cook-base-v2-", "cook-base-v3-", "cook-base-v4-"),
     "build-cache": ("setup-soldr-buildcache-v2-", "setup-soldr-buildcache-v3-"),
     "cargo-registry": ("setup-soldr-cargoregistry-",),
     "dylint-output": ("setup-soldr-dylint-output-v2-",),
