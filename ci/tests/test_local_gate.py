@@ -51,7 +51,31 @@ def test_unified_lint_job_runs_soldr_lint_and_local_gate_lanes_are_wired() -> No
     assert "soldr lint --check --host-only" in block
     assert {c.lane for c in local_gate.checks()} == set(local_gate.LANES)
     py_checks = [c.argv for c in local_gate.checks() if c.lane == "py-static"]
-    assert py_checks == [("soldr", "lint", "python")]
+    assert py_checks == [
+        ("soldr", "lint", "python"),
+        (
+            "uv",
+            "run",
+            "--no-project",
+            "--python",
+            "3.13",
+            "--with",
+            "pytest>=8.0",
+            "--with",
+            "PyYAML",
+            "--with",
+            "types-PyYAML",
+            "--with",
+            "pillow",
+            "--with",
+            "https://github.com/forge-ci/pyrighter/releases/download/v0.3.0/pyrighter-0.3.0-py3-none-any.whl",
+            "pyrighter",
+            "--threads",
+            "4",
+            "--baselinemode",
+            "lock",
+        ),
+    ]
 
 
 def test_lint_lane_builds_cli_core_with_only_download_client() -> None:
@@ -205,7 +229,7 @@ def test_single_lint_job_requires_complete_soldr_and_py_static_attestations() ->
     gates = policy["jobs"][key]
     assert "rust/all/lint" in gates
     assert {
-        "python/all/basedpyright",
+        "python/all/pyrighter",
         "python/all/ruff-check",
         "python/all/ruff-format",
     } <= set(gates)

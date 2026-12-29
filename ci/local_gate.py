@@ -307,6 +307,32 @@ def checks() -> list[Check]:
             ("soldr", "lint", "python"),
             "py-static",
         ),
+        Check(
+            "Python type check (pyrighter)",
+            (
+                "uv",
+                "run",
+                "--no-project",
+                "--python",
+                "3.13",
+                "--with",
+                "pytest>=8.0",
+                "--with",
+                "PyYAML",
+                "--with",
+                "types-PyYAML",
+                "--with",
+                "pillow",
+                "--with",
+                "https://github.com/forge-ci/pyrighter/releases/download/v0.3.0/pyrighter-0.3.0-py3-none-any.whl",
+                "pyrighter",
+                "--threads",
+                "4",
+                "--baselinemode",
+                "lock",
+            ),
+            "py-static",
+        ),
     ]
     lint = [
         # A workspace build unifies features, which hides a module gated on the
@@ -389,7 +415,7 @@ def checks() -> list[Check]:
     ]
     # Lint never runs under bosn. `soldr lint` is the sole Rust + Python lint
     # engine (forge-ci/ci.yml#775): it runs fmt, pinned Python lint (ruff +
-    # basedpyright), and Cargo.toml's `[workspace.metadata.soldr.lint].extra`
+    # pyrighter), and Cargo.toml's `[workspace.metadata.soldr.lint].extra`
     # (static policy checks, docs, hosted+product Clippy, 3-OS product Dylint,
     # and Dylint fixture proof).
     rust_lint = [

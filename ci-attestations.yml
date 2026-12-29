@@ -38,7 +38,7 @@ gates:
   rust/aarch64-apple-darwin/dylint: {lane: lint}
   rust/all/wire-stability: {lane: lint}
   general/all/feature-matrix: {lane: lint}
-  python/all/basedpyright: {lane: py-static}
+  python/all/pyrighter: {lane: py-static}
   python/all/ruff-check: {lane: py-static}
   python/all/ruff-format: {lane: py-static}
 jobs:
@@ -63,6 +63,6 @@ jobs:
     - rust/aarch64-apple-darwin/dylint
     - rust/all/wire-stability
     - general/all/feature-matrix
-    - python/all/basedpyright
+    - python/all/pyrighter
     - python/all/ruff-check
     - python/all/ruff-format
