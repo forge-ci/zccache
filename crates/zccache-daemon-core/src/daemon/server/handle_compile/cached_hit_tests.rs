@@ -80,7 +80,9 @@ async fn metadata_compatible_rustc_hit_requires_matching_verdict_and_replays_its
             record_compilation: false,
             downgrade_output_metadata: false,
             mtime_floor_paths: Vec::new(),
-            rustc_metadata_compat_outputs: Some(vec![output_path.clone()]),
+            rustc_metadata_compat_outputs: Some(vec![ExpectedRustcOutput::required(
+                output_path.clone(),
+            )]),
             rustc_archive_hardlink_eligible: Some(true),
             materialization_mode: MaterializationMode::Auto,
             pch_mtime_replay: true,
