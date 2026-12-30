@@ -68,9 +68,8 @@ impl TrackedFile {
 struct ChangedMeta {
     /// Canonicalized absolute path of the changed file.
     canon: NormalizedPath,
-    /// Cheap stat signals, gathered outside the watch-map lock (#724).
-    observed: FileObservation,
-    hash_hex: String,
+    /// Untracked paths invalidate concurrent scans but must never be opened.
+    observation: Option<(FileObservation, String)>,
 }
 
 /// State of a single fingerprint watch.
@@ -309,10 +308,10 @@ impl FingerprintManager {
         // opened. The watcher also reports build outputs next to tracked sources.
         // Hashing maps a large file, and the daemon dies with SIGBUS when another
         // process truncates it during the hash, as `ranlib` does to an archive.
-        let roots: Vec<NormalizedPath> = self
+        let roots: Vec<_> = self
             .watches
             .iter()
-            .map(|entry| entry.value().root.clone())
+            .map(|entry| (entry.root.clone(), Arc::clone(&entry.files)))
             .collect();
         if roots.is_empty() {
             return;
@@ -330,22 +329,29 @@ impl FingerprintManager {
         let changed_meta: Vec<ChangedMeta> = changed
             .iter()
             .map(|path| canon(path))
-            .filter(|canon_path| roots.iter().any(|root| canon_path.starts_with(root)))
+            .filter(|canon_path| roots.iter().any(|(root, _)| canon_path.starts_with(root)))
             .map(|canon_path| {
-                // The stat observation must be built here, outside the watch-map
-                // lock, so the loop below stays pure in-memory map work (#724).
-                let observed = verify::observe(&canon_path).unwrap_or_default();
-                let hash_hex = match crate::hash::hash_file(&canon_path) {
-                    Ok(h) => h.to_hex(),
-                    Err(_) => String::new(),
+                let tracked = roots.iter().any(|(root, files)| {
+                    canon_path.strip_prefix(root).is_ok_and(|rel| {
+                        files.contains_key(&rel.to_string_lossy().replace('\\', "/"))
+                    })
+                });
+                let observation = if tracked {
+                    verify::observe(&canon_path).and_then(|observed| {
+                        crate::hash::hash_file(&canon_path)
+                            .ok()
+                            .map(|h| (observed, h.to_hex()))
+                    })
+                } else {
+                    None
                 };
                 ChangedMeta {
                     canon: canon_path,
-                    observed,
-                    hash_hex,
+                    observation,
                 }
             })
             .collect();
+        drop(roots);
         let removed_canon: Vec<NormalizedPath> = removed
             .iter()
             .map(|path| canon_maybe_missing(path))
@@ -359,34 +365,24 @@ impl FingerprintManager {
                 if let Ok(rel) = cm.canon.strip_prefix(root) {
                     let rel_str = rel.to_string_lossy().replace('\\', "/");
 
-                    // Check if content actually changed (using the pre-hashed value).
-                    let content_changed = match watch.files.get(&rel_str) {
-                        Some(existing) => existing.hash_hex != cm.hash_hex,
-                        None => {
-                            // Only the filtered walk may admit new paths. Invalidate
-                            // an in-flight walk without dirtying excluded files.
-                            watch.generation += 1;
-                            continue;
-                        }
-                    };
-
-                    if content_changed {
-                        watch.dirty = true;
-                        watch.dirty_files.insert(rel_str.clone());
+                    // Only a filtered walk may admit new paths. A notification
+                    // invalidates in-flight discovery even for unknown paths.
+                    if !watch.files.contains_key(&rel_str) {
                         watch.generation += 1;
-                        let files = Arc::make_mut(&mut watch.files);
-                        let mut tracked =
-                            files.remove(&rel_str).unwrap_or_else(TrackedFile::default);
-                        tracked.observe(&cm.observed, cm.hash_hex.clone());
-                        files.insert(rel_str, tracked);
-                    } else if let Some(tracked) = Arc::make_mut(&mut watch.files).get_mut(&rel_str)
-                    {
-                        // Just update the stat signals, content unchanged (smart
-                        // touch). Identity and `ctime` must be refreshed too, or a
-                        // later `collect_verifications` would compare against a stale
-                        // identity and miss a path replacement (#1897).
-                        tracked.refresh(&cm.observed);
+                        continue;
                     }
+                    if let Some((observed, hash)) = &cm.observation {
+                        if let Some(file) = Arc::make_mut(&mut watch.files).get_mut(&rel_str) {
+                            if file.hash_hex == *hash {
+                                file.refresh(observed);
+                                continue;
+                            }
+                            file.observe(observed, hash.clone());
+                        }
+                    }
+                    watch.dirty = true;
+                    watch.dirty_files.insert(rel_str);
+                    watch.generation += 1;
                 }
             }
 
