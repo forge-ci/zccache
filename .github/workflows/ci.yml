@@ -104,7 +104,44 @@ jobs:
       queue-priority: ${{ steps.priority.outputs.runs-on }}
       skip_lint: ${{ fromJSON(steps.plan.outputs.plan || '{}').skip_lint }}
     steps:
+      # Fetch both immutable inputs concurrently without a checkout action's
+      # credential setup and post-job cleanup. Other events retain full history.
+      - id: pr-history
+        if: github.event_name == 'pull_request' && github.event.repository.private == false && github.event.pull_request.head.repo.full_name == github.repository
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}.git
+          VERIFIER_URL: https://github.com/forge-ci/ci.yml.git
+          VERIFIER_SHA: 67cde9f3d0ad120b6a2dc6f191821225577aee84
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          [[ $HEAD_SHA =~ ^[0-9a-f]{40}$ && $BASE_SHA =~ ^[0-9a-f]{40}$ ]]
+          (
+            git init -q "$RUNNER_TEMP/ci-lint"
+            cd "$RUNNER_TEMP/ci-lint"
+            git remote add origin "$VERIFIER_URL"
+            git sparse-checkout set --no-cone '/ci_lint/' '!/ci_lint/tests/'
+            git fetch -q --no-tags --depth=1 --filter=blob:none origin "$VERIFIER_SHA"
+            git checkout -q --detach "$VERIFIER_SHA"
+          ) &
+          verifier=$!
+          git init -q
+          git remote add origin "$REPO_URL"
+          git sparse-checkout set .github/workflows .github/scripts
+          git fetch -q --no-tags --depth=12 --filter=blob:none origin "$BASE_SHA" "$HEAD_SHA"
+          # A shallow merge base is reliable only when the exact base is
+          # already an ancestor. Recover both histories before verification.
+          if ! git merge-base --is-ancestor "$BASE_SHA" "$HEAD_SHA"; then
+            git fetch -q --no-tags --depth=2147483647 --filter=blob:none origin "$BASE_SHA" "$HEAD_SHA"
+            git merge-base "$BASE_SHA" "$HEAD_SHA"
+          fi
+          git checkout -q --detach "$HEAD_SHA"
+          wait "$verifier"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.pr-history.outcome == 'skipped'
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
@@ -117,6 +154,7 @@ jobs:
           # committed blobs come through `git show` on demand.
           sparse-checkout: .github
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.pr-history.outcome == 'skipped'
         with:
           repository: forge-ci/ci.yml
           ref: 67cde9f3d0ad120b6a2dc6f191821225577aee84
@@ -127,7 +165,8 @@ jobs:
         id: gate
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: PYTHONPATH=.ci-lint python3 -m ci_lint local-gate verify --repo . --trust --github-output
+          PYTHONPATH: ${{ steps.pr-history.outcome == 'success' && format('{0}/ci-lint', runner.temp) || '.ci-lint' }}
+        run: python3 -P -m ci_lint local-gate verify --repo . --trust --github-output
       - name: Compute typed CI workflow plan
         id: plan
         env:
