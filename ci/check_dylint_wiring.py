@@ -4,6 +4,7 @@ import ast
 import re
 import sys
 import tomllib
+from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -207,12 +208,109 @@ def check_soldr_lint_wiring(workspace: dict, expected: set[str]) -> list[str]:
     return errors
 
 
+def _check_lint_compilers(lint: str) -> list[str]:
+    """Check the executed argument expressions, ignoring comments and docstrings."""
+    errors: list[str] = []
+    seen: set[str] = set()
+    nightly = ast.dump(ast.parse('f"+{DYLINT_TOOLCHAIN}"', mode="eval").body)
+    for node in ast.walk(ast.parse(lint)):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+            if node.func.id != "cargo_command":
+                continue
+            words = [
+                a.value if isinstance(a, ast.Constant) else None for a in node.args
+            ]
+            if "clippy" not in words:
+                continue
+            seen.add("clippy")
+            if ast.dump(node.args[0]) != nightly:
+                errors.append(
+                    f"ci/lint.py:{node.lineno} clippy: require +{{DYLINT_TOOLCHAIN}}"
+                )
+        elif isinstance(node, ast.List):
+            words = [
+                a.value if isinstance(a, ast.Constant) else None for a in node.elts
+            ]
+            if words[:3] != ["soldr", "rustup", "which"] or "rustc" not in words:
+                continue
+            seen.add("rustc")
+            if words[3:5] != ["--toolchain", None] or (
+                ast.unparse(node.elts[4]) != "DYLINT_TOOLCHAIN"
+            ):
+                errors.append(
+                    f"ci/lint.py:{node.lineno} rustc: require --toolchain DYLINT_TOOLCHAIN"
+                )
+    for missing in sorted({"clippy", "rustc"} - seen):
+        errors.append(f"ci/lint.py is missing a pinned {missing} command")
+    return errors
+
+
+def parse_toolchain_errors(
+    root: Path, expected: set[str], lint: str, workflow: str
+) -> list[str]:
+    """Lint builds share one nightly, independent of the product MSRV."""
+    shared = root / "dylints/rust-toolchain.toml"
+    if not shared.is_file():
+        return ["missing dylints/rust-toolchain.toml for the shared lint compiler"]
+    data = tomllib.loads(shared.read_text(encoding="utf-8"))
+    channel = data.get("toolchain", {}).get("channel", "")
+    if not re.fullmatch(r"nightly-\d{4}-\d{2}-\d{2}", channel):
+        return ["dylints/rust-toolchain.toml must pin a dated nightly"]
+
+    errors = _check_lint_compilers(lint)
+    if _lint_constant(root, "DYLINT_TOOLCHAIN") != channel:
+        errors.append(f"ci/lint.py DYLINT_TOOLCHAIN must match {channel}")
+    version = "6.6.0"
+    for name in sorted(expected):
+        manifest = root / name
+        toolchain = manifest.with_name("rust-toolchain.toml")
+        if toolchain.is_file():
+            pin = tomllib.loads(toolchain.read_text(encoding="utf-8"))
+            if pin.get("toolchain", {}).get("channel") != channel:
+                errors.append(f"{toolchain.relative_to(root)} must pin {channel}")
+        else:
+            errors.append(f"missing {toolchain.relative_to(root)}")
+        package = tomllib.loads(manifest.read_text(encoding="utf-8"))
+        for section, dep in (
+            ("dependencies", "dylint_linting"),
+            ("dev-dependencies", "dylint_testing"),
+        ):
+            value = package.get(section, {}).get(dep)
+            if isinstance(value, dict):
+                value = value.get("version")
+            if value != f"={version}":
+                errors.append(f'{name} must pin {dep} = "={version}"')
+
+    # This guard runs under uv --no-project with the standard library only.
+    pins = {
+        "dylint-toolchain": channel,
+        "cargo-dylint-version": version,
+        "dylint-link-version": version,
+        "CARGO_ENV_RUSTUP_TOOLCHAIN": channel,
+        "SOLDR_DYLINT_TOOLCHAIN": channel,
+        "soldr rustup toolchain install": channel,
+    }
+    pattern = re.compile(
+        r"\b(" + "|".join(pins) + r""")(?:\s*[:=]\s*|\s+)['"]?([^\s'"]+)"""
+    )
+    counts: Counter[str] = Counter()
+    for line_number, line in enumerate(workflow.splitlines(), 1):
+        for key, value in pattern.findall(line.partition("#")[0]):
+            counts[key] += 1
+            if value != pins[key]:
+                errors.append(f"ci.yml:{line_number} {key} must use {pins[key]}")
+    for key in ("dylint-toolchain", "cargo-dylint-version", "dylint-link-version"):
+        if not counts[key] or counts[key] != counts["dylint-toolchain"]:
+            errors.append(f"ci.yml must set {key} on each Dylint setup")
+    return errors
+
+
 def check(root: Path = ROOT) -> list[str]:
     """Return wiring errors; kept pure so pytest can exercise fixtures."""
     expected = manifests(root)
     lint = (root / "ci" / "lint.py").read_text(encoding="utf-8")
     workflow = (root / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    errors: list[str] = []
+    errors = parse_toolchain_errors(root, expected, lint, workflow)
     if 'glob("*/Cargo.toml")' not in lint:
         errors.append("ci/lint.py must discover every dylints/*/Cargo.toml")
     workspace_file = root / ("Cargo" + ".toml")
