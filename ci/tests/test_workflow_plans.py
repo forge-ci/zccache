@@ -126,8 +126,9 @@ def test_ci_plan_decisions_and_cli(tmp_path: Path) -> None:
     for job in ("linux", "python-tests"):
         assert ".run_tests" in jobs[job]["if"]
 
-    for job in ("cache-pre-prune", "select-pool"):
-        assert ".run_full" in jobs[job]["if"]
+    assert ".run_full" in jobs["cache-pre-prune"]["if"]
+    assert "select-pool" not in jobs
+    assert jobs["linux"]["needs"] == jobs["python-tests"]["needs"] == ["ci-mode"]
 
     # Closed PR disables lint, dylint-libraries, and ci-summary.
     closed = mod.compute_ci_plan(

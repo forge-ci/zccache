@@ -260,13 +260,15 @@ def test_linux_uses_runner_snapshot_across_jobs(tmp_path: Path) -> None:
         output.write_text("")
         subprocess.run(
             ["bash", "-eu", "-c", select.run],
-            env={
-                "PATH": _env.child_env()["PATH"],
-                "FORGE_NODE_CACHE": enabled,
-                "FORGE_NODE_CACHE_TRUST": trust,
-                "ZCCACHE_CACHE_DIR": str(mount),
-                "GITHUB_OUTPUT": str(output),
-            },
+            env=_env.child_env(
+                {
+                    "PATH": _env.child_env()["PATH"],
+                    "FORGE_NODE_CACHE": enabled,
+                    "FORGE_NODE_CACHE_TRUST": trust,
+                    "ZCCACHE_CACHE_DIR": str(mount),
+                    "GITHUB_OUTPUT": str(output),
+                }
+            ),
             check=True,
             timeout=10,
         )
