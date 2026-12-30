@@ -92,10 +92,6 @@ jobs:
           # the #1677 current-main pre-prune guard (setup-soldr#565).
           save-cache: auto
           save-cache-remote: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && env.ZCCACHE_CACHE_WRITES == 'true' && 'auto' || 'false' }}
-          # Release compilation includes zccache-daemon-core, which can exceed
-          # the hosted Linux memory budget at Cargo's default parallelism.
-          # Keep this CI compile in the prescribed bounded resource domain.
-          ci-tests: true
           zccache-seed-strict: true
           cache: true
           solo-toolchain-cache: false # #1677 retires the standalone toolchain archive.
@@ -120,8 +116,6 @@ jobs:
           cook-delta: false # per-commit delta layer off (setup-soldr#528)
           save-cache: auto
           save-cache-remote: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && env.ZCCACHE_CACHE_WRITES == 'true' && 'auto' || 'false' }}
-          # Match the Unix release-build resource contract above.
-          ci-tests: true
           zccache-seed-strict: true
           cache: true
           solo-toolchain-cache: false # #1677 retires the standalone toolchain archive.
@@ -270,7 +264,8 @@ jobs:
         env:
           SOLDR_CACHE_LIFECYCLE: command
           SOLDR_CACHE_SHUTDOWN_TIMEOUT_SECS: "30"
-          ZCCACHE_CACHE_DIR: ${{ runner.temp }}/wrapper-e2e-zccache
+          SOLDR_CACHE_DIR: ${{ runner.temp }}/wrapper-e2e-soldr
+          ZCCACHE_CACHE_DIR: ${{ runner.temp }}/wrapper-e2e-soldr/cache/zccache
         run: |
           export PATH="$HOME/.local/bin:$PATH"
           export SOLDR_RUSTC_WRAPPER="$HOME/.local/bin/zccache"
@@ -283,6 +278,7 @@ jobs:
           zccache start
           find "$ZCCACHE_CACHE_DIR" -type f -name zccache-daemon | grep -q .
           cd "$(mktemp -d)"
+          cp "$GITHUB_WORKSPACE/rust-toolchain.toml" .
           soldr cargo new --lib hello
           cd hello
           # serde-derive pulls in proc-macro2 + serde_derive, both of
@@ -310,7 +306,8 @@ jobs:
         env:
           SOLDR_CACHE_LIFECYCLE: command
           SOLDR_CACHE_SHUTDOWN_TIMEOUT_SECS: "30"
-          ZCCACHE_CACHE_DIR: ${{ runner.temp }}/wrapper-e2e-zccache
+          SOLDR_CACHE_DIR: ${{ runner.temp }}/wrapper-e2e-soldr
+          ZCCACHE_CACHE_DIR: ${{ runner.temp }}/wrapper-e2e-soldr/cache/zccache
         run: |
           $wrapper = Join-Path $env:USERPROFILE ".local\bin\zccache.exe"
           $env:PATH = "$(Split-Path -Parent $wrapper);$env:PATH"
@@ -325,6 +322,7 @@ jobs:
           if (-not $deployedDaemon) { throw "zccache did not self-deploy its daemon" }
           $tmp = New-Item -ItemType Directory -Path "$env:TEMP/zc-e2e-$(Get-Random)" -Force
           Set-Location $tmp
+          Copy-Item "$env:GITHUB_WORKSPACE/rust-toolchain.toml" .
           soldr cargo new --lib hello
           Set-Location hello
           soldr cargo add serde --features derive
@@ -342,13 +340,13 @@ jobs:
         if: always()
         shell: bash
         env:
-          ZCCACHE_CACHE_DIR: ${{ runner.temp }}/wrapper-e2e-zccache
+          ZCCACHE_CACHE_DIR: ${{ runner.temp }}/wrapper-e2e-soldr/cache/zccache
         run: zccache stop || true
 
       - name: dump zccache logs on failure (Unix)
         if: failure() && runner.os != 'Windows'
         env:
-          ZCCACHE_CACHE_DIR: ${{ runner.temp }}/wrapper-e2e-zccache
+          ZCCACHE_CACHE_DIR: ${{ runner.temp }}/wrapper-e2e-soldr/cache/zccache
         run: |
           for d in "$ZCCACHE_CACHE_DIR/logs" "$ZCCACHE_CACHE_DIR" "$HOME/.zccache/logs" "$HOME/.zccache"; do
             [ -d "$d" ] || continue
@@ -365,7 +363,7 @@ jobs:
         if: failure() && runner.os == 'Windows'
         shell: pwsh
         env:
-          ZCCACHE_CACHE_DIR: ${{ runner.temp }}/wrapper-e2e-zccache
+          ZCCACHE_CACHE_DIR: ${{ runner.temp }}/wrapper-e2e-soldr/cache/zccache
         run: |
           $logs = "$env:ZCCACHE_CACHE_DIR/logs"
           if (Test-Path $logs) {

@@ -224,7 +224,7 @@ runs:
           mkdir -p "$INSTALL_DIR"
           rm -rf "$BUILD_DIR"
 
-          cargo build --release --target-dir "$BUILD_DIR" \
+          soldr cargo build --release --target-dir "$BUILD_DIR" \
             -p zccache \
             --features zccache-bin,fingerprint-bin \
             --bin zccache \

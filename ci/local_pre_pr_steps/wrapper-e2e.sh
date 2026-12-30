@@ -2,9 +2,10 @@
 set -euo pipefail
 export SOLDR_CACHE_LIFECYCLE=command
 export SOLDR_CACHE_SHUTDOWN_TIMEOUT_SECS=30
-export ZCCACHE_CACHE_DIR=/tmp/local-pre-pr-zccache
+SOLDR_CACHE_DIR="$(mktemp -d)"
+export SOLDR_CACHE_DIR
+export ZCCACHE_CACHE_DIR="$SOLDR_CACHE_DIR/cache/zccache"
 export SOLDR_RUSTC_WRAPPER=/target/debug/zccache
-rm -rf "$ZCCACHE_CACHE_DIR"
 tmp="$(mktemp -d)"
 mkdir "$tmp/hello"
 cat > "$tmp/hello/Cargo.toml" <<'EOF'
@@ -18,10 +19,9 @@ serde_json = "1"
 EOF
 mkdir "$tmp/hello/src"
 printf 'use serde::Serialize;\n#[derive(Serialize)] struct Hello { value: u8 }\nfn main() { println!("{}", serde_json::to_string(&Hello { value: 1 }).unwrap()); }\n' > "$tmp/hello/src/main.rs"
+cp rust-toolchain.toml "$tmp/hello/"
 cd "$tmp/hello"
-cargo build -vv 2>&1 | tee build.log
-# Cargo does not include RUSTC_WRAPPER in its verbose command line when
-# invoked directly. The successful proc-macro build plus the isolated cache
-# root are the stable local equivalents of the workflow log assertion.
-test -d "$($SOLDR_RUSTC_WRAPPER cache-root)"
+soldr --trust-inherited-soldr-env cargo build -vv 2>&1 | tee build.log
+# Require a compile from the wrapper under test, not just a cache directory.
+find "$ZCCACHE_CACHE_DIR" -name compile_journal.jsonl -size +0c | grep -q .
 /target/debug/zccache stop >/dev/null 2>&1 || true

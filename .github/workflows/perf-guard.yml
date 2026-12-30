@@ -106,11 +106,6 @@ jobs:
       # matrix so pull requests cannot merge before exercising the budget.
       - name: Run COW materialization budget
         shell: bash
-        env:
-          # The required gate compiles the daemon-core library test from a
-          # cold target tree on a constrained hosted runner.
-          CARGO_BUILD_JOBS: "1"
-          SOLDR_JOBS: "1"
         run: |
           set -euo pipefail
           # #1500 renamed the timing test to this exact-count test; the old

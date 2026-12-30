@@ -482,3 +482,9 @@ Preserve the immediate test-build/edit/check regression alongside primed-hit mat
   successfully while omitting the native artifacts users actually need.
 
 - #2539: A watcher can miss new paths or report excluded ones. Verify filtered membership before skipping and only open tracked files in callbacks.
+
+## #2548 Soldr scheduling and self-hosting
+
+- Test the installed cache building the new wrapper, then build again through that wrapper into a fresh target. A shared root already owned by another daemon can reject a new writer with exit 125. An isolated cache showed 124 hits and 9 misses with Cargo reporting NUM_JOBS=128.
+- Keep timing isolation at the measurement boundary. The Docker scenario budget in PERF.md, nextest timing filters and measured libtest binaries do not govern the pre-PR builds. Keep the jobserver cap fixture, Dylint 6.6.0 guard and llvm-cov wrapper-chain protection.
+- The action consumer tests exercise the installed wrapper directly. Registry and GHA subcommand tests build through Soldr. Actions archive budgets, linked-test product exclusions, Python static-analysis workers, fingerprint diagnostics and explicit uncached comparisons have separate controls.

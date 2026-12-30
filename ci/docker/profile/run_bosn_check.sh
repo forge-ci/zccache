@@ -51,6 +51,6 @@ case "${MODE}" in
         # Mirror ci/test.py's required-bin prebuild and serial unit-test path
         # without letting its /work subprocess rediscover host toolchain homes.
         run_soldr cargo build --manifest-path /work/Cargo.toml -p zccache --bins --features "${PREBUILD_BIN_FEATURES}"
-        run_soldr cargo test --manifest-path /work/Cargo.toml --workspace -- --test-threads=1
+        run_soldr cargo test --manifest-path /work/Cargo.toml --workspace
         ;;
 esac

@@ -18,6 +18,9 @@
 # producing oncpu.svg + offcpu.svg + raw .data files in /out.
 
 FROM rust:1.100.1-bookworm
+COPY --from=ghcr.io/astral-sh/uv:0.12.3@sha256:2d890623d310b57771ce840f0da5eed5fc6d657da05ffaa45d82797b53fa3abc /uv /usr/local/bin/uv
+ENV UV_TOOL_BIN_DIR=/usr/local/bin
+RUN uv tool install --no-build soldr && soldr --version
 
 ENV DEBIAN_FRONTEND=noninteractive
 

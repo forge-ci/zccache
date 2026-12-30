@@ -120,7 +120,7 @@ jobs:
 
       - name: Ensure target stdlib
         shell: bash
-        run: rustup target add ${{ matrix.target }}  # ci-lint: allow RUST-001 exercises the zccache action, which owns RUSTC_WRAPPER (CLAUDE.md exception)
+        run: soldr rustup target add ${{ matrix.target }}
 
       # --- Test the action ---
       # The action keys its compilation cache by commit SHA, so every
@@ -321,7 +321,7 @@ jobs:
 
       - name: Build zccache CLI
         shell: bash
-        run: cargo build -p zccache --features zccache-bin --bin zccache  # ci-lint: allow RUST-001 exercises the zccache action, which owns RUSTC_WRAPPER (CLAUDE.md exception)
+        run: soldr cargo build -p zccache --features zccache-bin --bin zccache
 
       # --- Test cargo-registry hash ---
       - name: "cargo-registry hash: produces 16-char hex"
@@ -359,7 +359,7 @@ jobs:
         shell: bash
         run: |
           # Ensure there's something in the cargo registry
-          cargo fetch  # ci-lint: allow RUST-001 exercises the zccache action, which owns RUSTC_WRAPPER (CLAUDE.md exception)
+          soldr cargo fetch
           ./target/debug/zccache cargo-registry save --key test-roundtrip
           # Issue #761 / #762 Phase 0: every persistent subdir now lives
           # under `<cache>/v<VERSION>/`; ask the binary for the effective
@@ -431,12 +431,12 @@ jobs:
 
       - name: Build zccache CLI
         shell: bash
-        run: cargo build -p zccache --features zccache-bin --bin zccache  # ci-lint: allow RUST-001 exercises the zccache action, which owns RUSTC_WRAPPER (CLAUDE.md exception)
+        run: soldr cargo build -p zccache --features zccache-bin --bin zccache
 
       # --- Unit tests always run ---
       - name: "zccache unit tests"
         shell: bash
-        run: cargo test -p zccache --lib --bins --features zccache-bin,daemon-bin,download-bin,download-daemon-bin,fingerprint-bin,stamp-bin,ci-bin,crash-tools,tokio-console,test-support -- --test-threads=1  # ci-lint: allow RUST-017 cargo test is one process and these lib tests set_var, Integration runs them parallel under nextest. ci-lint: allow RUST-001 exercises the zccache action, which owns RUSTC_WRAPPER (CLAUDE.md exception)
+        run: soldr cargo test -p zccache --lib --bins --features zccache-bin,daemon-bin,download-bin,download-daemon-bin,fingerprint-bin,stamp-bin,ci-bin,crash-tools,tokio-console,test-support
 
       # --- Test gha-cache status (works without cache API) ---
       - name: "gha-cache status: runs without error"

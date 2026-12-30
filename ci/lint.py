@@ -237,29 +237,15 @@ def _base_target_dir(env: dict[str, str]) -> Path:
     return path if path.is_absolute() else SCRIPT_DIR / path
 
 
-def _budgeted_env(base_env: dict[str, str], workers: int) -> dict[str, str]:
-    """Copy `base_env` with bounded CARGO_BUILD_JOBS when running workers concurrently."""
-    updated = dict(base_env)
-    if (
-        workers > 1
-        and not base_env.get("CARGO_BUILD_JOBS", "").strip()
-        and not base_env.get("SOLDR_JOBS", "").strip()
-    ):
-        cpus = os.cpu_count() or 4
-        updated["CARGO_BUILD_JOBS"] = str(max(2, min(cpus, (cpus * 3 // 2) // workers)))
-    return updated
-
-
 def _isolated_target_env(
     base_env: dict[str, str],
     subdir: str,
-    workers: int,
     *,
     base_root: Path | None = None,
 ) -> dict[str, str]:
-    """Assign a disjoint CARGO_TARGET_DIR and bounded CARGO_BUILD_JOBS per worker."""
+    """Isolate worker artifacts while Soldr schedules compiler processes."""
     target_root = base_root if base_root is not None else _base_target_dir(base_env)
-    updated = _budgeted_env(base_env, workers)
+    updated = dict(base_env)
     updated["CARGO_TARGET_DIR"] = str(target_root / "lint-targets" / subdir)
     return updated
 
@@ -407,7 +393,7 @@ def dylint_product_pass(
         if workers <= 1 or len(remaining) == 1:
             for target in remaining:
                 target_env = (
-                    _isolated_target_env(capped, f"dylint-product-{target}", 1)
+                    _isolated_target_env(capped, f"dylint-product-{target}")
                     if target is not None
                     else capped
                 )
@@ -432,11 +418,9 @@ def dylint_product_pass(
                     # (target/dylint/target/<nightly>/, disjoint from Clippy's
                     # target/debug/) and isolate only cross-OS targets (#4519).
                     target_env = (
-                        _budgeted_env(capped, workers)
+                        dict(capped)
                         if target is None
-                        else _isolated_target_env(
-                            capped, f"dylint-product-{target}", workers
-                        )
+                        else _isolated_target_env(capped, f"dylint-product-{target}")
                     )
                     future = pool.submit(
                         _run_dylint_product_target, target, prefix, target_env
@@ -757,7 +741,7 @@ def lint_dylint_fixture() -> int:
                 _run_dylint_fixture_target,
                 base,
                 target,
-                _isolated_target_env(env, f"dylint-fixture-{target}", workers),
+                _isolated_target_env(env, f"dylint-fixture-{target}"),
             ): target
             for target in targets
         }
@@ -1048,14 +1032,14 @@ def lint_clippy_hosted(*, all_platforms: bool = False) -> int:
     def _run_one(item: tuple[str, list[str]]) -> tuple[str, int, str]:
         suffix, cmd = item
         if suffix == "workspace":
-            env = _budgeted_env(base_env, workers)
+            env = dict(base_env)
         elif suffix.startswith("workspace-"):
             # Share the product dependency cache by target. Spawn ownership
             # has a different feature graph and keeps its own directory.
             target = suffix.removeprefix("workspace-")
-            env = _isolated_target_env(base_env, f"dylint-product-{target}", workers)
+            env = _isolated_target_env(base_env, f"dylint-product-{target}")
         else:
-            env = _isolated_target_env(base_env, f"clippy-hosted-{suffix}", workers)
+            env = _isolated_target_env(base_env, f"clippy-hosted-{suffix}")
         rc, output = _run_to_output(cmd, cwd=SCRIPT_DIR, env=_env.child_env(env))
         return suffix, rc, output
 
@@ -1178,7 +1162,7 @@ def lint_ci_extras() -> int:
                     "Static checks",
                     list(CI_EXTRAS[0][1]),
                     _isolated_target_env(
-                        base_env, "static-checks", 4, base_root=base_root
+                        base_env, "static-checks", base_root=base_root
                     ),
                 )
             ],
@@ -1189,7 +1173,7 @@ def lint_ci_extras() -> int:
                 (
                     "Docs (rustdoc)",
                     list(CI_EXTRAS[1][1]),
-                    _isolated_target_env(base_env, "docs", 4, base_root=base_root),
+                    _isolated_target_env(base_env, "docs", base_root=base_root),
                 )
             ],
         ),
