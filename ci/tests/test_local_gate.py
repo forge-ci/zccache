@@ -39,6 +39,9 @@ def test_ci_lint_pin_is_the_same_everywhere() -> None:
         ("ci-linux.yml", "reuse-shadow"),
     ):
         steps = yaml.safe_load(_job_block(workflow, job))[job]["steps"]
+        if job == "ci-mode":
+            quick = next(s for s in steps if s.get("id") == "pr-history")
+            assert quick["env"]["VERIFIER_SHA"] == ref
         assert [
             step["with"]["ref"]
             for step in steps
