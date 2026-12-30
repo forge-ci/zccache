@@ -40,6 +40,7 @@ CANCEL_EXEMPT_JOBS = frozenset({"Cache janitor"})
 # never forgiven: `Select runner pool` feeds jobs that are skipped without it.
 # ci/tests/test_ci_summary_selectors.py holds this to ci.yml.
 SELECTOR_JOBS: dict[str, tuple[str, ...]] = {
+    "CI mode": (),
     "Select runner pool": (),
     "Select Lint runner": ("Lint (soldr lint)",),
     "Select Dylint library tests runner": ("Dylint library tests",),

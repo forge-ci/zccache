@@ -36,7 +36,7 @@ env:
 
 jobs:
   linux:
-    if: ${{ !cancelled() && !failure() && fromJSON(needs.ci-mode.outputs.plan || '{}').run_tests }}
+    if: ${{ !cancelled() && fromJSON(needs.ci-mode.outputs.plan).run_tests }}
     name: Linux
     needs: [select-pool, ci-mode, cache-pre-prune]
     permissions:
@@ -50,7 +50,7 @@ jobs:
     secrets: inherit
 
   python-tests:
-    if: ${{ !cancelled() && !failure() && fromJSON(needs.ci-mode.outputs.plan || '{}').run_tests }}
+    if: ${{ fromJSON(needs.ci-mode.outputs.plan || '{}').run_tests }}
     name: Python Tests
     needs: [ci-mode]
     uses: ./.github/workflows/python-tests.yml
