@@ -491,3 +491,7 @@ Preserve the immediate test-build/edit/check regression alongside primed-hit mat
 
 ## #2548 follow-up
 - Unified integration modules share a process. Run ignored fixtures together under libtest. Use one guard for cache environment swaps, and explicit roots and fresh IPC endpoints for parallel restarts.
+
+## #2548 measurement isolation
+- Compare cold and warm cache locations and counters when running paired fixtures. Successful compiler exits can hide cross-server interference.
+- Run Docker assertions from a file and require numeric daemon status fields. Check final assertion output as well as build status.

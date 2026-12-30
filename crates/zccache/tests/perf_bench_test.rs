@@ -19,3 +19,22 @@
 
 #[path = "perf_bench/mod.rs"]
 mod perf_bench;
+#[path = "common/sccache.rs"]
+mod sccache;
+
+#[test]
+fn sccache_measurement_never_changes_process_cache_dir() {
+    for entry in
+        std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/perf_bench")).unwrap()
+    {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|ext| ext == "rs") {
+            let source = std::fs::read_to_string(&path).unwrap();
+            assert!(
+                !source.contains("SccacheDir.set_var") && !source.contains("SccacheDir.remove_var"),
+                "process-wide sccache override in {}",
+                path.display()
+            );
+        }
+    }
+}

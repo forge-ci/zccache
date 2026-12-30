@@ -13,9 +13,6 @@
     clippy::unwrap_in_result
 )]
 
-use std::path::Path;
-use zccache_core::config::CommandEnvExt as _;
-
 use zccache::protocol::{Request, Response};
 
 use super::common::{
@@ -89,41 +86,19 @@ async fn perf_emcc_warm_cache_zccache_vs_sccache() {
     let mut sccache_warm_single_stats = None;
     let mut sccache_cold_multi_stats = None;
     let mut sccache_warm_multi_stats = None;
-    if let Some(sccache_bin) = find_sccache() {
+    if let Some(binary) = find_sccache() {
+        let mut sccache_bin = crate::sccache::Sccache::start(&binary).unwrap();
         let sc_dir = zccache::test_support::temp_cache_dir().unwrap();
         generate_project(sc_dir.path());
 
-        let sc_cache_dir = zccache::test_support::temp_cache_dir().unwrap();
-        let sc_cache_str = sc_cache_dir.path().to_string_lossy().into_owned();
-        zccache_core::config::EnvKey::SccacheDir.set_var(&sc_cache_str);
+        eprintln!("  [2/3] sccache em++ ({})", binary.display());
 
-        eprintln!("  [2/3] sccache em++ ({})", sccache_bin.display());
-
-        let stop_purge_start = |sccache: &Path, cache_dir: &str| {
-            let _ = std::process::Command::new(sccache)
-                .arg("--stop-server")
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status();
-            if Path::new(cache_dir).exists() {
-                let _ = std::fs::remove_dir_all(cache_dir);
-                let _ = std::fs::create_dir_all(cache_dir);
-            }
-            let _ = std::process::Command::new(sccache)
-                .arg("--start-server")
-                .env_key(zccache_core::config::EnvKey::SccacheDir, cache_dir)
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status();
-        };
-
-        stop_purge_start(&sccache_bin, &sc_cache_str);
         nuke_and_regenerate(sc_dir.path());
         warmup_compiler(&compiler, sc_dir.path());
         let cold = sccache_compile_single(&sccache_bin, &compiler, sc_dir.path(), &sources);
         eprintln!("        single cold:  {}", fmt_dur(cold));
         sccache_cold_single = Some(cold);
-        sccache_cold_single_cache_bytes = Some(dir_size_bytes(sc_cache_dir.path()));
+        sccache_cold_single_cache_bytes = Some(dir_size_bytes(sccache_bin.cache_dir()));
         sccache_cold_single_stats = sccache_stats(&sccache_bin);
         let mut warm = Vec::with_capacity(WARM_TRIALS);
         for _ in 0..WARM_TRIALS {
@@ -136,22 +111,22 @@ async fn perf_emcc_warm_cache_zccache_vs_sccache() {
         }
         print_trials("single warm:", &warm);
         sccache_warm_single = Some(warm);
-        sccache_single_cache_bytes = Some(dir_size_bytes(sc_cache_dir.path()));
+        sccache_single_cache_bytes = Some(dir_size_bytes(sccache_bin.cache_dir()));
         sccache_warm_single_stats = sccache_stats(&sccache_bin);
 
-        stop_purge_start(&sccache_bin, &sc_cache_str);
+        sccache_bin = crate::sccache::Sccache::start(&binary).unwrap();
         nuke_and_regenerate(sc_dir.path());
         warmup_compiler(&compiler, sc_dir.path());
         let cold =
             sccache_compile_multi_cold_per_tu(&sccache_bin, &compiler, sc_dir.path(), &sources);
         eprintln!("        multi cold (per-TU):   {}", fmt_dur(cold));
         sccache_cold_multi = Some(cold);
-        sccache_cold_multi_cache_bytes = Some(dir_size_bytes(sc_cache_dir.path()));
+        sccache_cold_multi_cache_bytes = Some(dir_size_bytes(sccache_bin.cache_dir()));
         sccache_cold_multi_stats = sccache_stats(&sccache_bin);
 
         // Keep the batched warm baseline in its pre-#1437 empty-cache state.
         // The cold parity pass above populated sccache per translation unit.
-        stop_purge_start(&sccache_bin, &sc_cache_str);
+        sccache_bin = crate::sccache::Sccache::start(&binary).unwrap();
 
         let mut warm = Vec::with_capacity(WARM_TRIALS);
         for _ in 0..WARM_TRIALS {
@@ -164,15 +139,9 @@ async fn perf_emcc_warm_cache_zccache_vs_sccache() {
         }
         print_trials("multi warm:", &warm);
         sccache_warm_multi = Some(warm);
-        sccache_warm_multi_cache_bytes = Some(dir_size_bytes(sc_cache_dir.path()));
+        sccache_warm_multi_cache_bytes = Some(dir_size_bytes(sccache_bin.cache_dir()));
         sccache_warm_multi_stats = sccache_stats(&sccache_bin);
 
-        let _ = std::process::Command::new(&sccache_bin)
-            .arg("--stop-server")
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
-        zccache_core::config::EnvKey::SccacheDir.remove_var();
         eprintln!();
     } else {
         eprintln!("  [2/3] sccache: not found, skipping\n");
@@ -470,22 +439,9 @@ async fn perf_emcc_sibling_remap_warm() {
     // ── sccache em++ warm in workspace B ──────────────────────────────
     let mut sccache_cache_bytes = None;
     let mut sccache_warm_evidence = None;
-    let sccache_warm = if let Some(sccache_bin) = find_sccache() {
-        let sc_cache_dir = zccache::test_support::temp_cache_dir().unwrap();
-        let sc_cache_str = sc_cache_dir.path().to_string_lossy().into_owned();
-        zccache_core::config::EnvKey::SccacheDir.set_var(&sc_cache_str);
+    let sccache_warm = if let Some(binary) = find_sccache() {
+        let sccache_bin = crate::sccache::Sccache::start(&binary).unwrap();
         eprintln!("  [2/3] sccache em++ (workspace B, warm)");
-        let _ = std::process::Command::new(&sccache_bin)
-            .arg("--stop-server")
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
-        let _ = std::process::Command::new(&sccache_bin)
-            .arg("--start-server")
-            .env_key(zccache_core::config::EnvKey::SccacheDir, &sc_cache_str)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
         warmup_compiler(&compiler, &workspace_b);
         let _ = sccache_compile_single(&sccache_bin, &compiler, &workspace_b, &sources);
         let stats_before = sccache_stats(&sccache_bin);
@@ -499,16 +455,10 @@ async fn perf_emcc_sibling_remap_warm() {
             ));
         }
         print_trials_per("warm:", &warm, Some(NUM_FILES));
-        sccache_cache_bytes = Some(dir_size_bytes(sc_cache_dir.path()));
+        sccache_cache_bytes = Some(dir_size_bytes(sccache_bin.cache_dir()));
         sccache_warm_evidence = sccache_stats(&sccache_bin).and_then(|after| {
             stats_before.map(|before| SccacheEvidence::from_stats(&after.delta(&before), "warm"))
         });
-        let _ = std::process::Command::new(&sccache_bin)
-            .arg("--stop-server")
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
-        zccache_core::config::EnvKey::SccacheDir.remove_var();
         eprintln!();
         Some(warm)
     } else {

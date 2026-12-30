@@ -1,7 +1,5 @@
 //! Wire-shape regression test for the `ZCCACHE_INNER_TRACE` sub-phase trace
-//! (issue #940). Lives in its own integration-test binary so the trace
-//! module's one-shot `OnceLock` env read is guaranteed fresh — a shared unit
-//! test could lose the race if another test triggered the writer first.
+//! (issue #940). The writer reads the environment once per process.
 //!
 //! This exercises the exact `compile_trace::record` writer the deep pipeline
 //! seams call through `inner_trace::record_ns`; it asserts the JSONL line shape
@@ -13,12 +11,22 @@ use std::io::Read;
 
 #[test]
 fn inner_trace_writes_jsonl_line_per_subphase() {
+    use zccache_core::config::{CommandEnvExt as _, EnvKey};
     let dir = tempfile::tempdir().expect("temp dir");
-    let trace_path = dir.path().join("inner_trace.jsonl");
-
-    // Must be set before the first `record` call so the module's OnceLock
-    // picks it up. This is the only test in this binary.
-    zccache_core::config::EnvKey::ZccacheInnerTrace.set_var(&trace_path);
+    if crate::common::run_isolated(
+        "inner_trace_file_test::inner_trace_writes_jsonl_line_per_subphase",
+        |cmd| {
+            // #2548: another integration case may already have initialized the writer.
+            zccache::compile_trace::record("prior", 1, "other");
+            cmd.env_key(
+                EnvKey::ZccacheInnerTrace,
+                dir.path().join("inner_trace.jsonl"),
+            );
+        },
+    ) {
+        return;
+    }
+    let trace_path = EnvKey::ZccacheInnerTrace.get_os().unwrap();
 
     // Emit one record per sub-phase #940 enumerates, mirroring what the
     // pipeline seams forward.

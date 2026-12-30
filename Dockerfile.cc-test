@@ -32,22 +32,17 @@ RUN uv tool install --no-build soldr && soldr --version
 
 WORKDIR /work
 
-# Copy the workspace sources. We pull the manifests + every crate that
-# `crates/zccache` references (the workspace + its vendored notify + the
-# dylint helper crates). No `.cargo/config.toml` exists at the repo root,
-# so the toolchain pin in `rust-toolchain.toml` is what governs.
+# Match the pinned workspace and its build configuration.
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY crates ./crates
-COPY vendor ./vendor
+COPY .cargo/config.toml .cargo/config.toml
 COPY dylints ./dylints
 
 # Build the release binaries we exercise: the CLI wrapper and the daemon.
-# A `cargo build --release -p zccache --bin zccache --bin zccache-daemon`
-# captures everything the test path needs.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/work/target \
-    soldr cargo build --release -p zccache --bin zccache --bin zccache-daemon \
+    soldr cargo build --release --locked -p zccache --features zccache-bin,daemon-bin --bin zccache --bin zccache-daemon \
  && mkdir -p /out \
  && cp target/release/zccache target/release/zccache-daemon /out/
 
@@ -69,7 +64,9 @@ WORKDIR /work
 
 # The test script. Embedding it in the Dockerfile keeps the
 # `docker build` self-contained.
-RUN <<'SCRIPT' bash -eu
+# Run from a file so compiler wrappers cannot consume the remaining assertions on stdin.
+RUN <<'SCRIPT'
+#!/bin/bash -eu
 set -o pipefail
 
 echo "=== zccache version under test ==="
@@ -113,9 +110,9 @@ zccache cc -c src/hello.c -o src/hello.o
 [ -s src/hello.o ] || { echo "FAIL: hello.o missing or empty after cold miss"; exit 1; }
 
 status_after_cold=$(zccache status --json)
-echo "$status_after_cold" | jq '{compilations,cache_hits,cache_misses}'
-cold_total=$(echo "$status_after_cold" | jq -r '.total_compilations')
-cold_misses=$(echo "$status_after_cold" | jq -r '.cache_misses')
+echo "$status_after_cold" | jq '.daemon | {total_compilations,cache_hits,cache_misses}'
+cold_total=$(echo "$status_after_cold" | jq -e '.daemon.total_compilations | numbers')
+cold_misses=$(echo "$status_after_cold" | jq -e '.daemon.cache_misses | numbers')
 if [ "$cold_total" -lt 1 ] || [ "$cold_misses" -lt 1 ]; then
     echo "FAIL: daemon stats show no compilations after cold miss"
     exit 1
@@ -127,13 +124,13 @@ zccache cc -c src/hello.c -o src/hello.o
 [ -s src/hello.o ] || { echo "FAIL: hello.o missing or empty after warm hit"; exit 1; }
 
 status_after_warm=$(zccache status --json)
-echo "$status_after_warm" | jq '{compilations,cache_hits,cache_misses}'
-warm_hits=$(echo "$status_after_warm" | jq -r '.cache_hits')
-warm_misses=$(echo "$status_after_warm" | jq -r '.cache_misses')
+echo "$status_after_warm" | jq '.daemon | {total_compilations,cache_hits,cache_misses}'
+warm_hits=$(echo "$status_after_warm" | jq -e '.daemon.cache_hits | numbers')
+warm_misses=$(echo "$status_after_warm" | jq -e '.daemon.cache_misses | numbers')
 
 if [ "$warm_hits" -lt 1 ]; then
     echo "FAIL: zccache cc warm invocation produced no cache hit"
-    echo "  total=$(echo "$status_after_warm" | jq -r '.total_compilations')"
+    echo "  total=$(echo "$status_after_warm" | jq -e '.daemon.total_compilations | numbers')"
     echo "  hits=$warm_hits  misses=$warm_misses"
     exit 1
 fi
@@ -149,7 +146,7 @@ touch -d '+2 seconds' src/hello.c
 rm -f src/hello.o
 zccache cc -c src/hello.c -o src/hello.o
 status_after_edit=$(zccache status --json)
-edit_misses=$(echo "$status_after_edit" | jq -r '.cache_misses')
+edit_misses=$(echo "$status_after_edit" | jq -e '.daemon.cache_misses | numbers')
 if [ "$edit_misses" -le "$warm_misses" ]; then
     echo "FAIL: editing the source did not produce a cache miss"
     echo "  before=$warm_misses  after=$edit_misses"
@@ -167,9 +164,9 @@ CC="zccache cc" /bin/sh -c '$CC -c src/hello.c -o src/hello.o'
 
 # Same content as the prior compile → must hit.
 rm -f src/hello.o
-status_pre=$(zccache status --json | jq -r '.cache_hits')
+status_pre=$(zccache status --json | jq -e '.daemon.cache_hits | numbers')
 CC="zccache cc" /bin/sh -c '$CC -c src/hello.c -o src/hello.o'
-status_post=$(zccache status --json | jq -r '.cache_hits')
+status_post=$(zccache status --json | jq -e '.daemon.cache_hits | numbers')
 if [ "$status_post" -le "$status_pre" ]; then
     echo "FAIL: CC=\"zccache cc\" second invocation did not produce a hit"
     echo "  hits before=$status_pre  after=$status_post"
