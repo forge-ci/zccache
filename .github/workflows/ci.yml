@@ -293,6 +293,8 @@ jobs:
             --target x86_64-pc-windows-msvc \
             --target aarch64-apple-darwin \
             --profile minimal
+          # Bind the broker to the selected node cache before external lint tools request capacity.
+          soldr daemon start
       - name: Run soldr lint
         run: soldr lint --check
       - name: Release forge node cache slot

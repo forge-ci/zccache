@@ -50,6 +50,7 @@ def test_unified_lint_job_runs_soldr_lint_and_local_gate_lanes_are_wired() -> No
     """#622 / #2433 / #775: single `lint` job runs `soldr lint`; local_gate lanes stay consistent."""
     block = _job_block("ci.yml", "lint")
     assert "soldr lint --check" in block
+    assert block.index("soldr daemon start") < block.index("soldr lint --check")
     assert {c.lane for c in local_gate.checks()} == set(local_gate.LANES)
     py_checks = [c.argv for c in local_gate.checks() if c.lane == "py-static"]
     assert py_checks == [
