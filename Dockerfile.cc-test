@@ -26,6 +26,9 @@ ARG RUST_VERSION=1.100.1
 
 # ─── Stage 1: build zccache ─────────────────────────────────────────────
 FROM rust:${RUST_VERSION}-bookworm AS builder
+COPY --from=ghcr.io/astral-sh/uv:0.12.3@sha256:2d890623d310b57771ce840f0da5eed5fc6d657da05ffaa45d82797b53fa3abc /uv /usr/local/bin/uv
+ENV UV_TOOL_BIN_DIR=/usr/local/bin
+RUN uv tool install --no-build soldr && soldr --version
 
 WORKDIR /work
 
@@ -44,7 +47,7 @@ COPY dylints ./dylints
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/work/target \
-    cargo build --release -p zccache --bin zccache --bin zccache-daemon \
+    soldr cargo build --release -p zccache --bin zccache --bin zccache-daemon \
  && mkdir -p /out \
  && cp target/release/zccache target/release/zccache-daemon /out/
 

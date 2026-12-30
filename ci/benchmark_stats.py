@@ -173,7 +173,6 @@ SOLDR_TABLE_PREFIX_RE = re.compile(r"^\d+(?:\.\d+)?\s+(?=## |\|)")
 # the standalone campaign; a dev-profile bench overstates zccache's overhead.
 BENCHMARK_BASE_COMMAND = [
     "soldr",
-    "--no-cache",
     "cargo",
     "test",
     "--release",
@@ -374,7 +373,7 @@ def collect_metadata() -> BenchmarkMetadataDict:
     )
     versions = VersionsMetadata(
         soldr=_first_line(_run_quiet(["soldr", "version"])),
-        rustc=_first_line(_run_quiet(["soldr", "--no-cache", "rustc", "--version"])),
+        rustc=_first_line(_run_quiet(["soldr", "rustc", "--version"])),
         clang=_first_line(_run_quiet(["clang++", "--version"])),
         sccache=_first_line(_run_quiet(["sccache", "--version"])),
     )

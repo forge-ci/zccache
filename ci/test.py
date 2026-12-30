@@ -133,11 +133,6 @@ def main():
             "--skip",
             "_stress",
         ]
-    if not any(
-        arg == "--test-threads" or arg.startswith("--test-threads=")
-        for arg in test_args
-    ):
-        cmd += ["--test-threads=1"]
     cmd += test_args
 
     result = subprocess.run(

@@ -202,7 +202,7 @@ jobs:
           --github-output "$GITHUB_OUTPUT"
 
   bootstrap-zccache:
-    name: Bootstrap zccache (uncached soldr)
+    name: Bootstrap zccache with Soldr
     runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && needs.preflight.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-24.04' }}
     needs: preflight
     steps:
@@ -224,16 +224,10 @@ jobs:
           cook-delta: false
           prebuild-deps: none
 
-      - name: Build bootstrap zccache without a compiler wrapper
-        env:
-          # soldr owns the toolchain, but must not wrap its own bootstrap.
-          ZCCACHE_DISABLE: "1"
-          RUSTC_WRAPPER: ""
-          RUSTC_WORKSPACE_WRAPPER: ""
+      - name: Build bootstrap zccache with the installed Soldr cache
         shell: bash
         run: |
           set -euo pipefail
-          unset RUSTC_WRAPPER RUSTC_WORKSPACE_WRAPPER
           soldr cargo build --release --target x86_64-unknown-linux-gnu \
             -p zccache --features zccache-bin --bin zccache
           mkdir -p bootstrap-zccache
@@ -354,7 +348,6 @@ jobs:
           target: ${{ matrix.target }}
           binary_ext: ${{ matrix.binary_ext }}
           cache_key: release-${{ matrix.target }}
-          use_soldr: "true"
           # Release builds save no Actions cache: their cross-target prepare
           # archives (3.41 GB on 1.15.1) are restorable only by the next
           # release, and their build caches came out empty.

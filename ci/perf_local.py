@@ -85,13 +85,7 @@ VOLUME_TARGET_ZCCACHE = "zccache-perf-target-zccache"
 VOLUME_CARGO_HOME_SOLDR = "zccache-perf-cargo-home-soldr"
 VOLUME_CARGO_HOME_ZCCACHE = "zccache-perf-cargo-home-zccache"
 
-# Issue #477: persistent volume for rustup state (toolchain + installed
-# components). The base zccache-builder image only includes `cargo`; the
-# `fmt` / `clippy` subcommands need `rustfmt` + `clippy-driver` which live
-# in `$RUSTUP_HOME/toolchains/.../bin/`. With this volume mounted at
-# `/root/.rustup`, the one-time `rustup component add` is cached across
-# every subsequent invocation — measured at one ~6 s install on first
-# call, ~50 ms (cached) on every call after.
+# Persist the pinned toolchain and components across development containers.
 VOLUME_RUST_STATE = "zccache-perf-rust-state"
 MANAGED_VOLUMES = (
     VOLUME_TARGET_SOLDR,
@@ -788,9 +782,7 @@ def build_zccache_docker_cmd(
     Exactly one of `entrypoint` / `bash_script` should drive the command:
     - `entrypoint="cargo"` (or any binary) + `cargo_args=...` → runs that
       entry directly.
-    - `bash_script="rustup ... && cargo ..."` → runs the script via
-      `/bin/bash -c`. Use this when chaining `rustup component add`
-      ahead of the real command.
+    - A bash_script runs through /bin/bash -c.
 
     `src_mode="rw"` enables write-back to the host repo (for `cargo fmt`
     auto-format). Default `"ro"` matches the existing safe pattern.
@@ -813,7 +805,11 @@ def build_zccache_docker_cmd(
     if bash_script is not None:
         cmd += ["--entrypoint", "/bin/bash", IMAGE_ZCCACHE, "-c", bash_script]
     else:
-        cmd += ["--entrypoint", entrypoint or "cargo", IMAGE_ZCCACHE]
+        executable = entrypoint or "cargo"
+        if executable == "cargo":
+            cmd += ["--entrypoint", "soldr", IMAGE_ZCCACHE, "cargo"]
+        else:
+            cmd += ["--entrypoint", executable, IMAGE_ZCCACHE]
         if cargo_args:
             cmd += cargo_args
     return cmd
@@ -854,23 +850,15 @@ def run_cargo_in_container(cargo_args: list[str]) -> int:
     return run_zccache_docker_cmd(cmd)
 
 
-# Issue #477: one-line bash that ensures rustfmt + clippy components are
-# installed inside the rustup-state volume. Cached after the first run
-# (the volume persists across container instances). The components are
-# installed for the toolchain pinned in `rust-toolchain.toml` (or the
-# default if no pin file is found at /src).
-_ENSURE_RUSTFMT_CLIPPY = "rustup component add rustfmt clippy >/dev/null 2>&1 || rustup component add rustfmt clippy"
-
-
 def run_fmt(args: list[str]) -> int:
     """`cargo fmt --all -- --check` by default. Pass `--fix` (or
     `--write`) to drop the `--check` so rustfmt rewrites files in
     place; this requires the `/src` mount to be read-write."""
     fix = any(a in ("--fix", "--write") for a in args)
-    cargo_cmd = "cargo fmt --all" if fix else "cargo fmt --all -- --check"
+    cargo_cmd = "soldr cargo fmt --all" if fix else "soldr cargo fmt --all -- --check"
     cmd = build_zccache_docker_cmd(
         src_mode="rw" if fix else "ro",
-        bash_script=f"{_ENSURE_RUSTFMT_CLIPPY} && {cargo_cmd}",
+        bash_script=cargo_cmd,
     )
     return run_zccache_docker_cmd(cmd)
 
@@ -888,7 +876,7 @@ def run_clippy(args: list[str]) -> int:
         cargo_args += ["-p", "zccache", "--lib", "--tests"]
     if not has_separator:
         cargo_args += ["--", "-D", "warnings"]
-    script = f"{_ENSURE_RUSTFMT_CLIPPY} && cargo {' '.join(_results._shell_quote(a) for a in cargo_args)}"
+    script = f"soldr cargo {' '.join(_results._shell_quote(a) for a in cargo_args)}"
     cmd = build_zccache_docker_cmd(bash_script=script)
     return run_zccache_docker_cmd(cmd)
 

@@ -295,7 +295,6 @@ def test_benchmark_env_enables_rust_miss_profile(tmp_path, monkeypatch):
 def test_benchmark_command_targets_existing_workspace_package():
     assert benchmark_stats.BENCHMARK_BASE_COMMAND == [
         "soldr",
-        "--no-cache",
         "cargo",
         "test",
         "--release",

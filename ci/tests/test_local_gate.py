@@ -283,8 +283,6 @@ def test_termination_proof_reuses_the_integration_build_environment() -> None:
         "SOLDR_CACHE_LIFECYCLE",
         "SOLDR_CACHE_SHUTDOWN_TIMEOUT_SECS",
         "SOLDR_TARGET_BLOCK_FREE_GB",
-        "CARGO_BUILD_JOBS",
-        "SOLDR_JOBS",
     ):
         assert proof.get("env", {}).get(key) == built[key], key
     assert "unset ZCCACHE_CACHE_DIR" in proof["run"]
@@ -296,7 +294,7 @@ def test_rustc_argfile_regressions_run_in_hosted_ci() -> None:
     assert "soldr rustup which rustc" in block
     assert (
         "soldr cargo test -p zccache --features test-support --test integration "
-        "daemon_rustc_response_file_test:: -- --ignored --test-threads=1"
+        "daemon_rustc_response_file_test:: -- --ignored"
     ) in block
 
 

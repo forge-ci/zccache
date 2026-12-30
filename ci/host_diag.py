@@ -322,7 +322,7 @@ def capture_environment() -> dict:
     try:
         soldr = soldr_executable()
         environment["rustc_vv"] = _run_capture(
-            [soldr, "--no-cache", "rustc", "-vV"], env=_env.child_env(self_build_env())
+            [soldr, "rustc", "-vV"], env=_env.child_env(self_build_env())
         )
     except SystemExit as error:
         environment["rustc_vv"] = {"error": str(error)}
@@ -517,7 +517,7 @@ def _unit_test_cmd(*, no_cache: bool) -> "list[str]":
     cmd = [soldr]
     if no_cache:
         cmd.append("--no-cache")
-    cmd += ["cargo", "test", "--workspace", "--", "--test-threads=1"]
+    cmd += ["cargo", "test", "--workspace"]
     return cmd
 
 
@@ -540,7 +540,6 @@ def _integration_test_cmd(*, no_cache: bool) -> "list[str]":
         "stress_",
         "--skip",
         "_stress",
-        "--test-threads=1",
     ]
     return cmd
 

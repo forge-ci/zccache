@@ -459,13 +459,13 @@ jobs:
       - name: Verify nested Dylint cache contract
         run: "soldr cargo test -p zccache --test integration daemon_dylint_cache_test:: -- --ignored"
       - name: Verify ignored Cargo cache regressions (#2002/#2117)
-        run: "soldr cargo test -p zccache --features zccache-bin --test integration -- false_green_check:: check_from_build:: cow_readonly_cargo:: native_archive:: out_dir_external_target:: uncached_passthrough_remap:: --ignored --test-threads=1"
+        run: "soldr cargo test -p zccache --features zccache-bin --test integration -- false_green_check:: check_from_build:: cow_readonly_cargo:: native_archive:: out_dir_external_target:: uncached_passthrough_remap:: --ignored"
       - name: Rust argfile execution regressions
         run: |
           native_compiler_dir="$(dirname "$(soldr rustup which rustc)")"
           export PATH="${native_compiler_dir}:${PATH}"
           test -x "${native_compiler_dir}/rustc"
-          soldr cargo test -p zccache --features test-support --test integration daemon_rustc_response_file_test:: -- --ignored --test-threads=1
+          soldr cargo test -p zccache --features test-support --test integration daemon_rustc_response_file_test:: -- --ignored
       # #1967: `cargo test --workspace --lib` builds zccache-cli-core without
       # `download-client`, so the fetch-lock expiry test runs nowhere else on Linux.
       - name: Fetch-lock expiry regression
@@ -526,10 +526,6 @@ jobs:
       - name: Check clang++
         run: clang++ --version
       - name: Run miss-overhead budget
-        env:
-          # The daemon-core library test build is memory-heavy on hosted runners.
-          CARGO_BUILD_JOBS: "1"
-          SOLDR_JOBS: "1"
         run: |
           # Forge Dell runners set ZCCACHE_CACHE_DIR=/opt/forge-cache/zccache
           # outside SOLDR_CACHE_DIR=/opt/forge-cache/soldr; soldr 0.9.64 rejects
@@ -588,7 +584,7 @@ jobs:
       - name: Verify source-edit cache regressions (#2002)
         shell: bash
         run: |
-          soldr cargo test -p zccache --features zccache-bin --test integration false_green_check:: -- --ignored --test-threads=1
+          soldr cargo test -p zccache --features zccache-bin --test integration false_green_check:: -- --ignored
       - name: Set up MSVC environment (vcvars64)
         uses: ilammy/msvc-dev-cmd@v1
         with:
@@ -599,7 +595,7 @@ jobs:
         shell: pwsh
         run: |
           soldr cargo test -p zccache --features test-support --test integration -- `
-            msvc_cl_ --ignored --test-threads=1 --nocapture
+            msvc_cl_ --ignored --nocapture
 
   # GEN-022 (forge-ci/ci.yml#405): every queue run and main push ends with the
   # ci-lint cache janitor. It runs after every other job, CI summary included,

@@ -2011,3 +2011,7 @@ Review: private snapshots now retire through the existing staging sweeper on eve
 
 ## #2539 daemon fingerprint membership
 - Reproduce missed additions without callbacks and over IPC. Verify filtered membership off-shard, test races and scan errors, lint and publish draft.
+
+## #2548 Soldr defaults
+- [x] Audit workflow, Bosn, Docker and local commands and capture failing policy tests.
+- [x] Restore managed builds and parallel tests and verify wrapper reuse.

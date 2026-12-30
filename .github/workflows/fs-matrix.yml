@@ -103,12 +103,9 @@ jobs:
           # No-op on Linux/macOS, which use TMPDIR instead.
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
-          # This compiles the daemon-core library test on each hosted OS.
-          CARGO_BUILD_JOBS: "1"
-          SOLDR_JOBS: "1"
         run: >-
           soldr cargo test -p zccache-daemon-core --features test-support --lib
-          filesystem_materialization_matrix_prints_loud_summary -- --nocapture --test-threads=1  # ci-lint: allow RUST-017 one named acceptance test, its printed summary is the evidence
+          filesystem_materialization_matrix_prints_loud_summary -- --nocapture  # ci-lint: allow RUST-017 one named acceptance test, its printed summary is the evidence
       - name: ReFS cluster-rounding acceptance
         if: runner.os == 'Windows'
         shell: bash
@@ -116,11 +113,9 @@ jobs:
           ZCCACHE_REQUIRE_REFS: "1"
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
-          CARGO_BUILD_JOBS: "1"
-          SOLDR_JOBS: "1"
         run: >-
           soldr cargo test -p zccache-daemon-core --features test-support --lib
-          refs_non_cluster_multiple_round_trips -- --nocapture --test-threads=1  # ci-lint: allow RUST-017 one named acceptance test, its printed summary is the evidence
+          refs_non_cluster_multiple_round_trips -- --nocapture  # ci-lint: allow RUST-017 one named acceptance test, its printed summary is the evidence
 
   observe-macos-queue:
     name: Observe macOS runner queue
@@ -179,11 +174,9 @@ jobs:
           ZCCACHE_REQUIRE_LARGE_COW: "1"
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
-          CARGO_BUILD_JOBS: "1"
-          SOLDR_JOBS: "1"
         run: >-
           soldr cargo test -p zccache-daemon-core --features test-support --lib
-          reflink_larger_than_four_gib_uses_chunked_clone -- --nocapture --test-threads=1  # ci-lint: allow RUST-017 one named acceptance test, its printed summary is the evidence
+          reflink_larger_than_four_gib_uses_chunked_clone -- --nocapture  # ci-lint: allow RUST-017 one named acceptance test, its printed summary is the evidence
 
   # Push/schedule-only gate (too slow for the merge queue): report a red main
   # to a `main-red` tracking issue instead of reddening it silently.

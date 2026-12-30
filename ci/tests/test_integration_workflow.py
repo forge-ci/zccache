@@ -56,7 +56,7 @@ def test_ignored_suite_cleanup_uses_the_same_full_telemetry_helper() -> None:
     assert '--cache-root "$SOLDR_CACHE_DIR/cache/zccache"' in cleanup
 
 
-def test_workspace_test_phases_bound_compile_and_runtime_concurrency() -> None:
+def test_workspace_test_phases_inherit_concurrency() -> None:
     workflow = WORKFLOW.read_text(encoding="utf-8")
     full_suite = _step_block(
         workflow,
@@ -70,13 +70,11 @@ def test_workspace_test_phases_bound_compile_and_runtime_concurrency() -> None:
     )
 
     for suite in (full_suite, ignored_suite):
-        assert 'CARGO_BUILD_JOBS: "1"' in suite
-        assert 'SOLDR_JOBS: "1"' in suite
-    # The full suite runs under nextest (one process per test, parallel) plus
-    # a separate doctest pass; the ignored stress suite stays serialized.
+        assert "CARGO_BUILD_JOBS:" not in suite
+        assert "SOLDR_JOBS:" not in suite
     assert "soldr cargo nextest run --workspace" in full_suite
     assert "--doc" in full_suite
-    assert "--test-threads=1" in ignored_suite
+    assert "--test-threads" not in ignored_suite
 
 
 def _step_names(workflow: str) -> list[str]:

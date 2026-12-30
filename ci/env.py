@@ -25,7 +25,7 @@ def rustc_host() -> str | None:
         )
 
     result = subprocess.run(
-        [soldr, "--no-cache", "rustc", "-vV"],
+        [soldr, "rustc", "-vV"],
         capture_output=True,
         text=True,
         encoding="utf-8",

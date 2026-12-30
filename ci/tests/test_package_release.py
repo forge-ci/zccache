@@ -181,12 +181,9 @@ def test_build_target_selects_native_or_cross_release_cache_policy() -> None:
     action = _repo_text(".github/actions/build-target/action.yml")
     compact_action = " ".join(action.replace("\\\n", "").split())
 
-    assert "cargo_build=(soldr --no-cache cargo build)" in action
-    assert 'cargo_build=(rustup run "$RELEASE_RUST_TOOLCHAIN" cargo build)' in action
-    assert "Native distribution builds keep the historical no-cache path" in action
-    assert (
-        "cross lanes deliberately use the current-worktree bootstrap zccache" in action
-    )
+    assert "cargo_build=(soldr cargo build)" in action
+    assert "--no-cache" not in action
+    assert "rustup run" not in action
     assert (
         '"${cargo_build[@]}" --release --target ${{ inputs.target }} -p zccache --features zccache-bin,fingerprint-bin --bin zccache --bin zccache-fp'
         in compact_action
@@ -203,12 +200,11 @@ def test_release_workflow_uses_bootstrap_zccache_for_cross_builds() -> None:
     action = _repo_text(".github/actions/build-target/action.yml")
 
     assert "bootstrap-zccache:" in release_workflow
-    assert 'RUSTC_WRAPPER: ""' in release_workflow
-    assert "unset RUSTC_WRAPPER RUSTC_WORKSPACE_WRAPPER" in release_workflow
+    assert "RUSTC_WRAPPER:" not in release_workflow
+    assert "unset RUSTC_WRAPPER" not in release_workflow
     assert "name: bootstrap-zccache" in release_workflow
     assert "needs: [preflight, bootstrap-zccache, cache-pre-prune]" in release_workflow
     assert "SOLDR_RUSTC_WRAPPER=" in release_workflow
-    assert 'use_soldr: "true"' in release_workflow
     assert "fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-24.04'" in release_workflow
 
     # `runs-on: ${{ matrix.os }}` belongs to the wheel smoke jobs alone: those
@@ -233,8 +229,7 @@ def test_release_workflow_uses_bootstrap_zccache_for_cross_builds() -> None:
     assert matrix_os_jobs == {"test-wheels", "test-wheels-ungated"}, (
         f"only the wheel smoke jobs may run on a per-target matrix runner; got {sorted(matrix_os_jobs)}"
     )
-    assert "if: inputs.use_soldr == 'true'" in action
-    assert "Use setup-soldr for setup and caching" in action
+    assert "inputs.use_soldr" not in action
 
 
 def test_release_tests_exec_cached_in_every_native_wheel_family() -> None:
@@ -308,10 +303,7 @@ def test_cross_builds_go_through_the_blessed_soldr_surface() -> None:
     assert "forge-ci/setup-soldr@" in action
     assert "cross-targets: ${{ inputs.cross_compile == 'true'" in action
 
-    # Builds go through the blessed surface, still one rustc child at a time.
-    assert action.count("cargo_build=(soldr build --jobs 1 -j 1)") == 2
-    assert "cargo_build=(soldr build)" not in action
-    assert "cargo_build=(soldr build --jobs 2)" not in action
+    assert action.count("cargo_build=(soldr build)") == 2
 
     assert "verify-compile-cache:" in action
     assert "Bootstrap zccache is not first on PATH" in action
@@ -415,7 +407,7 @@ def test_build_target_wrapper_smoke_routes_compiler_through_soldr() -> None:
     action = _repo_text(".github/actions/build-target/action.yml")
 
     assert 'rustc_bin="$smoke_root/rustc"' in action
-    assert 'exec env ZCCACHE_DISABLE=1 soldr rustc "$@"' in action
+    assert 'exec soldr rustc "$@"' in action
     assert 'chmod +x "$rustc_bin"' in action
     assert (
         'probe="$(staging/zccache${{ inputs.binary_ext }} "$rustc_bin" -vV)"' in action
@@ -435,7 +427,7 @@ def test_build_target_exposes_cross_cache_controls() -> None:
     action = _repo_text(".github/actions/build-target/action.yml")
 
     assert "prebuild_deps:" in action
-    assert "use_soldr:" in action
+    assert "use_soldr:" not in action
     assert "clear_target_after_setup:" in action
     assert "require_debug_sidecars:" in action
     assert "prebuild-deps: ${{ inputs.prebuild_deps }}" in action

@@ -82,11 +82,11 @@ cmd = "bash ci/docker/gate/run_gate_tests.sh"
 
 [task.rustc-metadata-stream-test]
 stack = "gate"
-cmd = "CARGO_TARGET_DIR=/target soldr cargo nextest run --locked --lib -p zccache-daemon-core --features test-support -E 'test(rustc_stream_tests) | test(staged_paths::json_tests) | test(compile_output::)' --test-threads 2 --no-fail-fast --status-level fail --final-status-level fail --failure-output immediate"
+cmd = "CARGO_TARGET_DIR=/target soldr cargo nextest run --locked --lib -p zccache-daemon-core --features test-support -E 'test(rustc_stream_tests) | test(staged_paths::json_tests) | test(compile_output::)' --no-fail-fast --status-level fail --final-status-level fail --failure-output immediate"
 
 [task.remote-executor-test]
 stack = "gate"
-cmd = "CARGO_TARGET_DIR=/target soldr cargo nextest run --locked --lib -p zccache-daemon-core --features test-support --test-threads 2 --no-fail-fast --status-level fail --final-status-level fail --failure-output immediate"
+cmd = "CARGO_TARGET_DIR=/target soldr cargo nextest run --locked --lib -p zccache-daemon-core --features test-support --no-fail-fast --status-level fail --final-status-level fail --failure-output immediate"
 
 # #1954: full store contracts plus daemon crash/WAL/orphan and CLI readers.
 [task.incremental-persistence-test]
@@ -103,15 +103,15 @@ cmd = "CARGO_TARGET_DIR=/target soldr cargo test -p zccache-daemon-core --featur
 
 [task.sysroot-search-test]
 stack = "gate"
-cmd = "CARGO_TARGET_DIR=/target/1930-uncached soldr --trust-inherited-soldr-env --no-cache cargo test -p zccache-compiler --lib library_search --locked && CARGO_TARGET_DIR=/target/1930-uncached soldr --trust-inherited-soldr-env --no-cache cargo test -p zccache-daemon-core --features test-support --lib rustc:: --locked && CARGO_TARGET_DIR=/target/1930-uncached soldr --trust-inherited-soldr-env --no-cache cargo test -p zccache --features test-support --test cache_rust library_search --locked -- --test-threads=1 --show-output"
+cmd = "CARGO_TARGET_DIR=/target soldr --trust-inherited-soldr-env cargo test -p zccache-compiler --lib library_search --locked && CARGO_TARGET_DIR=/target soldr --trust-inherited-soldr-env cargo test -p zccache-daemon-core --features test-support --lib rustc:: --locked && CARGO_TARGET_DIR=/target soldr --trust-inherited-soldr-env cargo test -p zccache --features test-support --test cache_rust library_search --locked -- --show-output"
 
 [task.perf-2174-unit]
 stack = "gate"
-cmd = "CARGO_TARGET_DIR=/target/1930-uncached soldr --trust-inherited-soldr-env --no-cache cargo test -p zccache-daemon-core --features test-support --lib rustc::library_inputs::tests::perf_ --locked -- --nocapture"
+cmd = "CARGO_TARGET_DIR=/target soldr --trust-inherited-soldr-env cargo test -p zccache-daemon-core --features test-support --lib rustc::library_inputs::tests::perf_ --locked -- --nocapture"
 
 [task.sysroot-search-repro]
 stack = "gate"
-cmd = "CARGO_TARGET_DIR=/target soldr cargo test -p zccache --features test-support --test cache_rust library_search --locked -- --test-threads=1"
+cmd = "CARGO_TARGET_DIR=/target soldr cargo test -p zccache --features test-support --test cache_rust library_search --locked"
 
 # Focused backend transport checks use the existing isolated gate stack.
 # Lint never runs under bosn: Clippy for these crates runs on the host via
@@ -123,7 +123,7 @@ cmd = "soldr toolchain ensure --json && ZCCACHE_LEGACY_PATH_VALIDATE=1 CARGO_TAR
 # Bounded synchronization regressions, isolated from the developer daemon.
 [task.bounded-sync-test]
 stack = "gate"
-cmd = "CARGO_TARGET_DIR=/target soldr cargo test -p zccache-core -p zccache-artifact -p zccache-fingerprint -p zccache-fscache -p zccache-depgraph -p zccache-watcher --lib --locked -- --test-threads=1 && CARGO_TARGET_DIR=/target soldr cargo test -p zccache-core --doc --locked && CARGO_TARGET_DIR=/target soldr cargo test -p zccache-daemon-core --features test-support --lib probe_ --locked && CARGO_TARGET_DIR=/target soldr cargo test -p zccache-daemon-core --features test-support --lib private_daemon --locked && CARGO_TARGET_DIR=/target soldr cargo test -p zccache-daemon-core --features test-support --lib watch_registration --locked && CARGO_TARGET_DIR=/target soldr cargo test -p zccache-daemon-core --features test-support --lib pending_writes --locked && CARGO_TARGET_DIR=/target soldr cargo test -p zccache-daemon-core --features test-support --lib disk_maintenance --locked && CARGO_TARGET_DIR=/target soldr cargo test -p zccache-daemon-core --features test-support --lib embedded_flush --locked"
+cmd = "CARGO_TARGET_DIR=/target soldr cargo test -p zccache-core -p zccache-artifact -p zccache-fingerprint -p zccache-fscache -p zccache-depgraph -p zccache-watcher --lib --locked && CARGO_TARGET_DIR=/target soldr cargo test -p zccache-core --doc --locked && CARGO_TARGET_DIR=/target soldr cargo test -p zccache-daemon-core --features test-support --lib probe_ --locked && CARGO_TARGET_DIR=/target soldr cargo test -p zccache-daemon-core --features test-support --lib private_daemon --locked && CARGO_TARGET_DIR=/target soldr cargo test -p zccache-daemon-core --features test-support --lib watch_registration --locked && CARGO_TARGET_DIR=/target soldr cargo test -p zccache-daemon-core --features test-support --lib pending_writes --locked && CARGO_TARGET_DIR=/target soldr cargo test -p zccache-daemon-core --features test-support --lib disk_maintenance --locked && CARGO_TARGET_DIR=/target soldr cargo test -p zccache-daemon-core --features test-support --lib embedded_flush --locked"
 
 [task.kernal-waits-2038]
 stack = "gate"
@@ -224,11 +224,11 @@ cmd = "CARGO_TARGET_DIR=/target soldr cargo test -p zccache-core --lib sync::tes
 # Real native archive cache correctness regression (#1945).
 [task.native-archive-test]
 stack = "gate"
-cmd = "CARGO_TARGET_DIR=/target soldr cargo test -p zccache --features zccache-bin --test cache_rust native_archive:: -- --ignored --test-threads=1"
+cmd = "CARGO_TARGET_DIR=/target soldr cargo test -p zccache --features zccache-bin --test cache_rust native_archive:: -- --ignored"
 
 [task.sysroot-argfile-test]
 stack = "gate"
-cmd = "CARGO_TARGET_DIR=/target/1930-uncached soldr --trust-inherited-soldr-env --no-cache cargo test -p zccache-compiler --lib --locked && CARGO_TARGET_DIR=/target/1930-uncached soldr --trust-inherited-soldr-env --no-cache cargo test -p zccache-depgraph --lib --locked && CARGO_TARGET_DIR=/target/1930-uncached soldr --trust-inherited-soldr-env --no-cache cargo test -p zccache --features test-support --test cache_rust --locked -- --test-threads=1 && CARGO_TARGET_DIR=/target/1930-uncached soldr --trust-inherited-soldr-env --no-cache cargo test -p zccache --features test-support --test cache_rust daemon_rustc_response_file_test --locked -- --ignored --test-threads=1"
+cmd = "CARGO_TARGET_DIR=/target soldr --trust-inherited-soldr-env cargo test -p zccache-compiler --lib --locked && CARGO_TARGET_DIR=/target soldr --trust-inherited-soldr-env cargo test -p zccache-depgraph --lib --locked && CARGO_TARGET_DIR=/target soldr --trust-inherited-soldr-env cargo test -p zccache --features test-support --test cache_rust --locked && CARGO_TARGET_DIR=/target soldr --trust-inherited-soldr-env cargo test -p zccache --features test-support --test cache_rust daemon_rustc_response_file_test --locked -- --ignored"
 [task.staged-accounting-test]
 stack = "gate"
 cmd = "CARGO_TARGET_DIR=/target soldr cargo test -p zccache-daemon-core --features test-support --lib disk_maintenance::tests::trash --locked"
@@ -327,7 +327,7 @@ cmd = "CARGO_TARGET_DIR=/target soldr cargo test -p zccache-daemon-core --featur
 
 [task.windows-retirement-regressions]
 stack = "gate"
-cmd = "CARGO_TARGET_DIR=/target soldr cargo nextest run --locked --lib -p zccache-daemon-core --features test-support -E 'test(persist::staged_store) | test(persist::link_registry) | test(orphan_reconcile)' --test-threads 2 --status-level slow --final-status-level fail --failure-output immediate"
+cmd = "CARGO_TARGET_DIR=/target soldr cargo nextest run --locked --lib -p zccache-daemon-core --features test-support -E 'test(persist::staged_store) | test(persist::link_registry) | test(orphan_reconcile)' --status-level slow --final-status-level fail --failure-output immediate"
 
 # #1984: the stop response must follow persistence and report failed drains.
 [task.stop-persistence-test]
@@ -345,7 +345,7 @@ cmd = "CARGO_TARGET_DIR=/target/1984-cli-fixed soldr cargo nextest run --locked 
 
 [task.stop-forced-persistence-test]
 stack = "gate"
-cmd = "CARGO_TARGET_DIR=/target/1984-cli-fixed soldr cargo test --locked -p zccache --features zccache-bin,daemon-bin,test-support --test cli -- cli_wrapper_failure_boundaries:: cli_daemon_start::stop_ --ignored --test-threads=1"
+cmd = "CARGO_TARGET_DIR=/target/1984-cli-fixed soldr cargo test --locked -p zccache --features zccache-bin,daemon-bin,test-support --test cli -- cli_wrapper_failure_boundaries:: cli_daemon_start::stop_ --ignored"
 
 [task.stop-persistence-gate-regressions]
 stack = "gate"
@@ -353,16 +353,16 @@ cmd = "CARGO_TARGET_DIR=/target/1984-cli-fixed soldr cargo nextest run --locked 
 
 [task.journal-1865-test]
 stack = "gate"
-cmd = "CARGO_TARGET_DIR=/target soldr cargo nextest run --locked --lib -p zccache-daemon-core -p zccache-cli-core --features zccache-daemon-core/test-support,zccache-cli-core/cli -E 'test(deleted_non_cacheable_response_file_keeps_parse_time_reason) | test(compile_journal::) | test(journal_passthrough) | test(analyze_passthrough)' --test-threads 2 --no-fail-fast --status-level fail --final-status-level fail --failure-output immediate"
+cmd = "CARGO_TARGET_DIR=/target soldr cargo nextest run --locked --lib -p zccache-daemon-core -p zccache-cli-core --features zccache-daemon-core/test-support,zccache-cli-core/cli -E 'test(deleted_non_cacheable_response_file_keeps_parse_time_reason) | test(compile_journal::) | test(journal_passthrough) | test(analyze_passthrough)' --no-fail-fast --status-level fail --final-status-level fail --failure-output immediate"
 
 [task.executor-verification-test]
 stack = "gate"
-cmd = "CARGO_TARGET_DIR=/target soldr cargo nextest run --locked --lib -p zccache-daemon-core --features test-support -E 'test(executor_tests) | test(keys_env_tests)' --test-threads 2 --no-fail-fast --status-level fail --final-status-level fail --failure-output immediate"
+cmd = "CARGO_TARGET_DIR=/target soldr cargo nextest run --locked --lib -p zccache-daemon-core --features test-support -E 'test(executor_tests) | test(keys_env_tests)' --no-fail-fast --status-level fail --final-status-level fail --failure-output immediate"
 
 [task.perf-2390-test]
 stack = "gate"
-cmd = "CARGO_TARGET_DIR=/target soldr cargo nextest run --locked --lib -p zccache-daemon-core --features test-support -E 'test(persist_workers) | test(embedded_flush) | test(embedded_shutdown_) | test(issue_1148_shutdown_waits_for_running_maintenance)' --test-threads 2 --no-fail-fast --status-level fail --final-status-level fail --failure-output immediate"
+cmd = "CARGO_TARGET_DIR=/target soldr cargo nextest run --locked --lib -p zccache-daemon-core --features test-support -E 'test(persist_workers) | test(embedded_flush) | test(embedded_shutdown_) | test(issue_1148_shutdown_waits_for_running_maintenance)' --no-fail-fast --status-level fail --final-status-level fail --failure-output immediate"
 
 [task.perf-2391-test]
 stack = "gate"
-cmd = "CARGO_TARGET_DIR=/target soldr cargo nextest run --locked --lib -p zccache-artifact -p zccache-depgraph -p zccache-daemon-core --features zccache-daemon-core/test-support -E 'package(zccache-artifact) | package(zccache-depgraph) | test(embedded_flush) | test(embedded_bringup) | test(depgraph_save_failure) | test(shutdown_dirty_state) | test(maintenance_schedule) | test(incremental_crash) | test(metadata_persist_tests)' --test-threads 2 --no-fail-fast --status-level fail --final-status-level fail --failure-output immediate"
+cmd = "CARGO_TARGET_DIR=/target soldr cargo nextest run --locked --lib -p zccache-artifact -p zccache-depgraph -p zccache-daemon-core --features zccache-daemon-core/test-support -E 'package(zccache-artifact) | package(zccache-depgraph) | test(embedded_flush) | test(embedded_bringup) | test(depgraph_save_failure) | test(shutdown_dirty_state) | test(maintenance_schedule) | test(incremental_crash) | test(metadata_persist_tests)' --no-fail-fast --status-level fail --final-status-level fail --failure-output immediate"

@@ -15,7 +15,7 @@
       "ci/env_access_ratchet.py": 4,
       "ci/gen_env_keys_py.py": 5,
       "ci/incremental_build.py": 7,
-      "ci/lint.py": 25,
+      "ci/lint.py": 24,
       "ci/lint_python/keyboard_interrupt_checker.py": 2,
       "ci/local_gate.py": 1,
       "ci/main_red_notify.py": 1,

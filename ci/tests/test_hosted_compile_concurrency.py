@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -10,8 +11,8 @@ def _step_block(workflow: str, name: str, next_name: str | None = None) -> str:
     return block
 
 
-def test_hosted_daemon_core_and_workspace_test_compiles_are_serialized() -> None:
-    """Every hosted lib-test/full-workspace compile names both admission limits."""
+def test_hosted_daemon_core_and_workspace_test_compiles_use_soldr_defaults() -> None:
+    """Every hosted lib-test/full-workspace compile inherits Soldr admission."""
     required_steps = {
         "integration.yml": (
             (
@@ -73,8 +74,8 @@ def test_hosted_daemon_core_and_workspace_test_compiles_are_serialized() -> None
             step = _step_block(workflow, name, next_name)
             environment = step.split("        run:", 1)[0]
             assert command in step
-            assert 'CARGO_BUILD_JOBS: "1"' in environment
-            assert 'SOLDR_JOBS: "1"' in environment
+            assert "CARGO_BUILD_JOBS:" not in environment
+            assert "SOLDR_JOBS:" not in environment
 
 
 def test_integration_compile_only_prebuild_uses_all_runner_cores() -> None:
@@ -104,3 +105,80 @@ def test_platform_test_compile_only_prebuild_is_not_serialized() -> None:
     assert "--no-run" in step
     assert "CARGO_BUILD_JOBS:" not in environment
     assert "SOLDR_JOBS:" not in environment
+
+
+def test_soldr_defaults_across_launchers() -> None:
+    """#2548 includes alternate builds, not only the primary Linux workflow."""
+    paths = [
+        *ROOT.glob(".github/**/*.y*ml"),
+        *ROOT.glob("ci/local_pre_pr_steps/*.sh"),
+        *ROOT.glob("ci/docker/**/*.sh"),
+        *ROOT.glob("ci/docker/**/*Dockerfile*"),
+        *ROOT.glob("Dockerfile.*"),
+        ROOT / "action.yml",
+        ROOT / ".cargo/config.toml",
+        ROOT / "bosn.toml",
+        *(
+            ROOT / "ci" / name
+            for name in (
+                "test.py",
+                "env.py",
+                "lint.py",
+                "benchmark_stats.py",
+                "host_diag.py",
+                "perf_local.py",
+                "local_pre_pr.py",
+                "perf.py",
+                "perf_guard.py",
+            )
+        ),
+    ]
+    override = re.compile(
+        r"\b(?:CARGO_BUILD_JOBS|SOLDR_JOBS|RUST_TEST_THREADS|ZCCACHE_DISABLE|SOLDR_NO_CACHE|SOLDR_PARALLEL_FRONTEND)\b"
+        r"|--jobs\b|(?<!\w)-j(?=\d|\s)|-Z\s*threads|--test-threads\b|--no-cache\b"
+    )
+    # Count exceptions so a second use in the same launcher also fails.
+    allowed = {
+        ("lint.py", "--no-cache"): 3,  # fingerprint CLI, independent of rustc
+        ("host_diag.py", "--no-cache"): 6,  # explicit comparison switch
+        ("perf_local.py", "--jobs"): 2,  # Docker fixture parser and validation
+        ("soldr-builder.Dockerfile", "--no-cache"): 1,  # apk add
+        **{
+            (name, "--test-threads"): count
+            for name, count in {
+                "perf-guard.yml": 1,
+                "perf.py": 1,
+                "perf_guard.py": 1,
+                "benchmark_stats.py": 1,
+                "run_profile.sh": 1,
+                "run_bosn_profile.sh": 6,
+            }.items()
+        },
+    }
+    for path in paths:
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if line.lstrip().startswith("#"):
+                continue
+            for token in override.findall(line):
+                key = (path.name, token)
+                assert allowed.get(key, 0) > 0, (
+                    f"{path.relative_to(ROOT)}:{number}: {token}"
+                )
+                allowed[key] -= 1
+
+
+def test_action_source_bootstrap_provisions_soldr_before_measurement() -> None:
+    action = (ROOT / "action.yml").read_text(encoding="utf-8")
+    benchmark = (ROOT / ".github/workflows/bench-action.yml").read_text(
+        encoding="utf-8"
+    )
+    assert benchmark.count("zccache-version: source") == 2
+    bootstrap, build = action.split(
+        'soldr cargo build --release --target-dir "$BUILD_DIR"'
+    )
+    assert "uses: forge-ci/setup-soldr@" in bootstrap
+    for mode in ("source", "local"):
+        assert f"inputs.zccache-version == '{mode}'" in bootstrap
+    assert 'save-cache: "false"' in bootstrap
+    assert 'echo "ZCCACHE_CACHE_DIR=" >> "$GITHUB_ENV"' in bootstrap
+    assert "RUSTC_WRAPPER=zccache" in build
