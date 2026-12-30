@@ -37,10 +37,10 @@ EXEMPT_PREFIXES = ("CI summary",)
 CANCEL_EXEMPT_JOBS = frozenset({"Cache janitor"})
 # #2505: each runner selector and the jobs that take their `runs-on` from it.
 # Losing a selector is harmless once all of those succeeded. An empty tuple is
-# never forgiven: `Select runner pool` feeds jobs that are skipped without it.
+# never forgiven: `CI mode` feeds jobs that are skipped without it.
 # ci/tests/test_ci_summary_selectors.py holds this to ci.yml.
 SELECTOR_JOBS: dict[str, tuple[str, ...]] = {
-    "Select runner pool": (),
+    "CI mode": (),
     "Select Lint runner": ("Lint (soldr lint)",),
     "Select Dylint library tests runner": ("Dylint library tests",),
 }

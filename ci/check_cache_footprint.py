@@ -459,10 +459,10 @@ def _oses(job: Mapping[str, YamlValue]) -> frozenset[str]:
                 if isinstance(entry, dict) and match.group(1) in entry:
                     values.append(entry[match.group(1)])
         return frozenset(str(v) for v in values) or frozenset({ANY_OS})
-    # FORGE_POOL_LABELS and select-pool are the repository's Linux x64 Dell pool.
+    # FORGE_POOL_LABELS and ci-mode are the repository's Linux x64 Dell pool.
     dell_labels = (
         "vars.FORGE_POOL_LABELS",
-        "needs.select-pool.outputs.priority || vars.FORGE_POOL_LABELS",
+        "needs.ci-mode.outputs.queue-priority || vars.FORGE_POOL_LABELS",
         "inputs.priority-runner || vars.FORGE_POOL_LABELS",
     )
     if (

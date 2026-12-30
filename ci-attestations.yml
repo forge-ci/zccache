@@ -16,9 +16,7 @@ lanes:
     run: [bash, ./lint, --attest]
   py-static:
     stage: lint
-    # Prooft maps bare soldr lint through its Rust-only step adapter.
-    # Record the complete Python lane only after the command succeeds.
-    run: [env, soldr, lint, python, --check]
+    run: [soldr, lint, python, --check]
 gates:
   rust/all/lint: {lane: lint}
   rust/all/fmt: {lane: lint}
