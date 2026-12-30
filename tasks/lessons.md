@@ -480,3 +480,5 @@ Preserve the immediate test-build/edit/check regression alongside primed-hit mat
 - Source releases must exercise the installed archive in a clean venv, including
   native imports and the CLI. A Python-only setuptools sdist can build metadata
   successfully while omitting the native artifacts users actually need.
+
+- #2539: A watcher can miss new paths or report excluded ones. Verify filtered membership before skipping and only open tracked files in callbacks.

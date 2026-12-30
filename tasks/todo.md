@@ -2005,3 +2005,6 @@ Review: private snapshots now retire through the existing staging sweeper on eve
 - [ ] Remove disk barriers from artifact and WAL publication; preserve atomic visibility.
 - [ ] Drain coalesced checkpoint barriers before save, snapshot publication, and shutdown.
 - [ ] Validate hot-path behavior, checkpoint recovery, and the local performance gate.
+
+## #2539 daemon fingerprint membership
+- Reproduce missed additions without callbacks and over IPC. Verify filtered membership off-shard, test races and scan errors, lint and publish draft.
