@@ -19,9 +19,9 @@ def test_single_soldr_lint_job_replaces_sharded_dylint_and_clippy_jobs():
         "fromJSON(needs.pool-lint.outputs.runs-on || '\"ubuntu-24.04\"')" in job
     )  # zccache#2360 leased runner + GEN-043f fallback
     assert "fromJSON(needs.ci-mode.outputs.plan || '{}').run_lint" in job
-    assert "forge-ci/setup-soldr@5ec869715f2363846d7b35e6ed4340f6cb4caa5d" in job
+    assert "forge-ci/setup-soldr@dev" in job
     assert "soldr dylint prepare" in job
-    assert "soldr lint --check --host-only" in job
+    assert "soldr lint --check" in job
     for retired in (
         "\n  fmt:\n",
         "\n  docs:\n",
@@ -46,7 +46,7 @@ def test_ci_lint_job_installs_targets_for_every_os_and_proves_fixture():
     job = workflow.split("\n  lint:\n", 1)[1].split("\n  dylint-libraries:\n", 1)[0]
     for target in lint.DYLINT_OS_TARGETS.values():
         assert f"--target {target}" in job
-    assert "soldr lint --check --host-only" in job
+    assert "soldr lint --check" in job
     cargo = (lint.SCRIPT_DIR / "Cargo.toml").read_text(encoding="utf-8")
     assert '"--ci-extras"' in cargo
     extras = [shlex.join(cmd) for _, cmd in lint.CI_EXTRAS]
@@ -393,8 +393,8 @@ def test_lint_job_uses_pinned_forge_ci_setup_soldr():
     )
     start = workflow.split("\n  lint:\n", 1)[1]
     block = re.split(r"\n  \S", start, maxsplit=1)[0]
-    assert "forge-ci/setup-soldr@5ec869715f2363846d7b35e6ed4340f6cb4caa5d" in block
-    assert "soldr lint --check --host-only" in block
+    assert "forge-ci/setup-soldr@dev" in block
+    assert "soldr lint --check" in block
 
 
 @pytest.mark.parametrize(
@@ -533,8 +533,8 @@ def test_ci_extras_runs_all_waves_and_honors_skip_env(monkeypatch):
     for expected in (
         "ci.lint --static-checks",
         "ci.lint --docs",
-        "ci.lint --clippy-hosted",
-        "ci.lint --dylint-only --pass product",
+        "ci.lint --clippy-hosted --all-platforms",
+        "ci.lint --dylint-only --pass product --all-platforms",
         "ci.lint --dylint-fixture",
     ):
         assert any(expected in cmd for cmd in ran_cmds), expected

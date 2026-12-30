@@ -6,7 +6,7 @@
     ./push --local      # skip Dell offload and run locally
     ./push --dry-run    # print the steps and run nothing
 
-When `remote-gate.py` is available, `./push` offloads attestation to the Dell
+When recent timings favor the client, use it. Otherwise prefer the Dell
 fleet (`remote-gate.py auto <repo> --prooft`), which verifies the returned
 `Local-Gate:` and `Ci-Attestation:` trailers and resets HEAD to the attested
 commit before handing off to `prooft --push` (which sees HEAD is already
@@ -37,6 +37,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import time
 
 PROOFT = (
     "git+https://github.com/forge-ci/prooft@a129070b29dfc05fddd4efe39fb151e584c03451"
@@ -208,6 +209,24 @@ def soldr_is_paired(env: Mapping[str, str]) -> bool:
     ).is_file()
 
 
+def prefer_client(root: Path, env: Mapping[str, str]) -> bool:
+    """Compare recent passing gate durations. An explicit Dell wins."""
+    if env.get("SOLDR_REMOTE_GATE_HOST", "").strip():
+        return False
+    samples = root / ".cache"
+    try:
+        now = time.time_ns()
+        times = []
+        for route in ("client", "forge"):
+            sample = samples / f"attest-{route}-ns"
+            if not 0 <= now - sample.stat().st_mtime_ns < 86_400_000_000_000:
+                return False
+            times.append(int(sample.read_text(encoding="ascii")))
+        return 0 < times[0] < times[1]
+    except (OSError, ValueError):
+        return False
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
@@ -236,9 +255,19 @@ def main(
 
     if not should_bypass_remote(raw_argv, environ):
         remote_gate = find_remote_gate(root, environ)
-        if remote_gate is not None:
+        if remote_gate is not None and not prefer_client(root, environ):
             remote_gate = fresh_remote_gate(remote_gate, environ)
+            started_ns = time.monotonic_ns()
             code = runner(remote_gate_argv(remote_gate, root, environ))
+            if code == 0:
+                try:
+                    sample = root / ".cache" / "attest-forge-ns"
+                    sample.parent.mkdir(exist_ok=True)
+                    sample.write_text(
+                        str(time.monotonic_ns() - started_ns), encoding="ascii"
+                    )
+                except OSError:
+                    pass  # Timing is advisory and cannot invalidate a verified proof.
             if code == EX_TEMPFAIL:
                 print(
                     "Dells unavailable or draining; falling back to local ./push",

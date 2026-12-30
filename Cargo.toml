@@ -147,7 +147,7 @@ libraries = [{ path = "dylints/*" }]
 # built-in default-feature `clippy` and host-only `dylint` are omitted because
 # `ci.lint --ci-extras` runs their strict additive supersets once each in
 # parallel: hosted+product Clippy (`--all-targets` + spawn ownership),
-# all-3-OS product-feature Dylint (Linux/Windows/macOS; additive superset of
+# all-platform product-feature Dylint (Linux/Windows/macOS; additive superset of
 # default features since no product feature is negated by
 # `#[cfg(not(feature = ...))]`), per-OS Dylint fixture proof, rustdoc, and
 # static policy checks.

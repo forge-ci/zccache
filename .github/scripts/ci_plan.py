@@ -77,6 +77,8 @@ class CiPlan:
 
     is_main_push: bool
     lease_eligible: bool
+    run_full: bool
+    run_tests: bool
     run_lint: bool
     run_dylint_libraries: bool
     run_cache_janitor: bool
@@ -106,14 +108,24 @@ def compute_ci_plan(inp: CiPlanInput) -> CiPlan:
     lint_lane_active = not (
         is_main_push and CI_FULL_MARKER not in inp.head_commit_message
     )
-    run_lint = (not is_closed_pr) and lint_lane_active and (not inp.skip_lint)
-    run_dylint_libraries = not is_closed_pr
+    # Only the pinned verifier can grant credit. Its merge_group verdict
+    # checks the queued tree independently of the earlier PR decision.
+    verified = inp.skip_lint and (
+        (inp.event is CiEventKind.PULL_REQUEST and lease_eligible)
+        or inp.event is CiEventKind.MERGE_GROUP
+    )
+    run_full = not is_closed_pr and not verified
+    run_tests = run_full or inp.event is CiEventKind.MERGE_GROUP
+    run_lint = run_full and lint_lane_active
+    run_dylint_libraries = run_full
     run_cache_janitor = inp.event is not CiEventKind.PULL_REQUEST
     run_ci_summary = not is_closed_pr
 
     return CiPlan(
         is_main_push=is_main_push,
         lease_eligible=lease_eligible,
+        run_tests=run_tests,
+        run_full=run_full,
         run_lint=run_lint,
         run_dylint_libraries=run_dylint_libraries,
         run_cache_janitor=run_cache_janitor,

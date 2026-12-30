@@ -2005,3 +2005,6 @@ Review: private snapshots now retire through the existing staging sweeper on eve
 - [ ] Remove disk barriers from artifact and WAL publication; preserve atomic visibility.
 - [ ] Drain coalesced checkpoint barriers before save, snapshot publication, and shutdown.
 - [ ] Validate hot-path behavior, checkpoint recovery, and the local performance gate.
+
+## Attested CI latency (Soldr #5886, #5892, #5902)
+- Verify all targets and both languages before issuing proof. Keep unverified fallback. Separate verified PR, queue tests and full main. Adopt setup-soldr dev, check cache telemetry and measure real event times.

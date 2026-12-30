@@ -86,6 +86,7 @@ JUSTIFIED_SUFFIXES: dict[str, str] = {
 # with `auto` (the default) skipping durable saves on pull_request
 # (zackees/setup-soldr#527).  Add the new ref on each pin bump.
 SAVE_CACHE_REFS: dict[str, str] = {
+    "dev": "setup-soldr development channel (save-cache-remote and cook-delta supported)",
     "5ec869715f2363846d7b35e6ed4340f6cb4caa5d": "setup-soldr v0 with default soldr 0.9.70 (#860), empty cross-prepare fix (#792), and isolated verdict dirs (#859)",
     "8b802fd904bd0881985af22e9d19239249f3145e": "setup-soldr with authenticated release asset download and nightly cache key (#789/#698)",
     "77d2e8cf4712f3191eec44130e6d1e484980ea07": "setup-soldr with patched soldr default and job-env override (#770/#774)",
@@ -106,6 +107,7 @@ SAVE_CACHE_REFS: dict[str, str] = {
 # setup-soldr refs whose main action honors `cook-delta: true|false`
 # (zackees/setup-soldr#528).  Add the new ref on each pin bump.
 COOK_DELTA_REFS: dict[str, str] = {
+    "dev": "setup-soldr development channel (save-cache-remote and cook-delta supported)",
     "5ec869715f2363846d7b35e6ed4340f6cb4caa5d": "setup-soldr v0 with default soldr 0.9.70 (#860), empty cross-prepare fix (#792), and isolated verdict dirs (#859)",
     "8b802fd904bd0881985af22e9d19239249f3145e": "setup-soldr with authenticated release asset download and nightly cache key (#789/#698)",
     "77d2e8cf4712f3191eec44130e6d1e484980ea07": "setup-soldr with patched soldr default and job-env override (#770/#774)",
@@ -160,6 +162,7 @@ VALID_REMOTE_SAVE_POLICIES: frozenset[str] = frozenset(
 )
 COMPOSITE_SAVE_CACHE_POLICY = "${{ inputs.save_cache }}"
 REMOTE_SAVE_CACHE_REFS: dict[str, str] = {
+    "dev": "setup-soldr development channel (save-cache-remote and cook-delta supported)",
     "5ec869715f2363846d7b35e6ed4340f6cb4caa5d": "setup-soldr v0 with default soldr 0.9.70 (#860), empty cross-prepare fix (#792), and isolated verdict dirs (#859)",
     "8b802fd904bd0881985af22e9d19239249f3145e": "setup-soldr with authenticated release asset download and nightly cache key (#789/#698)",
     "77d2e8cf4712f3191eec44130e6d1e484980ea07": "setup-soldr with patched soldr default and job-env override (#770/#774)",

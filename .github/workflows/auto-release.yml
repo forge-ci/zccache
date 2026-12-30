@@ -157,7 +157,7 @@ jobs:
         with:
           python-version: "3.13"
 
-      - uses: forge-ci/setup-soldr@5ec869715f2363846d7b35e6ed4340f6cb4caa5d # Match the setup-soldr ref on main.
+      - uses: forge-ci/setup-soldr@dev # Match the setup-soldr ref on main.
         with:
           toolchain: 1.100.1
           job-status: ${{ job.status }}
@@ -214,7 +214,7 @@ jobs:
         if: ${{ fromJSON(needs.preflight.outputs.plan || '{}').is_main_push }}
         uses: ./.github/actions/wait-cache-pre-prune
 
-      - uses: forge-ci/setup-soldr@5ec869715f2363846d7b35e6ed4340f6cb4caa5d # Match the setup-soldr ref on main.
+      - uses: forge-ci/setup-soldr@dev # Match the setup-soldr ref on main.
         with:
           toolchain: 1.100.1
           job-status: ${{ job.status }}
@@ -521,7 +521,7 @@ jobs:
       - name: Wait for current-main cache pre-prune
         if: ${{ fromJSON(needs.preflight.outputs.plan || '{}').is_main_push }}
         uses: ./.github/actions/wait-cache-pre-prune
-      - uses: forge-ci/setup-soldr@5ec869715f2363846d7b35e6ed4340f6cb4caa5d
+      - uses: forge-ci/setup-soldr@dev
         # Read-only builds still wait for the common main-push cache barrier.
         with:
           toolchain: 1.100.1
@@ -870,7 +870,7 @@ jobs:
         if: ${{ fromJSON(needs.publish-crates-gate.outputs.plan || '{}').is_main_push }}
         uses: ./.github/actions/wait-cache-pre-prune
 
-      - uses: forge-ci/setup-soldr@5ec869715f2363846d7b35e6ed4340f6cb4caa5d # Match the setup-soldr ref on main.
+      - uses: forge-ci/setup-soldr@dev # Match the setup-soldr ref on main.
         with:
           toolchain: 1.100.1
           job-status: ${{ job.status }}

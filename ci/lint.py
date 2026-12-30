@@ -681,7 +681,11 @@ def lint_dylint_only(pass_name: str = "all", *, all_platforms: bool = False):
         if active_targets.returncode != 0:
             return active_targets.returncode
     if libraries_warm:
-        return dylint_product_pass(env, [None, *cross_targets], libraries_warm=True)
+        return dylint_product_pass(
+            env,
+            [*cross_targets] if all_platforms else [None, *cross_targets],
+            libraries_warm=True,
+        )
     return dylint_product_pass(env, [None, *cross_targets])
 
 
@@ -1097,7 +1101,16 @@ CI_EXTRAS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ),
     (
         "Clippy (hosted + spawn ownership)",
-        ("uv", "run", "--no-project", "python", "-m", "ci.lint", "--clippy-hosted"),
+        (
+            "uv",
+            "run",
+            "--no-project",
+            "python",
+            "-m",
+            "ci.lint",
+            "--clippy-hosted",
+            "--all-platforms",
+        ),
     ),
     (
         "Dylint (product)",
@@ -1111,6 +1124,7 @@ CI_EXTRAS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "--dylint-only",
             "--pass",
             "product",
+            "--all-platforms",
         ),
     ),
     (

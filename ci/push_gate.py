@@ -3,7 +3,7 @@
 Runs ONLY `soldr lint` (`soldr lint --check`) so one planner owns Rust fmt,
 pinned Python lint (ruff + pyrighter), zccache warm reuse, paired-worker
 routing, and Cargo.toml's `[workspace.metadata.soldr.lint]` extras (static
-policy checks, docs, hosted Clippy, 3-OS product Dylint, and Dylint fixture
+policy checks, docs, all-platform Clippy and product Dylint, and Dylint fixture
 proof). No `ci-lint local-gate run` wrapper or multi-lane fan-out.
 
 On a clean tree, writes the tree-bound `Local-Gate: v1` compatibility trailer
@@ -59,7 +59,7 @@ class LintEnv:
             entries=tuple(
                 EnvEntry(key=key, value=value)
                 for key, value in source.items()
-                if key != "SOLDR_PORCELAIN"
+                if key not in {"SOLDR_PORCELAIN", "ZCCACHE_LINT_SKIP_EXTRA"}
             )
         )
 
@@ -144,11 +144,12 @@ def main(cwd: Path = ROOT) -> int:
     argv = lint_argv()
     env = LintEnv.from_environ().as_dict()
     print(f"soldr lint: starting ({shlex.join(argv)})", flush=True)
-    started = time.monotonic()
+    started_ns = time.monotonic_ns()
     code = subprocess.run(
         argv, cwd=cwd, env=_env.child_env(env), check=False
     ).returncode
-    secs = int(round(time.monotonic() - started))
+    elapsed_ns = time.monotonic_ns() - started_ns
+    secs = round(elapsed_ns / 1_000_000_000)
     print(f"soldr lint: exit {code} in {secs}s", flush=True)
     if code != 0:
         return code
@@ -166,6 +167,13 @@ def main(cwd: Path = ROOT) -> int:
         return 1
 
     stamp_local_gate(cwd, tree_before, secs)
+    if env.get("SOLDR_REMOTE_GATE") != "1":
+        try:
+            sample = cwd / ".cache" / "attest-client-ns"
+            sample.parent.mkdir(exist_ok=True)
+            sample.write_text(str(elapsed_ns), encoding="ascii")
+        except OSError:
+            pass  # Route timing is never evidence for a gate.
     return 0
 
 

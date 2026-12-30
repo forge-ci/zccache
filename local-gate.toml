@@ -19,9 +19,9 @@ mode = "shadow"
 
 # Single host `soldr lint` attestation lane (RUST-034, GATE-016/019, #622/#775):
 # `soldr lint --check` is the sole Rust + Python lint engine, owning fmt,
-# pinned Python lint (ruff + basedpyright), and Cargo.toml's
-# `[workspace.metadata.soldr.lint].extra` (static policy checks, docs, hosted
-# Clippy, 3-OS product Dylint, and Dylint fixture proof). Product tests run in
+# pinned Python lint (Ruff + Pyrighter), and Cargo.toml's
+# `[workspace.metadata.soldr.lint].extra` (static policy checks, docs, all-platform
+# Clippy and product Dylint, and Dylint fixture proof). Product tests run in
 # CI. Lint never runs under bosn.
 [gate.lanes.lint]
 run = ["soldr", "lint", "--check"]

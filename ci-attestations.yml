@@ -7,8 +7,8 @@
 # single `ci.yml:lint` job (`soldr lint`) on warm Dell runners.
 #
 # `jobs` maps the single skippable remote lint job (`ci.yml:lint`) to the
-# gates it runs. Product test suites always run in CI (GATE-019).
-# Pushes to main always run every job, and releases always ignore attestations.
+# gates it runs. A verified PR defers Linux and Python tests to the queue.
+# Main retains native builds. Releases always ignore attestations.
 version: 1
 lanes:
   lint:

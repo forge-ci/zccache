@@ -55,9 +55,15 @@ def test_lint_lane_runs_only_soldr_lint_not_ci_lint_local_gate() -> None:
 def test_lint_env_strips_soldr_porcelain_for_paired_routing() -> None:
     gate = _push_gate()
     env = gate.LintEnv.from_environ(
-        {"SOLDR_PORCELAIN": "1", "SOLDR_REMOTE_BUILD": "1", "PATH": "/bin"}
+        {
+            "ZCCACHE_LINT_SKIP_EXTRA": "1",
+            "SOLDR_PORCELAIN": "1",
+            "SOLDR_REMOTE_BUILD": "1",
+            "PATH": "/bin",
+        }
     ).as_dict()
     assert "SOLDR_PORCELAIN" not in env
+    assert "ZCCACHE_LINT_SKIP_EXTRA" not in env
     assert env["SOLDR_REMOTE_BUILD"] == "1"
     assert env["PATH"] == "/bin"
 
