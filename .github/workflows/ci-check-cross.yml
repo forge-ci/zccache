@@ -55,7 +55,7 @@ jobs:
       # The newer action revision regresses native ARM-musl compiler selection
       # (GNU std paired with a musl linker). Keep this unrelated cross-only
       # lane on its last known-good action while ci-test consumers use v0.
-      - uses: forge-ci/setup-soldr@dev
+      - uses: forge-ci/setup-soldr@dev # ci-lint: allow RUST-045 Track the Soldr dev channel uniformly during the cache rollout.
         with:
           s3-bucket: forge-ci-cache # setup-soldr#629 S3 remote build cache
           s3-endpoint: sfo3.digitaloceanspaces.com

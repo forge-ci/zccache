@@ -166,7 +166,7 @@ jobs:
             esac
           fi
 
-      - uses: forge-ci/setup-soldr@dev
+      - uses: forge-ci/setup-soldr@dev # ci-lint: allow RUST-045 Track the Soldr dev channel uniformly during the cache rollout.
         with:
           s3-bucket: forge-ci-cache # setup-soldr#629 S3 remote build cache
           s3-endpoint: sfo3.digitaloceanspaces.com

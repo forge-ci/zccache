@@ -123,7 +123,7 @@ jobs:
 
   x86:
     needs: [cache-pre-prune, pool]
-    if: ${{ !cancelled() && (inputs.queue-tests-only || needs.cache-pre-prune.result == 'success') }}
+    if: ${{ !cancelled() && !failure() }}
     uses: ./.github/workflows/ci-check.yml
     secrets: inherit # SOLDR_S3_CACHE_* for setup-soldr's S3 build cache
     with:

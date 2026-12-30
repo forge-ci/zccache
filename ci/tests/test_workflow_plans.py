@@ -189,6 +189,7 @@ def test_ci_plan_decisions_and_cli(tmp_path: Path) -> None:
         "run_ci_summary": True,
         "run_dylint_libraries": True,
         "run_full": True,
+        "skip_lint": False,
         "run_tests": True,
         "run_lint": True,
     }

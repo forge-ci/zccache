@@ -78,6 +78,7 @@ class CiPlan:
     is_main_push: bool
     lease_eligible: bool
     run_full: bool
+    skip_lint: bool
     run_tests: bool
     run_lint: bool
     run_dylint_libraries: bool
@@ -126,6 +127,7 @@ def compute_ci_plan(inp: CiPlanInput) -> CiPlan:
         lease_eligible=lease_eligible,
         run_tests=run_tests,
         run_full=run_full,
+        skip_lint=verified,
         run_lint=run_lint,
         run_dylint_libraries=run_dylint_libraries,
         run_cache_janitor=run_cache_janitor,
