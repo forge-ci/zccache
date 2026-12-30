@@ -25,7 +25,7 @@ Custom Rust lints used by this workspace.
 
 All eighteen libraries run under `cargo-dylint` / `dylint-link` 6.6.0 on the
 pinned `nightly-2026-11-13` toolchain (with `dylint_linting` / `dylint_testing`
-`=6.3.2` for `toml ^1.1` compatibility with `kernal-api`). Soldr downloads the
+`=6.6.0` to match the driver). Soldr downloads the
 published tools and driver. Each crate uses `dylint-link` to emit the
 toolchain-suffixed library Dylint expects.
 

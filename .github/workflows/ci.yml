@@ -280,7 +280,7 @@ jobs:
           sed -n 's/^soldr: dylint prepare: tool bin dir //p' "$RUNNER_TEMP/dylint-prepare.log" >> "$GITHUB_PATH"
           soldr rustup component add rustfmt clippy
           soldr rustup toolchain install nightly-2026-11-13 \
-            --component llvm-tools-preview \
+            --component clippy --component llvm-tools-preview \
             --component rust-src \
             --component rustc-dev \
             --target x86_64-unknown-linux-gnu \
@@ -388,7 +388,7 @@ jobs:
         if: env.FORGE_NODE_CACHE_HELD == '1' && env.FORGE_NODE_CACHE_WARM != '1'
         run: uv run --no-project python ci/node_cache_domain.py attach-dylint --runner-temp "${{ runner.temp }}" --workspace "$GITHUB_WORKSPACE"
       - name: Install Dylint nightly toolchain
-        run: soldr rustup toolchain install nightly-2026-11-13 --component llvm-tools-preview --component rust-src --component rustc-dev --profile minimal
+        run: soldr rustup toolchain install nightly-2026-11-13 --component clippy --component llvm-tools-preview --component rust-src --component rustc-dev --profile minimal
       - name: Test every Dylint library
         run: uv run --no-project python -m ci.lint --dylint-libraries-run
       - name: Release forge node cache slot
