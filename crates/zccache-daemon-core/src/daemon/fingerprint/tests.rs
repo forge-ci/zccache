@@ -127,6 +127,22 @@ fn on_batch_does_not_open_a_path_with_no_watches() {
 
 #[cfg(unix)]
 #[test]
+fn on_batch_does_not_open_excluded_files_under_root() {
+    let src = TempDir::new().unwrap();
+    let mgr = std::sync::Arc::new(FingerprintManager::new());
+    mgr.check(
+        &src.path().join("fp"),
+        "hash",
+        src.path(),
+        &["rs".into()],
+        &[],
+        &[],
+    );
+    assert!(on_batch_returns_for_fifo(mgr, &src.path().join("lib.a")));
+}
+
+#[cfg(unix)]
+#[test]
 fn on_batch_does_not_open_a_path_outside_every_watch() {
     let src = TempDir::new().unwrap();
     let build = TempDir::new().unwrap();
