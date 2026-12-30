@@ -784,9 +784,11 @@ def _cook_subaction_errors(root: Path) -> list[str]:
                         f"{where}#{index} is a setup-soldr/cook cache family with no "
                         "budget; measure it and add it to COOK_SUBACTION_BUDGETS (#1850)"
                     )
-                if _normal_expression(raw.get("if", "")) != _normal_expression(
-                    COOK_SUBACTION_LINUX_ONLY_IF
-                ):
+                linux_only = COOK_SUBACTION_LINUX_ONLY_IF
+                if _normal_expression(raw.get("if", "")) not in {
+                    _normal_expression(linux_only),
+                    _normal_expression(f"{linux_only} && env.FORGE_NODE_CACHE != '1'"),
+                }:
                     errors.append(
                         f"{where}#{index} must be gated on {COOK_SUBACTION_LINUX_ONLY_IF!r}: "
                         "cook bases are Linux-only (#1758)"
