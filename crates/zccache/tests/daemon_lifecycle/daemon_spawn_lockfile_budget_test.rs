@@ -15,7 +15,7 @@
 )]
 
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
@@ -116,7 +116,9 @@ fn measure_lockfile_latency(fixture: StateFixture) -> Duration {
     }
 
     let endpoint = zccache::ipc::unique_test_endpoint();
-    let lockfile = lock_file_path_for_cache_dir(cache_dir.as_path(), namespace, &endpoint);
+    let lockfile = effective_cache_dir
+        .as_path()
+        .join(zccache::ipc::lock_file_name_for(Some(namespace), &endpoint));
     let _ = std::fs::remove_file(lockfile.as_path());
 
     let spawn_at = Instant::now();
@@ -326,46 +328,6 @@ fn write_compiler_hash_placeholder(daemon_state_dir: &NormalizedPath) {
         writeln!(file, "compiler-hash-fixture-entry-{i:03}").unwrap();
     }
     file.flush().unwrap();
-}
-
-fn lock_file_path_for_cache_dir(cache_dir: &Path, namespace: &str, endpoint: &str) -> PathBuf {
-    // This binary also contains `daemon_lockfile_ownership_test`, which swaps
-    // the same variables. Serialize the critical section so neither fixture
-    // resolves a lock path against the other's cache root.
-    let _lock = crate::LOCKFILE_ENV_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let prev_cache_dir = zccache_core::config::EnvKey::ZccacheCacheDir.get_os();
-    let prev_namespace = zccache_core::config::EnvKey::ZccacheDaemonNamespace.get_os();
-    let prev_colocate = zccache_core::config::EnvKey::ZccacheColocate.get_os();
-    zccache_core::config::EnvKey::ZccacheCacheDir.set_var(cache_dir);
-    zccache_core::config::EnvKey::ZccacheDaemonNamespace.set_var(namespace);
-    zccache_core::config::EnvKey::ZccacheColocate.remove_var();
-    // Endpoint-scoped since #1904: the daemon spawned below writes its
-    // readiness lockfile under *its* endpoint's scope tag, so waiting on the
-    // default endpoint's historical name would never observe it.
-    let lockfile = zccache::ipc::lock_file_path_for(endpoint)
-        .as_path()
-        .to_path_buf();
-    unsafe {
-        restore_env(
-            zccache_core::config::EnvKey::ZccacheCacheDir,
-            prev_cache_dir,
-        );
-        restore_env(
-            zccache_core::config::EnvKey::ZccacheDaemonNamespace,
-            prev_namespace,
-        );
-        restore_env(zccache_core::config::EnvKey::ZccacheColocate, prev_colocate);
-    }
-    lockfile
-}
-
-unsafe fn restore_env(key: zccache_core::config::EnvKey, value: Option<std::ffi::OsString>) {
-    match value {
-        Some(v) => key.set_var(v),
-        None => key.remove_var(),
-    }
 }
 
 /// Read a source file by workspace-root-relative path. The scanned daemon

@@ -13,39 +13,13 @@
     clippy::unwrap_in_result
 )]
 
-use std::sync::Once;
 use zccache_core::config::CommandEnvExt as _;
 
 use zccache::core::NormalizedPath;
 use zccache::daemon::DaemonServer;
 
-/// Build the CLI binary once across all tests (avoids Cargo lock contention).
-static BUILD_CLI_ONCE: Once = Once::new();
-
-fn ensure_cli_built() {
-    BUILD_CLI_ONCE.call_once(|| {
-        let mut cmd = std::process::Command::new("cargo");
-        let status = cmd
-            .args(["build", "-p", "zccache-cli"])
-            .env_remove_key(zccache_core::config::EnvKey::RustcWrapper)
-            .env_remove_key(zccache_core::config::EnvKey::RustcWorkspaceWrapper)
-            .status()
-            .expect("failed to run cargo build");
-        assert!(status.success(), "cargo build -p zccache-cli failed");
-    });
-}
-
 fn cli_binary_path() -> NormalizedPath {
-    ensure_cli_built();
-    let bin_dir = std::path::Path::new(env!("CARGO_BIN_EXE_zccache-daemon"))
-        .parent()
-        .unwrap();
-    let path = if cfg!(windows) {
-        bin_dir.join("zccache.exe")
-    } else {
-        bin_dir.join("zccache")
-    };
-    NormalizedPath::new(path)
+    std::path::Path::new(env!("CARGO_BIN_EXE_zccache")).into()
 }
 
 /// Parse `session_id` from the CLI's one-line JSON output:

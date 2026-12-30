@@ -16,8 +16,8 @@
 //! Each invocation goes through the real CLI binary in drop-in wrapper mode,
 //! exercising the full `CompileEphemeral` single-roundtrip IPC path.
 //!
-//! Run all:    soldr cargo test -p zccache --test daemon_ninja_rebuild_direct_test -- --nocapture
-//! Run stress: soldr cargo test -p zccache --test daemon_ninja_rebuild_direct_test -- --ignored --nocapture
+//! Run all:    soldr cargo test -p zccache --features zccache-bin,daemon-bin,test-support --test integration -- daemon_ninja_rebuild_direct_test:: --ignored --nocapture
+//! Run stress: soldr cargo test -p zccache --features zccache-bin,daemon-bin,test-support --test integration -- stress_large_project --ignored --nocapture
 
 #![allow(
     clippy::unwrap_used,
@@ -30,7 +30,7 @@
 use kernal_api::async_engine::Notify;
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Arc, Once};
+use std::sync::Arc;
 use tokio::task::JoinHandle;
 use zccache::core::NormalizedPath;
 use zccache::daemon::DaemonServer;
@@ -40,28 +40,8 @@ use zccache_core::config::CommandEnvExt as _;
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
-/// Build the debug CLI binary once across all tests (avoids Cargo lock contention).
-static BUILD_DEBUG_CLI: Once = Once::new();
-
 fn find_cli_binary() -> NormalizedPath {
-    BUILD_DEBUG_CLI.call_once(|| {
-        let status = std::process::Command::new("cargo")
-            .args(["build", "-p", "zccache-cli"])
-            .env_remove_key(zccache_core::config::EnvKey::RustcWrapper)
-            .env_remove_key(zccache_core::config::EnvKey::RustcWorkspaceWrapper)
-            .status()
-            .expect("failed to run cargo build");
-        assert!(status.success(), "cargo build -p zccache-cli failed");
-    });
-
-    let bin_dir = std::path::Path::new(env!("CARGO_BIN_EXE_zccache-daemon"))
-        .parent()
-        .unwrap();
-    if cfg!(windows) {
-        bin_dir.join("zccache.exe").into()
-    } else {
-        bin_dir.join("zccache").into()
-    }
+    Path::new(env!("CARGO_BIN_EXE_zccache")).into()
 }
 
 fn normalize_units<I, P, Q>(units: I) -> Vec<(NormalizedPath, NormalizedPath)>
@@ -76,9 +56,11 @@ where
         .collect()
 }
 
-async fn start_daemon(endpoint: &str) -> (JoinHandle<()>, Arc<Notify>) {
-    let mut server = DaemonServer::bind(endpoint).unwrap();
+async fn start_daemon(endpoint: &str, cache_dir: &NormalizedPath) -> (JoinHandle<()>, Arc<Notify>) {
+    let mut server = DaemonServer::bind_with_cache_dir(endpoint, cache_dir).unwrap();
     server.artifact_store_loader().load_and_install();
+    let graph = zccache::core::config::depgraph_dir_from_cache_dir(cache_dir).join("depgraph.bin");
+    server.dep_graph_setter().load_from_cache(graph.as_path());
     let shutdown = server.shutdown_handle();
     let handle = tokio::spawn(async move {
         server.run(0).await.unwrap();
@@ -264,8 +246,9 @@ async fn ninja_cold_then_warm_rebuild_cli() {
     let root = tmp.path();
     let units = normalize_units(project.generate(root));
 
+    let cache_dir: NormalizedPath = root.join("zccache-cache").into();
     let endpoint = zccache::ipc::unique_test_endpoint();
-    let (server_handle, shutdown) = start_daemon(&endpoint).await;
+    let (server_handle, shutdown) = start_daemon(&endpoint, &cache_dir).await;
 
     // Clear any persistent artifacts from prior runs
     clear_cache(&endpoint).await;
@@ -348,8 +331,9 @@ async fn ninja_cold_then_warm_rebuild_ipc() {
     let root = tmp.path();
     let units = normalize_units(project.generate(root));
 
+    let cache_dir: NormalizedPath = root.join("zccache-cache").into();
     let endpoint = zccache::ipc::unique_test_endpoint();
-    let (server_handle, shutdown) = start_daemon(&endpoint).await;
+    let (server_handle, shutdown) = start_daemon(&endpoint, &cache_dir).await;
     clear_cache(&endpoint).await;
 
     // ── Cold build ──────────────────────────────────────────────────
@@ -396,7 +380,7 @@ async fn ninja_cold_then_warm_rebuild_ipc() {
     server_handle.await.unwrap();
 }
 
-/// Persistent artifact test: cold build → verify .meta files on disk → restart → verify loaded.
+/// Persistent artifact test: cold build → restart → verify warm hits.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore] // integration: spawns clang 30+ times, run with --full
 async fn ninja_persistent_artifacts_survive_restart() {
@@ -414,10 +398,11 @@ async fn ninja_persistent_artifacts_survive_restart() {
     let root = tmp.path();
     let units = normalize_units(project.generate(root));
 
+    let cache_dir: NormalizedPath = root.join("zccache-cache").into();
     let endpoint = zccache::ipc::unique_test_endpoint();
-    let (server_handle, shutdown) = start_daemon(&endpoint).await;
+    let (server_handle, shutdown) = start_daemon(&endpoint, &cache_dir).await;
 
-    // ── Cold build (don't clear — other tests may be running) ───────
+    // The restart must reopen this test's original store.
     let cold_results = build_all_ipc(&endpoint, &clang, &units, root).await;
     for (name, exit_code, cached) in &cold_results {
         assert_eq!(*exit_code, 0, "{name}: compile failed");
@@ -433,41 +418,10 @@ async fn ninja_persistent_artifacts_survive_restart() {
     // ── Stop daemon ─────────────────────────────────────────────────
     shutdown.notify_one();
     server_handle.await.unwrap();
-
-    let index_path = zccache::core::config::index_path_from_cache_dir(
-        &zccache::core::config::default_cache_dir(),
-    );
-    let entries_dir = index_path.with_extension("entries");
-    let entries_size: u64 = std::fs::read_dir(&entries_dir)
-        .ok()
-        .into_iter()
-        .flatten()
-        .filter_map(Result::ok)
-        .filter_map(|entry| entry.metadata().ok())
-        .map(|metadata| metadata.len())
-        .sum();
-    let index_size = std::fs::metadata(&index_path)
-        .map(|metadata| metadata.len())
-        .unwrap_or(0)
-        + entries_size;
-    let persisted_artifacts = zccache::artifact::ArtifactStore::open(&index_path)
-        .map(|store| store.len())
-        .unwrap_or(0);
-    eprintln!(
-        "Before restart: artifact index {} has {index_size} bytes and {persisted_artifacts} rows",
-        index_path.display()
-    );
-    assert!(
-        index_size > 0,
-        "graceful shutdown should persist index.bin or index.entries"
-    );
-    assert!(
-        persisted_artifacts > 0,
-        "graceful shutdown should persist artifact index rows"
-    );
-
-    // ── Restart daemon on same endpoint ─────────────────────────────
-    let (server_handle2, shutdown2) = start_daemon(&endpoint).await;
+    // Staged artifacts can persist without index.bin. Verify real hits on a fresh daemon.
+    // ── Restart daemon on fresh endpoint ─────────────────────────────
+    let endpoint = zccache::ipc::unique_test_endpoint();
+    let (server_handle2, shutdown2) = start_daemon(&endpoint, &cache_dir).await;
 
     let mut status2 = get_status(&endpoint).await;
     let restore_deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
@@ -481,15 +435,16 @@ async fn ninja_persistent_artifacts_survive_restart() {
     );
     assert!(
         status2.artifact_count > 0,
-        "daemon should restore artifacts from index.bin on restart"
+        "daemon should restore artifacts from disk on restart"
     );
 
     // ── Rebuild after restart ───────────────────────────────────────
     TestProject::clean_objects(root);
     let warm_results = build_all_ipc(&endpoint, &clang, &units, root).await;
 
-    for (name, exit_code, _cached) in &warm_results {
+    for (name, exit_code, cached) in &warm_results {
         assert_eq!(*exit_code, 0, "{name}: compile failed after restart");
+        assert!(cached, "{name}: restart should serve a persisted artifact");
     }
 
     for (_, obj) in &units {
@@ -523,8 +478,9 @@ async fn ninja_header_change_invalidates_dependents() {
     let root = tmp.path();
     let units = normalize_units(project.generate(root));
 
+    let cache_dir: NormalizedPath = root.join("zccache-cache").into();
     let endpoint = zccache::ipc::unique_test_endpoint();
-    let (server_handle, shutdown) = start_daemon(&endpoint).await;
+    let (server_handle, shutdown) = start_daemon(&endpoint, &cache_dir).await;
     clear_cache(&endpoint).await;
 
     // ── Cold build ──────────────────────────────────────────────────
@@ -576,8 +532,9 @@ async fn ninja_concurrent_cold_build() {
     let root = tmp.path();
     let units = normalize_units(project.generate(root));
 
+    let cache_dir: NormalizedPath = root.join("zccache-cache").into();
     let endpoint = zccache::ipc::unique_test_endpoint();
-    let (server_handle, shutdown) = start_daemon(&endpoint).await;
+    let (server_handle, shutdown) = start_daemon(&endpoint, &cache_dir).await;
     clear_cache(&endpoint).await;
 
     let flags = TestProject::compiler_flags();
@@ -694,8 +651,9 @@ async fn ninja_clear_forces_cold_rebuild() {
     let root = tmp.path();
     let units = normalize_units(project.generate(root));
 
+    let cache_dir: NormalizedPath = root.join("zccache-cache").into();
     let endpoint = zccache::ipc::unique_test_endpoint();
-    let (server_handle, shutdown) = start_daemon(&endpoint).await;
+    let (server_handle, shutdown) = start_daemon(&endpoint, &cache_dir).await;
     clear_cache(&endpoint).await;
 
     // ── Cold build ──────────────────────────────────────────────────
@@ -740,7 +698,7 @@ async fn ninja_clear_forces_cold_rebuild() {
 
 /// Stress test: 250 files with heavy bodies, cold + warm + warm.
 ///
-/// Run:  soldr cargo test -p zccache --test daemon_ninja_rebuild_direct_test -- stress_large_project --ignored --nocapture
+/// Run:  soldr cargo test -p zccache --features zccache-bin,daemon-bin,test-support --test integration -- stress_large_project --ignored --nocapture
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore]
 async fn stress_large_project_cold_warm() {
@@ -764,8 +722,9 @@ async fn stress_large_project_cold_warm() {
     let units = normalize_units(project.generate(root));
     eprintln!("Generated {} compilation units", units.len());
 
+    let cache_dir: NormalizedPath = root.join("zccache-cache").into();
     let endpoint = zccache::ipc::unique_test_endpoint();
-    let (server_handle, shutdown) = start_daemon(&endpoint).await;
+    let (server_handle, shutdown) = start_daemon(&endpoint, &cache_dir).await;
     clear_cache(&endpoint).await;
 
     // ── Cold build ──────────────────────────────────────────────────
@@ -831,9 +790,9 @@ async fn stress_large_project_cold_warm() {
 /// Benchmark: 100 files, medium bodies, cold + 5 warm iterations.
 /// Prints per-iteration timing for trend analysis.
 ///
-/// Run:  soldr cargo test -p zccache --test daemon_ninja_rebuild_direct_test -- bench_medium --ignored --nocapture
+/// Run:  soldr cargo test -p zccache --features zccache-bin,daemon-bin,test-support --test integration -- bench_medium --ignored --nocapture
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "manual: requires a quiet host; excluded from scheduled timings; soldr cargo test -p zccache --features zccache-bin,daemon-bin,test-support --test cache_native bench_medium_project_warm_iterations -- --ignored --nocapture"]
+#[ignore = "manual: requires a quiet host; excluded from scheduled timings; soldr cargo test -p zccache --features zccache-bin,daemon-bin,test-support --test integration bench_medium_project_warm_iterations -- --ignored --nocapture"]
 async fn bench_medium_project_warm_iterations() {
     let clang = match zccache::test_support::find_clang() {
         Some(p) => p,
@@ -851,8 +810,9 @@ async fn bench_medium_project_warm_iterations() {
     let root = tmp.path();
     let units = normalize_units(project.generate(root));
 
+    let cache_dir: NormalizedPath = root.join("zccache-cache").into();
     let endpoint = zccache::ipc::unique_test_endpoint();
-    let (server_handle, shutdown) = start_daemon(&endpoint).await;
+    let (server_handle, shutdown) = start_daemon(&endpoint, &cache_dir).await;
     clear_cache(&endpoint).await;
 
     // ── Cold build ──────────────────────────────────────────────────

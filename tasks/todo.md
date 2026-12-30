@@ -2015,3 +2015,7 @@ Review: private snapshots now retire through the existing staging sweeper on eve
 ## #2548 Soldr defaults
 - [x] Audit workflow, Bosn, Docker and local commands and capture failing policy tests.
 - [x] Restore managed builds and parallel tests and verify wrapper reuse.
+
+## #2548 follow-up
+- [x] Reproduce cross-module cache contention and guard missing scheduler controls.
+- [x] Isolate conflicting fixtures, run concurrent regressions and verify alternate launchers.

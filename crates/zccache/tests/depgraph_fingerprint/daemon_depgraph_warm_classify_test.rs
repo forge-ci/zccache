@@ -15,7 +15,7 @@
 
 use kernal_api::async_engine::Notify;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use tokio::task::JoinHandle;
 use zccache::core::NormalizedPath;
 use zccache::daemon::DaemonServer;
@@ -25,8 +25,6 @@ use zccache::depgraph::{
 };
 use zccache::protocol::{Request, Response};
 
-static ENV_SERIAL: Mutex<()> = Mutex::new(());
-
 struct CacheDirGuard {
     _tmp: tempfile::TempDir,
     prev: Option<std::ffi::OsString>,
@@ -35,7 +33,9 @@ struct CacheDirGuard {
 
 impl CacheDirGuard {
     fn new() -> Self {
-        let lock = ENV_SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+        let lock = crate::cache_env_lock()
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
         let tmp = tempfile::TempDir::new().unwrap();
         let prev = zccache_core::config::EnvKey::ZccacheCacheDir.get_os();
         zccache_core::config::EnvKey::ZccacheCacheDir.set_var(tmp.path());
@@ -297,4 +297,10 @@ async fn loaded_graph_with_missing_artifact_is_still_warm() {
         !loaded.is_cold(&key),
         "context must be warm-classified even when artifact bytes are missing",
     );
+}
+
+#[test]
+fn cache_env_excludes_other_modules() {
+    let _guard = CacheDirGuard::new();
+    crate::assert_cache_env_exclusive();
 }
