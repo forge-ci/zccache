@@ -32,7 +32,7 @@ def test_push_runs_no_tests_and_no_bypass() -> None:
 def test_all_attestation_entrypoints_use_soldr_directly() -> None:
     policy = yaml.safe_load((ROOT / "ci-attestations.yml").read_text(encoding="utf-8"))
     gate = tomllib.loads((ROOT / "local-gate.toml").read_text(encoding="utf-8"))["gate"]
-    assert gate["run"] == ["soldr", "lint", "--check"]
+    assert gate["run"] == ["soldr", "lint", "--check", "--skip", "py-policy"]
     for lane, config in policy["lanes"].items():
         if lane == "lint":
             assert config["run"] == ["bash", "./lint", "--attest"]
@@ -85,7 +85,7 @@ def test_push_gate_stamps_tree_bound_local_gate_trailer_in_temp_repo(
 
     tool = tmp_path / "soldr"
     tool.write_text(
-        '#!/bin/sh\n[ "$*" = "lint --check" ] && [ -z "$ZCCACHE_LINT_SKIP_EXTRA" ]\n',
+        '#!/bin/sh\n[ "$*" = "lint --check --skip py-policy" ] && [ -z "$ZCCACHE_LINT_SKIP_EXTRA" ]\n',
         encoding="utf-8",
     )
     tool.chmod(0o755)

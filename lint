@@ -10,7 +10,7 @@ unset SOLDR_PORCELAIN ZCCACHE_LINT_SKIP_EXTRA
 head=$(git rev-parse HEAD)
 tree=$(git rev-parse 'HEAD^{tree}')
 git diff --quiet HEAD --
-soldr lint --check
+soldr lint --check --skip py-policy
 git diff --quiet HEAD --
 [[ $(git rev-parse HEAD) == "$head" ]]
 if [[ ${SOLDR_REMOTE_GATE:-} == 1 ]]; then

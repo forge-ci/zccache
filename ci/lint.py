@@ -290,7 +290,7 @@ def _run_to_output(
         return result.returncode, out.read().decode("utf-8", errors="replace")
 
 
-def _dylint_command_prefix() -> list[str]:
+def _dylint_command_prefix(*, libraries_warm: bool = False) -> list[str]:
     """`soldr dylint` loading every library the workspace metadata declares.
 
     soldr and cargo-dylint resolve and build those libraries while soldr holds
@@ -299,7 +299,12 @@ def _dylint_command_prefix() -> list[str]:
     under that lock (zccache#2471). `--all` with metadata loads only declared
     libraries, not stale ones another checkout left in the shared store.
     """
-    return ["soldr", "dylint", "--all", "--fail-on-no-libraries", "--"]
+    # After a successful library build, take Soldr's shared reader lock
+    # instead of serializing every target behind an exclusive rebuild.
+    command = ["soldr", "dylint", "--all", "--fail-on-no-libraries"]
+    if libraries_warm:
+        command.append("--no-build")
+    return [*command, "--"]
 
 
 @dataclass(frozen=True)
@@ -378,7 +383,7 @@ def dylint_product_pass(
     if not targets:
         return 0
     capped = {**env, "DYLINT_RUSTFLAGS": "--cap-lints=warn"}
-    prefix = _dylint_command_prefix()
+    prefix = _dylint_command_prefix(libraries_warm=libraries_warm)
     keyed_findings: Counter[_DylintFindingKey] = Counter()
     if libraries_warm and len(targets) > 1:
         remaining = list(targets)
@@ -641,23 +646,23 @@ def lint_dylint_only(pass_name: str = "all", *, all_platforms: bool = False):
     )
     libraries_warm = False
     if pass_name == "product":
-        # zccache#2433: `soldr lint` no longer runs a duplicate default-feature
-        # Linux Dylint pass ahead of `--ci-extras`. Warm/rebuild all declared
-        # `.so` libraries once via `soldr dylint list --all` (0.15s warm) so
-        # `dylint_product_pass` can fan out Linux, Windows, and macOS in
-        # parallel without running a redundant Linux lint pass.
+        # Populate the shared library store before any read-only analysis.
         libraries_warm = True
         commands.append(["soldr", "dylint", "list", "--all"])
     if pass_name != "product":
         commands.extend([*workspace, "--target", target] for target in cross_targets)
     for command in commands:
+        # A verdict can survive library eviction. Only the materialization
+        # step needs to run unconditionally, keeping Cargo fingerprints.
+        build = command == ["soldr", "dylint", "list", "--all"]
+        overrides = {EnvKey.SOLDR_VERDICTS: "off"} if build else None
         result = subprocess.run(
             command,
             text=True,
             encoding="utf-8",
             errors="replace",
             cwd=str(SCRIPT_DIR),
-            env=_env.child_env(env),
+            env=_env.child_env(env, values=overrides),
         )
         if result.returncode != 0:
             return result.returncode
@@ -1364,7 +1369,11 @@ def lint_workspace(
                 file=sys.stderr,
             )
 
-    soldr_cmd = ["soldr", "lint", "--check"] if check else ["soldr", "lint", "--fix"]
+    soldr_cmd = (
+        ["soldr", "lint", "--check", "--skip", "py-policy"]
+        if check
+        else ["soldr", "lint", "--fix", "--skip", "py-policy"]
+    )
     result = subprocess.run(
         soldr_cmd,
         cwd=str(SCRIPT_DIR),

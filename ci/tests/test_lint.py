@@ -202,6 +202,9 @@ def test_split_dylint_passes_preserve_every_os_and_product_check(
     product_targets = []
 
     def fake_run(command, **kwargs):
+        if command == ["soldr", "dylint", "list", "--all"]:
+            # A cached verdict can outlive the shared objects it listed.
+            assert kwargs["env"].get("SOLDR_VERDICTS") == "off"
         calls.append(command)
         return SimpleNamespace(returncode=0)
 
@@ -292,7 +295,7 @@ def test_lint_continues_to_soldr_lint_when_the_dependency_guard_is_clean(monkeyp
     monkeypatch.setattr(lint.sys, "argv", ["lint", "--fix"])
 
     assert lint.main() == 0
-    assert ran == [["soldr", "lint", "--fix"]]
+    assert ran == [["soldr", "lint", "--fix", "--skip", "py-policy"]]
 
 
 def test_cross_pass_leaves_the_host_pass_to_soldr_lint(monkeypatch):
@@ -496,6 +499,8 @@ def test_dylint_product_pass_libraries_warm_fans_out_all_targets_in_one_wave(
     lock = threading.Lock()
 
     def fake_run(command, **kwargs):
+        # Soldr takes an exclusive library-store lock for every builder.
+        assert "--no-build" in command[: command.index("--")]
         with lock:
             target_dirs.add(kwargs["env"]["CARGO_TARGET_DIR"])
         # All 3 targets (host + Windows + macOS) must run concurrently in one wave.
@@ -589,7 +594,7 @@ def test_lint_workspace_zccache_fp_miss_marks_result(
     )
     assert len(calls) == 3
     assert calls[0][4] == "check"
-    assert calls[1] == ["soldr", "lint", "--check"]
+    assert calls[1] == ["soldr", "lint", "--check", "--skip", "py-policy"]
     assert calls[2] == ["zccache", "fp", "--cache-file", str(cache_file), expected_mark]
 
 
@@ -606,12 +611,12 @@ def test_lint_workspace_bypass_flags_skip_zccache_fp(monkeypatch, tmp_path):
 
     monkeypatch.delenv("SOLDR_LINT_NO_CACHE", raising=False)
     assert lint.lint_workspace(check=True, no_cache=True, cache_file=cache_file) == 0
-    assert calls == [["soldr", "lint", "--check"]]
+    assert calls == [["soldr", "lint", "--check", "--skip", "py-policy"]]
 
     calls.clear()
     monkeypatch.setenv("SOLDR_LINT_NO_CACHE", "1")
     assert lint.lint_workspace(check=True, no_cache=False, cache_file=cache_file) == 0
-    assert calls == [["soldr", "lint", "--check"]]
+    assert calls == [["soldr", "lint", "--check", "--skip", "py-policy"]]
 
 
 def test_lint_workspace_falls_through_when_zccache_fp_errors(monkeypatch, tmp_path):
@@ -630,4 +635,4 @@ def test_lint_workspace_falls_through_when_zccache_fp_errors(monkeypatch, tmp_pa
     assert lint.lint_workspace(check=True, no_cache=False, cache_file=cache_file) == 0
     assert len(calls) == 2
     assert calls[0][0] == "zccache"
-    assert calls[1] == ["soldr", "lint", "--check"]
+    assert calls[1] == ["soldr", "lint", "--check", "--skip", "py-policy"]

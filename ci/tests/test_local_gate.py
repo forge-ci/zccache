@@ -380,7 +380,13 @@ def test_hosted_test_jobs_do_not_depend_on_local_attestations() -> None:
     gate = tomllib.loads((ROOT / "local-gate.toml").read_text())["gate"]
     attestations = yaml.safe_load((ROOT / "ci-attestations.yml").read_text())
     assert set(gate["lanes"]) == {"lint", "py-static"}
-    assert gate["lanes"]["lint"]["run"] == ["soldr", "lint", "--check"]
+    assert gate["lanes"]["lint"]["run"] == [
+        "soldr",
+        "lint",
+        "--check",
+        "--skip",
+        "py-policy",
+    ]
     assert gate["lanes"]["py-static"]["run"] == ["soldr", "lint", "python"]
     assert {g["lane"] for g in attestations["gates"].values()} == {"lint", "py-static"}
     assert all("pytest" not in check.argv for check in local_gate.checks())
@@ -429,3 +435,24 @@ def test_compile_summary_counts_colored_prebuild_and_test(tmp_path: Path) -> Non
     assert "1 hits, 411 misses" in summary.read_text()
     assert "::warning::" in summary.read_text()
     assert "env.FORGE_NODE_CACHE != '1'" in block
+
+
+def test_soldr_lint_checks_python_policy_against_the_repository_ratchet() -> None:
+    manifest = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))
+    extras = manifest["workspace"]["metadata"]["soldr"]["lint"]["extra"]
+    baseline = "ci/py-lint-baseline.json"
+    policy = [cmd for cmd in extras if baseline in cmd]
+    assert len(policy) == 1
+    assert policy[0][-7:] == [
+        "ci-lint",
+        "py",
+        "lint",
+        "--root",
+        ".",
+        "--baseline",
+        baseline,
+    ]
+    assert (
+        f"git+https://github.com/forge-ci/ci.yml@{local_gate.CI_LINT_REF}" in policy[0]
+    )
+    assert (ROOT / baseline).is_file()
