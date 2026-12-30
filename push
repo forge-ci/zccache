@@ -40,7 +40,7 @@ import sys
 import time
 
 PROOFT = (
-    "git+https://github.com/forge-ci/prooft@a129070b29dfc05fddd4efe39fb151e584c03451"
+    "git+https://github.com/forge-ci/prooft@5e076ea5a698a6cc3bf971579da48833eed7873d"
 )
 EX_TEMPFAIL = 75
 BYPASS_FLAGS = frozenset({"-h", "--help", "--dry-run"})
@@ -209,10 +209,26 @@ def soldr_is_paired(env: Mapping[str, str]) -> bool:
     ).is_file()
 
 
+def has_receipts(root: Path) -> bool:
+    """Routing hint only. Prooft independently verifies each receipt on HEAD."""
+    if not (root / ".git").exists():
+        return False
+    result = subprocess.run(
+        ["git", "log", "-1", "--format=%(trailers:key=Ci-Attestation,valueonly)"],
+        cwd=root,
+        capture_output=True,
+        check=False,
+        timeout=10,
+    )
+    return result.returncode == 0 and bool(result.stdout.strip())
+
+
 def prefer_client(root: Path, env: Mapping[str, str]) -> bool:
     """Compare recent passing gate durations. An explicit Dell wins."""
     if env.get("SOLDR_REMOTE_GATE_HOST", "").strip():
         return False
+    if has_receipts(root):
+        return True
     samples = root / ".cache"
     try:
         now = time.time_ns()
@@ -248,9 +264,10 @@ def main(
         if not should_bypass_remote(raw_argv, environ) and soldr_is_paired(environ):
             child_env.setdefault("SOLDR_REMOTE_BUILD", "1")
             child_env.pop("SOLDR_PORCELAIN", None)
+        reused = remote_passed or has_receipts(root) or "--dry-run" in raw_argv
         started_ns = time.monotonic_ns()
         result = subprocess.run(cmd, env=child_env, check=False).returncode
-        if result == 0 and not remote_passed:
+        if result == 0 and not reused:
             record_duration("client", started_ns)
         return result
 

@@ -36,7 +36,7 @@ env:
 
 jobs:
   linux:
-    if: ${{ fromJSON(needs.ci-mode.outputs.plan || '{}').run_tests }}
+    if: ${{ !cancelled() && !failure() && fromJSON(needs.ci-mode.outputs.plan || '{}').run_tests }}
     name: Linux
     needs: [select-pool, ci-mode, cache-pre-prune]
     permissions:
@@ -45,18 +45,18 @@ jobs:
       pull-requests: read
     uses: ./.github/workflows/ci-linux.yml
     with:
-      queue-tests-only: ${{ !fromJSON(needs.ci-mode.outputs.plan || '{}').run_full }}
-      priority-runner: ${{ vars.FORGE_POOL_MODE != 'hosted' && needs.cache-pre-prune.outputs.pool-unavailable != 'true' && (needs.select-pool.outputs.priority || vars.FORGE_POOL_LABELS) || '' }}
+      queue-tests-only: ${{ fromJSON(needs.ci-mode.outputs.plan || '{}').queue_tests_only }}
+      priority-runner: ${{ vars.FORGE_POOL_MODE != 'hosted' && needs.cache-pre-prune.outputs.pool-unavailable != 'true' && (needs.ci-mode.outputs.queue-priority || needs.select-pool.outputs.priority || vars.FORGE_POOL_LABELS) || '' }}
     secrets: inherit
 
   python-tests:
-    if: ${{ fromJSON(needs.ci-mode.outputs.plan || '{}').run_tests }}
+    if: ${{ !cancelled() && !failure() && fromJSON(needs.ci-mode.outputs.plan || '{}').run_tests }}
     name: Python Tests
-    needs: [select-pool, ci-mode, cache-pre-prune]
+    needs: [ci-mode]
     uses: ./.github/workflows/python-tests.yml
     with:
-      queue-tests-only: ${{ !fromJSON(needs.ci-mode.outputs.plan || '{}').run_full }}
-      priority-runner: ${{ needs.select-pool.outputs.priority }}
+      queue-tests-only: ${{ fromJSON(needs.ci-mode.outputs.plan || '{}').queue_tests_only }}
+      priority-runner: ${{ needs.ci-mode.outputs.queue-priority }}
     secrets: inherit
 
   # GEN-022 / forge-ci/ci.yml#409: a queue ref carries the base commit
@@ -85,7 +85,7 @@ jobs:
   # GEN-034: Select the merge-queue priority lane for shared Dell jobs.
   select-pool:
     needs: [ci-mode]
-    if: ${{ fromJSON(needs.ci-mode.outputs.plan || '{}').run_tests }}
+    if: ${{ fromJSON(needs.ci-mode.outputs.plan || '{}').run_full }}
     name: Select runner pool
     runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-24.04' }}
     timeout-minutes: 2
@@ -121,6 +121,7 @@ jobs:
       pull-requests: read
     outputs:
       plan: ${{ steps.plan.outputs.plan }}
+      queue-priority: ${{ steps.priority.outputs.runs-on }}
       skip_lint: ${{ fromJSON(steps.plan.outputs.plan || '{}').skip_lint }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -168,9 +169,20 @@ jobs:
           --skip-lint "${{ steps.gate.outputs.skip_lint }}"
           --github-output "$GITHUB_OUTPUT"
 
+      # A verified queue needs just the Linux test runner. Resolve it here
+      # without scheduling two more jobs ahead of the test.
+      - id: priority
+        if: ${{ fromJSON(steps.plan.outputs.plan).queue_tests_only && vars.FORGE_POOL_MODE != 'hosted' }}
+        uses: forge-ci/ci.yml/actions/pool-select@837ae7f3ed55d1aaa74044601a62842845400d67
+        with:
+          labels: ${{ vars.FORGE_POOL_LABELS }}
+          onboarded-labels: ${{ vars.FORGE_POOL_LABELS }}
+          fallback: ubuntu-24.04
+          source: merge-queue
+
   cache-pre-prune:
     needs: [ci-mode]
-    if: ${{ fromJSON(needs.ci-mode.outputs.plan || '{}').run_tests }}
+    if: ${{ fromJSON(needs.ci-mode.outputs.plan || '{}').run_full }}
     name: Cache pre-prune barrier
     uses: ./.github/workflows/wait-cache-pre-prune.yml
     with:

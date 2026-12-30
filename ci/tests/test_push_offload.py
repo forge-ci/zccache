@@ -510,3 +510,16 @@ def test_fresh_remote_gate_unresolvable_ref_warns_and_uses_worktree(
 
     assert push.fresh_remote_gate(worktree_gate, env) == worktree_gate
     assert "cannot resolve no-such-ref" in capsys.readouterr().err
+
+
+def test_attested_head_uses_local_prooft_verification(tmp_path: Path) -> None:
+    push = _load_push()
+    _git(tmp_path, "init", "-q")
+    _git(tmp_path, "config", "user.name", "Test")
+    _git(tmp_path, "config", "user.email", "test@example.com")
+    _git(tmp_path, "commit", "--allow-empty", "-qm", "test\n\nCi-Attestation: {}")
+    # Presence is only a routing hint. Prooft still verifies every gate.
+    assert push.prefer_client(tmp_path, {})
+    assert not push.prefer_client(tmp_path, {"SOLDR_REMOTE_GATE_HOST": "explicit"})
+    _git(tmp_path, "commit", "--allow-empty", "-qm", "new change")
+    assert not push.prefer_client(tmp_path, {})

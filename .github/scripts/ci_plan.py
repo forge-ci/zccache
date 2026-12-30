@@ -83,6 +83,7 @@ class CiPlan:
     allow_lease: bool
     run_full: bool
     skip_lint: bool
+    queue_tests_only: bool
     run_tests: bool
     run_lint: bool
     run_dylint_libraries: bool
@@ -120,10 +121,11 @@ def compute_ci_plan(inp: CiPlanInput) -> CiPlan:
         or inp.event is CiEventKind.MERGE_GROUP
     )
     run_full = not is_closed_pr and not verified
-    run_tests = run_full or inp.event is CiEventKind.MERGE_GROUP
+    queue_tests_only = verified and inp.event is CiEventKind.MERGE_GROUP
+    run_tests = run_full or queue_tests_only
     run_lint = run_full and lint_lane_active
     run_dylint_libraries = run_full
-    run_cache_janitor = inp.event is not CiEventKind.PULL_REQUEST
+    run_cache_janitor = run_full and inp.event is not CiEventKind.PULL_REQUEST
     run_ci_summary = not is_closed_pr
 
     return CiPlan(
@@ -135,6 +137,7 @@ def compute_ci_plan(inp: CiPlanInput) -> CiPlan:
             and inp.pool_mode.strip().casefold() != "hosted"
             and bool(inp.pool_labels.strip() and inp.lease_class.strip())
         ),
+        queue_tests_only=queue_tests_only,
         run_tests=run_tests,
         run_full=run_full,
         skip_lint=verified,
