@@ -496,6 +496,8 @@ def test_dylint_product_pass_libraries_warm_fans_out_all_targets_in_one_wave(
     lock = threading.Lock()
 
     def fake_run(command, **kwargs):
+        # Soldr takes an exclusive library-store lock for every builder.
+        assert "--no-build" in command[: command.index("--")]
         with lock:
             target_dirs.add(kwargs["env"]["CARGO_TARGET_DIR"])
         # All 3 targets (host + Windows + macOS) must run concurrently in one wave.

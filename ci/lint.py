@@ -290,7 +290,7 @@ def _run_to_output(
         return result.returncode, out.read().decode("utf-8", errors="replace")
 
 
-def _dylint_command_prefix() -> list[str]:
+def _dylint_command_prefix(*, libraries_warm: bool = False) -> list[str]:
     """`soldr dylint` loading every library the workspace metadata declares.
 
     soldr and cargo-dylint resolve and build those libraries while soldr holds
@@ -299,7 +299,12 @@ def _dylint_command_prefix() -> list[str]:
     under that lock (zccache#2471). `--all` with metadata loads only declared
     libraries, not stale ones another checkout left in the shared store.
     """
-    return ["soldr", "dylint", "--all", "--fail-on-no-libraries", "--"]
+    # After a successful library build, take Soldr's shared reader lock
+    # instead of serializing every target behind an exclusive rebuild.
+    command = ["soldr", "dylint", "--all", "--fail-on-no-libraries"]
+    if libraries_warm:
+        command.append("--no-build")
+    return [*command, "--"]
 
 
 @dataclass(frozen=True)
@@ -378,7 +383,7 @@ def dylint_product_pass(
     if not targets:
         return 0
     capped = {**env, "DYLINT_RUSTFLAGS": "--cap-lints=warn"}
-    prefix = _dylint_command_prefix()
+    prefix = _dylint_command_prefix(libraries_warm=libraries_warm)
     keyed_findings: Counter[_DylintFindingKey] = Counter()
     if libraries_warm and len(targets) > 1:
         remaining = list(targets)
