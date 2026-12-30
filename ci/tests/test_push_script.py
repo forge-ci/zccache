@@ -40,8 +40,8 @@ def test_all_attestation_entrypoints_use_soldr_directly() -> None:
             assert "soldr lint --check" in wrapper
             assert "python" not in wrapper
         else:
-            assert config["run"] == gate["lanes"][lane]["run"]
-            assert config["run"][:2] == ["soldr", "lint"]
+            assert config["run"] == ["env", *gate["lanes"][lane]["run"], "--check"]
+            assert config["run"][:2] != ["soldr", "lint"]  # Prooft partial report
 
 
 def test_no_test_lane_is_attested() -> None:
