@@ -3,13 +3,13 @@
 #
 # Optional client-side accelerator before pushing from a clean committed tree:
 #
-#   ./push   (prooft --push: runs `soldr lint` via ci/push_gate.py + py-static)
+#   ./push   (prooft --push: runs `soldr lint` via lint + py-static)
 #
 # Plain `git push` and GitHub Web UI edits are always accepted (mode = "shadow",
 # GATE-003): unattested PRs run the single `ci.yml:lint` job (`soldr lint`) on
 # warm Dell runners; validly attested PRs skip `ci.yml:lint` in ~5 s.
 [gate]
-run = ["uv", "run", "--no-project", "--python", "3.13", "python", "ci/local_gate.py"]
+run = ["soldr", "lint", "--check"]
 mirrors = []
 setup-steps = ["actions/checkout", "astral-sh/setup-uv", "forge-ci/setup-soldr", "./.github/actions/wait-cache-pre-prune"]
 verify = "ci.yml:ci-mode"
@@ -41,7 +41,7 @@ covered-by = { "ci.yml:lint" = ["lint", "py-static"] }
 surfaces = [
   "ci.toml",
   "push",
-  "ci/push_gate.py",
+  "lint",
   "ci/lint.py",
   "ci/nextest_isolation_guard.sh",
   ".config/nextest.toml",

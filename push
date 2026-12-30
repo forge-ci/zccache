@@ -248,8 +248,21 @@ def main(
         if not should_bypass_remote(raw_argv, environ) and soldr_is_paired(environ):
             child_env.setdefault("SOLDR_REMOTE_BUILD", "1")
             child_env.pop("SOLDR_PORCELAIN", None)
-        os.execvpe(cmd[0], cmd, child_env)
+        started_ns = time.monotonic_ns()
+        result = subprocess.run(cmd, env=child_env, check=False).returncode
+        if result == 0 and not remote_passed:
+            record_duration("client", started_ns)
+        return result
 
+    def record_duration(route: str, started_ns: int) -> None:
+        try:
+            sample = root / ".cache" / f"attest-{route}-ns"
+            sample.parent.mkdir(exist_ok=True)
+            sample.write_text(str(time.monotonic_ns() - started_ns), encoding="ascii")
+        except OSError:
+            pass  # Advisory only. Timing cannot invalidate a proof.
+
+    remote_passed = False
     runner = _default_run if run_cmd is None else run_cmd
     handoff = _default_exec if exec_prooft is None else exec_prooft
 
@@ -260,14 +273,8 @@ def main(
             started_ns = time.monotonic_ns()
             code = runner(remote_gate_argv(remote_gate, root, environ))
             if code == 0:
-                try:
-                    sample = root / ".cache" / "attest-forge-ns"
-                    sample.parent.mkdir(exist_ok=True)
-                    sample.write_text(
-                        str(time.monotonic_ns() - started_ns), encoding="ascii"
-                    )
-                except OSError:
-                    pass  # Timing is advisory and cannot invalidate a verified proof.
+                remote_passed = True
+                record_duration("forge", started_ns)
             if code == EX_TEMPFAIL:
                 print(
                     "Dells unavailable or draining; falling back to local ./push",

@@ -399,7 +399,7 @@ def test_subprocess_push_exec_contract(tmp_path: Path) -> None:
     assert [e["tool"] for e in events] == ["uv", "uvx"]
 
     # Exit 1: propagates failure immediately without calling uvx/prooft.
-    proc, events = run_push([], {"FAKE_UV_RC": "1"})
+    proc, events = run_push([], {"FAKE_UV_RC": "1", "SOLDR_REMOTE_GATE_HOST": "auto"})
     assert proc.returncode == 1
     assert [e["tool"] for e in events] == ["uv"]
 

@@ -1412,7 +1412,6 @@ def main():
         and args
         and args[0]
         in {
-            "--ci-extras",
             "--clippy-hosted",
             "--dylint-only",
             "--dylint-fixture",

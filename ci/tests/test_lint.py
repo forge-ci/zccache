@@ -516,17 +516,11 @@ def test_dylint_product_pass_libraries_warm_fans_out_all_targets_in_one_wave(
     assert len(target_dirs) == 3
 
 
-def test_ci_extras_runs_all_waves_and_honors_skip_env(monkeypatch):
-    real_lint_ci_extras = lint.lint_ci_extras
+def test_ci_extras_cannot_be_skipped_by_legacy_env(monkeypatch):
     monkeypatch.setattr(lint, "validate_release_metadata", lambda: None)
     monkeypatch.setattr(lint.check_kernal_api_baseline, "check", lambda: [])
     monkeypatch.setenv("ZCCACHE_LINT_SKIP_EXTRA", "1")
     monkeypatch.setattr(lint.sys, "argv", ["lint", "--ci-extras"])
-    monkeypatch.setattr(lint, "lint_ci_extras", lambda: pytest.fail("should skip"))
-    assert lint.main() == 0
-
-    monkeypatch.setattr(lint, "lint_ci_extras", real_lint_ci_extras)
-    monkeypatch.delenv("ZCCACHE_LINT_SKIP_EXTRA", raising=False)
     ran = []
 
     def fake_run(command, **kwargs):
@@ -534,7 +528,7 @@ def test_ci_extras_runs_all_waves_and_honors_skip_env(monkeypatch):
         return SimpleNamespace(returncode=0, stdout="")
 
     monkeypatch.setattr(lint.subprocess, "run", fake_run)
-    assert lint.lint_ci_extras() == 0
+    assert lint.main() == 0
     ran_cmds = [shlex.join(cmd) for cmd, _ in ran]
     for expected in (
         "ci.lint --static-checks",

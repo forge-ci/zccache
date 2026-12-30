@@ -102,6 +102,12 @@ def test_ci_plan_decisions_and_cli(tmp_path: Path) -> None:
         "",
         True,
     )
+    configured = replace(writer, skip_lint=False, pool_labels="dell", lease_class="ci")
+    assert mod.compute_ci_plan(configured).allow_lease
+    assert not mod.compute_ci_plan(replace(configured, pool_mode="hosted")).allow_lease
+    assert not mod.compute_ci_plan(
+        replace(configured, head_repo="fork/zccache")
+    ).allow_lease
     fast = mod.compute_ci_plan(writer)
     assert not (
         fast.run_lint or fast.run_full or fast.run_tests or fast.run_dylint_libraries
@@ -185,6 +191,7 @@ def test_ci_plan_decisions_and_cli(tmp_path: Path) -> None:
     assert payload == {
         "is_main_push": False,
         "lease_eligible": True,
+        "allow_lease": False,
         "run_cache_janitor": True,
         "run_ci_summary": True,
         "run_dylint_libraries": True,

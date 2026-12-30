@@ -121,8 +121,8 @@ runs:
         # per-target. Without it, jobs sharing runner.os/runner.arch (e.g.
         # x86_64-unknown-linux-musl + aarch64-unknown-linux-musl both on
         # ubuntu-latest → runner.arch=X64) collide on `Unable to reserve cache`.
-        OS="${{ runner.os }}"
-        ARCH="${{ runner.arch }}"
+        OS="$RUNNER_OS"
+        ARCH="$RUNNER_ARCH"
         SHARED="${{ inputs.shared-key }}"
         if [ -n "$SHARED" ]; then
           PREFIX="zccache-${OS}-${ARCH}-${SHARED}"
@@ -175,13 +175,15 @@ runs:
     # Try binary download first (faster, no Python dependency), fall back to pip
     - name: Install zccache and start daemon
       shell: bash
+      env:
+        IS_WINDOWS: ${{ runner.os == 'Windows' }}
       run: |
         VERSION="${{ inputs.zccache-version }}"
         INSTALLED=false
 
         path_for_runner() {
           local dir="$1"
-          if [ "${{ runner.os }}" = "Windows" ]; then
+          if [ "$IS_WINDOWS" = "true" ]; then
             cygpath -w "$dir" 2>/dev/null || printf '%s\n' "$dir"
           else
             printf '%s\n' "$dir"
@@ -201,7 +203,7 @@ runs:
             return 1
           fi
 
-          if [ "${{ runner.os }}" = "Windows" ]; then
+          if [ "$IS_WINDOWS" = "true" ]; then
             local rustc_bin probe_out
             rustc_bin="$(rustup which rustc 2>/dev/null || command -v rustc || true)"
             if [ -n "$rustc_bin" ]; then
@@ -229,7 +231,7 @@ runs:
             --bin zccache-fp
 
           BIN_EXT=""
-          if [ "${{ runner.os }}" = "Windows" ]; then
+          if [ "$IS_WINDOWS" = "true" ]; then
             BIN_EXT=".exe"
           fi
           cp "$BUILD_DIR/release/zccache${BIN_EXT}" "$INSTALL_DIR/"
@@ -240,7 +242,7 @@ runs:
         fi
 
         # Try binary install on Linux/macOS (requires GitHub Releases to exist)
-        if [ "$INSTALLED" = "false" ] && [ "${{ runner.os }}" != "Windows" ]; then
+        if [ "$INSTALLED" = "false" ] && [ "$IS_WINDOWS" != "true" ]; then
           INSTALL_DIR="$HOME/.local/bin"
           mkdir -p "$INSTALL_DIR"
 
@@ -264,7 +266,7 @@ runs:
 
         # On Windows, prefer the native release zip over the PyPI console
         # script wrapper. The native exe is required for RUSTC_WRAPPER.
-        if [ "$INSTALLED" = "false" ] && [ "${{ runner.os }}" = "Windows" ]; then
+        if [ "$INSTALLED" = "false" ] && [ "$IS_WINDOWS" = "true" ]; then
           INSTALL_DIR="$HOME/.local/bin"
           export INSTALL_DIR
           mkdir -p "$INSTALL_DIR"
@@ -340,7 +342,7 @@ runs:
           if [ -n "$FOUND_DIR" ]; then
             add_install_dir_to_path "$FOUND_DIR"
             # Fix executable permissions (macOS PyPI bundles may lose +x)
-            if [ "${{ runner.os }}" != "Windows" ]; then
+            if [ "$IS_WINDOWS" != "true" ]; then
               chmod +x "$FOUND_DIR/zccache" 2>/dev/null || true
             fi
           fi

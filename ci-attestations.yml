@@ -13,7 +13,7 @@ version: 1
 lanes:
   lint:
     stage: lint
-    run: [uv, run, --no-project, --python, "3.13", python, ci/push_gate.py]
+    run: [bash, ./lint, --attest]
   py-static:
     stage: lint
     run: [soldr, lint, python]

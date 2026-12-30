@@ -69,6 +69,9 @@ class CiPlanInput:
     repository: str
     head_commit_message: str
     skip_lint: bool
+    pool_labels: str = ""
+    pool_mode: str = ""
+    lease_class: str = ""
 
 
 @dataclass(frozen=True)
@@ -77,6 +80,7 @@ class CiPlan:
 
     is_main_push: bool
     lease_eligible: bool
+    allow_lease: bool
     run_full: bool
     skip_lint: bool
     run_tests: bool
@@ -125,6 +129,12 @@ def compute_ci_plan(inp: CiPlanInput) -> CiPlan:
     return CiPlan(
         is_main_push=is_main_push,
         lease_eligible=lease_eligible,
+        allow_lease=(
+            lease_eligible
+            and run_full
+            and inp.pool_mode.strip().casefold() != "hosted"
+            and bool(inp.pool_labels.strip() and inp.lease_class.strip())
+        ),
         run_tests=run_tests,
         run_full=run_full,
         skip_lint=verified,
@@ -149,6 +159,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--head-repo", default="")
     parser.add_argument("--repository", default="")
     parser.add_argument("--head-commit-message", default="")
+    parser.add_argument("--pool-mode", default="")
+    parser.add_argument("--pool-labels", default="")
+    parser.add_argument("--lease-class", default="")
     parser.add_argument("--skip-lint", default="false")
     parser.add_argument("--github-output", default="")
     return parser
@@ -164,6 +177,9 @@ def main(argv: list[str] | None = None) -> int:
             head_repo=args.head_repo,
             repository=args.repository,
             head_commit_message=args.head_commit_message,
+            pool_labels=args.pool_labels,
+            pool_mode=args.pool_mode,
+            lease_class=args.lease_class,
             skip_lint=parse_bool_flag(args.skip_lint),
         )
     )

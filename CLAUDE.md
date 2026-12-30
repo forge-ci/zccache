@@ -91,7 +91,7 @@ heavy local lanes in that mode or claim a failed local gate passed. Apply the
 ./push
 ```
 
-Runs `soldr lint --check` (via `prooft --push` and `ci/push_gate.py`, owning
+Runs `soldr lint --check` (via `prooft --push` and `./lint --attest`, owning
 Rust fmt, pinned Python lint via `soldr lint python`, and `Cargo.toml`
 `[workspace.metadata.soldr.lint]` extras) on a clean committed feature branch,
 stamps and verifies HEAD, pushes with a lease, and opens a PR. Client-side
