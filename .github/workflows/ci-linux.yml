@@ -5,6 +5,10 @@ on:
   workflow_dispatch:
   workflow_call:
     inputs:
+      queue-tests-only:
+        description: Verified merge group running the Linux and Python test suites.
+        type: boolean
+        default: false
       priority-runner:
         description: Dispatcher-advertised priority labels as JSON, or empty for normal routing.
         type: string
@@ -61,6 +65,7 @@ jobs:
           --required-job "Linux / arm-musl / Check (linux-arm-musl)"
 
   cache-pre-prune:
+    if: ${{ !inputs.queue-tests-only }}
     name: Cache pre-prune barrier
     uses: ./.github/workflows/wait-cache-pre-prune.yml
     permissions:
@@ -70,6 +75,7 @@ jobs:
 
   # ci-plan: .github/scripts/linux_plan.py::LinuxPlan
   pool:
+    if: ${{ !inputs.queue-tests-only }}
     name: Check Dell dispatcher availability
     # The probe must run even when the Dell pool is unavailable.
     runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}
@@ -117,14 +123,15 @@ jobs:
 
   x86:
     needs: [cache-pre-prune, pool]
-    if: ${{ !cancelled() && needs.cache-pre-prune.result == 'success' }}
+    if: ${{ !cancelled() && !failure() }}
     uses: ./.github/workflows/ci-check.yml
     secrets: inherit # SOLDR_S3_CACHE_* for setup-soldr's S3 build cache
     with:
+      run_check: ${{ !inputs.queue-tests-only }}
       os: ubuntu-latest
       # The pool's runs-on JSON, or "ubuntu-latest"; `os` keeps naming the
       # lane (cache keys and Linux-only steps read it).
-      runner: ${{ fromJSON(needs.pool.outputs.plan || '{}').runs_on_json }}
+      runner: ${{ inputs.queue-tests-only && (inputs.priority-runner || '"ubuntu-latest"') || fromJSON(needs.pool.outputs.plan || '{}').runs_on_json }}
 
   arm:
     needs: [cache-pre-prune, pool]

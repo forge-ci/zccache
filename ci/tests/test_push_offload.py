@@ -84,6 +84,15 @@ def test_remote_offload_success_hands_off_to_prooft_push(
         ["uvx", "--from", push.PROOFT, "prooft", "--push", "--no-pr", "--base", "main"]
     ]
     assert capsys.readouterr().err == ""
+    client = repo_root / ".cache" / "attest-client-ns"
+    client.write_text("1", encoding="ascii")
+    (client.parent / "attest-forge-ns").write_text("20", encoding="ascii")
+    assert push.prefer_client(repo_root, {})
+    assert not push.prefer_client(repo_root, {"SOLDR_REMOTE_GATE_HOST": "pinned"})
+    client.write_text("21", encoding="ascii")
+    assert not push.prefer_client(repo_root, {})
+    client.write_text("unknown", encoding="ascii")
+    assert not push.prefer_client(repo_root, {})
 
 
 def test_remote_offload_exit_75_falls_back_to_local_prooft_push(
@@ -390,7 +399,7 @@ def test_subprocess_push_exec_contract(tmp_path: Path) -> None:
     assert [e["tool"] for e in events] == ["uv", "uvx"]
 
     # Exit 1: propagates failure immediately without calling uvx/prooft.
-    proc, events = run_push([], {"FAKE_UV_RC": "1"})
+    proc, events = run_push([], {"FAKE_UV_RC": "1", "SOLDR_REMOTE_GATE_HOST": "auto"})
     assert proc.returncode == 1
     assert [e["tool"] for e in events] == ["uv"]
 

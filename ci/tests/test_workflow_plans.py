@@ -16,7 +16,7 @@ import importlib.util
 import json
 import re
 import sys
-from dataclasses import FrozenInstanceError, fields, is_dataclass
+from dataclasses import FrozenInstanceError, fields, is_dataclass, replace
 from pathlib import Path
 from types import ModuleType
 
@@ -77,7 +77,7 @@ def test_ci_plan_decisions_and_cli(tmp_path: Path) -> None:
     with pytest.raises(FrozenInstanceError):
         setattr(pr_plan, "run_lint", False)
 
-    # Attested PR skips lint; fork PR is not lease eligible.
+    # A fork cannot use a writer proof even if given a positive flag.
     fork_attested = mod.compute_ci_plan(
         mod.CiPlanInput(
             event=mod.CiEventKind.PULL_REQUEST,
@@ -90,8 +90,39 @@ def test_ci_plan_decisions_and_cli(tmp_path: Path) -> None:
         )
     )
     assert fork_attested.lease_eligible is False
-    assert fork_attested.run_lint is False
+    assert fork_attested.run_lint is True
+    assert fork_attested.run_full is True
     assert fork_attested.run_cache_janitor is False
+    writer = mod.CiPlanInput(
+        mod.CiEventKind.PULL_REQUEST,
+        "refs/pull/7/merge",
+        mod.PullRequestAction.OTHER,
+        "org/repo",
+        "org/repo",
+        "",
+        True,
+    )
+    configured = replace(writer, skip_lint=False, pool_labels="dell", lease_class="ci")
+    assert mod.compute_ci_plan(configured).allow_lease
+    assert not mod.compute_ci_plan(replace(configured, pool_mode="hosted")).allow_lease
+    assert not mod.compute_ci_plan(
+        replace(configured, head_repo="fork/zccache")
+    ).allow_lease
+    fast = mod.compute_ci_plan(writer)
+    assert not (
+        fast.run_lint or fast.run_full or fast.run_tests or fast.run_dylint_libraries
+    )
+    assert fast.run_ci_summary
+    queue = mod.compute_ci_plan(replace(writer, event=mod.CiEventKind.MERGE_GROUP))
+    assert queue.run_tests and queue.run_ci_summary
+    assert not (queue.run_full or queue.run_lint or queue.run_dylint_libraries)
+    jobs = yaml.safe_load((WORKFLOWS_DIR / "ci.yml").read_text())["jobs"]
+    for job in ("msrv", "miss-overhead", "reflink-e2e", "msvc-cl-cache"):
+        assert ".run_full" in jobs[job]["if"]
+    for job in ("pool-dylint-libraries", "dylint-libraries"):
+        assert ".run_dylint_libraries" in jobs[job]["if"]
+    for job in ("linux", "python-tests", "cache-pre-prune", "select-pool"):
+        assert ".run_tests" in jobs[job]["if"]
 
     # Closed PR disables lint, dylint-libraries, and ci-summary.
     closed = mod.compute_ci_plan(
@@ -160,9 +191,13 @@ def test_ci_plan_decisions_and_cli(tmp_path: Path) -> None:
     assert payload == {
         "is_main_push": False,
         "lease_eligible": True,
+        "allow_lease": False,
         "run_cache_janitor": True,
         "run_ci_summary": True,
         "run_dylint_libraries": True,
+        "run_full": True,
+        "skip_lint": False,
+        "run_tests": True,
         "run_lint": True,
     }
 

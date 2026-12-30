@@ -36,22 +36,26 @@ env:
 
 jobs:
   linux:
+    if: ${{ fromJSON(needs.ci-mode.outputs.plan || '{}').run_tests }}
     name: Linux
-    needs: [select-pool, ci-mode]
+    needs: [select-pool, ci-mode, cache-pre-prune]
     permissions:
       actions: read
       contents: read
       pull-requests: read
     uses: ./.github/workflows/ci-linux.yml
     with:
-      priority-runner: ${{ needs.select-pool.outputs.priority }}
+      queue-tests-only: ${{ !fromJSON(needs.ci-mode.outputs.plan || '{}').run_full }}
+      priority-runner: ${{ vars.FORGE_POOL_MODE != 'hosted' && needs.cache-pre-prune.outputs.pool-unavailable != 'true' && (needs.select-pool.outputs.priority || vars.FORGE_POOL_LABELS) || '' }}
     secrets: inherit
 
   python-tests:
+    if: ${{ fromJSON(needs.ci-mode.outputs.plan || '{}').run_tests }}
     name: Python Tests
-    needs: [select-pool, ci-mode]
+    needs: [select-pool, ci-mode, cache-pre-prune]
     uses: ./.github/workflows/python-tests.yml
     with:
+      queue-tests-only: ${{ !fromJSON(needs.ci-mode.outputs.plan || '{}').run_full }}
       priority-runner: ${{ needs.select-pool.outputs.priority }}
     secrets: inherit
 
@@ -80,7 +84,8 @@ jobs:
 
   # GEN-034: Select the merge-queue priority lane for shared Dell jobs.
   select-pool:
-    if: ${{ github.event.action != 'closed' }}
+    needs: [ci-mode]
+    if: ${{ fromJSON(needs.ci-mode.outputs.plan || '{}').run_tests }}
     name: Select runner pool
     runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-24.04' }}
     timeout-minutes: 2
@@ -116,7 +121,7 @@ jobs:
       pull-requests: read
     outputs:
       plan: ${{ steps.plan.outputs.plan }}
-      skip_lint: ${{ steps.gate.outputs.skip_lint }}
+      skip_lint: ${{ fromJSON(steps.plan.outputs.plan || '{}').skip_lint }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -145,6 +150,9 @@ jobs:
       - name: Compute typed CI workflow plan
         id: plan
         env:
+          POOL_MODE: ${{ vars.FORGE_POOL_MODE }}
+          POOL_LABELS: ${{ vars.FORGE_POOL_LABELS }}
+          LEASE_CLASS: ${{ vars.FORGE_POOL_LEASE_CLASS }}
           HEAD_COMMIT_MSG: ${{ github.event.head_commit.message }}
         run: >-
           python3 .github/scripts/ci_plan.py
@@ -153,12 +161,16 @@ jobs:
           --action "${{ github.event.action }}"
           --head-repo "${{ github.event.pull_request.head.repo.full_name }}"
           --repository "${{ github.repository }}"
+          --pool-mode "$POOL_MODE"
+          --pool-labels "$POOL_LABELS"
+          --lease-class "$LEASE_CLASS"
           --head-commit-message "$HEAD_COMMIT_MSG"
           --skip-lint "${{ steps.gate.outputs.skip_lint }}"
           --github-output "$GITHUB_OUTPUT"
 
   cache-pre-prune:
-    if: ${{ github.event.action != 'closed' }}
+    needs: [ci-mode]
+    if: ${{ fromJSON(needs.ci-mode.outputs.plan || '{}').run_tests }}
     name: Cache pre-prune barrier
     uses: ./.github/workflows/wait-cache-pre-prune.yml
     with:
@@ -191,7 +203,7 @@ jobs:
     steps:
       - name: Reserve a leased Dell runner or fall back to hosted
         id: select
-        if: ${{ vars.FORGE_POOL_LABELS != '' && vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LEASE_CLASS != '' && needs.cache-pre-prune.outputs.pool-unavailable != 'true' && fromJSON(needs.ci-mode.outputs.plan || '{}').lease_eligible }}
+        if: ${{ fromJSON(needs.ci-mode.outputs.plan || '{}').allow_lease && needs.cache-pre-prune.outputs.pool-unavailable != 'true' }}
         continue-on-error: true
         timeout-minutes: 3
         uses: forge-ci/ci.yml/actions/pool-select@837ae7f3ed55d1aaa74044601a62842845400d67
@@ -235,7 +247,7 @@ jobs:
         # the small /run tmpfs onto setup-soldr's persistent disk root.
         run: uv run --no-project python ci/node_cache_domain.py acquire --target x86_64-unknown-linux-gnu --runner-temp "${{ runner.temp }}" --workspace "$GITHUB_WORKSPACE" && printf 'SETUP_SOLDR_SOLDR_URL=\nSETUP_SOLDR_SOLDR_SHA256=\nSETUP_SOLDR_SOLDR_VERSION=\n' >> "$GITHUB_ENV" && { [[ "${RUSTUP_HOME:-}" != /run/* && -z "${FORGE_PERSISTENT_RUSTUP_HOME:-}" ]] || printf 'RUSTUP_HOME=\nSETUP_SOLDR_PUBLIC_RUSTUP_READ_ONLY=\nFORGE_PERSISTENT_RUSTUP_HOME=\n' >> "$GITHUB_ENV"; }
       - id: setup-soldr
-        uses: forge-ci/setup-soldr@5ec869715f2363846d7b35e6ed4340f6cb4caa5d # setup-soldr#753
+        uses: forge-ci/setup-soldr@dev # ci-lint: allow RUST-045 Track the Soldr dev channel uniformly during the cache rollout.
         env:
           # This job installs Rust components/targets after setup. Use writable Rustup.
           RUSTUP_TOOLCHAIN: "1.100.1"
@@ -274,15 +286,17 @@ jobs:
           sed -n 's/^soldr: dylint prepare: tool bin dir //p' "$RUNNER_TEMP/dylint-prepare.log" >> "$GITHUB_PATH"
           soldr rustup component add rustfmt clippy
           soldr rustup toolchain install nightly-2026-11-13 \
-            --component llvm-tools-preview \
+            --component clippy --component llvm-tools-preview \
             --component rust-src \
             --component rustc-dev \
             --target x86_64-unknown-linux-gnu \
             --target x86_64-pc-windows-msvc \
             --target aarch64-apple-darwin \
             --profile minimal
+          # Bind the broker to the selected node cache before external lint tools request capacity.
+          soldr daemon start
       - name: Run soldr lint
-        run: soldr lint --check --host-only
+        run: soldr lint --check
       - name: Release forge node cache slot
         if: always()
         timeout-minutes: 3
@@ -311,7 +325,7 @@ jobs:
     steps:
       - name: Reserve a leased Dell runner or fall back to hosted
         id: select
-        if: ${{ vars.FORGE_POOL_LABELS != '' && vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LEASE_CLASS != '' && needs.cache-pre-prune.outputs.pool-unavailable != 'true' && fromJSON(needs.ci-mode.outputs.plan || '{}').lease_eligible }}
+        if: ${{ fromJSON(needs.ci-mode.outputs.plan || '{}').allow_lease && needs.cache-pre-prune.outputs.pool-unavailable != 'true' }}
         continue-on-error: true
         timeout-minutes: 3
         uses: forge-ci/ci.yml/actions/pool-select@837ae7f3ed55d1aaa74044601a62842845400d67
@@ -329,7 +343,7 @@ jobs:
   dylint-libraries:
     name: Dylint library tests
     needs: [cache-pre-prune, ci-mode, pool-dylint-libraries]
-    if: ${{ !cancelled() && needs.cache-pre-prune.result == 'success' }}
+    if: ${{ !cancelled() && fromJSON(needs.ci-mode.outputs.plan || '{}').run_dylint_libraries }}
     runs-on: ${{ fromJSON(needs.pool-dylint-libraries.outputs.runs-on || '"ubuntu-24.04"') }}
     timeout-minutes: 35
     env:
@@ -349,7 +363,7 @@ jobs:
         # zccache#2433: same patched soldr + persistent disk RUSTUP_HOME policy as `lint`.
         run: uv run --no-project python ci/node_cache_domain.py acquire --target x86_64-unknown-linux-gnu --runner-temp "${{ runner.temp }}" --workspace "$GITHUB_WORKSPACE" && printf 'SETUP_SOLDR_SOLDR_URL=\nSETUP_SOLDR_SOLDR_SHA256=\nSETUP_SOLDR_SOLDR_VERSION=\n' >> "$GITHUB_ENV" && { [[ "${RUSTUP_HOME:-}" != /run/* && -z "${FORGE_PERSISTENT_RUSTUP_HOME:-}" ]] || printf 'RUSTUP_HOME=\nSETUP_SOLDR_PUBLIC_RUSTUP_READ_ONLY=\nFORGE_PERSISTENT_RUSTUP_HOME=\n' >> "$GITHUB_ENV"; }
       - id: setup-soldr
-        uses: forge-ci/setup-soldr@5ec869715f2363846d7b35e6ed4340f6cb4caa5d # setup-soldr#753
+        uses: forge-ci/setup-soldr@dev # ci-lint: allow RUST-045 Track the Soldr dev channel uniformly during the cache rollout.
         env:
           # This job installs Rust components after setup. Use writable Rustup.
           RUSTUP_TOOLCHAIN: "1.100.1"
@@ -382,7 +396,7 @@ jobs:
         if: env.FORGE_NODE_CACHE_HELD == '1' && env.FORGE_NODE_CACHE_WARM != '1'
         run: uv run --no-project python ci/node_cache_domain.py attach-dylint --runner-temp "${{ runner.temp }}" --workspace "$GITHUB_WORKSPACE"
       - name: Install Dylint nightly toolchain
-        run: soldr rustup toolchain install nightly-2026-11-13 --component llvm-tools-preview --component rust-src --component rustc-dev --profile minimal
+        run: soldr rustup toolchain install nightly-2026-11-13 --component clippy --component llvm-tools-preview --component rust-src --component rustc-dev --profile minimal
       - name: Test every Dylint library
         run: uv run --no-project python -m ci.lint --dylint-libraries-run
       - name: Release forge node cache slot
@@ -394,6 +408,7 @@ jobs:
         run: uv run --no-project python ci/node_cache_domain.py release --runner-temp "${{ runner.temp }}"
 
   msrv:
+    if: ${{ fromJSON(needs.ci-mode.outputs.plan || '{}').run_full }}
     env: # setup-soldr#629: S3 remote build cache credentials
       SOLDR_S3_CACHE_ACCESS_KEY: ${{ secrets.SOLDR_S3_CACHE_ACCESS_KEY }}
       SOLDR_S3_CACHE_SECRET_KEY: ${{ secrets.SOLDR_S3_CACHE_SECRET_KEY }}
@@ -425,7 +440,7 @@ jobs:
               *) echo "ZCCACHE_CACHE_DIR=$SOLDR_CACHE_DIR/cache/zccache" >> "$GITHUB_ENV" ;;
             esac
           fi
-      - uses: forge-ci/setup-soldr@5ec869715f2363846d7b35e6ed4340f6cb4caa5d # setup-soldr#753
+      - uses: forge-ci/setup-soldr@dev # ci-lint: allow RUST-045 Track the Soldr dev channel uniformly during the cache rollout.
         with:
           s3-bucket: forge-ci-cache # setup-soldr#629 S3 remote build cache
           s3-endpoint: sfo3.digitaloceanspaces.com
@@ -467,6 +482,7 @@ jobs:
           soldr cargo test -p zccache-cli-core --features download-client --lib -- download_client::artifact::lock::
 
   reflink-e2e:
+    if: ${{ fromJSON(needs.ci-mode.outputs.plan || '{}').run_full }}
     name: Reflink e2e
     needs: [cache-pre-prune, ci-mode]
     # ZCCACHE_MODE on a real btrfs volume: parent/child worktree hits per
@@ -475,6 +491,7 @@ jobs:
     secrets: inherit # SOLDR_S3_CACHE_* for setup-soldr's S3 build cache
 
   miss-overhead:
+    if: ${{ fromJSON(needs.ci-mode.outputs.plan || '{}').run_full }}
     env: # setup-soldr#629: S3 remote build cache credentials
       SOLDR_S3_CACHE_ACCESS_KEY: ${{ secrets.SOLDR_S3_CACHE_ACCESS_KEY }}
       SOLDR_S3_CACHE_SECRET_KEY: ${{ secrets.SOLDR_S3_CACHE_SECRET_KEY }}
@@ -500,7 +517,7 @@ jobs:
               *) echo "ZCCACHE_CACHE_DIR=$SOLDR_CACHE_DIR/cache/zccache" >> "$GITHUB_ENV" ;;
             esac
           fi
-      - uses: forge-ci/setup-soldr@5ec869715f2363846d7b35e6ed4340f6cb4caa5d # setup-soldr#753
+      - uses: forge-ci/setup-soldr@dev # ci-lint: allow RUST-045 Track the Soldr dev channel uniformly during the cache rollout.
         with:
           s3-bucket: forge-ci-cache # setup-soldr#629 S3 remote build cache
           s3-endpoint: sfo3.digitaloceanspaces.com
@@ -537,6 +554,7 @@ jobs:
   # in MSVC cl.exe caching (e.g. a flag misclassified as a side output, which
   # made zccache cache nothing for CMake/MSVC projects) fails a PR.
   msvc-cl-cache:
+    if: ${{ fromJSON(needs.ci-mode.outputs.plan || '{}').run_full }}
     name: MSVC cl.exe cache
     needs: [cache-pre-prune, ci-mode]
     runs-on: windows-latest
@@ -545,7 +563,7 @@ jobs:
       - uses: actions/checkout@v6
       - name: Wait for current-main cache pre-prune
         uses: ./.github/actions/wait-cache-pre-prune
-      - uses: forge-ci/setup-soldr@5ec869715f2363846d7b35e6ed4340f6cb4caa5d # setup-soldr#753
+      - uses: forge-ci/setup-soldr@dev # ci-lint: allow RUST-045 Track the Soldr dev channel uniformly during the cache rollout.
         with:
           job-status: ${{ job.status }} # setup-soldr#559: a failed job saves no build outputs
           cook-delta: false # per-commit delta layer off (setup-soldr#528)
@@ -640,7 +658,7 @@ jobs:
     # !cancelled(), not always(): a cancelled run (superseded push, merged PR)
     # has nobody to report to, and its summary would still queue for a Dell
     # runner and pin the PR's concurrency group (gh-runner#1674).
-    if: ${{ !cancelled() && fromJSON(needs.ci-mode.outputs.plan || '{}').run_ci_summary }}
+    if: ${{ !cancelled() && github.event.action != 'closed' }}
     # forge-quick (hosted fallback): it only reads the job list, and it is
     # created last, so on forge-pool it waited hours behind builds (#2502).
     runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-24.04' }}
@@ -649,11 +667,18 @@ jobs:
       contents: read
       actions: read
     steps:
+      - name: Require a successful planning decision
+        if: needs.ci-mode.result != 'success' || !fromJSON(needs.ci-mode.outputs.plan || '{}').run_ci_summary
+        run: exit 1
+      # Verified PRs have no reusable jobs to inspect. Every test-bearing
+      # run still audits the full job list, including cancelled children.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ fromJSON(needs.ci-mode.outputs.plan || '{}').run_tests }}
         with:
           sparse-checkout: ci
           persist-credentials: false
       - name: Aggregate job conclusions
+        if: ${{ fromJSON(needs.ci-mode.outputs.plan || '{}').run_tests }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -m ci.ci_summary

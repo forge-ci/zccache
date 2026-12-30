@@ -160,7 +160,7 @@ class SummaryNeedsEveryJobTest(unittest.TestCase):
         # Survives upstream failure; skips only cancelled and closing-PR runs.
         self.assertEqual(
             summary["if"],
-            "${{ !cancelled() && fromJSON(needs.ci-mode.outputs.plan || '{}').run_ci_summary }}",
+            "${{ !cancelled() && github.event.action != 'closed' }}",
         )
 
 

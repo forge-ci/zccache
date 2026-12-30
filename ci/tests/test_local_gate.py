@@ -49,7 +49,8 @@ def test_ci_lint_pin_is_the_same_everywhere() -> None:
 def test_unified_lint_job_runs_soldr_lint_and_local_gate_lanes_are_wired() -> None:
     """#622 / #2433 / #775: single `lint` job runs `soldr lint`; local_gate lanes stay consistent."""
     block = _job_block("ci.yml", "lint")
-    assert "soldr lint --check --host-only" in block
+    assert "soldr lint --check" in block
+    assert block.index("soldr daemon start") < block.index("soldr lint --check")
     assert {c.lane for c in local_gate.checks()} == set(local_gate.LANES)
     py_checks = [c.argv for c in local_gate.checks() if c.lane == "py-static"]
     assert py_checks == [
@@ -405,3 +406,26 @@ def test_gate_image_installs_the_latest_soldr() -> None:
     assert re.search(r"uv tool install [^&]*\bsoldr(?=\s|$)", instructions)
     pinned = r"SOLDR_(VERSION|SHA256)|\bsoldr\s*(\[[^]]*\])?\s*[=<>~!@]|soldr/releases/download"
     assert not re.search(pinned, instructions)
+
+
+def test_compile_summary_counts_colored_prebuild_and_test(tmp_path: Path) -> None:
+    import subprocess
+
+    block = _job_block("ci-check.yml", "test")
+    script = block.split("missing denominator as a perfect cache hit rate.", 1)[1]
+    script = script.split("          if [ $status", 1)[0]
+    (tmp_path / "test-output.txt").write_text("soldr: cache 1 HIT, 0 MISS\n")
+    (tmp_path / "prebuild-output.txt").write_text(
+        "soldr: cache \x1b[32m0 HIT\x1b[0m, \x1b[33m411 MISS\x1b[0m\n"
+    )
+    summary = tmp_path / "summary"
+    subprocess.run(
+        ["bash", "-c", script],
+        cwd=tmp_path,
+        env=_env.child_env(values={EnvKey.GITHUB_STEP_SUMMARY: str(summary)}),
+        check=True,
+        timeout=10,
+    )
+    assert "1 hits, 411 misses" in summary.read_text()
+    assert "::warning::" in summary.read_text()
+    assert "env.FORGE_NODE_CACHE != '1'" in block

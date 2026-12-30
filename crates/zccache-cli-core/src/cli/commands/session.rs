@@ -614,7 +614,10 @@ fn cold_skip_warning(
 }
 
 fn percentage(part: u64, total: u64) -> Option<f64> {
-    (total > 0).then(|| part as f64 / total as f64 * 100.0)
+    if total == 0 {
+        return None;
+    }
+    Some(part as f64 / total as f64 * 100.0)
 }
 
 fn summary_verbose_env() -> bool {

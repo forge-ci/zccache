@@ -8,7 +8,8 @@ filter, or made non-blocking again without a test failing.
 It does not care *which* workflow hosts the job, so the consolidation of
 standalone PR workflows into `ci.yml` (#1639) can move it freely: a workflow
 counts if a `pull_request` trigger reaches it directly or through an
-unconditional `uses: ./.github/workflows/<file>` call chain.
+unconditional call chain or the typed run_tests gate. Every merge group
+runs the suite, even when an attested PR deferred it to the queue.
 """
 
 from __future__ import annotations
@@ -59,7 +60,14 @@ def pr_reachable_workflows(workflows_dir: Path) -> set[str]:
         caller = loaded[frontier.pop()]
         for job in (caller.get("jobs") or {}).values():
             uses = job.get("uses", "")
-            if not uses.startswith("./.github/workflows/") or "if" in job:
+            queue_tests = (
+                "merge_group" in _triggers(caller)
+                and job.get("if")
+                == "${{ fromJSON(needs.ci-mode.outputs.plan || '{}').run_tests }}"
+            )
+            if not uses.startswith("./.github/workflows/") or (
+                "if" in job and not queue_tests
+            ):
                 continue
             callee = uses.rsplit("/", 1)[1]
             if (

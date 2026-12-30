@@ -19,9 +19,9 @@ def test_single_soldr_lint_job_replaces_sharded_dylint_and_clippy_jobs():
         "fromJSON(needs.pool-lint.outputs.runs-on || '\"ubuntu-24.04\"')" in job
     )  # zccache#2360 leased runner + GEN-043f fallback
     assert "fromJSON(needs.ci-mode.outputs.plan || '{}').run_lint" in job
-    assert "forge-ci/setup-soldr@5ec869715f2363846d7b35e6ed4340f6cb4caa5d" in job
+    assert "forge-ci/setup-soldr@dev" in job
     assert "soldr dylint prepare" in job
-    assert "soldr lint --check --host-only" in job
+    assert "soldr lint --check" in job
     for retired in (
         "\n  fmt:\n",
         "\n  docs:\n",
@@ -46,7 +46,7 @@ def test_ci_lint_job_installs_targets_for_every_os_and_proves_fixture():
     job = workflow.split("\n  lint:\n", 1)[1].split("\n  dylint-libraries:\n", 1)[0]
     for target in lint.DYLINT_OS_TARGETS.values():
         assert f"--target {target}" in job
-    assert "soldr lint --check --host-only" in job
+    assert "soldr lint --check" in job
     cargo = (lint.SCRIPT_DIR / "Cargo.toml").read_text(encoding="utf-8")
     assert '"--ci-extras"' in cargo
     extras = [shlex.join(cmd) for _, cmd in lint.CI_EXTRAS]
@@ -96,6 +96,10 @@ def test_dylint_libraries_job_remains_in_ci_with_pinned_nightly():
     ]
     assert "ci.lint --dylint-libraries-run" in libs_job
     assert "dylint-toolchain: nightly-2026-11-13" in libs_job
+    for manifest in (lint.SCRIPT_DIR / "dylints").glob("*/Cargo.toml"):
+        text = manifest.read_text(encoding="utf-8")
+        assert 'dylint_linting = "=6.6.0"' in text
+        assert 'dylint_testing = "=6.6.0"' in text
     assert 'export PATH="${CARGO_HOME}/bin:${PATH}"' not in libs_job
     assert '$(dirname "${RUSTC}")' not in libs_job
 
@@ -333,6 +337,7 @@ def test_clippy_hosted_runs_hosted_features_and_spawn_ownership(monkeypatch):
         [
             [
                 "cargo",
+                f"+{lint.DYLINT_TOOLCHAIN}",
                 "clippy",
                 "--workspace",
                 "--all-targets",
@@ -344,6 +349,7 @@ def test_clippy_hosted_runs_hosted_features_and_spawn_ownership(monkeypatch):
             ],
             [
                 "cargo",
+                f"+{lint.DYLINT_TOOLCHAIN}",
                 "clippy",
                 "-p",
                 "zccache-daemon-core",
@@ -393,8 +399,8 @@ def test_lint_job_uses_pinned_forge_ci_setup_soldr():
     )
     start = workflow.split("\n  lint:\n", 1)[1]
     block = re.split(r"\n  \S", start, maxsplit=1)[0]
-    assert "forge-ci/setup-soldr@5ec869715f2363846d7b35e6ed4340f6cb4caa5d" in block
-    assert "soldr lint --check --host-only" in block
+    assert "forge-ci/setup-soldr@dev" in block
+    assert "soldr lint --check" in block
 
 
 @pytest.mark.parametrize(
@@ -510,17 +516,11 @@ def test_dylint_product_pass_libraries_warm_fans_out_all_targets_in_one_wave(
     assert len(target_dirs) == 3
 
 
-def test_ci_extras_runs_all_waves_and_honors_skip_env(monkeypatch):
-    real_lint_ci_extras = lint.lint_ci_extras
+def test_ci_extras_cannot_be_skipped_by_legacy_env(monkeypatch):
     monkeypatch.setattr(lint, "validate_release_metadata", lambda: None)
     monkeypatch.setattr(lint.check_kernal_api_baseline, "check", lambda: [])
     monkeypatch.setenv("ZCCACHE_LINT_SKIP_EXTRA", "1")
     monkeypatch.setattr(lint.sys, "argv", ["lint", "--ci-extras"])
-    monkeypatch.setattr(lint, "lint_ci_extras", lambda: pytest.fail("should skip"))
-    assert lint.main() == 0
-
-    monkeypatch.setattr(lint, "lint_ci_extras", real_lint_ci_extras)
-    monkeypatch.delenv("ZCCACHE_LINT_SKIP_EXTRA", raising=False)
     ran = []
 
     def fake_run(command, **kwargs):
@@ -528,13 +528,13 @@ def test_ci_extras_runs_all_waves_and_honors_skip_env(monkeypatch):
         return SimpleNamespace(returncode=0, stdout="")
 
     monkeypatch.setattr(lint.subprocess, "run", fake_run)
-    assert lint.lint_ci_extras() == 0
+    assert lint.main() == 0
     ran_cmds = [shlex.join(cmd) for cmd, _ in ran]
     for expected in (
         "ci.lint --static-checks",
         "ci.lint --docs",
-        "ci.lint --clippy-hosted",
-        "ci.lint --dylint-only --pass product",
+        "ci.lint --clippy-hosted --all-platforms",
+        "ci.lint --dylint-only --pass product --all-platforms",
         "ci.lint --dylint-fixture",
     ):
         assert any(expected in cmd for cmd in ran_cmds), expected

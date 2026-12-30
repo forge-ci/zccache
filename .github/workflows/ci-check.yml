@@ -61,7 +61,7 @@ jobs:
               *) echo "ZCCACHE_CACHE_DIR=$SOLDR_CACHE_DIR/cache/zccache" >> "$GITHUB_ENV" ;;
             esac
           fi
-      - uses: forge-ci/setup-soldr@5ec869715f2363846d7b35e6ed4340f6cb4caa5d # setup-soldr#746
+      - uses: forge-ci/setup-soldr@dev # ci-lint: allow RUST-045 Track the Soldr dev channel uniformly during the cache rollout.
         with:
           s3-bucket: forge-ci-cache # setup-soldr#629 S3 remote build cache
           s3-endpoint: sfo3.digitaloceanspaces.com
@@ -148,7 +148,7 @@ jobs:
             esac
           fi
       - id: soldr
-        uses: forge-ci/setup-soldr@5ec869715f2363846d7b35e6ed4340f6cb4caa5d # setup-soldr#746
+        uses: forge-ci/setup-soldr@dev # ci-lint: allow RUST-045 Track the Soldr dev channel uniformly during the cache rollout.
         with:
           s3-bucket: forge-ci-cache # setup-soldr#629 S3 remote build cache
           s3-endpoint: sfo3.digitaloceanspaces.com
@@ -202,9 +202,11 @@ jobs:
       # entry instead of sharing the empty-flag one with check/clippy.
       # Linux x64 only (#1852): the arm64 leg added a 277 MB cook base that
       # pushed the lock-transition forecast over the 9.2 GB pre-prune target.
+      # A Dell node already restores the test store. Its cook compiled 425
+      # dependencies with zero reuse by the following 411-unit test build.
       - name: Cook test dependencies
-        if: inputs.os == 'ubuntu-latest'
-        uses: forge-ci/setup-soldr/cook@5ec869715f2363846d7b35e6ed4340f6cb4caa5d # setup-soldr#746
+        if: inputs.os == 'ubuntu-latest' && env.FORGE_NODE_CACHE != '1'
+        uses: forge-ci/setup-soldr/cook@dev # ci-lint: allow RUST-045 Track the Soldr dev channel uniformly during the cache rollout.
         env:
           SOLDR_CACHE_DIR: ${{ env.ZCCACHE_TEST_CACHE_DIR }}
           # Keep ZCCACHE_CACHE_DIR inside the isolated SOLDR_CACHE_DIR so
@@ -227,6 +229,7 @@ jobs:
       # cost ~4m of Windows CI time per run (issue #106). Full integration
       # coverage is provided by the `integration` workflow on Linux.
       - name: Build test binaries
+        if: inputs.run_check || inputs.os != 'ubuntu-latest'
         # Compile-only (`--no-run`) against the same isolated cache the Test
         # step uses, so the Test step only runs. No test executes
         # here, so CARGO_BUILD_JOBS/SOLDR_JOBS stay unset: the build uses
@@ -247,7 +250,7 @@ jobs:
           ZCCACHE_CACHE_TEST_BINS: ${{ inputs.os == 'ubuntu-latest' && '1' || '0' }}
         run: |
           unset ZCCACHE_CACHE_DIR
-          soldr cargo test --workspace --lib --bins --no-fail-fast --no-run
+          soldr cargo test --workspace --lib --bins --no-fail-fast --no-run 2>&1 | tee prebuild-output.txt
       - name: Test
         shell: bash
         env:
@@ -263,10 +266,32 @@ jobs:
           unset ZCCACHE_CACHE_DIR
           echo "Using isolated test SOLDR_CACHE_DIR=$SOLDR_CACHE_DIR"
           start=$SECONDS
-          soldr cargo test --workspace --lib --bins --no-fail-fast -- --quiet 2>&1 | tee test-output.txt
+          if [[ "${{ inputs.os }}" == ubuntu-latest && "${{ inputs.run_check }}" == false ]]; then
+            # The verified queue runs one compile + test invocation. Keep
+            # the existing isolated store and admit linked test binaries.
+            unset CARGO_BUILD_JOBS SOLDR_JOBS
+            export ZCCACHE_CACHE_TEST_BINS=1
+            soldr cargo nextest run --workspace --lib --bins --profile ci --no-fail-fast 2>&1 | tee test-output.txt
+          else
+            soldr cargo test --workspace --lib --bins --no-fail-fast -- --quiet 2>&1 | tee test-output.txt
+          fi
           status=${PIPESTATUS[0]}
           dur=$((SECONDS - start))
           echo "- **${{ inputs.os }} / Test**: ${dur}s" >> "$GITHUB_STEP_SUMMARY"
+
+          # A verdict hit can avoid compilation entirely. Never count a
+          # missing denominator as a perfect cache hit rate.
+          logs=(test-output.txt)
+          if [[ -f prebuild-output.txt ]]; then logs+=(prebuild-output.txt); fi
+          awk '{ gsub(/\033\[[0-9;]*m/, "") }
+          /soldr: cache [0-9]+ HIT, [0-9]+ MISS/ {
+            for (i=1; i<=NF; i++) if ($i=="HIT,") { h+=$(i-1); m+=$(i+1) }
+          } END {
+            if (h+m) {
+              printf "Compile cache: %.2f%% (%d hits, %d misses)\n", 100*h/(h+m), h, m
+              if (h < 99*m) print "::warning::Compile cache below 99% — investigate cache reuse"
+            } else print "No measured compile cache requests"
+          }' "${logs[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
 
           if [ $status -ne 0 ]; then
             {

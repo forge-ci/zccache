@@ -99,7 +99,7 @@ sevenz-rust = { package = "sevenz-rust2", version = "0.22.2" }
 # Exact pin: kernal-api is below 1.0, so every consumer pins the same published
 # release (kernal-api COMPATIBILITY.md). 0.1.26 adds automatic APE loading
 # for compiler spawns; no local path or patch override remains.
-kernal-api = { version = "=0.1.48", default-features = false }
+kernal-api = { version = "=0.1.50", default-features = false }
 zccache = { path = "crates/zccache" }
 zccache-artifact = { path = "crates/zccache-artifact" }
 zccache-audit = { path = "crates/zccache-audit" }
@@ -147,7 +147,7 @@ libraries = [{ path = "dylints/*" }]
 # built-in default-feature `clippy` and host-only `dylint` are omitted because
 # `ci.lint --ci-extras` runs their strict additive supersets once each in
 # parallel: hosted+product Clippy (`--all-targets` + spawn ownership),
-# all-3-OS product-feature Dylint (Linux/Windows/macOS; additive superset of
+# all-platform product-feature Dylint (Linux/Windows/macOS; additive superset of
 # default features since no product feature is negated by
 # `#[cfg(not(feature = ...))]`), per-OS Dylint fixture proof, rustdoc, and
 # static policy checks.

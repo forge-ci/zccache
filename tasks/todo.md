@@ -2006,5 +2006,8 @@ Review: private snapshots now retire through the existing staging sweeper on eve
 - [ ] Drain coalesced checkpoint barriers before save, snapshot publication, and shutdown.
 - [ ] Validate hot-path behavior, checkpoint recovery, and the local performance gate.
 
+## Attested CI latency (Soldr #5886, #5892, #5902)
+- Verify all targets and both languages before issuing proof. Keep unverified fallback. Separate verified PR, queue tests and full main. Adopt setup-soldr dev, check cache telemetry and measure real event times.
+
 ## #2539 daemon fingerprint membership
 - Reproduce missed additions without callbacks and over IPC. Verify filtered membership off-shard, test races and scan errors, lint and publish draft.

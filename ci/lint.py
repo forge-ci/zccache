@@ -681,7 +681,11 @@ def lint_dylint_only(pass_name: str = "all", *, all_platforms: bool = False):
         if active_targets.returncode != 0:
             return active_targets.returncode
     if libraries_warm:
-        return dylint_product_pass(env, [None, *cross_targets], libraries_warm=True)
+        return dylint_product_pass(
+            env,
+            [*cross_targets] if all_platforms else [None, *cross_targets],
+            libraries_warm=True,
+        )
     return dylint_product_pass(env, [None, *cross_targets])
 
 
@@ -949,7 +953,7 @@ def lint_single_file(file_path):
         return result.returncode
 
     crate = detect_crate(file_path)
-    cmd = cargo_command("clippy")
+    cmd = cargo_command(f"+{DYLINT_TOOLCHAIN}", "clippy")
     if crate:
         cmd += ["-p", crate]
     else:
@@ -965,6 +969,7 @@ def lint_clippy_only() -> int:
     for features in ([], ["--features", ",".join(CLIPPY_HOSTED_FEATURES)]):
         result = run_cmd(
             cargo_command(
+                f"+{DYLINT_TOOLCHAIN}",
                 "clippy",
                 "--workspace",
                 "--all-targets",
@@ -1026,28 +1031,26 @@ def lint_clippy_hosted(*, all_platforms: bool = False) -> int:
     for pass_name, args in passes:
         for target_args in targets:
             suffix = f"{pass_name}-{target_args[1]}" if target_args else pass_name
-            jobs.append((suffix, cargo_command("clippy", *target_args, *args)))
+            cmd = cargo_command(f"+{DYLINT_TOOLCHAIN}", "clippy", *target_args, *args)
+            jobs.append((suffix, cmd))
 
     workers = resolve_lint_parallelism(len(jobs))
-    if workers <= 1:
-        for _, cmd in jobs:
-            result = run_cmd(cmd)
-            if result.returncode != 0:
-                return result.returncode
-        return 0
-
     base_env = self_build_env()
+    # Match Dylint's dependency flags. Clippy still denies warnings via argv.
+    base_env.pop("RUSTFLAGS", None)
+    base_env.pop("RUSTUP_TOOLCHAIN", None)
 
     def _run_one(item: tuple[str, list[str]]) -> tuple[str, int, str]:
         suffix, cmd = item
-        # Keep the host workspace Clippy pass on the warm default target dir
-        # (reusing host artifacts from `soldr lint`), and isolate the
-        # `--features test-support` spawn-ownership pass and cross targets.
-        env = (
-            _budgeted_env(base_env, workers)
-            if suffix == "workspace"
-            else _isolated_target_env(base_env, f"clippy-hosted-{suffix}", workers)
-        )
+        if suffix == "workspace":
+            env = _budgeted_env(base_env, workers)
+        elif suffix.startswith("workspace-"):
+            # Share the product dependency cache by target. Spawn ownership
+            # has a different feature graph and keeps its own directory.
+            target = suffix.removeprefix("workspace-")
+            env = _isolated_target_env(base_env, f"dylint-product-{target}", workers)
+        else:
+            env = _isolated_target_env(base_env, f"clippy-hosted-{suffix}", workers)
         rc, output = _run_to_output(cmd, cwd=SCRIPT_DIR, env=_env.child_env(env))
         return suffix, rc, output
 
@@ -1097,7 +1100,16 @@ CI_EXTRAS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ),
     (
         "Clippy (hosted + spawn ownership)",
-        ("uv", "run", "--no-project", "python", "-m", "ci.lint", "--clippy-hosted"),
+        (
+            "uv",
+            "run",
+            "--no-project",
+            "python",
+            "-m",
+            "ci.lint",
+            "--clippy-hosted",
+            "--all-platforms",
+        ),
     ),
     (
         "Dylint (product)",
@@ -1111,6 +1123,7 @@ CI_EXTRAS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "--dylint-only",
             "--pass",
             "product",
+            "--all-platforms",
         ),
     ),
     (
@@ -1129,6 +1142,28 @@ def lint_ci_extras() -> int:
     serial chain.
     """
     base_env = _env.snapshot()
+    # Install once before the two consumers start. Neither may silently
+    # fall back to the workspace stable compiler when a target is missing.
+    prepared = subprocess.run(
+        [
+            "soldr",
+            "rustup",
+            "toolchain",
+            "install",
+            DYLINT_TOOLCHAIN,
+            "--profile",
+            "minimal",
+            "--component",
+            "clippy,rustc-dev,llvm-tools-preview,rust-src",
+            "--target",
+            ",".join(release_targets()),
+        ],
+        cwd=SCRIPT_DIR,
+        env=_env.child_env(base_env),
+        check=False,
+    )
+    if prepared.returncode:
+        return prepared.returncode
     base_root = _base_target_dir(base_env)
     waves: list[tuple[str, list[tuple[str, list[str], dict[str, str]]]]] = [
         (
@@ -1377,7 +1412,6 @@ def main():
         and args
         and args[0]
         in {
-            "--ci-extras",
             "--clippy-hosted",
             "--dylint-only",
             "--dylint-fixture",
