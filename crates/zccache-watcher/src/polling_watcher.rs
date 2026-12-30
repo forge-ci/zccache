@@ -597,7 +597,7 @@ fn scan_snapshot(
                     return false;
                 }
             }
-            !exclude_globs.is_match(&rel_string(&root, directory))
+            !exclude_globs.is_match(rel_string(&root, directory))
         };
         // DirectoryWalk applies its pruning predicate only to descendants.
         if !include_directory(base) {
