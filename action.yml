@@ -171,6 +171,28 @@ runs:
           echo "backend=actions-cache" >> "$GITHUB_OUTPUT"
         fi
 
+    # Source callers need the build tool before the action can install its own wrapper.
+    - name: Prepare Soldr for source builds
+      if: inputs.zccache-version == 'source' || inputs.zccache-version == 'local'
+      uses: forge-ci/setup-soldr@dev # ci-lint: allow RUST-045 Track the Soldr dev channel uniformly during the cache rollout.
+      with:
+        job-status: ${{ job.status }}
+        cache: "false"
+        save-cache: "false"
+        build-cache: false
+        target-cache: false
+        cargo-registry-cache: false
+        cook-delta: false
+        solo-toolchain-cache: false
+        prebuild-deps: none
+
+    - name: Keep bootstrap cache settings out of the consumer build
+      if: inputs.zccache-version == 'source' || inputs.zccache-version == 'local'
+      shell: bash
+      run: |
+        echo "ZCCACHE_CACHE_DIR=" >> "$GITHUB_ENV"
+        echo "ZCCACHE_COMPILE_PRIORITY=auto" >> "$GITHUB_ENV"
+
     # --- Install zccache ---
     # Try binary download first (faster, no Python dependency), fall back to pip
     - name: Install zccache and start daemon

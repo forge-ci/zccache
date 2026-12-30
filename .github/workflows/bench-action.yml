@@ -200,9 +200,6 @@ jobs:
       noop: ${{ steps.noop.outputs.ms }}
     steps:
       - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: 1.100.1
 
       - uses: ./
         with:
@@ -270,9 +267,6 @@ jobs:
       restored: ${{ steps.restored.outputs.ms }}
     steps:
       - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: 1.100.1
 
       # Setup zccache — this should restore target/ from the previous job's save
       - uses: ./

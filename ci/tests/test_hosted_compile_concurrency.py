@@ -165,3 +165,20 @@ def test_soldr_defaults_across_launchers() -> None:
                     f"{path.relative_to(ROOT)}:{number}: {token}"
                 )
                 allowed[key] -= 1
+
+
+def test_action_source_bootstrap_provisions_soldr_before_measurement() -> None:
+    action = (ROOT / "action.yml").read_text(encoding="utf-8")
+    benchmark = (ROOT / ".github/workflows/bench-action.yml").read_text(
+        encoding="utf-8"
+    )
+    assert benchmark.count("zccache-version: source") == 2
+    bootstrap, build = action.split(
+        'soldr cargo build --release --target-dir "$BUILD_DIR"'
+    )
+    assert "uses: forge-ci/setup-soldr@" in bootstrap
+    for mode in ("source", "local"):
+        assert f"inputs.zccache-version == '{mode}'" in bootstrap
+    assert 'save-cache: "false"' in bootstrap
+    assert 'echo "ZCCACHE_CACHE_DIR=" >> "$GITHUB_ENV"' in bootstrap
+    assert "RUSTC_WRAPPER=zccache" in build
