@@ -917,6 +917,7 @@ fn cc_plan_rewrites_joined_mf_flag_without_hanging() {
 /// disabled or windows-gnu host) must not fail materialization with NotFound.
 #[test]
 fn rustc_optional_pdb_sidecar_skips_missing_and_materializes_present() {
+    let _staged = enable_staged_tests();
     let temp = tempdir().unwrap();
     let staging = temp.path().join("staging");
     let out_dir = temp.path().join("rustc-output");
@@ -997,6 +998,7 @@ fn rustc_optional_pdb_sidecar_skips_missing_and_materializes_present() {
 #[test]
 fn rustc_optional_dylint_sidecar_handles_660_present_and_620_absent() {
     use crate::daemon::server::ExpectedRustcOutput;
+    let _staged = enable_staged_tests();
 
     let temp = tempdir().unwrap();
     let staging = temp.path().join("staging");
@@ -1135,6 +1137,7 @@ fn missing_required_staged_output_reports_produced_outputs_and_missing_root() {
 /// and uplifted transactionally from staging without deleting the staged tree.
 #[test]
 fn rustc_apple_dsym_directory_is_staged_and_uplifted_preserving_tree() {
+    let _staged = enable_staged_tests();
     let temp = tempdir().unwrap();
     let staging = temp.path().join("staging");
     let out_dir = temp.path().join("target/aarch64-apple-darwin/release/deps");
