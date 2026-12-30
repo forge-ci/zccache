@@ -132,6 +132,7 @@ jobs:
       noop: ${{ steps.noop.outputs.ms }}
     env:
       SCCACHE_GHA_ENABLED: "true"
+      # soldr-lint-ci: allow managed-build-defaults -- Measure sccache against the bare and zccache builds.
       RUSTC_WRAPPER: sccache
     steps:
       - uses: actions/checkout@v6

@@ -83,6 +83,7 @@ jobs:
     runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && needs.pool-status.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-24.04' }}
     env:
       SCCACHE_GHA_ENABLED: "true"
+      # soldr-lint-ci: allow managed-build-defaults -- Use sccache as the fingerprint control for warm and no-op rebuilds.
       RUSTC_WRAPPER: sccache
     steps:
       - uses: actions/checkout@v6
@@ -244,6 +245,7 @@ jobs:
 
       - name: "Build 3: no-op with COPIED wrapper binary"
         run: |
+          # soldr-lint-ci: allow managed-build-defaults -- Test whether changing only the zccache wrapper path invalidates Cargo fingerprints.
           export RUSTC_WRAPPER=/tmp/zccache-copy
           START=$(date +%s%N)
           OUTPUT=$(cargo build -p $BUILD_TARGET 2>&1)  # ci-lint: allow RUST-001 deliberate bare-cargo control row; setup-soldr would invalidate it (CLAUDE.md)

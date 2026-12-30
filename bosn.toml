@@ -95,11 +95,11 @@ cmd = "CARGO_TARGET_DIR=/target soldr cargo nextest run --locked --lib -p zccach
 
 [task.incremental-startup-recovery-test]
 stack = "gate"
-cmd = "CARGO_TARGET_DIR=/target soldr cargo test -p zccache-daemon-core --features test-support --lib incremental_startup_recovery --locked -- --nocapture"
+cmd = "CARGO_TARGET_DIR=/target soldr cargo test -p zccache-daemon-core --features test-support --lib incremental_startup_recovery --locked -- --show-output"
 
 [task.durable-payload-test]
 stack = "gate"
-cmd = "CARGO_TARGET_DIR=/target soldr cargo test -p zccache-daemon-core --features test-support --lib cached_artifact --locked -- --nocapture && CARGO_TARGET_DIR=/target soldr cargo test -p zccache-daemon-core --features test-support --lib handle_exec::tests --locked -- --nocapture"
+cmd = "CARGO_TARGET_DIR=/target soldr cargo test -p zccache-daemon-core --features test-support --lib cached_artifact --locked -- --show-output && CARGO_TARGET_DIR=/target soldr cargo test -p zccache-daemon-core --features test-support --lib handle_exec::tests --locked -- --show-output"
 
 [task.sysroot-search-test]
 stack = "gate"
@@ -107,7 +107,7 @@ cmd = "CARGO_TARGET_DIR=/target soldr --trust-inherited-soldr-env cargo test -p 
 
 [task.perf-2174-unit]
 stack = "gate"
-cmd = "CARGO_TARGET_DIR=/target soldr --trust-inherited-soldr-env cargo test -p zccache-daemon-core --features test-support --lib rustc::library_inputs::tests::perf_ --locked -- --nocapture"
+cmd = "CARGO_TARGET_DIR=/target soldr --trust-inherited-soldr-env cargo test -p zccache-daemon-core --features test-support --lib rustc::library_inputs::tests::perf_ --locked -- --show-output"
 
 [task.sysroot-search-repro]
 stack = "gate"
@@ -127,7 +127,7 @@ cmd = "CARGO_TARGET_DIR=/target soldr cargo test -p zccache-core -p zccache-arti
 
 [task.kernal-waits-2038]
 stack = "gate"
-cmd = "CARGO_TARGET_DIR=/target soldr cargo test -p zccache-daemon-core --features test-support --lib kernal_wait_2038 --locked -- --nocapture && CARGO_TARGET_DIR=/target soldr cargo test -p zccache-core --lib kernal_wait_2038 --locked -- --nocapture"
+cmd = "CARGO_TARGET_DIR=/target soldr cargo test -p zccache-daemon-core --features test-support --lib kernal_wait_2038 --locked -- --show-output && CARGO_TARGET_DIR=/target soldr cargo test -p zccache-core --lib kernal_wait_2038 --locked -- --show-output"
 
 [task.timeout-features-1967]
 stack = "gate"
@@ -135,7 +135,7 @@ cmd = "CARGO_TARGET_DIR=/target soldr cargo test -p zccache-download-protocol --
 
 [task.download-protocol-1967]
 stack = "gate"
-cmd = "CARGO_TARGET_DIR=/target soldr cargo test -p zccache-download-protocol --lib wait_frame_carries_its_protocol_version --locked -- --nocapture"
+cmd = "CARGO_TARGET_DIR=/target soldr cargo test -p zccache-download-protocol --lib wait_frame_carries_its_protocol_version --locked -- --show-output"
 
 [task.timeout-ipc-1967]
 stack = "gate"
@@ -143,7 +143,7 @@ cmd = "CARGO_TARGET_DIR=/target soldr cargo test -p zccache-daemon-core --featur
 
 [task.timeout-review-1967]
 stack = "gate"
-cmd = "CARGO_TARGET_DIR=/target soldr cargo test -p zccache-cli-core --features download-client,cli,download-daemon --lib late_wait_reply_cannot_satisfy --locked -- --nocapture && CARGO_TARGET_DIR=/target soldr cargo test -p zccache-core --lib gate_capacity_1967 --locked -- --nocapture"
+cmd = "CARGO_TARGET_DIR=/target soldr cargo test -p zccache-cli-core --features download-client,cli,download-daemon --lib late_wait_reply_cannot_satisfy --locked -- --show-output && CARGO_TARGET_DIR=/target soldr cargo test -p zccache-core --lib gate_capacity_1967 --locked -- --show-output"
 
 [task.timeout-persist-1967]
 stack = "gate"
@@ -336,7 +336,7 @@ cmd = "CARGO_TARGET_DIR=/target soldr cargo nextest run --locked --lib -p zccach
 
 [task.stop-persistence-perf]
 stack = "gate"
-cmd = "CARGO_TARGET_DIR=/target soldr cargo test -p zccache-daemon-core --features test-support --lib perf_shutdown_request_exits_idle_daemon_promptly --locked -- --ignored --nocapture"
+cmd = "CARGO_TARGET_DIR=/target soldr cargo test -p zccache-daemon-core --features test-support --lib perf_shutdown_request_exits_idle_daemon_promptly --locked -- --ignored --show-output"
 
 # Isolate comparison builds so Cargo cannot reuse the baseline executable.
 [task.stop-persistence-cli-test]

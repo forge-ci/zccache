@@ -2023,3 +2023,7 @@ Review: private snapshots now retire through the existing staging sweeper on eve
 ## #2548 measurement follow-up
 - [x] Reproduce the sccache collision and audit alternate builds.
 - [x] Isolate server state and verify concurrency and warm hits.
+
+## #2548 benchmark scanner follow-up
+- [x] Verify three fatal wrapper findings and a routine build negative control.
+- [x] Scope the three documented controls and check both scanners.

@@ -495,3 +495,7 @@ Preserve the immediate test-build/edit/check regression alongside primed-hit mat
 ## #2548 measurement isolation
 - Compare cold and warm cache locations and counters when running paired fixtures. Successful compiler exits can hide cross-server interference.
 - Run Docker assertions from a file and require numeric daemon status fields. Check final assertion output as well as build status.
+
+## #2548 benchmark scanner follow-up
+- Document only the wrapper assignment the experiment requires. Run the same scanner with an unannotated override in a routine job to verify enforcement.
+- Use libtest --show-output for targeted Bosn tasks that need passing output without live streaming.
