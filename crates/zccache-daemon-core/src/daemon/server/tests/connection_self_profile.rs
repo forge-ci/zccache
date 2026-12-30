@@ -237,6 +237,7 @@ fn rsp_missing_at_journal_time_keeps_default_reason() {
 #[cfg(unix)]
 #[tokio::test]
 async fn deleted_non_cacheable_response_file_keeps_parse_time_reason() {
+    use crate::core::config::{EnvKey, CACHE_TEST_BINS_ENV};
     use std::os::unix::fs::PermissionsExt;
 
     crate::test_support::test_timeout(async {
@@ -252,7 +253,7 @@ async fn deleted_non_cacheable_response_file_keeps_parse_time_reason() {
         // the real invocation moves its caller-owned response file aside.
         std::fs::write(
             &compiler,
-            "#!/bin/sh\ncase \"$1\" in\n  -vV|--version) exit 0 ;;\nesac\n/bin/mv -- \"${1#@}\" \"${1#@}.moved\"\nexit 0\n",
+            "#!/bin/sh\ncase \"$1\" in\n  -vV|--version) exit 0 ;;\nesac\nexec mv -- \"${1#@}\" \"${1#@}.moved\"\n",
         )
         .unwrap();
         std::fs::set_permissions(&compiler, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -286,7 +287,12 @@ async fn deleted_non_cacheable_response_file_keeps_parse_time_reason() {
                 args: vec![format!("@{}", rsp.display())],
                 cwd: temp.path().into(),
                 compiler: compiler.into(),
-                env: None,
+                // The queue caches test harnesses. This fixture specifically
+                // needs a passthrough, independent of the daemon's default.
+                env: Some(vec![
+                    (CACHE_TEST_BINS_ENV.into(), "0".into()),
+                    (EnvKey::Path.name().into(), EnvKey::Path.var().unwrap()),
+                ]),
                 stdin: Vec::new(),
             })
             .await
