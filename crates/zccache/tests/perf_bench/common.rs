@@ -515,3 +515,26 @@ fn sccache_measurement_survives_another_server() {
     let warm = sccache_stats(&first).unwrap();
     assert_eq!((warm.hits, warm.misses), (1, 1));
 }
+
+#[test]
+#[ignore = "requires sccache"]
+fn sccache_measurement_clients_use_the_bound_port() {
+    let Some(binary) = find_sccache() else {
+        return;
+    };
+    let server = crate::sccache::Sccache::start(&binary).unwrap();
+    let command = server.command();
+    let port = command.get_envs().find_map(|(key, value)| {
+        zccache_core::config::EnvKey::SccacheServerPort
+            .matches(key)
+            .then_some(value)
+            .flatten()
+    });
+    let port = port.unwrap().to_str().unwrap().parse::<u16>().unwrap();
+    assert_ne!(port, 0);
+    assert!(std::net::TcpStream::connect_timeout(
+        &std::net::SocketAddr::from(([127, 0, 0, 1], port)),
+        Duration::from_secs(2)
+    )
+    .is_ok());
+}
