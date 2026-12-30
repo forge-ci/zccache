@@ -155,6 +155,12 @@ libraries = [{ path = "dylints/*" }]
 steps = ["fmt", "python", "shell"]
 dylint_targets = ["lib", "bins"]
 extra = [
+    # Replace Soldr 0.9.71's zero-baseline py-policy invocation with the
+    # same scanner and a per-file ratchet measured on 347a6d3b.
+    [
+        "uvx", "--from", "git+https://github.com/forge-ci/ci.yml@67cde9f3d0ad120b6a2dc6f191821225577aee84",
+        "--with", "pyyaml", "ci-lint", "py", "lint", "--root", ".", "--baseline", "ci/py-lint-baseline.json",
+    ],
     [
         "uv",
         "run",

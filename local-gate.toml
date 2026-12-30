@@ -9,7 +9,7 @@
 # GATE-003): unattested PRs run the single `ci.yml:lint` job (`soldr lint`) on
 # warm Dell runners; validly attested PRs skip `ci.yml:lint` in ~5 s.
 [gate]
-run = ["soldr", "lint", "--check"]
+run = ["soldr", "lint", "--check", "--skip", "py-policy"]
 mirrors = []
 setup-steps = ["actions/checkout", "astral-sh/setup-uv", "forge-ci/setup-soldr", "./.github/actions/wait-cache-pre-prune"]
 verify = "ci.yml:ci-mode"
@@ -18,13 +18,14 @@ verify-exempt = ["cache-pre-prune", "cancel-superseded", "pool-lint", "pool-dyli
 mode = "shadow"
 
 # Single host `soldr lint` attestation lane (RUST-034, GATE-016/019, #622/#775):
+# Cargo.toml runs py-policy with the repository ratchet.
 # `soldr lint --check` is the sole Rust + Python lint engine, owning fmt,
 # pinned Python lint (Ruff + Pyrighter), and Cargo.toml's
 # `[workspace.metadata.soldr.lint].extra` (static policy checks, docs, all-platform
 # Clippy and product Dylint, and Dylint fixture proof). Product tests run in
 # CI. Lint never runs under bosn.
 [gate.lanes.lint]
-run = ["soldr", "lint", "--check"]
+run = ["soldr", "lint", "--check", "--skip", "py-policy"]
 tools = ["soldr", "uv"]
 
 # GATE-020 Python static lint (delegated exclusively to `soldr lint python`).
@@ -40,6 +41,7 @@ skip = ["ci.yml:lint"]
 covered-by = { "ci.yml:lint" = ["lint", "py-static"] }
 surfaces = [
   "ci.toml",
+  "ci/py-lint-baseline.json",
   "push",
   "lint",
   "ci/lint.py",

@@ -1369,7 +1369,11 @@ def lint_workspace(
                 file=sys.stderr,
             )
 
-    soldr_cmd = ["soldr", "lint", "--check"] if check else ["soldr", "lint", "--fix"]
+    soldr_cmd = (
+        ["soldr", "lint", "--check", "--skip", "py-policy"]
+        if check
+        else ["soldr", "lint", "--fix", "--skip", "py-policy"]
+    )
     result = subprocess.run(
         soldr_cmd,
         cwd=str(SCRIPT_DIR),

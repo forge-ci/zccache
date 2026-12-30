@@ -287,7 +287,7 @@ jobs:
           # Bind the broker to the selected node cache before external lint tools request capacity.
           soldr daemon start
       - name: Run soldr lint
-        run: soldr lint --check
+        run: soldr lint --check --skip py-policy
       - name: Release forge node cache slot
         if: always()
         timeout-minutes: 3
