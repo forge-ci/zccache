@@ -45,3 +45,27 @@ directory and the compile counts in **Linux / x86 / Test**. Forge keeps
 PR changes private. Compare successful queue or main runs on the same node
 before diagnosing a lost snapshot. A fully fresh Cargo target can produce
 zero compiler requests, which gives no compiler hit-rate measurement.
+
+### Measuring PR admission
+
+For a newly opened PR, measure from GitHub's `createdAt` to the merge
+queue entry's `enqueuedAt`. Enable auto-merge as soon as the attested
+head is ready. Record the head SHA so that a later push or the
+`pull_request.closed` run cannot change which result you measure.
+
+Use the [CI workflow](../.github/workflows/ci.yml) run for that SHA to
+separate scheduling delays from execution time. For an ordinary verified
+PR, look at these intervals in order.
+
+| Interval | What it measures |
+| --- | --- |
+| PR creation to CI mode start | Event delivery and runner assignment |
+| CI mode start to finish | Fetching the two revisions and verifier, checking receipts and planning jobs |
+| CI mode finish to CI summary start | Scheduling the required summary |
+| CI summary start to queue admission | Completing the required check and entering the queue |
+
+Public same-repository PRs fetch the verifier concurrently with a shallow
+checkout. If the exact event base is outside the head's ancestry in that
+checkout, CI retrieves both histories to find their common ancestor.
+Forks and private repositories use the full-history checkout. A protected
+workflow change exercises the fallback path and should be timed separately.
