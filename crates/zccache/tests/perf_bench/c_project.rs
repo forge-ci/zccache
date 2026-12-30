@@ -139,7 +139,7 @@ pub fn baseline_c_single(compiler: &str, cwd: &Path, sources: &[String]) -> Dura
 }
 
 pub fn sccache_compile_c_single(
-    sccache: &Path,
+    sccache: &crate::sccache::Sccache,
     compiler: &str,
     cwd: &Path,
     sources: &[String],
@@ -147,7 +147,8 @@ pub fn sccache_compile_c_single(
     clean_objects(cwd);
     let start = Instant::now();
     for src in sources {
-        let status = std::process::Command::new(sccache)
+        let status = sccache
+            .command()
             .args([
                 compiler,
                 "-c",

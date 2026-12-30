@@ -115,6 +115,8 @@ env_keys! {
     RustupToolchain = "RUSTUP_TOOLCHAIN",
     RustBacktrace = "RUST_BACKTRACE",
     SccacheDir = "SCCACHE_DIR",
+    SccacheServerPort = "SCCACHE_SERVER_PORT",
+    SccacheServerUds = "SCCACHE_SERVER_UDS",
     Shell = "SHELL",
     SoldrAllowUnpinned = "SOLDR_ALLOW_UNPINNED",
     SoldrCacheDir = "SOLDR_CACHE_DIR",

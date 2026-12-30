@@ -2019,3 +2019,7 @@ Review: private snapshots now retire through the existing staging sweeper on eve
 ## #2548 follow-up
 - [x] Reproduce cross-module cache contention and guard missing scheduler controls.
 - [x] Isolate conflicting fixtures, run concurrent regressions and verify alternate launchers.
+
+## #2548 measurement follow-up
+- [x] Reproduce the sccache collision and audit alternate builds.
+- [x] Isolate server state and verify concurrency and warm hits.

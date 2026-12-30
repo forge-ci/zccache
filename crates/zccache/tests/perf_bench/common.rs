@@ -7,7 +7,7 @@
 //! - Tool finders: `find_sccache`, `find_empp`, `find_archiver`.
 //! - `bench_exe_name`, file-system cleanup helpers, generic tool runners.
 //! - Session helpers: `start_zccache_session`, `end_zccache_session`,
-//!   `clear_zccache`, `start_fresh_sccache`, `stop_sccache`.
+//!   `clear_zccache`.
 //! - Reporting helpers: `median`, `fmt_dur`, `print_trials*`, `fmt_ratio`.
 
 #![allow(
@@ -23,7 +23,6 @@ use std::time::{Duration, Instant};
 use zccache::core::NormalizedPath;
 use zccache::daemon::DaemonServer;
 use zccache::protocol::{Request, Response};
-use zccache_core::config::CommandEnvExt as _;
 
 #[cfg(unix)]
 pub type ClientConn = zccache::ipc::IpcConnection;
@@ -299,14 +298,15 @@ pub fn run_tool_timed(tool: &Path, args: &[String], cwd: &Path, description: &st
 }
 
 pub fn try_run_sccache_tool_timed(
-    sccache: &Path,
+    sccache: &crate::sccache::Sccache,
     tool: &Path,
     args: &[String],
     cwd: &Path,
     description: &str,
 ) -> Result<Duration, String> {
     let start = Instant::now();
-    let output = std::process::Command::new(sccache)
+    let output = sccache
+        .command()
         .arg(tool)
         .args(args)
         .current_dir(cwd)
@@ -320,34 +320,6 @@ pub fn try_run_sccache_tool_timed(
     } else {
         Err(command_failure(description, &output))
     }
-}
-
-pub fn start_fresh_sccache(sccache: &Path, cache_dir: &Path) -> String {
-    let cache_dir_str = cache_dir.to_string_lossy().into_owned();
-    zccache_core::config::EnvKey::SccacheDir.set_var(&cache_dir_str);
-    let _ = std::process::Command::new(sccache)
-        .arg("--stop-server")
-        .env_key(zccache_core::config::EnvKey::SccacheDir, &cache_dir_str)
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
-    clear_dir_contents(cache_dir);
-    let _ = std::process::Command::new(sccache)
-        .arg("--start-server")
-        .env_key(zccache_core::config::EnvKey::SccacheDir, &cache_dir_str)
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
-    cache_dir_str
-}
-
-pub fn stop_sccache(sccache: &Path) {
-    let _ = std::process::Command::new(sccache)
-        .arg("--stop-server")
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
-    zccache_core::config::EnvKey::SccacheDir.remove_var();
 }
 
 /// Receive the terminal response for a compile request, ignoring heartbeats.
@@ -506,4 +478,40 @@ pub fn fmt_ratio(baseline: Duration, test: Duration, bold: bool) -> String {
     } else {
         text
     }
+}
+
+/// #2548: a second measurement may start, compile and stop while the first is warm.
+#[test]
+#[ignore = "requires clang and sccache"]
+fn sccache_measurement_survives_another_server() {
+    use super::metrics::sccache_stats;
+    use crate::sccache::Sccache;
+
+    let (Some(binary), Some(clang)) = (find_sccache(), zccache::test_support::find_clang()) else {
+        return;
+    };
+    let project = tempfile::tempdir().unwrap();
+    std::fs::write(project.path().join("a.c"), "int value(void) { return 42; }").unwrap();
+    let compile = |server: &Sccache| {
+        let output = server
+            .command()
+            .current_dir(project.path())
+            .arg(&clang)
+            .args(["-c", "a.c", "-o", "a.o"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    };
+    let first = Sccache::start(&binary).unwrap();
+    compile(&first);
+    let second = Sccache::start(&binary).unwrap();
+    compile(&second);
+    let cold = sccache_stats(&first).unwrap();
+    let other = sccache_stats(&second).unwrap();
+    assert_ne!(cold.cache_location, other.cache_location);
+    assert_eq!((cold.misses, other.misses), (1, 1));
+    drop(second);
+    compile(&first);
+    let warm = sccache_stats(&first).unwrap();
+    assert_eq!((warm.hits, warm.misses), (1, 1));
 }

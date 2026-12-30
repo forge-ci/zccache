@@ -239,10 +239,15 @@ fn wedge_budget_default_survives_burst_window() {
     //
     // We probe the env-var contract (the same surface CI uses to tune
     // it) rather than the private constant.
-    let prior = zccache_core::config::EnvKey::ZccacheWedgeRecvTimeoutSecs
-        .var()
-        .ok();
-    zccache_core::config::EnvKey::ZccacheWedgeRecvTimeoutSecs.remove_var();
+    use zccache_core::config::CommandEnvExt as _;
+    if crate::common::run_isolated(
+        "daemon_burst_link_test::wedge_budget_default_survives_burst_window",
+        |cmd| {
+            cmd.env_remove_key(zccache_core::config::EnvKey::ZccacheWedgeRecvTimeoutSecs);
+        },
+    ) {
+        return;
+    }
 
     // Re-resolution path: zccache itself reads this in
     // `cli::wedge_recv_timeout`. We replicate the same parse here to
@@ -257,8 +262,4 @@ fn wedge_budget_default_survives_burst_window() {
         secs >= 150,
         "default wedge budget {secs}s is too small for the #729 burst test — see #727"
     );
-
-    if let Some(v) = prior {
-        zccache_core::config::EnvKey::ZccacheWedgeRecvTimeoutSecs.set_var(v);
-    }
 }

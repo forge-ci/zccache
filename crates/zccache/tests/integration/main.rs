@@ -12,6 +12,8 @@
 
 #[path = "../common/mod.rs"]
 mod common;
+#[path = "../common/sccache.rs"]
+mod sccache;
 
 mod cache_pre_prune;
 

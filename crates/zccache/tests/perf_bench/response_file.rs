@@ -150,7 +150,7 @@ pub fn baseline_multi_rsp_cold_per_tu(compiler: &str, cwd: &Path, sources: &[Str
 // ── Response-file benchmarks: sccache ───────────────────────────────────
 
 pub fn sccache_compile_single_rsp(
-    sccache: &Path,
+    sccache: &crate::sccache::Sccache,
     compiler: &str,
     cwd: &Path,
     sources: &[String],
@@ -158,7 +158,8 @@ pub fn sccache_compile_single_rsp(
     clean_objects(cwd);
     let start = Instant::now();
     for src in sources {
-        let status = std::process::Command::new(sccache)
+        let status = sccache
+            .command()
             .args([
                 compiler,
                 "-c",
@@ -177,9 +178,13 @@ pub fn sccache_compile_single_rsp(
     start.elapsed()
 }
 
-pub fn sccache_compile_multi_rsp(sccache: &Path, compiler: &str, cwd: &Path) -> Duration {
+pub fn sccache_compile_multi_rsp(
+    sccache: &crate::sccache::Sccache,
+    compiler: &str,
+    cwd: &Path,
+) -> Duration {
     clean_objects(cwd);
-    let mut cmd = std::process::Command::new(sccache);
+    let mut cmd = sccache.command();
     cmd.arg(compiler).arg("@sources_multi.rsp");
     cmd.current_dir(cwd)
         .stdout(std::process::Stdio::null())
@@ -194,7 +199,7 @@ pub fn sccache_compile_multi_rsp(sccache: &Path, compiler: &str, cwd: &Path) -> 
 /// Run the cold multi-file response-file sccache comparison once per
 /// translation unit. The batched helper above remains the warm baseline.
 pub fn sccache_compile_multi_rsp_cold_per_tu(
-    sccache: &Path,
+    sccache: &crate::sccache::Sccache,
     compiler: &str,
     cwd: &Path,
     sources: &[String],
@@ -202,7 +207,8 @@ pub fn sccache_compile_multi_rsp_cold_per_tu(
     clean_objects(cwd);
     let start = Instant::now();
     for src in sources {
-        let status = std::process::Command::new(sccache)
+        let status = sccache
+            .command()
             .arg(compiler)
             .args(multi_rsp_cold_per_tu_args(src))
             .current_dir(cwd)

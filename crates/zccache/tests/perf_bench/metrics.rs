@@ -3,7 +3,6 @@
 //! Human Markdown tables remain in each test's stderr. The machine consumer
 //! uses only these versioned JSON records, never display-rounded table cells.
 
-use std::path::Path;
 use std::time::Duration;
 
 use serde::Serialize;
@@ -82,8 +81,9 @@ impl SccacheStats {
 
 /// Capture the same server's JSON counters while it is still running. A
 /// failure returns `None` and the publisher will not claim a verified hit.
-pub fn sccache_stats(sccache: &Path) -> Option<SccacheStats> {
-    let output = std::process::Command::new(sccache)
+pub fn sccache_stats(sccache: &crate::sccache::Sccache) -> Option<SccacheStats> {
+    let output = sccache
+        .command()
         .args(["--show-stats", "--stats-format=json"])
         .output()
         .ok()?;

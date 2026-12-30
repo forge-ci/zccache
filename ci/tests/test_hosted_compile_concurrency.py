@@ -4,7 +4,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 
 _OVERRIDE = re.compile(
-    r"\b(?:CARGO_BUILD_JOBS|SOLDR_JOBS|RUST_TEST_THREADS|ZCCACHE_DISABLE|SOLDR_NO_CACHE|SOLDR_PARALLEL_FRONTEND|SOLDR_NATIVE_CACHE|ZCCACHE_FRONTEND_JOBS)\b"
+    r"\b(?:CARGO_BUILD_JOBS|SOLDR_JOBS|RUST_TEST_THREADS|ZCCACHE_DISABLE|SOLDR_NO_CACHE|SOLDR_PARALLEL_FRONTEND|SOLDR_NATIVE_CACHE|SOLDR_CACHE_ENABLED|ZCCACHE_FRONTEND_JOBS)\b"
+    r"|\bNEXTEST_TEST_THREADS\b\s*[:=]\s*[\"']?[-0-9]"
     r"|\bjobs\s*=\s*[-0-9]|\bbuild\.jobs\s*="
     r"|--jobs\b|(?<!\w)-j(?=\d|\s)|-Z\s*threads|--test-threads\b|--no-cache\b"
 )
@@ -189,6 +190,9 @@ def test_action_source_bootstrap_provisions_soldr_before_measurement() -> None:
 def test_additional_scheduler_overrides_are_rejected() -> None:
     for setting in (
         "SOLDR_NATIVE_CACHE=0",
+        "SOLDR_CACHE_ENABLED=0",
+        "NEXTEST_TEST_THREADS=1",
+        "NEXTEST_TEST_THREADS: '1'",
         "ZCCACHE_FRONTEND_JOBS=1",
         "jobs = 1",
         "build.jobs=2",
@@ -202,3 +206,19 @@ def test_bosn_targets_unified_integration_binary() -> None:
         if re.search(r"-p zccache\s", command):
             targets = re.findall(r"--test (\w+)", command)
             assert set(targets) <= {"integration"}, targets
+
+
+def test_docker_self_builds_have_inputs_and_binary_features() -> None:
+    for name in ("cc-test", "jobserver-test"):
+        recipe = (ROOT / f"Dockerfile.{name}").read_text(encoding="utf-8")
+        for source in re.findall(r"^COPY ([^-\s]\S*) ", recipe, re.MULTILINE):
+            assert (ROOT / source).exists(), (name, source)
+        assert "--features zccache-bin,daemon-bin" in recipe
+        assert "COPY .cargo/config.toml" in recipe
+        assert "RUN <<'SCRIPT'\n#!/bin/bash -eu" in recipe
+        if name == "cc-test":
+            assert ".daemon.cache_hits | numbers" in recipe
+            assert ".daemon.cache_misses | numbers" in recipe
+        else:
+            assert "pgrep -xc rustc" in recipe
+            assert "soldr rustc --print sysroot" in recipe
