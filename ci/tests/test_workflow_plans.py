@@ -116,6 +116,11 @@ def test_ci_plan_decisions_and_cli(tmp_path: Path) -> None:
     queue = mod.compute_ci_plan(replace(writer, event=mod.CiEventKind.MERGE_GROUP))
     assert queue.run_tests and queue.run_ci_summary
     assert queue.queue_tests_only and not fast.queue_tests_only
+    queued = replace(configured, event=mod.CiEventKind.MERGE_GROUP)
+    assert mod.compute_ci_plan(queued).select_priority
+    assert mod.compute_ci_plan(configured).select_priority
+    assert not fork_attested.select_priority and not fast.select_priority
+    assert not mod.compute_ci_plan(replace(queued, pool_mode="hosted")).select_priority
     assert not queue.run_cache_janitor
     assert not (queue.run_full or queue.run_lint or queue.run_dylint_libraries)
     jobs = yaml.safe_load((WORKFLOWS_DIR / "ci.yml").read_text())["jobs"]
@@ -204,6 +209,7 @@ def test_ci_plan_decisions_and_cli(tmp_path: Path) -> None:
         "run_full": True,
         "skip_lint": False,
         "queue_tests_only": False,
+        "select_priority": False,
         "run_tests": True,
         "run_lint": True,
     }

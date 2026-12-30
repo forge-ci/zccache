@@ -101,7 +101,7 @@ jobs:
       pull-requests: read
     outputs:
       plan: ${{ steps.plan.outputs.plan }}
-      queue-priority: ${{ steps.priority.outputs.pool == 'true' && steps.priority.outputs.runs-on || '' }}
+      queue-priority: ${{ steps.priority.outputs.runs-on }}
       skip_lint: ${{ fromJSON(steps.plan.outputs.plan || '{}').skip_lint }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -151,12 +151,12 @@ jobs:
 
       # GEN-034: Resolve the shared priority lane once before fan-out.
       - id: priority
-        if: ${{ fromJSON(steps.plan.outputs.plan).run_tests && vars.FORGE_POOL_MODE != 'hosted' }}
+        if: ${{ fromJSON(steps.plan.outputs.plan).select_priority }}
         uses: forge-ci/ci.yml/actions/pool-select@837ae7f3ed55d1aaa74044601a62842845400d67
         with:
           labels: ${{ vars.FORGE_POOL_LABELS }}
           onboarded-labels: ${{ vars.FORGE_POOL_LABELS }}
-          fallback: ubuntu-24.04
+          fallback: ${{ vars.FORGE_POOL_LABELS }}
           source: merge-queue
 
   cache-pre-prune:
