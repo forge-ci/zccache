@@ -432,7 +432,9 @@ fn endpoint_scope_tag(endpoint: &str) -> String {
     )
 }
 
-fn lock_file_name_for(namespace: Option<&str>, endpoint: &str) -> String {
+/// Ownership filename for an explicit, normalized daemon namespace and endpoint.
+#[must_use]
+pub fn lock_file_name_for(namespace: Option<&str>, endpoint: &str) -> String {
     let v = version_tag();
     let scope = endpoint_scope_tag(endpoint);
     match namespace {

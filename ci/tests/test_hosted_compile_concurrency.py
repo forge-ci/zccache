@@ -3,6 +3,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 
+_OVERRIDE = re.compile(
+    r"\b(?:CARGO_BUILD_JOBS|SOLDR_JOBS|RUST_TEST_THREADS|ZCCACHE_DISABLE|SOLDR_NO_CACHE|SOLDR_PARALLEL_FRONTEND|SOLDR_NATIVE_CACHE|ZCCACHE_FRONTEND_JOBS)\b"
+    r"|\bjobs\s*=\s*[-0-9]|\bbuild\.jobs\s*="
+    r"|--jobs\b|(?<!\w)-j(?=\d|\s)|-Z\s*threads|--test-threads\b|--no-cache\b"
+)
+
 
 def _step_block(workflow: str, name: str, next_name: str | None = None) -> str:
     block = workflow.split(f"      - name: {name}\n", 1)[1]
@@ -133,10 +139,6 @@ def test_soldr_defaults_across_launchers() -> None:
             )
         ),
     ]
-    override = re.compile(
-        r"\b(?:CARGO_BUILD_JOBS|SOLDR_JOBS|RUST_TEST_THREADS|ZCCACHE_DISABLE|SOLDR_NO_CACHE|SOLDR_PARALLEL_FRONTEND)\b"
-        r"|--jobs\b|(?<!\w)-j(?=\d|\s)|-Z\s*threads|--test-threads\b|--no-cache\b"
-    )
     # Count exceptions so a second use in the same launcher also fails.
     allowed = {
         ("lint.py", "--no-cache"): 3,  # fingerprint CLI, independent of rustc
@@ -159,7 +161,7 @@ def test_soldr_defaults_across_launchers() -> None:
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
             if line.lstrip().startswith("#"):
                 continue
-            for token in override.findall(line):
+            for token in _OVERRIDE.findall(line):
                 key = (path.name, token)
                 assert allowed.get(key, 0) > 0, (
                     f"{path.relative_to(ROOT)}:{number}: {token}"
@@ -182,3 +184,21 @@ def test_action_source_bootstrap_provisions_soldr_before_measurement() -> None:
     assert 'save-cache: "false"' in bootstrap
     assert 'echo "ZCCACHE_CACHE_DIR=" >> "$GITHUB_ENV"' in bootstrap
     assert "RUSTC_WRAPPER=zccache" in build
+
+
+def test_additional_scheduler_overrides_are_rejected() -> None:
+    for setting in (
+        "SOLDR_NATIVE_CACHE=0",
+        "ZCCACHE_FRONTEND_JOBS=1",
+        "jobs = 1",
+        "build.jobs=2",
+    ):
+        assert _OVERRIDE.search(setting), setting
+
+
+def test_bosn_targets_unified_integration_binary() -> None:
+    commands = (ROOT / "bosn.toml").read_text(encoding="utf-8")
+    for command in re.split(r"\n|&&", commands):
+        if re.search(r"-p zccache\s", command):
+            targets = re.findall(r"--test (\w+)", command)
+            assert set(targets) <= {"integration"}, targets

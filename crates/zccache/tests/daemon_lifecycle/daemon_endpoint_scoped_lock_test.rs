@@ -25,7 +25,7 @@
 //! Run with:
 //!
 //! ```text
-//! cargo nextest run --test daemon_lifecycle -E 'test(/^daemon_endpoint_scoped_lock_test::/)'
+//! soldr cargo nextest run -p zccache --features zccache-bin,daemon-bin,test-support --test integration -E 'test(/^daemon_endpoint_scoped_lock_test::/)'
 //! ```
 
 #![allow(

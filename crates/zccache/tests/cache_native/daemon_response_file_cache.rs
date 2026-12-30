@@ -3,8 +3,8 @@
 //! Verifies that the daemon correctly expands response files before computing
 //! cache keys, so that changes to response file content invalidate the cache.
 //!
-//! Run all:    soldr cargo test -p zccache --test response_file_cache -- --ignored --nocapture
-//! Run single: soldr cargo test -p zccache --test response_file_cache -- <test_name> --ignored --nocapture
+//! Run all:    soldr cargo test -p zccache --features test-support --test integration -- daemon_response_file_cache:: --ignored --nocapture
+//! Run single: soldr cargo test -p zccache --features test-support --test integration -- daemon_response_file_cache::<test_name> --ignored --nocapture
 
 #![allow(
     clippy::unwrap_used,
@@ -16,7 +16,7 @@
 
 use kernal_api::async_engine::Notify;
 use std::path::Path;
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::Arc;
 use tokio::task::JoinHandle;
 use zccache::core::NormalizedPath;
 use zccache::daemon::DaemonServer;
@@ -46,46 +46,6 @@ async fn start_daemon() -> (String, JoinHandle<()>, Arc<Notify>) {
         server.run(0).await.unwrap();
     });
     (endpoint, handle, shutdown)
-}
-
-fn env_lock() -> &'static Mutex<()> {
-    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    LOCK.get_or_init(|| Mutex::new(()))
-}
-
-struct CacheEnvGuard {
-    _lock: MutexGuard<'static, ()>,
-    old_home: Option<String>,
-    old_userprofile: Option<String>,
-}
-
-impl CacheEnvGuard {
-    fn new(home: &Path) -> Self {
-        let lock = env_lock().lock().unwrap_or_else(|e| e.into_inner());
-        let old_home = zccache_core::config::EnvKey::Home.var().ok();
-        let old_userprofile = zccache_core::config::EnvKey::Userprofile.var().ok();
-        let home = home.to_string_lossy().into_owned();
-        zccache_core::config::EnvKey::Home.set_var(&home);
-        zccache_core::config::EnvKey::Userprofile.set_var(&home);
-        Self {
-            _lock: lock,
-            old_home,
-            old_userprofile,
-        }
-    }
-}
-
-impl Drop for CacheEnvGuard {
-    fn drop(&mut self) {
-        match &self.old_home {
-            Some(value) => zccache_core::config::EnvKey::Home.set_var(value),
-            None => zccache_core::config::EnvKey::Home.remove_var(),
-        }
-        match &self.old_userprofile {
-            Some(value) => zccache_core::config::EnvKey::Userprofile.set_var(value),
-            None => zccache_core::config::EnvKey::Userprofile.remove_var(),
-        }
-    }
 }
 
 async fn start_session(
@@ -147,8 +107,6 @@ struct TestHarness {
     clang: NormalizedPath,
     tmp: tempfile::TempDir,
     #[expect(dead_code)]
-    cache_env: CacheEnvGuard,
-    #[expect(dead_code)]
     endpoint: String,
     server_handle: JoinHandle<()>,
     shutdown: Arc<Notify>,
@@ -160,9 +118,6 @@ impl TestHarness {
     async fn new() -> Option<Self> {
         let clang = zccache::test_support::find_clang()?;
         let tmp = tempfile::tempdir().unwrap();
-        let cache_home = tmp.path().join("home");
-        std::fs::create_dir_all(&cache_home).unwrap();
-        let cache_env = CacheEnvGuard::new(&cache_home);
         let log = tmp.path().join("log.txt");
         let cwd = tmp.path().to_string_lossy().into_owned();
 
@@ -173,7 +128,6 @@ impl TestHarness {
         Some(Self {
             clang,
             tmp,
-            cache_env,
             endpoint,
             server_handle,
             shutdown,
@@ -641,7 +595,7 @@ async fn rsp_with_quoted_args() {
 
 #[cfg(windows)]
 #[tokio::test]
-#[ignore = "manual: requires Windows command-line spilling; Linux scheduled suite cannot compile it; soldr cargo test -p zccache --features zccache-bin,daemon-bin,test-support --test cache_native daemon_spill_rsp_preserves_compile_success -- --ignored --nocapture"]
+#[ignore = "manual: requires Windows command-line spilling; Linux scheduled suite cannot compile it; soldr cargo test -p zccache --features zccache-bin,daemon-bin,test-support --test integration daemon_spill_rsp_preserves_compile_success -- --ignored --nocapture"]
 async fn daemon_spill_rsp_preserves_compile_success() {
     let mut h = match TestHarness::new().await {
         Some(h) => h,
@@ -674,7 +628,7 @@ async fn daemon_spill_rsp_preserves_compile_success() {
 
 #[cfg(windows)]
 #[tokio::test]
-#[ignore = "manual: requires Windows command-line spilling; Linux scheduled suite cannot compile it; soldr cargo test -p zccache --features zccache-bin,daemon-bin,test-support --test cache_native daemon_spill_rsp_preserves_fbuild_style_args -- --ignored --nocapture"]
+#[ignore = "manual: requires Windows command-line spilling; Linux scheduled suite cannot compile it; soldr cargo test -p zccache --features zccache-bin,daemon-bin,test-support --test integration daemon_spill_rsp_preserves_fbuild_style_args -- --ignored --nocapture"]
 async fn daemon_spill_rsp_preserves_fbuild_style_args() {
     let mut h = match TestHarness::new().await {
         Some(h) => h,
@@ -720,7 +674,7 @@ async fn daemon_spill_rsp_preserves_fbuild_style_args() {
 
 #[cfg(windows)]
 #[tokio::test]
-#[ignore = "manual: requires Windows command-line spilling; Linux scheduled suite cannot compile it; soldr cargo test -p zccache --features zccache-bin,daemon-bin,test-support --test cache_native daemon_spill_rsp_preserves_multi_file_partial_hits -- --ignored --nocapture"]
+#[ignore = "manual: requires Windows command-line spilling; Linux scheduled suite cannot compile it; soldr cargo test -p zccache --features zccache-bin,daemon-bin,test-support --test integration daemon_spill_rsp_preserves_multi_file_partial_hits -- --ignored --nocapture"]
 async fn daemon_spill_rsp_preserves_multi_file_partial_hits() {
     let mut h = match TestHarness::new().await {
         Some(h) => h,

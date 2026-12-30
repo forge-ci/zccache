@@ -268,10 +268,6 @@ pub(crate) fn cache_env_lock() -> &'static std::sync::Mutex<()> {
     &LOCK
 }
 
-/// Serializes the process-global `ZCCACHE_CACHE_DIR` / `ZCCACHE_DAEMON_NAMESPACE`
-/// swaps the lockfile fixtures perform to resolve the daemon's lock path.
-pub(crate) static LOCKFILE_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
 #[test]
 fn workspace_integration_test_binary_budget_rust_037() {
     // RUST-037 (forge-ci/zccache#2524): every workspace crate must declare
@@ -311,4 +307,20 @@ fn workspace_integration_test_binary_budget_rust_037() {
         "RUST-037 violation (> 2 integration test binaries in a crate):\n{}",
         offenders.join("\n")
     );
+}
+
+// #2548: a module-local mutex cannot protect another fixture's daemon restart.
+// Probe from another thread so this also models the #1648 libtest collision.
+fn assert_cache_env_exclusive() {
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            assert!(
+                matches!(
+                    cache_env_lock().try_lock(),
+                    Err(std::sync::TryLockError::WouldBlock)
+                ),
+                "another fixture could replace the active cache root"
+            );
+        });
+    });
 }
