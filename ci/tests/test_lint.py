@@ -202,6 +202,9 @@ def test_split_dylint_passes_preserve_every_os_and_product_check(
     product_targets = []
 
     def fake_run(command, **kwargs):
+        if command == ["soldr", "dylint", "list", "--all"]:
+            # A cached verdict can outlive the shared objects it listed.
+            assert kwargs["env"].get("SOLDR_VERDICTS") == "off"
         calls.append(command)
         return SimpleNamespace(returncode=0)
 

@@ -646,23 +646,23 @@ def lint_dylint_only(pass_name: str = "all", *, all_platforms: bool = False):
     )
     libraries_warm = False
     if pass_name == "product":
-        # zccache#2433: `soldr lint` no longer runs a duplicate default-feature
-        # Linux Dylint pass ahead of `--ci-extras`. Warm/rebuild all declared
-        # `.so` libraries once via `soldr dylint list --all` (0.15s warm) so
-        # `dylint_product_pass` can fan out Linux, Windows, and macOS in
-        # parallel without running a redundant Linux lint pass.
+        # Populate the shared library store before any read-only analysis.
         libraries_warm = True
         commands.append(["soldr", "dylint", "list", "--all"])
     if pass_name != "product":
         commands.extend([*workspace, "--target", target] for target in cross_targets)
     for command in commands:
+        # A verdict can survive library eviction. Only the materialization
+        # step needs to run unconditionally, keeping Cargo fingerprints.
+        build = command == ["soldr", "dylint", "list", "--all"]
+        overrides = {EnvKey.SOLDR_VERDICTS: "off"} if build else None
         result = subprocess.run(
             command,
             text=True,
             encoding="utf-8",
             errors="replace",
             cwd=str(SCRIPT_DIR),
-            env=_env.child_env(env),
+            env=_env.child_env(env, values=overrides),
         )
         if result.returncode != 0:
             return result.returncode
