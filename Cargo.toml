@@ -44,6 +44,7 @@ exclude = [
     "dylints/ban_raw_network_access",
     "dylints/ban_resident_artifact_publication",
     "dylints/ban_db_open_in_loop",
+    "dylints/ban_stringly_types",
 ]
 
 [workspace.package]
