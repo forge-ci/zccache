@@ -7,6 +7,7 @@ import yaml
 from ci.main_red_notify import (
     MAIN_REF,
     SELF_PREFIX,
+    Action,
     GateJob,
     classify,
     counts_as_main_run,
@@ -51,36 +52,37 @@ class ClassifyTest(unittest.TestCase):
             job("x86", "success"),
             job("arm", "skipped"),
         ]
-        code, ops = classify(jobs)
+        failures = classify(jobs)
+        code, ops = failures.code, failures.ops
         self.assertEqual(code, ["macos / Test (failure)"])
         self.assertEqual(len(ops), 2)
 
 
 class DecideTest(unittest.TestCase):
     def test_matrix(self):
-        self.assertEqual(decide(["a"], [], False), "open")
-        self.assertEqual(decide(["a"], [], True), "comment")
-        self.assertEqual(decide([], [], True), "close")
-        self.assertEqual(decide([], [], False), "none")
+        self.assertEqual(decide(["a"], [], False), Action.OPEN)
+        self.assertEqual(decide(["a"], [], True), Action.COMMENT)
+        self.assertEqual(decide([], [], True), Action.CLOSE)
+        self.assertEqual(decide([], [], False), Action.NONE)
         # ops-only failure neither opens nor closes a code-gate issue
-        self.assertEqual(decide([], ["o"], True), "none")
-        self.assertEqual(decide([], ["o"], False), "none")
+        self.assertEqual(decide([], ["o"], True), Action.NONE)
+        self.assertEqual(decide([], ["o"], False), Action.NONE)
 
     def test_non_main_and_dispatch_are_ignored(self):
         base = {"GITHUB_REPOSITORY": "o/r"}
-        self.assertTrue(
-            run(
-                {**base, "GITHUB_REF": "refs/heads/x", "GITHUB_EVENT_NAME": "push"}
-            ).startswith("none")
+        self.assertEqual(
+            run({**base, "GITHUB_REF": "refs/heads/x", "GITHUB_EVENT_NAME": "push"}),
+            Action.NONE,
         )
-        self.assertTrue(
+        self.assertEqual(
             run(
                 {
                     **base,
                     "GITHUB_REF": "refs/heads/main",
                     "GITHUB_EVENT_NAME": "workflow_dispatch",
                 }
-            ).startswith("none")
+            ),
+            Action.NONE,
         )
 
 
@@ -131,19 +133,19 @@ class RunMatrixTest(unittest.TestCase):
                     self.assertEqual(counts_as_main_run(event, ref), counts)
                     action, calls = self.outcome(event, ref, ["failure"], False)
                     self.assertEqual(calls, ["POST"] if counts else [])
-                    self.assertEqual(action == "open", counts)
+                    self.assertEqual(action is Action.OPEN, counts)
 
     def test_results_on_main(self):
         cases = [
-            (["failure", "success"], False, "open", ["POST"]),
-            (["timed_out"], True, "comment", ["POST"]),
-            (["success", "skipped"], True, "close", ["POST", "PATCH"]),
-            (["success"], False, "none", []),
-            (["cancelled", "success"], False, "none", []),
+            (["failure", "success"], False, Action.OPEN, ["POST"]),
+            (["timed_out"], True, Action.COMMENT, ["POST"]),
+            (["success", "skipped"], True, Action.CLOSE, ["POST", "PATCH"]),
+            (["success"], False, Action.NONE, []),
+            (["cancelled", "success"], False, Action.NONE, []),
             # A half-cancelled run is no proof that main is green again.
-            (["cancelled", "success"], True, "none", []),
+            (["cancelled", "success"], True, Action.NONE, []),
             # Fail-fast cancels the siblings of a real failure.
-            (["failure", "cancelled"], False, "open", ["POST"]),
+            (["failure", "cancelled"], False, Action.OPEN, ["POST"]),
         ]
         for event in ("push", "schedule"):
             for conclusions, issue_open, action, calls in cases:

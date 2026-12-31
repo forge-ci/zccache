@@ -258,9 +258,11 @@ def test_local_action_main_only_save_gate_passes(tmp_path: Path) -> None:
     _workflow(
         tmp_path,
         "a.yml",
-        "  action:\n    runs-on: ubuntu-latest\n    steps:\n"
-        "      - uses: ./\n        with:\n"
-        "          save-cache: ${{ github.ref == 'refs/heads/main' }}\n",
+        (
+            "  action:\n    runs-on: ubuntu-latest\n    steps:\n"
+            "      - uses: ./\n        with:\n"
+            "          save-cache: ${{ github.ref == 'refs/heads/main' }}\n"
+        ),
     )
 
     assert guard.check(tmp_path) == []
@@ -449,10 +451,12 @@ def test_composite_forwards_global_policy_without_runner_override(
     action = tmp_path / ".github" / "actions" / "build-target" / "action.yml"
     action.parent.mkdir(parents=True)
     action.write_text(
-        "runs:\n  using: composite\n  steps:\n"
-        f"    - uses: zackees/setup-soldr@{CURRENT}\n      with:\n"
-        "        cook-delta: false\n        solo-toolchain-cache: false\n"
-        "        prebuild-deps: none\n        save-cache: ${{ inputs.save_cache }}\n",
+        (
+            "runs:\n  using: composite\n  steps:\n"
+            f"    - uses: zackees/setup-soldr@{CURRENT}\n      with:\n"
+            "        cook-delta: false\n        solo-toolchain-cache: false\n"
+            "        prebuild-deps: none\n        save-cache: ${{ inputs.save_cache }}\n"
+        ),
         encoding="utf-8",
     )
     assert guard.check(tmp_path) == []
@@ -526,8 +530,10 @@ def _dylint_workflow(
     _workflow(
         root,
         name,
-        f"  lint:\n    runs-on: {runs_on}\n    steps:\n"
-        f"      - uses: forge-ci/setup-soldr@{CURRENT}\n        with:\n{lines}",
+        (
+            f"  lint:\n    runs-on: {runs_on}\n    steps:\n"
+            f"      - uses: forge-ci/setup-soldr@{CURRENT}\n        with:\n{lines}"
+        ),
     )
 
 

@@ -31,13 +31,15 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from zccache.cpp_lint._types import AstQuery
+from zccache.cpp_lint._types import AstQuery, LintErrorKind
 
 _HIT_RE = re.compile(
     # `.+?` is non-greedy so the path absorbs Windows drive letters
     # (e.g. `C:\foo\bar.cpp`) without stopping at the first colon.
-    r"^(?P<path>.+?):(?P<line>\d+):(?P<col>\d+):\s+note:\s+"
-    r'"(?P<bind>[A-Za-z_][A-Za-z0-9_]*)" binds here',
+    (
+        r"^(?P<path>.+?):(?P<line>\d+):(?P<col>\d+):\s+note:\s+"
+        r'"(?P<bind>[A-Za-z_][A-Za-z0-9_]*)" binds here'
+    ),
 )
 
 
@@ -57,7 +59,7 @@ class ClangQueryRun:
     """Result of running clang-query against one TU."""
 
     hits: tuple[ClangQueryRawHit, ...]
-    error_kind: str | None  # None on success
+    error_kind: LintErrorKind | None  # None on success
     error_message: str
     exit_code: int
 
@@ -132,14 +134,14 @@ def run_clang_query(
     except subprocess.TimeoutExpired:
         return ClangQueryRun(
             hits=(),
-            error_kind="TIMEOUT",
+            error_kind=LintErrorKind.TIMEOUT,
             error_message=f"clang-query timed out after {timeout_seconds:.0f}s",
             exit_code=-1,
         )
     except OSError as exc:
         return ClangQueryRun(
             hits=(),
-            error_kind="INTERNAL",
+            error_kind=LintErrorKind.INTERNAL,
             error_message=f"clang-query spawn failed: {exc}",
             exit_code=-1,
         )
@@ -163,17 +165,17 @@ def run_clang_query(
     )
 
 
-def _classify_clang_query_error(stderr: str) -> str:
+def _classify_clang_query_error(stderr: str) -> LintErrorKind:
     text = stderr.lower()
     if "no matcher named" in text or "expected matcher name" in text:
-        return "MATCHER_SYNTAX"
+        return LintErrorKind.MATCHER_SYNTAX
     if "error: " in text and (
         ".cpp" in text or ".cxx" in text or ".cc" in text or ".h" in text
     ):
-        return "PARSE_ERROR"
+        return LintErrorKind.PARSE_ERROR
     if "matcher" in text and "error" in text:
-        return "MATCHER_SYNTAX"
-    return "INTERNAL"
+        return LintErrorKind.MATCHER_SYNTAX
+    return LintErrorKind.INTERNAL
 
 
 def _parse_hits(stdout: str) -> tuple[ClangQueryRawHit, ...]:

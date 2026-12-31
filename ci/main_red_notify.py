@@ -35,6 +35,8 @@ import sys
 import urllib.parse
 import urllib.request
 from collections.abc import Sequence
+from dataclasses import dataclass
+from enum import Enum
 from typing import TypedDict, cast
 
 from ci import typed_env as _env
@@ -72,8 +74,25 @@ def has_cancelled_gate(jobs: Sequence[GateJob]) -> bool:
     )
 
 
-def classify(jobs: list[dict]) -> tuple[list[str], list[str]]:
-    """Split blocking jobs into (code-gate failures, ops failures)."""
+class Action(Enum):
+    """What to do with the workflow's "main red" issue."""
+
+    OPEN = "open"
+    COMMENT = "comment"
+    CLOSE = "close"
+    NONE = "none"
+
+
+@dataclass(frozen=True)
+class GateFailures:
+    """Labels of the blocking jobs, split by what their failure means."""
+
+    code: list[str]
+    ops: list[str]
+
+
+def classify(jobs: list[dict]) -> GateFailures:
+    """Split blocking jobs into code-gate failures and ops failures."""
     code: list[str] = []
     ops: list[str] = []
     for j in jobs:
@@ -84,18 +103,17 @@ def classify(jobs: list[dict]) -> tuple[list[str], list[str]]:
             continue
         label = f"{name} ({j['conclusion']})"
         (ops if name.startswith(OPS_PREFIXES) else code).append(label)
-    return code, ops
+    return GateFailures(code, ops)
 
 
 def decide(
     code: list[str], ops: list[str], issue_open: bool, *, cancelled: bool = False
-) -> str:
-    """Return one of: open, comment, close, none."""
+) -> Action:
     if code:
-        return "comment" if issue_open else "open"
+        return Action.COMMENT if issue_open else Action.OPEN
     if not ops and not cancelled and issue_open:
-        return "close"
-    return "none"
+        return Action.CLOSE
+    return Action.NONE
 
 
 def issue_title(workflow: str) -> str:
@@ -125,17 +143,19 @@ def find_open_issue(repo: str, title: str, token: str) -> int | None:
     return None
 
 
-def run(env: dict[str, str]) -> str:
+def run(env: dict[str, str]) -> Action:
     repo = env["GITHUB_REPOSITORY"]
     workflow = env.get("GITHUB_WORKFLOW", "workflow")
     if not counts_as_main_run(
         env.get("GITHUB_EVENT_NAME", ""), env.get("GITHUB_REF", "")
     ):
-        return "none (not a main push/schedule run)"
+        print("not a main push/schedule run")
+        return Action.NONE
     token = env.get("GH_TOKEN") or env.get("GITHUB_TOKEN", "")
     run_id = env["GITHUB_RUN_ID"]
     jobs = fetch_jobs(repo, run_id, env.get("GITHUB_RUN_ATTEMPT", "1"), token)
-    code, ops = classify(jobs)
+    failures = classify(jobs)
+    code, ops = failures.code, failures.ops
     title = issue_title(workflow)
     number = find_open_issue(repo, title, token)
     action = decide(
@@ -148,7 +168,7 @@ def run(env: dict[str, str]) -> str:
     sha = env.get("GITHUB_SHA", "")[:10]
     base = f"https://api.github.com/repos/{repo}/issues"
     lines = "\n".join(f"- {c}" for c in code)
-    if action == "open":
+    if action is Action.OPEN:
         body = (
             f"`{workflow}` failed on main at {sha} ({env['GITHUB_EVENT_NAME']}).\n\n"
             f"Run: {run_url}\n\nFailed code-gate jobs:\n{lines}\n\n"
@@ -157,14 +177,14 @@ def run(env: dict[str, str]) -> str:
             "workflow is green on main again (ci/main_red_notify.py)."
         )
         _api("POST", base, token, {"title": title, "body": body, "labels": [LABEL]})
-    elif action == "comment":
+    elif action is Action.COMMENT:
         _api(
             "POST",
             f"{base}/{number}/comments",
             token,
             {"body": f"Still red at {sha}: {run_url}\n\n{lines}"},
         )
-    elif action == "close":
+    elif action is Action.CLOSE:
         _api(
             "POST",
             f"{base}/{number}/comments",
@@ -179,7 +199,7 @@ def run(env: dict[str, str]) -> str:
 
 def main() -> int:
     try:
-        print(f"main-red notifier: {run(_env.snapshot())}")
+        print(f"main-red notifier: {run(_env.snapshot()).value}")
     except Exception as exc:  # never redden main from the notifier itself
         print(f"::warning::main-red notifier failed: {exc}")
     return 0

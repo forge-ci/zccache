@@ -29,9 +29,10 @@ from __future__ import annotations
 import re
 import subprocess
 from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
 
-from zccache.cpp_lint._types import IwyuItem
+from zccache.cpp_lint._types import IwyuItem, LintErrorKind
 
 _HEADER_ADD_RE = re.compile(r"^(.+?) should add these lines:")
 _HEADER_REMOVE_RE = re.compile(r"^(.+?) should remove these lines:")
@@ -42,12 +43,33 @@ _INCLUDE_LINE_RE = re.compile(
 _REASON_RE = re.compile(r"//\s*(?:for\s+)?(?P<reason>.+?)\s*$")
 
 
+class IwyuAction(Enum):
+    """What IWYU recommends for one include line."""
+
+    ADD = "add"
+    REMOVE = "remove"
+    KEEP = "keep"
+
+    @property
+    def is_change(self) -> bool:
+        """Whether the recommendation edits the file."""
+        match self:
+            case IwyuAction.ADD | IwyuAction.REMOVE:
+                return True
+            case IwyuAction.KEEP:
+                return False
+
+    def to_wire(self) -> str:
+        """The string exposed as `ResultItem.extra["action"]`."""
+        return self.value
+
+
 @dataclass(frozen=True)
 class IwyuItemResult:
     """One suggestion line from IWYU."""
 
     path: str  # the file the recommendation is for
-    action: str  # "add" | "remove" | "keep"
+    action: IwyuAction
     spelling: str  # the #include token, including angle brackets / quotes
     reason: str  # human-readable; empty when not provided
 
@@ -57,7 +79,7 @@ class IwyuRun:
     """Result of running IWYU against one TU."""
 
     items: tuple[IwyuItemResult, ...]
-    error_kind: str | None
+    error_kind: LintErrorKind | None
     error_message: str
     exit_code: int
 
@@ -105,10 +127,13 @@ def run_iwyu(
         )
     except subprocess.TimeoutExpired:
         return IwyuRun(
-            (), "TIMEOUT", f"iwyu timed out after {timeout_seconds:.0f}s", -1
+            (),
+            LintErrorKind.TIMEOUT,
+            f"iwyu timed out after {timeout_seconds:.0f}s",
+            -1,
         )
     except OSError as exc:
-        return IwyuRun((), "INTERNAL", f"iwyu spawn failed: {exc}", -1)
+        return IwyuRun((), LintErrorKind.INTERNAL, f"iwyu spawn failed: {exc}", -1)
 
     # IWYU writes recommendations to stderr by default. Some builds use
     # stdout. Concatenate both for parsing.
@@ -131,21 +156,21 @@ def run_iwyu(
     )
 
 
-def _classify_iwyu_error(stderr: str) -> str:
+def _classify_iwyu_error(stderr: str) -> LintErrorKind:
     text = stderr.lower()
     if "mapping_file" in text and ("error" in text or "cannot" in text):
-        return "IWYU_CONFIG"
+        return LintErrorKind.IWYU_CONFIG
     if "unrecognized" in text and "flag" in text:
-        return "COMPILE_FLAGS"
+        return LintErrorKind.COMPILE_FLAGS
     if "fatal error" in text or "error: " in text:
-        return "PARSE_ERROR"
-    return "INTERNAL"
+        return LintErrorKind.PARSE_ERROR
+    return LintErrorKind.INTERNAL
 
 
 def _parse_iwyu_output(text: str) -> tuple[IwyuItemResult, ...]:
     items: list[IwyuItemResult] = []
     current_path: str | None = None
-    section: str | None = None  # "add" | "remove" | "full" | None
+    section: IwyuAction | None = None
 
     for raw in text.splitlines():
         line = raw.rstrip()
@@ -155,17 +180,18 @@ def _parse_iwyu_output(text: str) -> tuple[IwyuItemResult, ...]:
         m = _HEADER_ADD_RE.match(line)
         if m:
             current_path = m.group(1).strip()
-            section = "add"
+            section = IwyuAction.ADD
             continue
         m = _HEADER_REMOVE_RE.match(line)
         if m:
             current_path = m.group(1).strip()
-            section = "remove"
+            section = IwyuAction.REMOVE
             continue
         m = _HEADER_FULL_RE.match(line)
         if m:
             current_path = m.group(1).strip()
-            section = "full"
+            # The full include-list is what stays once the edits are applied.
+            section = IwyuAction.KEEP
             continue
         if line.startswith("---"):
             section = None
@@ -183,26 +209,24 @@ def _parse_iwyu_output(text: str) -> tuple[IwyuItemResult, ...]:
         reason_match = _REASON_RE.search(rest)
         reason = reason_match.group("reason") if reason_match else ""
 
-        if section == "add":
-            items.append(
-                IwyuItemResult(
-                    path=current_path, action="add", spelling=spelling, reason=reason
-                )
+        items.append(
+            IwyuItemResult(
+                path=current_path, action=section, spelling=spelling, reason=reason
             )
-        elif section == "remove":
-            items.append(
-                IwyuItemResult(
-                    path=current_path, action="remove", spelling=spelling, reason=reason
-                )
-            )
-        elif section == "full":
-            items.append(
-                IwyuItemResult(
-                    path=current_path, action="keep", spelling=spelling, reason=reason
-                )
-            )
+        )
 
     return tuple(items)
+
+
+def _fix_includes_block(item: IwyuItemResult) -> str | None:
+    """The `fix_includes.py` stdin section for one item, None when it stays."""
+    match item.action:
+        case IwyuAction.ADD:
+            return f"{item.path} should add these lines:\n#include {item.spelling}"
+        case IwyuAction.REMOVE:
+            return f"{item.path} should remove these lines:\n- #include {item.spelling}"
+        case IwyuAction.KEEP:
+            return None
 
 
 def apply_iwyu_fixes(
@@ -217,11 +241,9 @@ def apply_iwyu_fixes(
     # We invoke `fix_includes.py` by piping the original IWYU output back
     # in via stdin (its documented interface).
     text = "\n".join(
-        f"{r.path} should add these lines:\n#include {r.spelling}"
-        if r.action == "add"
-        else f"{r.path} should remove these lines:\n- #include {r.spelling}"
-        for r in iwyu_run.items
-        if r.action in ("add", "remove")
+        block
+        for block in (_fix_includes_block(item) for item in iwyu_run.items)
+        if block is not None
     )
     if not text:
         return ()
@@ -254,4 +276,4 @@ def apply_iwyu_fixes(
     return tuple(out)
 
 
-__all__ = ["IwyuItemResult", "IwyuRun", "apply_iwyu_fixes", "run_iwyu"]
+__all__ = ["IwyuAction", "IwyuItemResult", "IwyuRun", "apply_iwyu_fixes", "run_iwyu"]

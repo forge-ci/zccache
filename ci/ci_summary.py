@@ -17,6 +17,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
@@ -48,9 +49,23 @@ SELECTOR_LOST = frozenset({"cancelled", "timed_out"})
 # #2202 / #622: keep 20% headroom under each lint/Dylint job's hang bound.
 DYLINT_JOBS = frozenset({"Lint (soldr lint)", "Dylint library tests"})
 DYLINT_RUNTIME_BUDGET_NS = 20 * 60 * 1_000_000_000
-JOB_RUNTIME_BUDGET_MINUTES: dict[str, tuple[int, int]] = {
-    "Lint (soldr lint)": (85, 68),
-    "Dylint library tests": (35, 28),
+
+
+@dataclass(frozen=True)
+class RuntimeBudget:
+    timeout_min: int
+    budget_min: int
+
+
+@dataclass(frozen=True)
+class BlockedJob:
+    name: str
+    conclusion: str
+
+
+JOB_RUNTIME_BUDGET_MINUTES: dict[str, RuntimeBudget] = {
+    "Lint (soldr lint)": RuntimeBudget(timeout_min=85, budget_min=68),
+    "Dylint library tests": RuntimeBudget(timeout_min=35, budget_min=28),
 }
 
 
@@ -66,9 +81,9 @@ def lost_selector_is_harmless(job: dict, jobs: list[dict]) -> bool:
     )
 
 
-def blocking_jobs(jobs: list[dict]) -> list[tuple[str, str]]:
+def blocking_jobs(jobs: list[dict]) -> list[BlockedJob]:
     return [
-        (j["name"], j["conclusion"])
+        BlockedJob(j["name"], j["conclusion"])
         for j in jobs
         if j.get("conclusion") in BLOCKING
         and not j["name"].startswith(EXEMPT_PREFIXES)
@@ -95,14 +110,17 @@ def runtime_violations(jobs: list[dict]) -> list[str]:
         elapsed_ns = (
             elapsed.days * 86400 + elapsed.seconds
         ) * 1_000_000_000 + elapsed.microseconds * 1000
-        timeout_min, budget_min = JOB_RUNTIME_BUDGET_MINUTES.get(
-            job["name"], (25, DYLINT_RUNTIME_BUDGET_NS // (60 * 1_000_000_000))
+        budget = JOB_RUNTIME_BUDGET_MINUTES.get(
+            job["name"],
+            RuntimeBudget(25, DYLINT_RUNTIME_BUDGET_NS // (60 * 1_000_000_000)),
         )
-        budget_ns = budget_min * 60 * 1_000_000_000
+        budget_ns = budget.budget_min * 60 * 1_000_000_000
         if elapsed_ns > budget_ns:
             errors.append(
-                f"{job['name']}: runtime {elapsed_ns / 1_000_000_000:.1f}s exceeds "
-                f"{budget_min}m (80% of the {timeout_min}m timeout); split or remove duplicated work"
+                (
+                    f"{job['name']}: runtime {elapsed_ns / 1_000_000_000:.1f}s exceeds "
+                    f"{budget.budget_min}m (80% of the {budget.timeout_min}m timeout); split or remove duplicated work"
+                )
             )
     return errors
 
@@ -157,8 +175,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  BLOCKED runtime: {error}")
     if blocked:
         print(f"\nCI summary: {len(blocked)} job(s) blocked the gate:")
-        for name, concl in blocked:
-            print(f"  BLOCKED {concl}: {name}")
+        for job in blocked:
+            print(f"  BLOCKED {job.conclusion}: {job.name}")
         return 1
     if runtime_errors:
         return 1

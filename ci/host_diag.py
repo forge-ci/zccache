@@ -448,8 +448,10 @@ def run_gate(
 
     wall_ns = time.monotonic_ns() - started_monotonic_ns
     status(
-        f"[host-diag] gate '{name}' finished: exit={exit_code} "
-        f"wall={wall_ns / 1_000_000_000:.3f}s"
+        (
+            f"[host-diag] gate '{name}' finished: exit={exit_code} "
+            f"wall={wall_ns / 1_000_000_000:.3f}s"
+        )
     )
 
     return {

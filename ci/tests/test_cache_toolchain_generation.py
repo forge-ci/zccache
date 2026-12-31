@@ -74,8 +74,10 @@ def _live() -> list[dict]:
 def _pre_prune(caches: list[dict]) -> dict:
     total = sum(int(c["size_in_bytes"]) for c in caches)
     return _node(
-        "(p,i)=>p.planLockTransitionPrePrune(i.caches,"
-        f"{{linux:'{LOCK}',macos:'{LOCK}',windows:['{LOCK_CRLF}']}},i.total,i.total)",
+        (
+            "(p,i)=>p.planLockTransitionPrePrune(i.caches,"
+            f"{{linux:'{LOCK}',macos:'{LOCK}',windows:['{LOCK_CRLF}']}},i.total,i.total)"
+        ),
         {"caches": caches, "total": total},
     )
 
@@ -113,8 +115,10 @@ def test_live_inventory_fits_after_retire_first_with_test_binary_headroom() -> N
 def test_cleanup_count_prune_retires_the_same_generations() -> None:
     caches = _live()
     result = _node(
-        "(p,i)=>p.planCountPrune(i.caches,1,"
-        f"{{linux:'{LOCK}',macos:'{LOCK}',windows:['{LOCK_CRLF}']}}).stale.map((c)=>c.key)",
+        (
+            "(p,i)=>p.planCountPrune(i.caches,1,"
+            f"{{linux:'{LOCK}',macos:'{LOCK}',windows:['{LOCK_CRLF}']}}).stale.map((c)=>c.key)"
+        ),
         {"caches": caches},
     )
     expected = {c["key"] for c in caches if _is_old(c["key"])}

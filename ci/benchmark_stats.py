@@ -21,116 +21,39 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Mapping
-from dataclasses import asdict, dataclass
+from collections.abc import Sequence
+from dataclasses import dataclass
 from html import escape
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import Any
 
-from ci import benchmark_metrics
+from ci import benchmark_history, benchmark_metrics
 from ci import typed_env as _env
+from ci.benchmark_metrics import BenchmarkReport, BenchmarkResult
+from ci.benchmark_records import (
+    BenchmarkMetadata,
+    BenchmarkTable,
+    ChartKey,
+    ChartRow,
+    DisplayedComparison,
+    MaterializationMode,
+    Mode,
+    RunnerMetadata,
+    ScaleReference,
+    ScaleSource,
+    Series,
+    SeriesBytes,
+    SeriesSeconds,
+    TableRow,
+    VersionsMetadata,
+)
 from ci.env_keys import EnvKey
-
-
-@dataclass(frozen=True, slots=True)
-class SectionStyle:
-    title: str
-    section: str
-    row: str
-    row_alt: str
-    accent: str
 
 
 @dataclass(frozen=True, slots=True)
 class SeriesColorPair:
     cold: str
     warm: str
-
-
-@dataclass(frozen=True, slots=True)
-class RunnerMetadata:
-    os: str
-    arch: str
-    platform: str
-    cpu_count: int | None
-
-
-@dataclass(frozen=True, slots=True)
-class VersionsMetadata:
-    soldr: str | None
-    rustc: str | None
-    clang: str | None
-    sccache: str | None
-
-
-class TableSpec(TypedDict):
-    id: str
-    label: str
-    language: str
-    bare_label: str
-
-
-class BenchmarkMetadataDict(TypedDict):
-    generated_at: str
-    repository: str
-    git_sha: str | None
-    git_ref: str | None
-    run_url: str | None
-    runner: dict[str, Any]
-    versions: dict[str, str | None]
-    benchmark_command: str
-    pages_url: str
-    materialization_mode: str
-    raw_image_base_url: str
-    raw_image_urls: dict[str, str]
-
-
-class BenchmarkSummaryDict(TypedDict):
-    row_count: int
-    warm_row_count: int
-    cold_row_count: int
-    best_warm_vs_sccache: dict[str, Any] | None
-    best_warm_vs_bare: dict[str, Any] | None
-
-
-class BenchmarkPayloadDict(TypedDict):
-    schema_version: int
-    metadata: dict[str, Any]
-    summary: dict[str, Any]
-    results: list[dict[str, Any]]
-
-
-class ImageRowDict(TypedDict):
-    language: str
-    scenario: str
-    compact_label: str
-    compact_scenario: str
-    mode: str
-    bare: str
-    sccache: str
-    zccache: str
-    bare_seconds: float | None
-    sccache_seconds: float | None
-    zccache_seconds: float | None
-    vs_sccache: str
-    vs_bare: str
-    vs_sccache_percent: str
-    vs_bare_percent: str
-    zccache_vs_sccache_ratio: float | None
-    zccache_vs_bare_ratio: float | None
-
-
-class CombinedImageRowDict(TypedDict):
-    benchmark: str
-    benchmark_label: str
-    language: str
-    bare_label: str
-    scenario_root: str
-    compact_label: str
-    compact_scenario: str
-    cold: dict[str, float | None]
-    warm: dict[str, float | None]
-    cache_bytes: dict[str, dict[str, int | None]]
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -140,11 +63,11 @@ DEFAULT_RAW_IMAGE_BASE_URL = (
     "https://raw.githubusercontent.com/zackees/zccache/benchmark-stats"
 )
 BENCHMARK_STATS_BRANCH_URL = "https://github.com/zackees/zccache/tree/benchmark-stats"
-HISTORY_MAX_LINES = 1000
 # #1792: the delivery chain the published numbers were measured under, named
 # explicitly: reflink, else hardlink, else copy. zccache's standalone AUTO is
 # reflink-else-copy; soldr and these benchmarks use the full chain.
 BENCHMARK_MATERIALIZATION_MODE = "REFLINK_OR_LINK_OR_COPY"
+PUBLISHED_MATERIALIZATION = MaterializationMode(BENCHMARK_MATERIALIZATION_MODE)
 LANGUAGES = ("c", "c++", "emscripten", "rust")
 LANGUAGE_LABELS = {
     "c": "C",
@@ -203,79 +126,79 @@ BENCHMARK_TESTS_BY_LANGUAGE = {
         "perf_rust_workspace_link",
     ),
 }
-TABLES: dict[str, TableSpec] = {
-    "## C Benchmark:": {
-        "id": "c-inline",
-        "label": "C inline args",
-        "language": "c",
-        "bare_label": "Bare clang",
-    },
-    "## C Static-Library Link Benchmark:": {
-        "id": "c-static-library-link",
-        "label": "C static-library link",
-        "language": "c",
-        "bare_label": "Bare ar",
-    },
-    "## Benchmark:": {
-        "id": "cpp-inline",
-        "label": "C++ inline args",
-        "language": "c++",
-        "bare_label": "Bare clang",
-    },
-    "## Response-File Benchmark:": {
-        "id": "cpp-response-file",
-        "label": "C++ response files",
-        "language": "c++",
-        "bare_label": "Bare clang",
-    },
-    "## C++ Sibling-Workspace Remap Benchmark:": {
-        "id": "cpp-sibling-remap",
-        "label": "C++ sibling git remap",
-        "language": "c++",
-        "bare_label": "Bare clang",
-    },
-    "## C++ Driver-Link Benchmark:": {
-        "id": "cpp-driver-link",
-        "label": "C++ driver link",
-        "language": "c++",
-        "bare_label": "Bare clang++",
-    },
-    "## Emscripten Benchmark:": {
-        "id": "emscripten",
-        "label": "Emscripten em++",
-        "language": "emscripten",
-        "bare_label": "Bare em++",
-    },
-    "## Emscripten Sibling-Workspace Remap Benchmark:": {
-        "id": "emscripten-sibling-remap",
-        "label": "Emscripten sibling git remap",
-        "language": "emscripten",
-        "bare_label": "Bare em++",
-    },
-    "## Emscripten Link Benchmark:": {
-        "id": "emscripten-link",
-        "label": "Emscripten link",
-        "language": "emscripten",
-        "bare_label": "Bare em++",
-    },
-    "## Rust Benchmark:": {
-        "id": "rust",
-        "label": "Rust rustc",
-        "language": "rust",
-        "bare_label": "Bare rustc",
-    },
-    "## Rust Sibling-Workspace Remap Benchmark:": {
-        "id": "rust-sibling-remap",
-        "label": "Rust sibling git remap",
-        "language": "rust",
-        "bare_label": "Bare rustc",
-    },
-    "## Rust Workspace Link Benchmark:": {
-        "id": "rust-workspace-link",
-        "label": "Rust workspace link",
-        "language": "rust",
-        "bare_label": "Bare rustc",
-    },
+TABLES: dict[str, BenchmarkTable] = {
+    "## C Benchmark:": BenchmarkTable(
+        id="c-inline",
+        label="C inline args",
+        language="c",
+        bare_label="Bare clang",
+    ),
+    "## C Static-Library Link Benchmark:": BenchmarkTable(
+        id="c-static-library-link",
+        label="C static-library link",
+        language="c",
+        bare_label="Bare ar",
+    ),
+    "## Benchmark:": BenchmarkTable(
+        id="cpp-inline",
+        label="C++ inline args",
+        language="c++",
+        bare_label="Bare clang",
+    ),
+    "## Response-File Benchmark:": BenchmarkTable(
+        id="cpp-response-file",
+        label="C++ response files",
+        language="c++",
+        bare_label="Bare clang",
+    ),
+    "## C++ Sibling-Workspace Remap Benchmark:": BenchmarkTable(
+        id="cpp-sibling-remap",
+        label="C++ sibling git remap",
+        language="c++",
+        bare_label="Bare clang",
+    ),
+    "## C++ Driver-Link Benchmark:": BenchmarkTable(
+        id="cpp-driver-link",
+        label="C++ driver link",
+        language="c++",
+        bare_label="Bare clang++",
+    ),
+    "## Emscripten Benchmark:": BenchmarkTable(
+        id="emscripten",
+        label="Emscripten em++",
+        language="emscripten",
+        bare_label="Bare em++",
+    ),
+    "## Emscripten Sibling-Workspace Remap Benchmark:": BenchmarkTable(
+        id="emscripten-sibling-remap",
+        label="Emscripten sibling git remap",
+        language="emscripten",
+        bare_label="Bare em++",
+    ),
+    "## Emscripten Link Benchmark:": BenchmarkTable(
+        id="emscripten-link",
+        label="Emscripten link",
+        language="emscripten",
+        bare_label="Bare em++",
+    ),
+    "## Rust Benchmark:": BenchmarkTable(
+        id="rust",
+        label="Rust rustc",
+        language="rust",
+        bare_label="Bare rustc",
+    ),
+    "## Rust Sibling-Workspace Remap Benchmark:": BenchmarkTable(
+        id="rust-sibling-remap",
+        label="Rust sibling git remap",
+        language="rust",
+        bare_label="Bare rustc",
+    ),
+    "## Rust Workspace Link Benchmark:": BenchmarkTable(
+        id="rust-workspace-link",
+        label="Rust workspace link",
+        language="rust",
+        bare_label="Bare rustc",
+    ),
 }
 
 
@@ -355,7 +278,7 @@ def _git_ref() -> str | None:
     )
 
 
-def collect_metadata() -> BenchmarkMetadataDict:
+def collect_metadata() -> BenchmarkMetadata:
     run_id = _env.get(EnvKey.GITHUB_RUN_ID)
     repository = _env.get(EnvKey.GITHUB_REPOSITORY, "zackees/zccache")
     raw_image_base_url = _env.get(
@@ -377,25 +300,25 @@ def collect_metadata() -> BenchmarkMetadataDict:
         clang=_first_line(_run_quiet(["clang++", "--version"])),
         sccache=_first_line(_run_quiet(["sccache", "--version"])),
     )
-    return {
-        "generated_at": _utc_now(),
-        "repository": repository,
-        "git_sha": _git_sha(),
-        "git_ref": _git_ref(),
-        "run_url": run_url,
-        "runner": asdict(runner),
-        "versions": asdict(versions),
-        "benchmark_command": " ; ".join(
+    return BenchmarkMetadata(
+        generated_at=_utc_now(),
+        repository=repository,
+        git_sha=_git_sha(),
+        git_ref=_git_ref(),
+        run_url=run_url,
+        runner=runner,
+        versions=versions,
+        benchmark_command=" ; ".join(
             shlex.join(command) for command in benchmark_commands_for_all()
         ),
-        "pages_url": _env.get(EnvKey.ZCCACHE_BENCHMARK_PAGES_URL, DEFAULT_PAGES_URL),
-        "materialization_mode": BENCHMARK_MATERIALIZATION_MODE,
-        "raw_image_base_url": raw_image_base_url,
-        "raw_image_urls": {
+        pages_url=_env.get(EnvKey.ZCCACHE_BENCHMARK_PAGES_URL, DEFAULT_PAGES_URL),
+        materialization_mode=PUBLISHED_MATERIALIZATION,
+        raw_image_base_url=raw_image_base_url,
+        raw_image_urls={
             language: f"{raw_image_base_url}/{image_file}"
             for language, image_file in LANGUAGE_IMAGE_FILES.items()
         },
-    }
+    )
 
 
 def benchmark_env(cache_dir: Path) -> dict[str, str]:
@@ -421,9 +344,13 @@ def benchmark_env(cache_dir: Path) -> dict[str, str]:
     return env
 
 
-def materialization_label(metadata: dict[str, Any]) -> str:
+def materialization_label(mode: MaterializationMode | None) -> str:
     """The delivery chain a run used; runs before #1792 did not record it."""
-    return f"ZCCACHE_MODE={metadata.get('materialization_mode') or 'AUTO (pre-#1792)'}"
+    match mode:
+        case MaterializationMode.REFLINK_OR_LINK_OR_COPY:
+            return "ZCCACHE_MODE=REFLINK_OR_LINK_OR_COPY"
+        case None:
+            return "ZCCACHE_MODE=AUTO (pre-#1792)"
 
 
 def run_benchmarks(log_path: Path) -> str:
@@ -533,22 +460,22 @@ def _is_display_rounded_zero(value: str) -> bool:
 
 
 def _duration_from_display_rounded_zero(
-    mode: str,
+    mode: Mode,
     zccache_cell: str,
-    comparisons: tuple[tuple[float | None, str], ...],
+    comparisons: Sequence[DisplayedComparison],
 ) -> float | None:
-    if mode != "warm" or not _is_display_rounded_zero(zccache_cell):
+    if mode is not Mode.WARM or not _is_display_rounded_zero(zccache_cell):
         return None
 
     candidates: list[float] = []
-    for baseline_seconds, ratio_text in comparisons:
-        ratio = _ratio_from_text(ratio_text)
+    for comparison in comparisons:
+        ratio = _ratio_from_text(comparison.ratio_text)
         if ratio is None or ratio <= 1.0:
             continue
         if ratio > MAX_DISPLAY_ROUNDED_ZERO_RATIO:
             return None
-        if baseline_seconds is not None:
-            candidates.append(baseline_seconds / ratio)
+        if comparison.baseline_seconds is not None:
+            candidates.append(comparison.baseline_seconds / ratio)
 
     if not candidates:
         return None
@@ -561,9 +488,9 @@ def _ratio(baseline: float | None, candidate: float | None) -> float | None:
     return round(baseline / candidate, 3)
 
 
-def parse_benchmark_log(text: str) -> list[dict[str, Any]]:
-    current: TableSpec | None = None
-    results: list[dict[str, Any]] = []
+def parse_benchmark_log(text: str) -> list[TableRow]:
+    current: BenchmarkTable | None = None
+    results: list[TableRow] = []
 
     for raw_line in text.splitlines():
         line = ANSI_CSI_RE.sub("", raw_line).strip()
@@ -598,7 +525,7 @@ def parse_benchmark_log(text: str) -> list[dict[str, Any]]:
                 vs_bare_cell = cells[5]
             cache_bytes_reported = len(cells) >= 9
             scenario = cells[0]
-            mode = "warm" if "warm" in scenario.lower() else "cold"
+            mode = Mode.WARM if "warm" in scenario.lower() else Mode.COLD
             zccache_rounded_to_zero = (
                 zccache_seconds is None and _is_display_rounded_zero(cells[3])
             )
@@ -606,7 +533,10 @@ def parse_benchmark_log(text: str) -> list[dict[str, Any]]:
                 zccache_seconds = _duration_from_display_rounded_zero(
                     mode,
                     cells[3],
-                    ((sccache_seconds, vs_sccache_cell), (bare_seconds, vs_bare_cell)),
+                    (
+                        DisplayedComparison(sccache_seconds, vs_sccache_cell),
+                        DisplayedComparison(bare_seconds, vs_bare_cell),
+                    ),
                 )
 
             sccache_ratio = _ratio(sccache_seconds, zccache_seconds)
@@ -614,32 +544,27 @@ def parse_benchmark_log(text: str) -> list[dict[str, Any]]:
             if zccache_seconds is not None and zccache_rounded_to_zero:
                 sccache_ratio = _ratio_from_text(vs_sccache_cell) or sccache_ratio
                 bare_ratio = _ratio_from_text(vs_bare_cell) or bare_ratio
-            result = {
-                "benchmark": current["id"],
-                "benchmark_label": current["label"],
-                "language": current["language"],
-                "scenario": scenario,
-                "mode": mode,
-                "bare_label": current["bare_label"],
-                "bare_seconds": bare_seconds,
-                "sccache_seconds": sccache_seconds,
-                "zccache_seconds": zccache_seconds,
-                "bare_cache_bytes": bare_cache_bytes
-                if bare_cache_bytes is not None
-                else 0,
-                "sccache_cache_bytes": sccache_cache_bytes
-                if sccache_cache_bytes is not None
-                else 0,
-                "zccache_cache_bytes": zccache_cache_bytes
-                if zccache_cache_bytes is not None
-                else 0,
-                "cache_bytes_reported": cache_bytes_reported,
-                "zccache_vs_sccache_ratio": sccache_ratio,
-                "zccache_vs_bare_ratio": bare_ratio,
-                "vs_sccache_text": vs_sccache_cell,
-                "vs_bare_text": vs_bare_cell,
-            }
-            results.append(result)
+            results.append(
+                TableRow(
+                    benchmark=current.id,
+                    benchmark_label=current.label,
+                    language=current.language,
+                    scenario=scenario,
+                    mode=mode,
+                    bare_label=current.bare_label,
+                    bare_seconds=bare_seconds,
+                    sccache_seconds=sccache_seconds,
+                    zccache_seconds=zccache_seconds,
+                    bare_cache_bytes=bare_cache_bytes or 0,
+                    sccache_cache_bytes=sccache_cache_bytes or 0,
+                    zccache_cache_bytes=zccache_cache_bytes or 0,
+                    cache_bytes_reported=cache_bytes_reported,
+                    zccache_vs_sccache_ratio=sccache_ratio,
+                    zccache_vs_bare_ratio=bare_ratio,
+                    vs_sccache_text=vs_sccache_cell,
+                    vs_bare_text=vs_bare_cell,
+                )
+            )
 
     return results
 
@@ -673,16 +598,6 @@ def _format_ratio(value: float | None) -> str:
     return f"{1 / value:.1f}x slower"
 
 
-def _format_percent_delta(value: float | None) -> str:
-    if value is None:
-        return "n/a"
-    if value == 1:
-        return "0.0%"
-    if value > 1:
-        return f"{(value - 1) * 100:.1f}% faster"
-    return f"{(1 / value - 1) * 100:.1f}% slower"
-
-
 def ratio_tone(value: float | None) -> str:
     if value is None or value == 1:
         return "neutral"
@@ -695,144 +610,76 @@ def ratio_color(value: float | None) -> str:
     return RATIO_COLORS[ratio_tone(value)]
 
 
-def build_summary(results: list[dict[str, Any]]) -> BenchmarkSummaryDict:
-    warm = [row for row in results if row["mode"] == "warm"]
-    cold = [row for row in results if row["mode"] == "cold"]
-    best_vs_sccache = max(
-        (row for row in warm if row["zccache_vs_sccache_ratio"] is not None),
-        key=lambda row: row["zccache_vs_sccache_ratio"],
-        default=None,
-    )
-    best_vs_bare = max(
-        (row for row in warm if row["zccache_vs_bare_ratio"] is not None),
-        key=lambda row: row["zccache_vs_bare_ratio"],
-        default=None,
-    )
-    return {
-        "row_count": len(results),
-        "warm_row_count": len(warm),
-        "cold_row_count": len(cold),
-        "best_warm_vs_sccache": best_vs_sccache,
-        "best_warm_vs_bare": best_vs_bare,
-    }
-
-
-def build_payload(
-    results: list[dict[str, Any]], metadata: dict[str, Any]
-) -> BenchmarkPayloadDict:
-    return {
-        "schema_version": 2,
-        "metadata": metadata,
-        "summary": dict(build_summary(results)),
-        "results": results,
-    }
-
-
-def build_history_row(payload: dict[str, Any]) -> dict[str, Any]:
-    metadata = payload["metadata"]
-    return {
-        "schema_version": payload.get("schema_version", 2),
-        "ts": metadata.get("generated_at"),
-        "sha": metadata.get("git_sha"),
-        "summary": payload.get("summary"),
-        "results": [
-            {
-                "benchmark": row.get("benchmark"),
-                "scenario_id": row.get("scenario_id"),
-                "language": row.get("language"),
-                "scenario": row.get("scenario"),
-                "mode": row.get("mode"),
-                "methodology": row.get("methodology"),
-                "bare_duration_ns": row.get("bare_duration_ns"),
-                "sccache_duration_ns": row.get("sccache_duration_ns"),
-                "zccache_duration_ns": row.get("zccache_duration_ns"),
-                "bare_seconds": row.get("bare_seconds"),
-                "sccache_seconds": row.get("sccache_seconds"),
-                "zccache_seconds": row.get("zccache_seconds"),
-                "bare_cache_bytes": row.get("bare_cache_bytes"),
-                "sccache_cache_bytes": row.get("sccache_cache_bytes"),
-                "zccache_cache_bytes": row.get("zccache_cache_bytes"),
-                "cache_bytes_reported": row.get("cache_bytes_reported"),
-                "sccache_evidence": row.get("sccache_evidence"),
-            }
-            for row in payload.get("results", [])
-        ],
-    }
-
-
-def write_history_jsonl(payload: dict[str, Any], output_dir: Path) -> None:
-    history_path = output_dir / "history.jsonl"
-    rows: list[str] = []
-    if history_path.exists():
-        rows = [
-            line
-            for line in history_path.read_text(encoding="utf-8").splitlines()
-            if line.strip()
-        ]
-    rows = rows[-(HISTORY_MAX_LINES - 1) :]
-    rows.append(json.dumps(build_history_row(payload), separators=(",", ":")))
-    history_path.write_text("\n".join(rows) + "\n", encoding="utf-8")
-
-
-def _grouped_results(results: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
-    groups: dict[str, list[dict[str, Any]]] = {}
+def _grouped_results(
+    results: Sequence[BenchmarkResult],
+) -> dict[str, list[BenchmarkResult]]:
+    groups: dict[str, list[BenchmarkResult]] = {}
     for result in results:
-        groups.setdefault(result["benchmark_label"], []).append(result)
+        groups.setdefault(result.benchmark_label, []).append(result)
     return groups
 
 
 def group_results_by_language(
-    results: list[dict[str, Any]],
-) -> dict[str, list[dict[str, Any]]]:
+    results: Sequence[BenchmarkResult],
+) -> dict[str, list[BenchmarkResult]]:
     return {
-        language: [row for row in results if row["language"] == language]
+        language: [row for row in results if row.language == language]
         for language in LANGUAGES
     }
 
 
-def render_html(payload: Mapping[str, Any]) -> str:
-    metadata = payload["metadata"]
+def render_html(report: BenchmarkReport) -> str:
+    metadata = report.metadata
     rows_html: list[str] = []
-    for group, rows in _grouped_results(payload["results"]).items():
+    for group, rows in _grouped_results(report.results).items():
         rows_html.append(
             '<tr class="group"><th colspan="9">' + escape(group) + "</th></tr>"
         )
         for row in rows:
             rows_html.append(
-                "<tr>"
-                f"<td>{escape(row['scenario'])}</td>"
-                f"<td>{escape(_format_seconds(row['bare_seconds']))}</td>"
-                f"<td>{escape(_format_seconds(row['sccache_seconds']))}</td>"
-                f'<td class="strong">{escape(_format_seconds(row["zccache_seconds"]))}</td>'
-                f"<td>{escape(_format_bytes(row.get('bare_cache_bytes')))}</td>"
-                f"<td>{escape(_format_bytes(row.get('sccache_cache_bytes')))}</td>"
-                f"<td>{escape(_format_bytes(row.get('zccache_cache_bytes')))}</td>"
-                f"<td>{escape(_format_ratio(row['zccache_vs_sccache_ratio']))}</td>"
-                f"<td>{escape(_format_ratio(row['zccache_vs_bare_ratio']))}</td>"
-                "</tr>"
+                (
+                    "<tr>"
+                    f"<td>{escape(row.scenario)}</td>"
+                    f"<td>{escape(_format_seconds(row.bare_seconds))}</td>"
+                    f"<td>{escape(_format_seconds(row.sccache_seconds))}</td>"
+                    f'<td class="strong">{escape(_format_seconds(row.zccache_seconds))}</td>'
+                    f"<td>{escape(_format_bytes(row.bare_cache_bytes))}</td>"
+                    f"<td>{escape(_format_bytes(row.sccache_cache_bytes))}</td>"
+                    f"<td>{escape(_format_bytes(row.zccache_cache_bytes))}</td>"
+                    f"<td>{escape(_format_ratio(row.zccache_vs_sccache_ratio))}</td>"
+                    f"<td>{escape(_format_ratio(row.zccache_vs_bare_ratio))}</td>"
+                    "</tr>"
+                )
             )
 
-    versions = metadata["versions"]
+    versions = (
+        ("soldr", metadata.versions.soldr),
+        ("rustc", metadata.versions.rustc),
+        ("clang", metadata.versions.clang),
+        ("sccache", metadata.versions.sccache),
+    )
     version_items = "\n".join(
         f"<li><strong>{escape(name)}</strong>: {escape(value or 'n/a')}</li>"
-        for name, value in versions.items()
+        for name, value in versions
     )
     run_link = ""
-    if metadata.get("run_url"):
-        run_link = f' | <a href="{escape(metadata["run_url"])}">workflow run</a>'
+    if metadata.run_url:
+        run_link = f' | <a href="{escape(metadata.run_url)}">workflow run</a>'
 
     image_links = "\n".join(
         f'<li><a href="{escape(image_file)}">{escape(image_file)}</a></li>'
         for image_file in LANGUAGE_IMAGE_FILES.values()
     )
     image_figures = "\n".join(
-        "<figure>"
-        f'<a href="{escape(image_file)}">'
-        f'<img src="{escape(image_file)}" '
-        f'alt="Latest zccache {escape(LANGUAGE_LABELS[language])} benchmark stats" />'
-        "</a>"
-        f"<figcaption>{escape(LANGUAGE_LABELS[language])}</figcaption>"
-        "</figure>"
+        (
+            "<figure>"
+            f'<a href="{escape(image_file)}">'
+            f'<img src="{escape(image_file)}" '
+            f'alt="Latest zccache {escape(LANGUAGE_LABELS[language])} benchmark stats" />'
+            "</a>"
+            f"<figcaption>{escape(LANGUAGE_LABELS[language])}</figcaption>"
+            "</figure>"
+        )
         for language, image_file in LANGUAGE_IMAGE_FILES.items()
     )
 
@@ -922,10 +769,10 @@ def render_html(payload: Mapping[str, Any]) -> str:
     <main>
       <h1>zccache benchmark stats</h1>
       <p class="meta">
-        Generated {escape(metadata["generated_at"])} |
-        ref {escape(metadata.get("git_ref") or "n/a")} |
-        sha {escape((metadata.get("git_sha") or "n/a")[:12])} |
-        {escape(materialization_label(metadata))}{run_link}
+        Generated {escape(metadata.generated_at)} |
+        ref {escape(metadata.git_ref or "n/a")} |
+        sha {escape((metadata.git_sha or "n/a")[:12])} |
+        {escape(materialization_label(metadata.materialization_mode))}{run_link}
       </p>
       <p class="note">
         Raw machine-readable data: <a href="latest.json">latest.json</a> and
@@ -960,8 +807,8 @@ def render_html(payload: Mapping[str, Any]) -> str:
       </div>
       <h2>Environment</h2>
       <ul>
-        <li><strong>Runner</strong>: {escape(metadata["runner"]["platform"])}</li>
-        <li><strong>Benchmark command</strong>: <code>{escape(metadata["benchmark_command"])}</code></li>
+        <li><strong>Runner</strong>: {escape(metadata.runner.platform)}</li>
+        <li><strong>Benchmark command</strong>: <code>{escape(metadata.benchmark_command)}</code></li>
         {version_items}
       </ul>
     </main>
@@ -1013,98 +860,22 @@ def _compact_benchmark_label(language: str, label: str) -> str:
     return label
 
 
-def _compact_scenario(value: str) -> str:
-    return re.sub(r",\s*(Cold|Warm)\b", "", value)
-
-
-def build_image_rows(results: list[dict[str, Any]]) -> list[ImageRowDict]:
-    return [
-        {
-            "language": LANGUAGE_LABELS.get(str(row["language"]), str(row["language"])),
-            "scenario": f"{row['benchmark_label']} - {row['scenario']}",
-            "compact_label": _compact_benchmark_label(
-                row["language"], row["benchmark_label"]
-            ),
-            "compact_scenario": _compact_scenario(row["scenario"]),
-            "mode": row["mode"],
-            "bare": _format_seconds(row["bare_seconds"]),
-            "sccache": _format_seconds(row["sccache_seconds"]),
-            "zccache": _format_seconds(row["zccache_seconds"]),
-            "bare_seconds": row["bare_seconds"],
-            "sccache_seconds": row["sccache_seconds"],
-            "zccache_seconds": row["zccache_seconds"],
-            "vs_sccache": _format_ratio(row["zccache_vs_sccache_ratio"]),
-            "vs_bare": _format_ratio(row["zccache_vs_bare_ratio"]),
-            "vs_sccache_percent": _format_percent_delta(
-                row["zccache_vs_sccache_ratio"]
-            ),
-            "vs_bare_percent": _format_percent_delta(row["zccache_vs_bare_ratio"]),
-            "zccache_vs_sccache_ratio": row["zccache_vs_sccache_ratio"],
-            "zccache_vs_bare_ratio": row["zccache_vs_bare_ratio"],
-        }
-        for row in results
-    ]
-
-
-SECTION_STYLES: dict[str, SectionStyle] = {
-    "cold": SectionStyle(
-        title="Cold",
-        section="#10233a",
-        row="#0f1b2d",
-        row_alt="#11243a",
-        accent="#79c0ff",
-    ),
-    "warm": SectionStyle(
-        title="Warm",
-        section="#2f2110",
-        row="#241a0f",
-        row_alt="#2b1f12",
-        accent="#ffa657",
-    ),
-}
-
-SERIES_ORDER: tuple[str, ...] = ("bare", "sccache", "zccache")
+SERIES_ORDER: tuple[Series, ...] = tuple(Series)
 
 # Cold/warm color pairs per series. Cold is the muted back layer, warm is the
 # vivid foreground that overlays it — the cache hit is the headline, and the
 # eye should land on it.  zccache uses GitHub-red so it pops against the
 # muted bare/sccache pair.  Issue #667.
-SERIES_COLOR_PAIRS: dict[str, SeriesColorPair] = {
-    "bare": SeriesColorPair(cold="#3b4046", warm="#8b949e"),
-    "sccache": SeriesColorPair(cold="#1f3a7a", warm="#79c0ff"),
-    "zccache": SeriesColorPair(cold="#5b1f1c", warm="#f85149"),
-}
-# Legacy single color (warm shade) — kept so anything still reading
-# SERIES_COLORS keeps working with the same visual identity.
-SERIES_COLORS: dict[str, str] = {
-    series: pair.warm for series, pair in SERIES_COLOR_PAIRS.items()
+SERIES_COLOR_PAIRS: dict[Series, SeriesColorPair] = {
+    Series.BARE: SeriesColorPair(cold="#3b4046", warm="#8b949e"),
+    Series.SCCACHE: SeriesColorPair(cold="#1f3a7a", warm="#79c0ff"),
+    Series.ZCCACHE: SeriesColorPair(cold="#5b1f1c", warm="#f85149"),
 }
 
 WARM_VIOLATION_OUTLINE = "#ffd43b"
 # How much slower (relative to cold) warm has to be before we flag it as a
 # violation.  Some noise is normal; >10% is meaningful.
 WARM_VIOLATION_MARGIN = 1.10
-
-
-def _section_max_seconds(rows: list[dict[str, Any]]) -> float:
-    """Largest finite duration across bare/sccache/zccache for a flat row set."""
-    candidates = [
-        value
-        for row in rows
-        for value in (
-            row.get("bare_seconds"),
-            row.get("sccache_seconds"),
-            row.get("zccache_seconds"),
-        )
-        if isinstance(value, (int, float)) and value > 0
-    ]
-    if not candidates:
-        return 1.0
-    return float(max(candidates))
-
-
-def _section_rows(rows: list[dict[str, Any]], mode: str) -> list[dict[str, Any]]:
-    return [row for row in rows if row["mode"] == mode]
 
 
 _MODE_SUFFIX_RE = re.compile(r",\s*(Cold|Warm)\s*$", re.IGNORECASE)
@@ -1120,98 +891,115 @@ def _strip_mode_suffix(scenario: str) -> str:
     return _MODE_SUFFIX_RE.sub("", scenario).strip()
 
 
-def build_combined_image_rows(
-    results: list[dict[str, Any]],
-) -> list[CombinedImageRowDict]:
+def _chart_seconds(rows: Sequence[BenchmarkResult], mode: Mode) -> SeriesSeconds:
+    def last(values: list[float | None]) -> float | None:
+        usable = [float(value) for value in values if value is not None and value > 0]
+        return usable[-1] if usable else None
+
+    measured = [row for row in rows if row.mode is mode]
+    return SeriesSeconds(
+        bare=last([row.bare_seconds for row in measured]),
+        sccache=last([row.sccache_seconds for row in measured]),
+        zccache=last([row.zccache_seconds for row in measured]),
+    )
+
+
+def _chart_bytes(rows: Sequence[BenchmarkResult], mode: Mode) -> SeriesBytes:
+    def last(values: list[int | None]) -> int | None:
+        usable = [value for value in values if value is not None and value >= 0]
+        return usable[-1] if usable else None
+
+    measured = [row for row in rows if row.mode is mode]
+    return SeriesBytes(
+        bare=last([row.bare_cache_bytes for row in measured]),
+        sccache=last([row.sccache_cache_bytes for row in measured]),
+        zccache=last([row.zccache_cache_bytes for row in measured]),
+    )
+
+
+def build_combined_image_rows(results: Sequence[BenchmarkResult]) -> list[ChartRow]:
     """Merge per-mode rows into one entry per (benchmark, scenario root).
 
     Each combined entry exposes cold and warm seconds for every series so the
     bar chart can render both bars side-by-side under the same scenario
     heading.  Either side may be absent (warm-only benchmarks are common).
     """
-    groups: dict[tuple[str, str], CombinedImageRowDict] = {}
-    order: list[tuple[str, str]] = []
+    groups: dict[ChartKey, list[BenchmarkResult]] = {}
     for row in results:
-        scenario_root = row.get("scenario_id") or _strip_mode_suffix(
-            row.get("scenario", "")
+        scenario_root = row.scenario_id or _strip_mode_suffix(row.scenario)
+        groups.setdefault(ChartKey(row.benchmark, scenario_root), []).append(row)
+    return [
+        ChartRow(
+            benchmark=key.benchmark,
+            benchmark_label=rows[0].benchmark_label,
+            language=rows[0].language,
+            bare_label=rows[0].bare_label,
+            scenario_root=key.scenario_root,
+            compact_label=_compact_benchmark_label(
+                rows[0].language, rows[0].benchmark_label
+            ),
+            compact_scenario=_strip_mode_suffix(rows[0].scenario),
+            cold=_chart_seconds(rows, Mode.COLD),
+            warm=_chart_seconds(rows, Mode.WARM),
+            cold_cache_bytes=_chart_bytes(rows, Mode.COLD),
+            warm_cache_bytes=_chart_bytes(rows, Mode.WARM),
         )
-        scenario_label = _strip_mode_suffix(row.get("scenario", ""))
-        key = (row.get("benchmark", ""), scenario_root)
-        combined = groups.get(key)
-        if combined is None:
-            combined = CombinedImageRowDict(
-                benchmark=str(row.get("benchmark", "")),
-                benchmark_label=str(row.get("benchmark_label", "")),
-                language=str(row.get("language", "")),
-                bare_label=str(row.get("bare_label", "Bare")),
-                scenario_root=scenario_root,
-                compact_label=_compact_benchmark_label(
-                    str(row.get("language", "")), str(row.get("benchmark_label", ""))
-                ),
-                compact_scenario=scenario_label,
-                cold={series: None for series in SERIES_ORDER},
-                warm={series: None for series in SERIES_ORDER},
-                cache_bytes={
-                    mode: {series: None for series in SERIES_ORDER}
-                    for mode in ("cold", "warm")
-                },
-            )
-            groups[key] = combined
-            order.append(key)
-        mode = row.get("mode")
-        if mode not in ("cold", "warm"):
-            continue
-        for series in SERIES_ORDER:
-            value = row.get(f"{series}_seconds")
-            if isinstance(value, (int, float)) and value > 0:
-                combined[mode][series] = float(value)
-            cache_value = row.get(f"{series}_cache_bytes")
-            if isinstance(cache_value, (int, float)) and cache_value >= 0:
-                combined["cache_bytes"][mode][series] = int(cache_value)
-    return [groups[key] for key in order]
+        for key, rows in groups.items()
+    ]
 
 
-def _normalization_reference(combined_row: Mapping[str, Any]) -> tuple[float, str]:
-    """Return (max_value, source) for normalizing every bar in a scenario.
+def _normalization_reference(
+    cold: SeriesSeconds, warm: SeriesSeconds
+) -> ScaleReference:
+    """The duration that normalizes every bar in a scenario.
 
     Spec (#667): the max cold time is the 100% mark; everything scales against
     it.  When no cold values exist (warm-only scenarios) we fall back to the
-    max warm so the bars still render at a useful scale.  Returns (1.0,
-    "none") when no usable data is present so callers can divide safely.
+    max warm so the bars still render at a useful scale.  Without usable data
+    the reference is 1.0 so callers can divide safely.
     """
-    cold_values = [
-        v
-        for v in combined_row.get("cold", {}).values()
-        if isinstance(v, (int, float)) and v > 0
-    ]
-    if cold_values:
-        return (float(max(cold_values)), "cold")
-    warm_values = [
-        v
-        for v in combined_row.get("warm", {}).values()
-        if isinstance(v, (int, float)) and v > 0
-    ]
-    if warm_values:
-        return (float(max(warm_values)), "warm")
-    return (1.0, "none")
+    if cold_values := cold.usable():
+        return ScaleReference(max(cold_values), ScaleSource.COLD)
+    if warm_values := warm.usable():
+        return ScaleReference(max(warm_values), ScaleSource.WARM)
+    return ScaleReference(1.0, ScaleSource.NONE)
 
 
-def _warm_violations(combined_row: Mapping[str, Any]) -> dict[str, str]:
+def _scale_note(reference: ScaleReference) -> str:
+    match reference.source:
+        case ScaleSource.COLD:
+            return f"100% = cold max {reference.seconds:.3f}s"
+        case ScaleSource.WARM:
+            return f"100% = warm max {reference.seconds:.3f}s (no cold data)"
+        case ScaleSource.NONE:
+            return "no data"
+
+
+def _series_label(series: Series, bare_label: str) -> str:
+    """The bare row names the actual compiler."""
+    match series:
+        case Series.BARE:
+            return (bare_label or "bare").lower()
+        case Series.SCCACHE:
+            return "sccache"
+        case Series.ZCCACHE:
+            return "zccache"
+
+
+def _warm_violations(cold: SeriesSeconds, warm: SeriesSeconds) -> dict[Series, str]:
     """Series -> human-readable violation reason.
 
     Cache "regression" = warm visibly slower than cold (>10%).  We don't flag
     parity differences (noise floor), only the kind of warm-too-slow result
     that means something is wrong with the cache for that series.
     """
-    flags: dict[str, str] = {}
-    cold = combined_row.get("cold", {})
-    warm = combined_row.get("warm", {})
+    flags: dict[Series, str] = {}
     for series in SERIES_ORDER:
         cold_value = cold.get(series)
         warm_value = warm.get(series)
-        if not isinstance(cold_value, (int, float)) or cold_value <= 0:
+        if cold_value is None or cold_value <= 0:
             continue
-        if not isinstance(warm_value, (int, float)) or warm_value <= 0:
+        if warm_value is None or warm_value <= 0:
             continue
         if warm_value > cold_value * WARM_VIOLATION_MARGIN:
             flags[series] = f"warm {warm_value:.3f}s > cold {cold_value:.3f}s"
@@ -1225,7 +1013,7 @@ def _format_seconds_label(value: float | None) -> str:
     return benchmark_metrics.format_seconds(value)
 
 
-def render_language_jpg(payload: Mapping[str, Any], language: str, path: Path) -> None:
+def render_language_jpg(report: BenchmarkReport, language: str, path: Path) -> None:
     """Render a per-language benchmark image as combined cold+warm bar charts.
 
     One section per scenario.  Inside the section, one row per series (bare
@@ -1238,11 +1026,13 @@ def render_language_jpg(payload: Mapping[str, Any], language: str, path: Path) -
         from PIL import Image, ImageDraw
     except ImportError as exc:
         raise SystemExit(
-            "Pillow is required to write benchmark JPGs. Install it with "
-            "`uv run --with pillow` or `python -m pip install Pillow`."
+            (
+                "Pillow is required to write benchmark JPGs. Install it with "
+                "`uv run --with pillow` or `python -m pip install Pillow`."
+            )
         ) from exc
 
-    language_results = group_results_by_language(payload["results"])[language]
+    language_results = group_results_by_language(report.results)[language]
     combined_rows = build_combined_image_rows(language_results)
     title = f"zccache {LANGUAGE_LABELS[language]} benchmarks"
 
@@ -1291,16 +1081,22 @@ def render_language_jpg(payload: Mapping[str, Any], language: str, path: Path) -
     legend_font = _font(14 * scale, bold=True)
     small_font = _font(13 * scale)
 
-    def box(values: tuple[int, int, int, int]) -> tuple[int, int, int, int]:
-        return (
-            values[0] * scale,
-            values[1] * scale,
-            values[2] * scale,
-            values[3] * scale,
+    def draw_rect(
+        left: int,
+        top: int,
+        right: int,
+        bottom: int,
+        *,
+        fill: str,
+        outline: str | None = None,
+        outline_width: int = 0,
+    ) -> None:
+        draw.rectangle(
+            (left * scale, top * scale, right * scale, bottom * scale),
+            fill=fill,
+            outline=outline,
+            width=outline_width * scale,
         )
-
-    def point(x: int, y: int) -> tuple[int, int]:
-        return x * scale, y * scale
 
     def draw_fit(
         x: int,
@@ -1311,21 +1107,21 @@ def render_language_jpg(payload: Mapping[str, Any], language: str, path: Path) -
         max_width: int,
     ) -> None:
         draw.text(
-            point(x, y),
+            (x * scale, y * scale),
             _truncate_to_width(draw, value, font, max_width * scale),
             font=font,
             fill=fill,
         )
 
     # Header band ------------------------------------------------------------
-    draw.rectangle(box((0, 0, width, height)), fill="#0d1117")
-    draw.rectangle(box((0, 0, width, header_band_h)), fill="#161b22")
-    draw.text(point(margin, 22), title, font=title_font, fill="#f0f6fc")
-    metadata = payload["metadata"]
-    sha = (metadata.get("git_sha") or "n/a")[:12]
+    draw_rect(0, 0, width, height, fill="#0d1117")
+    draw_rect(0, 0, width, header_band_h, fill="#161b22")
+    draw.text((margin * scale, 22 * scale), title, font=title_font, fill="#f0f6fc")
+    metadata = report.metadata
+    sha = (metadata.git_sha or "n/a")[:12]
     metadata_line = (
-        f"Generated {metadata['generated_at']} | ref {metadata.get('git_ref') or 'n/a'} | "
-        f"sha {sha} | {materialization_label(metadata)}"
+        f"Generated {metadata.generated_at} | ref {metadata.git_ref or 'n/a'} | "
+        f"sha {sha} | {materialization_label(metadata.materialization_mode)}"
     )
     draw_fit(
         margin,
@@ -1338,8 +1134,10 @@ def render_language_jpg(payload: Mapping[str, Any], language: str, path: Path) -
     draw_fit(
         margin,
         92,
-        f"Runner: {metadata.get('runner', {}).get('os') or 'n/a'} / "
-        f"{metadata.get('runner', {}).get('arch') or 'n/a'} | full provenance: latest.json",
+        (
+            f"Runner: {metadata.runner.os or 'n/a'} / "
+            f"{metadata.runner.arch or 'n/a'} | full provenance: latest.json"
+        ),
         subtitle_font,
         "#8b949e",
         width - margin * 2,
@@ -1374,13 +1172,19 @@ def render_language_jpg(payload: Mapping[str, Any], language: str, path: Path) -
         warm_top = legend_top + 5
         warm_bottom = legend_top + 15
         # cold sample (uses zccache-cold to telegraph "this is the protagonist")
-        draw.rectangle(
-            box((swatch_x, cold_top, swatch_x + swatch_w, cold_bottom)),
-            fill=SERIES_COLOR_PAIRS["zccache"].cold,
+        draw_rect(
+            swatch_x,
+            cold_top,
+            swatch_x + swatch_w,
+            cold_bottom,
+            fill=SERIES_COLOR_PAIRS[Series.ZCCACHE].cold,
         )
-        draw.rectangle(
-            box((swatch_x, warm_top, swatch_x + int(swatch_w * 0.42), warm_bottom)),
-            fill=SERIES_COLOR_PAIRS["zccache"].warm,
+        draw_rect(
+            swatch_x,
+            warm_top,
+            swatch_x + int(swatch_w * 0.42),
+            warm_bottom,
+            fill=SERIES_COLOR_PAIRS[Series.ZCCACHE].warm,
         )
         draw_fit(
             swatch_x + swatch_w + 12,
@@ -1392,11 +1196,14 @@ def render_language_jpg(payload: Mapping[str, Any], language: str, path: Path) -
         )
         # A second line avoids clipping the explanatory legend at 900px.
         violation_x = x0 + inner_padding
-        draw.rectangle(
-            box((violation_x, warm_top + 30, violation_x + 30, warm_bottom + 30)),
-            fill=SERIES_COLOR_PAIRS["zccache"].warm,
+        draw_rect(
+            violation_x,
+            warm_top + 30,
+            violation_x + 30,
+            warm_bottom + 30,
+            fill=SERIES_COLOR_PAIRS[Series.ZCCACHE].warm,
             outline=WARM_VIOLATION_OUTLINE,
-            width=2 * scale,
+            outline_width=2,
         )
         draw_fit(
             violation_x + 38,
@@ -1408,22 +1215,18 @@ def render_language_jpg(payload: Mapping[str, Any], language: str, path: Path) -
         )
         return y + legend_h
 
-    def draw_scenario_block(
-        y: int, combined_row: CombinedImageRowDict, index: int
-    ) -> int:
+    def draw_scenario_block(y: int, combined_row: ChartRow, index: int) -> int:
         block_h = scenario_block_height()
         # Subtle alternating background per scenario
         fill = "#0f1620" if index % 2 == 0 else "#11202d"
-        draw.rectangle(box((x0, y, x0 + chart_w, y + block_h)), fill=fill)
+        draw_rect(x0, y, x0 + chart_w, y + block_h, fill=fill)
 
         # Per-scenario normalization
-        scale_max, source = _normalization_reference(combined_row)
-        violations = _warm_violations(combined_row)
+        reference = _normalization_reference(combined_row.cold, combined_row.warm)
+        violations = _warm_violations(combined_row.cold, combined_row.warm)
 
         # Scenario heading
-        heading = (
-            f"{combined_row['compact_label']} - {combined_row['compact_scenario']}"
-        )
+        heading = f"{combined_row.compact_label} - {combined_row.compact_scenario}"
         draw_fit(
             x0 + inner_padding,
             y + scenario_padding_top,
@@ -1433,15 +1236,9 @@ def render_language_jpg(payload: Mapping[str, Any], language: str, path: Path) -
             chart_w - inner_padding * 2,
         )
         # Per-scenario scale note (right-aligned in the heading row)
-        if source == "cold":
-            scale_note = f"100% = cold max {scale_max:.3f}s"
-        elif source == "warm":
-            scale_note = f"100% = warm max {scale_max:.3f}s (no cold data)"
-        else:
-            scale_note = "no data"
         draw.text(
-            point(x0 + inner_padding, y + scenario_padding_top + 28),
-            scale_note,
+            ((x0 + inner_padding) * scale, (y + scenario_padding_top + 28) * scale),
+            _scale_note(reference),
             font=subtitle_font,
             fill="#8b949e",
         )
@@ -1457,21 +1254,17 @@ def render_language_jpg(payload: Mapping[str, Any], language: str, path: Path) -
             warm_top = row_top + (bar_row_h - warm_bar_thickness) // 2
             warm_bottom = warm_top + warm_bar_thickness
 
-            cold_seconds = combined_row["cold"].get(series)
-            warm_seconds = combined_row["warm"].get(series)
-            cold_cache_bytes = combined_row["cache_bytes"]["cold"].get(series)
-            warm_cache_bytes = combined_row["cache_bytes"]["warm"].get(series)
+            cold_seconds = combined_row.cold.get(series)
+            warm_seconds = combined_row.warm.get(series)
+            cold_cache_bytes = combined_row.cold_cache_bytes.get(series)
+            warm_cache_bytes = combined_row.warm_cache_bytes.get(series)
             pair = SERIES_COLOR_PAIRS[series]
 
             # Series label (use bare_label for the "bare" row)
-            if series == "bare":
-                series_label = str(combined_row.get("bare_label") or "bare").lower()
-            else:
-                series_label = series
             draw_fit(
                 x0 + inner_padding,
                 row_top + (bar_row_h - 19) // 2,
-                series_label,
+                _series_label(series, combined_row.bare_label),
                 series_font,
                 pair.warm,
                 series_label_w - 8,
@@ -1479,34 +1272,46 @@ def render_language_jpg(payload: Mapping[str, Any], language: str, path: Path) -
 
             # Background track
             track_top = row_top + bar_row_h // 2 - 2
-            draw.rectangle(
-                box((bar_area_x0, track_top, bar_area_x1, track_top + 4)),
+            draw_rect(
+                bar_area_x0,
+                track_top,
+                bar_area_x1,
+                track_top + 4,
                 fill="#21262d",
             )
 
             # Cold bar (back)
-            if isinstance(cold_seconds, (int, float)) and cold_seconds > 0:
-                fraction = max(0.0, min(1.0, cold_seconds / scale_max))
+            if cold_seconds is not None and cold_seconds > 0:
+                fraction = max(0.0, min(1.0, cold_seconds / reference.seconds))
                 bar_end = bar_area_x0 + max(3, int(round(bar_area_w * fraction)))
-                draw.rectangle(
-                    box((bar_area_x0, cold_top, bar_end, cold_bottom)),
+                draw_rect(
+                    bar_area_x0,
+                    cold_top,
+                    bar_end,
+                    cold_bottom,
                     fill=pair.cold,
                 )
 
             # Warm bar (front, overlay)
-            if isinstance(warm_seconds, (int, float)) and warm_seconds > 0:
-                fraction = max(0.0, min(1.0, warm_seconds / scale_max))
+            if warm_seconds is not None and warm_seconds > 0:
+                fraction = max(0.0, min(1.0, warm_seconds / reference.seconds))
                 bar_end = bar_area_x0 + max(3, int(round(bar_area_w * fraction)))
                 if series in violations:
-                    draw.rectangle(
-                        box((bar_area_x0, warm_top, bar_end, warm_bottom)),
+                    draw_rect(
+                        bar_area_x0,
+                        warm_top,
+                        bar_end,
+                        warm_bottom,
                         fill=pair.warm,
                         outline=WARM_VIOLATION_OUTLINE,
-                        width=2 * scale,
+                        outline_width=2,
                     )
                 else:
-                    draw.rectangle(
-                        box((bar_area_x0, warm_top, bar_end, warm_bottom)),
+                    draw_rect(
+                        bar_area_x0,
+                        warm_top,
+                        bar_end,
+                        warm_bottom,
                         fill=pair.warm,
                     )
 
@@ -1518,11 +1323,11 @@ def render_language_jpg(payload: Mapping[str, Any], language: str, path: Path) -
                 if series in violations
                 else (
                     pair.warm
-                    if isinstance(warm_seconds, (int, float)) and warm_seconds > 0
+                    if warm_seconds is not None and warm_seconds > 0
                     else "#6e7681"
                 )
             )
-            if any(value is not None for value in combined_row["cold"].values()):
+            if combined_row.cold.has_samples():
                 draw_fit(
                     value_x,
                     row_top + 2,
@@ -1539,12 +1344,8 @@ def render_language_jpg(payload: Mapping[str, Any], language: str, path: Path) -
                     "#8b949e",
                     value_label_w - 12,
                 )
-            if any(value is not None for value in combined_row["warm"].values()):
-                warm_label_y = row_top + (
-                    57
-                    if any(value is not None for value in combined_row["cold"].values())
-                    else 27
-                )
+            if combined_row.warm.has_samples():
+                warm_label_y = row_top + (57 if combined_row.cold.has_samples() else 27)
                 draw_fit(
                     value_x,
                     warm_label_y,
@@ -1564,13 +1365,11 @@ def render_language_jpg(payload: Mapping[str, Any], language: str, path: Path) -
 
         # Subtle separator under the block
         draw.line(
-            box(
-                (
-                    x0 + inner_padding,
-                    y + block_h - 1,
-                    x0 + chart_w - inner_padding,
-                    y + block_h - 1,
-                )
+            (
+                (x0 + inner_padding) * scale,
+                (y + block_h - 1) * scale,
+                (x0 + chart_w - inner_padding) * scale,
+                (y + block_h - 1) * scale,
             ),
             fill="#30363d",
             width=scale,
@@ -1581,7 +1380,7 @@ def render_language_jpg(payload: Mapping[str, Any], language: str, path: Path) -
     y = chart_top
     y = draw_legend(y)
     if not combined_rows:
-        draw.rectangle(box((x0, y, x0 + chart_w, y + empty_section_h)), fill="#161b22")
+        draw_rect(x0, y, x0 + chart_w, y + empty_section_h, fill="#161b22")
         draw_fit(
             x0 + inner_padding,
             y + 28,
@@ -1598,9 +1397,7 @@ def render_language_jpg(payload: Mapping[str, Any], language: str, path: Path) -
                 y += scenario_gap
 
     # Footer -----------------------------------------------------------------
-    draw.rectangle(
-        box((margin, height - 36, width - margin, height - 34)), fill="#30363d"
-    )
+    draw_rect(margin, height - 36, width - margin, height - 34, fill="#30363d")
     footer = "Data: latest.json | images: benchmark-{c,cpp,emscripten,rust}.jpg"
     draw_fit(
         margin,
@@ -1617,28 +1414,21 @@ def render_language_jpg(payload: Mapping[str, Any], language: str, path: Path) -
     image.save(path, format="JPEG", quality=90, optimize=True)
 
 
-def write_outputs(
-    payload: Mapping[str, Any] | benchmark_metrics.BenchmarkReport, output_dir: Path
-) -> None:
-    if isinstance(payload, benchmark_metrics.BenchmarkReport):
-        payload_dict: dict[str, Any] = benchmark_metrics.report_to_dict(
-            payload
-        )  # JSON/presentation boundary; internal metric data stayed typed.
-    else:
-        payload_dict = dict(payload)
+def write_outputs(report: BenchmarkReport, output_dir: Path) -> None:
     output_dir.mkdir(parents=True, exist_ok=True)
     (output_dir / "latest.json").write_text(
-        json.dumps(payload_dict, indent=2) + "\n", encoding="utf-8"
+        json.dumps(report, indent=2, default=benchmark_metrics.json_default) + "\n",
+        encoding="utf-8",
     )
-    write_history_jsonl(payload_dict, output_dir)
-    (output_dir / "index.html").write_text(render_html(payload_dict), encoding="utf-8")
+    benchmark_history.write_history_jsonl(report, output_dir)
+    (output_dir / "index.html").write_text(render_html(report), encoding="utf-8")
     (output_dir / ".nojekyll").write_text("", encoding="utf-8")
     allowed_images = set(LANGUAGE_IMAGE_FILES.values())
     for image_path in output_dir.glob("benchmark*.jpg"):
         if image_path.name not in allowed_images:
             image_path.unlink()
     for language, image_file in LANGUAGE_IMAGE_FILES.items():
-        render_language_jpg(payload_dict, language, output_dir / image_file)
+        render_language_jpg(report, language, output_dir / image_file)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1666,13 +1456,11 @@ def main(argv: list[str] | None = None) -> int:
     else:
         parser.error("use --run-benchmarks or --input-log")
 
-    table_metadata: dict[str, dict[str, str]] = {
-        table["id"]: {k: str(v) for k, v in table.items()} for table in TABLES.values()
-    }
-    records = benchmark_metrics.parse_metric_records(text, table_metadata)
-    results = benchmark_metrics.records_to_results(records, table_metadata)
-    payload = benchmark_metrics.make_report(results, dict(collect_metadata()))
-    write_outputs(payload, args.output_dir)
+    tables = {table.id: table for table in TABLES.values()}
+    records = benchmark_metrics.parse_metric_records(text, tables)
+    results = benchmark_metrics.records_to_results(records, tables)
+    report = benchmark_metrics.make_report(results, collect_metadata())
+    write_outputs(report, args.output_dir)
     print(f"wrote benchmark stats to {args.output_dir}")
     return 0
 

@@ -273,15 +273,18 @@ def rewrite_copied_module_sources(
         source.write_text(text, encoding="utf-8")
 
 
+# The published native facade embeds these crates with their native default
+# enabled. Crate-local feature names do not survive amalgamation.
+NATIVE_DEFAULT_MODULES = frozenset({"hash", "compiler"})
+
+
 def rewrite_rust_source_for_amalgamation(
     text: str,
     *,
     module: str,
     module_map: dict[str, str],
 ) -> str:
-    if module in {"hash", "compiler"}:
-        # The published native facade embeds these crates with their native
-        # default enabled. Crate-local feature names do not survive amalgamation.
+    if module in NATIVE_DEFAULT_MODULES:
         text = text.replace('#[cfg(feature = "native")]\n', "")
         text = text.replace('#[cfg(all(test, feature = "native"))]', "#[cfg(test)]")
     text = re.sub(r"\bcrate::", f"crate::{module}::", text)
@@ -332,24 +335,34 @@ def rewrite_zccache_manifest(manifest_path: Path, module_map: dict[str, str]) ->
     manifest_path.write_text(text, encoding="utf-8")
 
 
-def internal_manifest_dependencies(
-    manifest_path: Path,
-) -> list[tuple[str, str, object]]:
-    """Return `(section, name, spec)` for each external dep a manifest declares.
+@dataclass(frozen=True, slots=True)
+class ManifestDependency:
+    """One declared dependency.
 
-    `section` is `dependencies` or `target.<cfg>.dependencies`. Dev and build
-    dependencies are excluded: dev deps are not shipped and the amalgamated
-    build script is generated separately.
+    `section` is `dependencies` or `target.<cfg>.dependencies`. `spec` is the
+    TOML value, copied unchanged into the facade manifest.
+    """
+
+    section: str
+    name: str
+    spec: object
+
+
+def internal_manifest_dependencies(manifest_path: Path) -> list[ManifestDependency]:
+    """Return each external dep a manifest declares.
+
+    Dev and build dependencies are excluded: dev deps are not shipped and the
+    amalgamated build script is generated separately.
     """
 
     data = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
-    found: list[tuple[str, str, object]] = [
-        ("dependencies", name, spec)
+    found = [
+        ManifestDependency("dependencies", name, spec)
         for name, spec in data.get("dependencies", {}).items()
     ]
     for target, table in data.get("target", {}).items():
         found.extend(
-            (f"target.{target}.dependencies", name, spec)
+            ManifestDependency(f"target.{target}.dependencies", name, spec)
             for name, spec in table.get("dependencies", {}).items()
         )
     return found
@@ -399,31 +412,34 @@ def merge_internal_dependencies(
 
     internal = {module.crate for module in modules}
     text = manifest_path.read_text(encoding="utf-8")
-    declared = tomllib.loads(text)
-    known: dict[str, object] = dict(declared.get("dependencies", {}))
-    for table in declared.get("target", {}).values():
-        known.update(table.get("dependencies", {}))
+    # Facade dependency name -> whether it is optional there.
+    known = {
+        dep.name: _is_optional(dep.spec)
+        for dep in internal_manifest_dependencies(manifest_path)
+    }
 
     additions: dict[str, list[str]] = {}
     made_required: set[str] = set()
     for module in modules:
         unconditional = not module.declaration.lstrip().startswith("#[cfg")
         source_manifest = root / "crates" / module.crate / "Cargo.toml"
-        for section, name, spec in internal_manifest_dependencies(source_manifest):
-            if name in internal:
+        for dep in internal_manifest_dependencies(source_manifest):
+            if dep.name in internal:
                 continue
-            if isinstance(spec, dict) and "path" in spec:
+            if isinstance(dep.spec, dict) and "path" in dep.spec:
                 raise RuntimeError(
-                    f"{module.crate} depends on non-inlined path crate {name}; "
-                    "add it to INTERNAL_MODULES"
+                    (
+                        f"{module.crate} depends on non-inlined path crate {dep.name}; "
+                        "add it to INTERNAL_MODULES"
+                    )
                 )
-            if name not in known:
-                additions.setdefault(section, []).append(
-                    render_dependency_line(name, spec)
+            if dep.name not in known:
+                additions.setdefault(dep.section, []).append(
+                    render_dependency_line(dep.name, dep.spec)
                 )
-                known[name] = spec
-            elif unconditional and not _is_optional(spec) and _is_optional(known[name]):
-                made_required.add(name)
+                known[dep.name] = _is_optional(dep.spec)
+            elif unconditional and not _is_optional(dep.spec) and known[dep.name]:
+                made_required.add(dep.name)
 
     for name in sorted(made_required):
         text = re.sub(

@@ -323,11 +323,13 @@ def test_remote_gate_host_env_override(tmp_path: Path) -> None:
 
 def _write_fake_tool(path: Path, name: str) -> None:
     path.write_text(
-        f"#!{sys.executable}\n"
-        "import json, os, sys\n"
-        'with open(os.environ["FAKE_LOG"], "a", encoding="utf-8") as fh:\n'
-        f'    fh.write(json.dumps({{"tool": {name!r}, "argv": sys.argv[1:]}}) + "\\n")\n'
-        f'sys.exit(int(os.environ.get("FAKE_{name.upper()}_RC", "0")))\n',
+        (
+            f"#!{sys.executable}\n"
+            "import json, os, sys\n"
+            'with open(os.environ["FAKE_LOG"], "a", encoding="utf-8") as fh:\n'
+            f'    fh.write(json.dumps({{"tool": {name!r}, "argv": sys.argv[1:]}}) + "\\n")\n'
+            f'sys.exit(int(os.environ.get("FAKE_{name.upper()}_RC", "0")))\n'
+        ),
         encoding="utf-8",
     )
     path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)

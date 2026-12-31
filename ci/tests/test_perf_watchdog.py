@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
@@ -15,9 +16,14 @@ from ci import typed_env as _env
 STARTUP_DOMINATING_TIMEOUT_SECONDS = 5.0
 
 
-def _run(
-    tmp_path: Path, code: str, config: perf_watchdog.WatchdogConfig
-) -> tuple[perf_watchdog.CommandResult, str, list[str]]:
+@dataclass(frozen=True, slots=True)
+class WatchedRun:
+    result: perf_watchdog.CommandResult
+    log: str
+    statuses: list[str]
+
+
+def _run(tmp_path: Path, code: str, config: perf_watchdog.WatchdogConfig) -> WatchedRun:
     log_path = tmp_path / "attempt.log"
     cache_dir = tmp_path / "cache"
     cache_dir.mkdir()
@@ -34,7 +40,7 @@ def _run(
             config=config,
             status=statuses.append,
         )
-    return result, log_path.read_text(encoding="utf-8"), statuses
+    return WatchedRun(result, log_path.read_text(encoding="utf-8"), statuses)
 
 
 def test_streamed_child_output_is_written_to_durable_log(tmp_path: Path) -> None:
@@ -42,17 +48,17 @@ def test_streamed_child_output_is_written_to_durable_log(tmp_path: Path) -> None
         diagnostic_after_seconds=10,
         timeout_seconds=20,
         heartbeat_seconds=10,
-        console_output="lite",
+        console_output=perf_watchdog.ConsoleOutput.LITE,
         enable_debugger=False,
     )
-    result, log, _ = _run(
+    run = _run(
         tmp_path,
         "import time; print('first', flush=True); time.sleep(0.05); print('second')",
         config,
     )
-    assert result.returncode == 0
-    assert not result.timed_out
-    assert log.splitlines() == ["first", "second"]
+    assert run.result.returncode == 0
+    assert not run.result.timed_out
+    assert run.log.splitlines() == ["first", "second"]
 
 
 def test_timeout_captures_summary_and_terminates_child(tmp_path: Path) -> None:
@@ -67,22 +73,22 @@ def test_timeout_captures_summary_and_terminates_child(tmp_path: Path) -> None:
         diagnostic_after_seconds=0.05,
         timeout_seconds=0.2,
         heartbeat_seconds=0.05,
-        console_output="lite",
+        console_output=perf_watchdog.ConsoleOutput.LITE,
         debugger_timeout_seconds=0.1,
         enable_debugger=False,
     )
-    result, _log, statuses = _run(
+    run = _run(
         tmp_path,
         "import time; time.sleep(30)",
         config,
     )
-    assert result == perf_watchdog.CommandResult(
+    assert run.result == perf_watchdog.CommandResult(
         perf_watchdog.TIMEOUT_EXIT_CODE, timed_out=True
     )
     summaries = list((tmp_path / "output" / "diagnostics").glob("*/summary.json"))
     assert len(summaries) == 1
-    assert any("symbolic stacks" in message for message in statuses)
-    assert any("terminating" in message for message in statuses)
+    assert any("symbolic stacks" in message for message in run.statuses)
+    assert any("terminating" in message for message in run.statuses)
 
 
 def test_output_emitted_before_a_timeout_is_preserved(tmp_path: Path) -> None:
@@ -102,19 +108,19 @@ def test_output_emitted_before_a_timeout_is_preserved(tmp_path: Path) -> None:
         diagnostic_after_seconds=0.05,
         timeout_seconds=STARTUP_DOMINATING_TIMEOUT_SECONDS,
         heartbeat_seconds=0.05,
-        console_output="lite",
+        console_output=perf_watchdog.ConsoleOutput.LITE,
         debugger_timeout_seconds=0.1,
         enable_debugger=False,
     )
-    result, log, _statuses = _run(
+    run = _run(
         tmp_path,
         "import time; print('waiting', flush=True); time.sleep(30)",
         config,
     )
-    assert result == perf_watchdog.CommandResult(
+    assert run.result == perf_watchdog.CommandResult(
         perf_watchdog.TIMEOUT_EXIT_CODE, timed_out=True
     )
-    assert "waiting" in log
+    assert "waiting" in run.log
 
 
 def test_environment_configuration_uses_confirmed_60_and_75_minute_windows() -> None:
@@ -129,7 +135,7 @@ def test_environment_configuration_uses_confirmed_60_and_75_minute_windows() -> 
     assert config.diagnostic_after_seconds == 3600
     assert config.timeout_seconds == 4500
     assert config.heartbeat_seconds == 300
-    assert config.console_output == "lite"
+    assert config.console_output is perf_watchdog.ConsoleOutput.LITE
 
 
 def test_lite_console_keeps_phase_lines_but_filters_verbose_output() -> None:
@@ -171,18 +177,18 @@ def test_diagnostic_failure_cannot_prevent_hard_timeout(
         diagnostic_after_seconds=0.05,
         timeout_seconds=0.2,
         heartbeat_seconds=10,
-        console_output="lite",
+        console_output=perf_watchdog.ConsoleOutput.LITE,
         enable_debugger=False,
     )
 
-    result, _, statuses = _run(
+    run = _run(
         tmp_path,
         "import time; time.sleep(30)",
         config,
     )
 
-    assert result.timed_out
-    assert any("diagnostic capture failed" in message for message in statuses)
+    assert run.result.timed_out
+    assert any("diagnostic capture failed" in message for message in run.statuses)
 
 
 def test_hard_timeout_does_not_repeat_full_diagnostic_capture(
@@ -199,13 +205,13 @@ def test_hard_timeout_does_not_repeat_full_diagnostic_capture(
         diagnostic_after_seconds=0.05,
         timeout_seconds=0.2,
         heartbeat_seconds=10,
-        console_output="lite",
+        console_output=perf_watchdog.ConsoleOutput.LITE,
         enable_debugger=False,
     )
 
-    result, _, _ = _run(tmp_path, "import time; time.sleep(30)", config)
+    run = _run(tmp_path, "import time; time.sleep(30)", config)
 
-    assert result.timed_out
+    assert run.result.timed_out
     assert captures == ["diagnostic-threshold"]
 
 
@@ -216,7 +222,7 @@ def test_root_exit_with_inherited_output_is_bounded(tmp_path: Path) -> None:
         timeout_seconds=20,
         heartbeat_seconds=10,
         output_drain_grace_seconds=0.1,
-        console_output="lite",
+        console_output=perf_watchdog.ConsoleOutput.LITE,
         enable_debugger=False,
     )
     code = (
@@ -224,10 +230,10 @@ def test_root_exit_with_inherited_output_is_bounded(tmp_path: Path) -> None:
         "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'])"
     )
 
-    result, _, statuses = _run(tmp_path, code, config)
+    run = _run(tmp_path, code, config)
 
-    assert result.returncode == 0
-    assert any("descendants kept output open" in message for message in statuses)
+    assert run.result.returncode == 0
+    assert any("descendants kept output open" in message for message in run.statuses)
 
 
 def test_preserve_logs_reads_versioned_and_benchmark_sidecar_roots(

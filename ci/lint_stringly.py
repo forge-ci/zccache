@@ -36,8 +36,10 @@ _RUST_BOOL_SET_RE = re.compile(
     r'"1"\s*\|\s*"true"|"true"\s*\|\s*"1"|"0"\s*\|\s*"false"|"false"\s*\|\s*"0"'
 )
 _PY_BOOL_SET_RE = re.compile(
-    r"""(?:in\s*[\(\[\{]\s*['"](?:1|true|yes|on)['"]\s*,\s*['"](?:true|1|yes|on)['"]"""
-    r"""|in\s*[\(\[\{]\s*['"](?:0|false|no|off)['"]\s*,\s*['"](?:false|0|no|off)['"])"""
+    (
+        r"""(?:in\s*[\(\[\{]\s*['"](?:1|true|yes|on)['"]\s*,\s*['"](?:true|1|yes|on)['"]"""
+        r"""|in\s*[\(\[\{]\s*['"](?:0|false|no|off)['"]\s*,\s*['"](?:false|0|no|off)['"])"""
+    )
 )
 
 

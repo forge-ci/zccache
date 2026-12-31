@@ -12,6 +12,7 @@ from pathlib import Path
 
 from ci import typed_env as _env
 from ci.env_keys import EnvKey
+from ci.perf_records import parse_json_object
 
 ROOT = Path(__file__).resolve().parents[2]
 COMMON_SH = ROOT / "perf" / "lib" / "common.sh"
@@ -377,7 +378,9 @@ def run_evaluator(
                 if isinstance(evidence, str) and Path(evidence).name == evidence:
                     (tmp_path / evidence).touch()
     try:
-        perf_local_module().validate_infrastructure_result(payload, tmp_path)
+        perf_local_module().validate_infrastructure_result(
+            parse_json_object(result.read_text(encoding="utf-8")), tmp_path
+        )
     except (TypeError, ValueError) as error:
         return subprocess.CompletedProcess([], 1, "", str(error))
     return subprocess.CompletedProcess([], 0, "", "")

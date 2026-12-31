@@ -4,10 +4,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 
 _OVERRIDE = re.compile(
-    r"\b(?:CARGO_BUILD_JOBS|SOLDR_JOBS|RUST_TEST_THREADS|ZCCACHE_DISABLE|SOLDR_NO_CACHE|SOLDR_PARALLEL_FRONTEND|SOLDR_NATIVE_CACHE|SOLDR_CACHE_ENABLED|ZCCACHE_FRONTEND_JOBS)\b"
-    r"|\bNEXTEST_TEST_THREADS\b\s*[:=]\s*[\"']?[-0-9]"
-    r"|\bjobs\s*=\s*[-0-9]|\bbuild\.jobs\s*="
-    r"|--jobs\b|(?<!\w)-j(?=\d|\s)|-Z\s*threads|--test-threads\b|--no-cache\b"
+    (
+        r"\b(?:CARGO_BUILD_JOBS|SOLDR_JOBS|RUST_TEST_THREADS|ZCCACHE_DISABLE|SOLDR_NO_CACHE|SOLDR_PARALLEL_FRONTEND|SOLDR_NATIVE_CACHE|SOLDR_CACHE_ENABLED|ZCCACHE_FRONTEND_JOBS)\b"
+        r"|\bNEXTEST_TEST_THREADS\b\s*[:=]\s*[\"']?[-0-9]"
+        r"|\bjobs\s*=\s*[-0-9]|\bbuild\.jobs\s*="
+        r"|--jobs\b|(?<!\w)-j(?=\d|\s)|-Z\s*threads|--test-threads\b|--no-cache\b"
+    )
 )
 
 

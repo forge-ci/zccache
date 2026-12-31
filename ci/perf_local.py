@@ -43,7 +43,6 @@ platform correctness checks.
 """
 
 import argparse
-import json
 import re
 import shlex
 import shutil
@@ -114,12 +113,6 @@ VALID_SCENARIOS = (
     "restore-no-clean-warm",
 )
 VALID_FIXTURES = ("medium", "sqlite-link")
-ROLLOUT_SCENARIOS = (
-    "cold-tar-untar-warm",
-    "worktree-share",
-    "touch-no-change",
-    "restore-no-clean-warm",
-)
 DEFAULT_SCENARIO = "cold-tar-untar-warm"
 DEFAULT_FIXTURE = "medium"
 
@@ -127,13 +120,37 @@ DEFAULT_FIXTURE = "medium"
 if __package__:
     from . import perf_local_pins
     from . import perf_local_results as _results
+    from .perf_local_results import (
+        ROLLOUT_SCENARIOS,
+        PerfLayout,
+        Scenario,
+        SoldrBuildIdentity,
+        parse_locked_packages,
+    )
+    from .perf_records import dump_record, parse_json_object, to_json
 else:
     try:
         from ci import perf_local_pins
         from ci import perf_local_results as _results
+        from ci.perf_local_results import (
+            ROLLOUT_SCENARIOS,
+            PerfLayout,
+            Scenario,
+            SoldrBuildIdentity,
+            parse_locked_packages,
+        )
+        from ci.perf_records import dump_record, parse_json_object, to_json
     except ImportError:
         import perf_local_pins
         import perf_local_results as _results
+        from perf_local_results import (
+            ROLLOUT_SCENARIOS,
+            PerfLayout,
+            Scenario,
+            SoldrBuildIdentity,
+            parse_locked_packages,
+        )
+        from perf_records import dump_record, parse_json_object, to_json
 
 
 def __getattr__(name: str):
@@ -552,8 +569,10 @@ def pin_soldr_zccache_source(
         version = zccache_checkout_version()
         aligned = align_soldr_zccache_requirement(soldr_src, version)
         print(
-            "[perf-local] soldr registry dependency patched to the local zccache checkout "
-            f"(zccache ={version} in {aligned} manifest(s))"
+            (
+                "[perf-local] soldr registry dependency patched to the local zccache checkout "
+                f"(zccache ={version} in {aligned} manifest(s))"
+            )
         )
         for change in perf_local_pins.align_soldr_exact_pins(
             soldr_src, perf_local_pins.exact_workspace_pins(REPO_ROOT)
@@ -639,18 +658,18 @@ def ensure_soldr_source(soldr_ref: str = SOLDR_REF) -> Path:
     return src
 
 
-def ensure_volume_dirs() -> dict[str, Path]:
+def ensure_volume_dirs() -> PerfLayout:
     """Create the host-side `.perf-local/` directories (binaries + soldr-src
     + results). Build state — /target and CARGO_HOME — lives in named
     Docker volumes (see `VOLUME_*` constants) instead of host bind mounts;
     we keep host directories only for things that need to be visible from
     the host file system."""
-    layout = {
-        "soldr_src": PERF_LOCAL / "soldr-src",
-        "bin_soldr": PERF_LOCAL / "binaries" / "soldr",
-        "results": PERF_LOCAL / "results",
-    }
-    for path in layout.values():
+    layout = PerfLayout(
+        soldr_src=PERF_LOCAL / "soldr-src",
+        bin_soldr=PERF_LOCAL / "binaries" / "soldr",
+        results=PERF_LOCAL / "results",
+    )
+    for path in (layout.soldr_src, layout.bin_soldr, layout.results):
         path.mkdir(parents=True, exist_ok=True)
     return layout
 
@@ -667,7 +686,7 @@ def host_volume(host: Path, container: str, mode: str = "") -> str:
     return s
 
 
-def soldr_build_identity(layout: dict[str, Path]) -> dict[str, object]:
+def soldr_build_identity(layout: PerfLayout) -> SoldrBuildIdentity:
     """Identity of every input that can affect the published soldr binary."""
     image = subprocess.run(
         ["docker", "image", "inspect", "--format", "{{.Id}}", IMAGE_SOLDR],
@@ -677,27 +696,35 @@ def soldr_build_identity(layout: dict[str, Path]) -> dict[str, object]:
         errors="replace",
         check=True,
     ).stdout.strip()
-    return {
-        "schema_version": 1,
-        "soldr_sha": git_head(layout["soldr_src"]),
-        "zccache_sha": git_head(REPO_ROOT),
-        "builder_image_id": image,
-    }
+    return SoldrBuildIdentity(
+        schema_version=1,
+        soldr_sha=git_head(layout.soldr_src),
+        zccache_sha=git_head(REPO_ROOT),
+        builder_image_id=image,
+    )
 
 
-def run_soldr_builder(layout: dict[str, Path], *, force: bool = False) -> None:
+def _stamp_matches(stamp: Path, identity: SoldrBuildIdentity) -> bool:
+    try:
+        recorded = parse_json_object(stamp.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return to_json(recorded) == to_json(identity)
+
+
+def run_soldr_builder(layout: PerfLayout, *, force: bool = False) -> None:
     identity = soldr_build_identity(layout)
-    binary = layout["bin_soldr"] / "soldr"
-    stamp = layout["bin_soldr"] / "build-identity.json"
-    if not force and binary.is_file() and stamp.is_file():
-        try:
-            previous_identity = json.loads(stamp.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            previous_identity = None
-        if previous_identity == identity:
-            print("[perf-local] soldr binary inputs unchanged, skipping builder")
-            return
-    print(f"[perf-local] building soldr binary -> {layout['bin_soldr']}")
+    binary = layout.bin_soldr / "soldr"
+    stamp = layout.bin_soldr / "build-identity.json"
+    if (
+        not force
+        and binary.is_file()
+        and stamp.is_file()
+        and _stamp_matches(stamp, identity)
+    ):
+        print("[perf-local] soldr binary inputs unchanged, skipping builder")
+        return
+    print(f"[perf-local] building soldr binary -> {layout.bin_soldr}")
     run(
         [
             "docker",
@@ -714,7 +741,7 @@ def run_soldr_builder(layout: dict[str, Path], *, force: bool = False) -> None:
             # Safe because `soldr-src` is a harness-managed scratch clone, not a
             # user checkout: `ensure_soldr_source` hard-resets it whenever the
             # requested soldr ref moves, so a rewritten lock never accumulates.
-            host_volume(layout["soldr_src"], "/src"),
+            host_volume(layout.soldr_src, "/src"),
             "-v",
             host_volume(REPO_ROOT, "/zccache-src", "ro"),
             "-v",
@@ -722,30 +749,28 @@ def run_soldr_builder(layout: dict[str, Path], *, force: bool = False) -> None:
             "-v",
             f"{VOLUME_CARGO_HOME_SOLDR}:/cargo-home",
             "-v",
-            host_volume(layout["bin_soldr"], "/out"),
+            host_volume(layout.bin_soldr, "/out"),
             IMAGE_SOLDR,
         ]
     )
     if not binary.is_file():
         raise FileNotFoundError(f"soldr builder succeeded without publishing {binary}")
-    lock = tomllib.loads(
-        (layout["soldr_src"] / "Cargo.lock").read_text(encoding="utf-8")
+    packages = parse_locked_packages(
+        (layout.soldr_src / "Cargo.lock").read_text(encoding="utf-8")
     )
-    resolved = [package for package in lock["package"] if package["name"] == "zccache"]
-    if len(resolved) != 1 or "source" in resolved[0]:
+    resolved = [package for package in packages if package.name == "zccache"]
+    if len(resolved) != 1 or resolved[0].source is not None:
         raise RuntimeError(
             "soldr builder did not resolve zccache from the mounted checkout under test"
         )
     stamp_tmp = stamp.with_suffix(".json.tmp")
-    stamp_tmp.write_text(
-        json.dumps(identity, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-    )
+    stamp_tmp.write_text(dump_record(identity), encoding="utf-8")
     stamp_tmp.replace(stamp)
 
 
 def run_scenario(
-    layout: dict[str, Path],
-    scenario: str,
+    layout: PerfLayout,
+    scenario: Scenario,
     fixture: str,
     jobs: int,
     results_dir: Path | None = None,
@@ -933,16 +958,16 @@ def run_exec(args: list[str]) -> int:
     return run_zccache_docker_cmd(cmd)
 
 
-def run_rollout_matrix(layout: dict[str, Path], jobs: int, repeat: int) -> int:
+def run_rollout_matrix(layout: PerfLayout, jobs: int, repeat: int) -> int:
     """Run and hard-gate both fixtures across all rollout scenarios."""
     failed_cells: list[str] = []
     for fixture in VALID_FIXTURES:
         for scenario in ROLLOUT_SCENARIOS:
-            cell = f"{fixture}/{scenario}"
-            base_dir = layout["results"] / fixture / scenario
+            cell = f"{fixture}/{scenario.to_wire()}"
+            base_dir = layout.results / fixture / scenario.to_wire()
             if repeat > 1 and base_dir.exists():
                 shutil.rmtree(base_dir)
-            samples: list[tuple[Path, dict]] = []
+            samples: list[_results.RolloutSample] = []
             cell_failed = False
             for sample_number in range(1, repeat + 1):
                 sample_dir = (
@@ -971,17 +996,11 @@ def run_rollout_matrix(layout: dict[str, Path], jobs: int, repeat: int) -> int:
                             f"[perf-local] HARD-GATE FAIL {cell} sample {sample_number}: {failure}"
                         )
                     break
-                result = json.loads(
-                    (results_dir / "result.json").read_text(encoding="utf-8")
-                )
-                samples.append((results_dir, result))
+                samples.append(_results.read_rollout_sample(results_dir, scenario))
             if not cell_failed:
                 if repeat > 1:
                     _results._write_repeat_summary(base_dir, samples, scenario, fixture)
-                warm = [
-                    int(result["b_ms" if scenario == "worktree-share" else "warm_ms"])
-                    for _, result in samples
-                ]
+                warm = [sample.warm_ms for sample in samples]
                 print(
                     f"[perf-local] HARD-GATE PASS {cell} ({repeat} sample(s), warm median={statistics.median(warm):.0f}ms)"
                 )
@@ -1129,7 +1148,7 @@ def main() -> int:
         # root, first on sys.path. Prefer this checkout over any older installed
         # `ci` package before importing the sibling campaign module.
         sys.path.insert(0, str(REPO_ROOT))
-        from ci.perf_embedded import run_embedded_campaign
+        from ci.perf_embedded import Language, run_embedded_campaign
 
         output = run_embedded_campaign(
             layout,
@@ -1137,13 +1156,14 @@ def main() -> int:
             repeat=args.repeat,
             rebuild_images=args.rebuild_images,
             resume=args.resume,
-            language=args.language,
+            language=Language(args.language) if args.language else None,
         )
         print(f"[perf-local] embedded campaign complete: {output}")
         return 0
 
-    results_dir = run_scenario(layout, args.scenario, args.fixture, args.jobs)
-    return _results.render_summary(results_dir, args.scenario, args.fixture)
+    scenario = Scenario(args.scenario)
+    results_dir = run_scenario(layout, scenario, args.fixture, args.jobs)
+    return _results.render_summary(results_dir, scenario, args.fixture)
 
 
 if __name__ == "__main__":

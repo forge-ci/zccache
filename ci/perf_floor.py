@@ -23,12 +23,32 @@ fails on both classes as it does today on the calibration class.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True, slots=True)
+class RowKey:
+    """One benchmark row, whatever it is compared against."""
+
+    benchmark: str
+    scenario: str
+
+
+@dataclass(frozen=True, slots=True)
+class CheckKey:
+    """One benchmark row compared against one baseline (`bare` or `sccache`)."""
+
+    benchmark: str
+    scenario: str
+    baseline: str
+
+
 # (benchmark id, scenario, baseline) -> median bare seconds on the runner class
 # the floor was calibrated on. Values are the median bare time of the check's
 # passing `main` runs, 2026-09-17..26 (see #1445 for the per-run data).
-REFERENCE_BARE_SECONDS: dict[tuple[str, str, str], float] = {
-    ("c-inline", "Single-file, Cold", "bare"): 2.17,
-    ("rust", "Check, Cold", "bare"): 1.29,
+REFERENCE_BARE_SECONDS: dict[CheckKey, float] = {
+    CheckKey("c-inline", "Single-file, Cold", "bare"): 2.17,
+    CheckKey("rust", "Check, Cold", "bare"): 1.29,
 }
 
 
@@ -36,7 +56,7 @@ def reference_bare_seconds(
     benchmark: str, scenario: str, baseline: str
 ) -> float | None:
     """The calibration-runner bare time for a check, or None if it is not re-based."""
-    return REFERENCE_BARE_SECONDS.get((benchmark, scenario, baseline))
+    return REFERENCE_BARE_SECONDS.get(CheckKey(benchmark, scenario, baseline))
 
 
 def effective_floor(
@@ -105,25 +125,31 @@ def effective_floor(
 #   from the slow hosted runner class (bare ~9.9 s); the fast class (bare
 #   ~4.5 s) lands at 407-455x, below the old 411.2x / 408.5x floors.
 # Every other row's worst per-run best ratio in those 15 runs clears its floor.
-WARM_RATIO_FLOORS: dict[tuple[str, str, str], float] = {
-    ("c-inline", "Single-file, Warm", "bare"): 24.35,
-    ("c-inline", "Single-file, Warm", "sccache"): 2.85,
-    ("cpp-inline", "Single-file, Warm", "bare"): 104.3,
-    ("cpp-inline", "Single-file, Warm", "sccache"): 3.06,
-    ("cpp-response-file", "Multi-file RSP, Warm", "bare"): 339.1,
-    ("cpp-response-file", "Multi-file RSP, Warm", "sccache"): 337.2,
-    ("cpp-response-file", "Single-file RSP, Warm", "bare"): 79.1,
-    ("cpp-response-file", "Single-file RSP, Warm", "sccache"): 2.34,
-    ("cpp-sibling-remap", "Sibling-workspace no __FILE__, Warm", "bare"): 93.5,
-    ("cpp-sibling-remap", "Sibling-workspace no __FILE__, Warm", "sccache"): 2.79,
-    ("cpp-sibling-remap", "Sibling-workspace with __FILE__, Warm", "bare"): 92.8,
-    ("cpp-sibling-remap", "Sibling-workspace with __FILE__, Warm", "sccache"): 122.4,
-    ("rust", "Build, Warm", "bare"): 9.69,
-    ("rust", "Build, Warm", "sccache"): 12.2,
-    ("rust", "Check, Warm", "bare"): 6.72,
-    ("rust", "Check, Warm", "sccache"): 9.98,
-    ("rust-sibling-remap", "Sibling-workspace, Warm", "bare"): 10.2,
-    ("rust-sibling-remap", "Sibling-workspace, Warm", "sccache"): 12.39,
+WARM_RATIO_FLOORS: dict[CheckKey, float] = {
+    CheckKey("c-inline", "Single-file, Warm", "bare"): 24.35,
+    CheckKey("c-inline", "Single-file, Warm", "sccache"): 2.85,
+    CheckKey("cpp-inline", "Single-file, Warm", "bare"): 104.3,
+    CheckKey("cpp-inline", "Single-file, Warm", "sccache"): 3.06,
+    CheckKey("cpp-response-file", "Multi-file RSP, Warm", "bare"): 339.1,
+    CheckKey("cpp-response-file", "Multi-file RSP, Warm", "sccache"): 337.2,
+    CheckKey("cpp-response-file", "Single-file RSP, Warm", "bare"): 79.1,
+    CheckKey("cpp-response-file", "Single-file RSP, Warm", "sccache"): 2.34,
+    CheckKey("cpp-sibling-remap", "Sibling-workspace no __FILE__, Warm", "bare"): 93.5,
+    CheckKey(
+        "cpp-sibling-remap", "Sibling-workspace no __FILE__, Warm", "sccache"
+    ): 2.79,
+    CheckKey(
+        "cpp-sibling-remap", "Sibling-workspace with __FILE__, Warm", "bare"
+    ): 92.8,
+    CheckKey(
+        "cpp-sibling-remap", "Sibling-workspace with __FILE__, Warm", "sccache"
+    ): 122.4,
+    CheckKey("rust", "Build, Warm", "bare"): 9.69,
+    CheckKey("rust", "Build, Warm", "sccache"): 12.2,
+    CheckKey("rust", "Check, Warm", "bare"): 6.72,
+    CheckKey("rust", "Check, Warm", "sccache"): 9.98,
+    CheckKey("rust-sibling-remap", "Sibling-workspace, Warm", "bare"): 10.2,
+    CheckKey("rust-sibling-remap", "Sibling-workspace, Warm", "sccache"): 12.39,
 }
 
 
@@ -134,7 +160,7 @@ def warm_ratio_floor(benchmark: str, scenario: str, baseline: str) -> float | No
     not in `WARM_RATIO_FLOORS` -- e.g. emscripten warm rows, which this
     ratchet has no hosted release-profile samples for.
     """
-    return WARM_RATIO_FLOORS.get((benchmark, scenario, baseline))
+    return WARM_RATIO_FLOORS.get(CheckKey(benchmark, scenario, baseline))
 
 
 # #1807: absolute zccache warm-hit budgets for rows whose hit is sub-millisecond.
@@ -175,17 +201,17 @@ def warm_ratio_floor(benchmark: str, scenario: str, baseline: str) -> float | No
 # Budget = ceil(max(hit_ns) * 1.2 / 100_000) * 100_000 ns = 14.9 ms.
 # Still fails a +1 ms/hit (+5 ms over 5 trials -> 15 ms) regression on every
 # runner class; provenance lives in ci/perf_threshold_history.json.
-WARM_HIT_BUDGET_SECONDS: dict[tuple[str, str], float] = {
-    ("c-static-library-link", "Static archive, Warm"): 0.0009,
-    ("cpp-driver-link", "Driver link, Warm"): 0.0009,
-    ("cpp-inline", "Multi-file, Warm"): 0.0185,
-    ("rust-workspace-link", "Workspace staticlib link, Warm"): 0.0149,
+WARM_HIT_BUDGET_SECONDS: dict[RowKey, float] = {
+    RowKey("c-static-library-link", "Static archive, Warm"): 0.0009,
+    RowKey("cpp-driver-link", "Driver link, Warm"): 0.0009,
+    RowKey("cpp-inline", "Multi-file, Warm"): 0.0185,
+    RowKey("rust-workspace-link", "Workspace staticlib link, Warm"): 0.0149,
 }
 
 
 def warm_hit_budget_seconds(benchmark: str, scenario: str) -> float | None:
     """Absolute warm-hit budget for a calibrated row, or None if ratio-gated."""
-    return WARM_HIT_BUDGET_SECONDS.get((benchmark, scenario))
+    return WARM_HIT_BUDGET_SECONDS.get(RowKey(benchmark, scenario))
 
 
 def hit_budget_floor(budget_seconds: float, baseline_seconds: float) -> float:

@@ -30,19 +30,19 @@ SAMPLE_LOG = """\
 
 def test_parse_realistic_log_block_and_delta():
     (block,) = runner_identity.parse_runner_identity(SAMPLE_LOG)
-    assert block["cpu_model"] == "AMD EPYC 7763 64-Core Processor"
-    assert block["logical_cores"] == 4
-    assert block["mem_total_kb"] == 16374840
-    assert block["image_version"] == "20260921.1.0"
-    assert block["name"] == "GitHub Actions 1000123456"
-    assert block["load1_begin"] == 1.25
-    assert block["delta"] == {
-        "steal_ticks": 910,
-        "total_ticks": 960000,
-        "steal_pct": 0.095,
-        "load1_end": 3.91,
-        "load5_end": 3.40,
-    }
+    assert block.cpu_model == "AMD EPYC 7763 64-Core Processor"
+    assert block.logical_cores == 4
+    assert block.mem_total_kb == 16374840
+    assert block.image_version == "20260921.1.0"
+    assert block.name == "GitHub Actions 1000123456"
+    assert block.load1_begin == 1.25
+    assert block.delta == runner_identity.RunnerDelta(
+        steal_ticks=910,
+        total_ticks=960000,
+        steal_pct=0.095,
+        load1_end=3.91,
+        load5_end=3.40,
+    )
 
 
 def test_parse_handles_crlf_unknown_values_and_no_block():
@@ -52,9 +52,9 @@ def test_parse_handles_crlf_unknown_values_and_no_block():
         "runner-identity-end\r\n"
     )
     (block,) = runner_identity.parse_runner_identity(log)
-    assert block["cpu_model"] == "unknown"
-    assert block["logical_cores"] == "unknown"
-    assert "delta" not in block
+    assert block.cpu_model == "unknown"
+    assert block.logical_cores is None
+    assert block.delta is None
     assert runner_identity.parse_runner_identity("nothing here\n") == []
     # Unterminated block is dropped rather than half-parsed.
     assert (
@@ -69,7 +69,7 @@ def test_group_by_cpu_model_and_perf_guard_reexport():
     )
     blocks = runner_identity.parse_runner_identity(SAMPLE_LOG + second)
     groups = runner_identity.group_by_cpu_model(blocks)
-    assert sorted(groups) == [
+    assert sorted(group.cpu_model for group in groups) == [
         "AMD EPYC 7763 64-Core Processor",
         "Intel(R) Xeon(R) Platinum 8370C",
     ]
@@ -102,7 +102,8 @@ def test_probe_script_output_round_trips(tmp_path: Path):
 
     out = run("begin") + run("end")
     (block,) = runner_identity.parse_runner_identity(out)
-    assert block["image_version"] == "20260921.1.0"
-    assert "cpu_model" in block and "delta" in block
-    assert block["delta"]["total_ticks"] >= 0
+    assert block.image_version == "20260921.1.0"
+    assert block.cpu_model is not None
+    assert block.delta is not None and block.delta.total_ticks is not None
+    assert block.delta.total_ticks >= 0
     assert "runner.cpu_model=" in summary.read_text()

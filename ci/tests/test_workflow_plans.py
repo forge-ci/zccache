@@ -662,8 +662,10 @@ def test_workflow_ci_plan_directive_and_field_parity(
     jobs = doc["jobs"]
 
     directive_re = re.compile(
-        r"#\s*ci-plan:\s*\.github/scripts/(?P<mod>[a-z0-9_]+)\.py::(?P<cls>[A-Za-z0-9_]+)\n"
-        r"\s+(?P<job>[a-z0-9-]+):"
+        (
+            r"#\s*ci-plan:\s*\.github/scripts/(?P<mod>[a-z0-9_]+)\.py::(?P<cls>[A-Za-z0-9_]+)\n"
+            r"\s+(?P<job>[a-z0-9-]+):"
+        )
     )
     found = {
         (m.group("job"), m.group("mod"), m.group("cls"))

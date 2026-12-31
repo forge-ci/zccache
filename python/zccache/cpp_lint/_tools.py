@@ -120,9 +120,11 @@ def _fetch_missing(tool_names: list[str]) -> dict[str, str]:
         import clang_tool_chain_bins as ctcb  # type: ignore[import-not-found]
     except ImportError as exc:  # pragma: no cover - guarded at runtime
         raise RuntimeError(
-            "cpp_lint: allow_missing_clang=FETCH requires the "
-            "clang-tool-chain-bins package. Install with `uv pip install "
-            "clang-tool-chain-bins` (or pip install clang-tool-chain-bins)."
+            (
+                "cpp_lint: allow_missing_clang=FETCH requires the "
+                "clang-tool-chain-bins package. Install with `uv pip install "
+                "clang-tool-chain-bins` (or pip install clang-tool-chain-bins)."
+            )
         ) from exc
 
     out: dict[str, str] = {}
