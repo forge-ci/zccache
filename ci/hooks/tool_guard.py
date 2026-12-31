@@ -426,8 +426,10 @@ def check_command(command):
         if first in LEGACY_RUST_TRAMPOLINES:
             return (
                 first,
-                f"Use `soldr {first[1:]} ...` instead of legacy `{words[0]}`. "
-                "The root Rust trampolines have been removed.",
+                (
+                    f"Use `soldr {first[1:]} ...` instead of legacy `{words[0]}`. "
+                    "The root Rust trampolines have been removed."
+                ),
             )
 
         if first == "uv" and len(words) > 1 and words[1] == "run":
@@ -438,14 +440,18 @@ def check_command(command):
             if tool_bare in LEGACY_RUST_TRAMPOLINES:
                 return (
                     tool_bare,
-                    f"Use `soldr {tool_bare[1:]} ...` instead of legacy `{tool}`. "
-                    "The root Rust trampolines have been removed.",
+                    (
+                        f"Use `soldr {tool_bare[1:]} ...` instead of legacy `{tool}`. "
+                        "The root Rust trampolines have been removed."
+                    ),
                 )
             if tool_bare in RUST_TOOLS:
                 return (
                     tool_bare,
-                    f"Use `soldr {tool_bare} ...` instead of `uv run {tool} ...`. "
-                    "`uv run <rust-tool>` bypasses soldr's toolchain selection.",
+                    (
+                        f"Use `soldr {tool_bare} ...` instead of `uv run {tool} ...`. "
+                        "`uv run <rust-tool>` bypasses soldr's toolchain selection."
+                    ),
                 )
             # `uv run python tests/foo.py` — Python is the executor and a
             # forbidden path is in the args. Block.
@@ -468,8 +474,10 @@ def check_command(command):
         if first in RUST_TOOLS:
             return (
                 first,
-                f"Use `soldr {first} ...` instead of bare `{first}`. "
-                "soldr resolves the pinned rustup-managed toolchain.",
+                (
+                    f"Use `soldr {first} ...` instead of bare `{first}`. "
+                    "soldr resolves the pinned rustup-managed toolchain."
+                ),
             )
 
         if first in PYTHON_TOOLS:
@@ -481,8 +489,10 @@ def check_command(command):
                 )
                 return (
                     first,
-                    f"Use `{suggestion}` instead of bare `{first}`. "
-                    "All pip operations must go through uv.",
+                    (
+                        f"Use `{suggestion}` instead of bare `{first}`. "
+                        "All pip operations must go through uv."
+                    ),
                 )
             # `python tests/foo.py` — give the specific test-file message
             # rather than the generic "use uv run". Both block, the
@@ -492,8 +502,10 @@ def check_command(command):
                 return ("python", DENY_PYTHON_IN_CODE)
             return (
                 first,
-                f"Use `uv run ...` instead of bare `{first}`. "
-                "All Python must be executed through uv.",
+                (
+                    f"Use `uv run ...` instead of bare `{first}`. "
+                    "All Python must be executed through uv."
+                ),
             )
 
     return None

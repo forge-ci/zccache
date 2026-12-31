@@ -14,11 +14,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 _BROAD_EXCEPT_RE = re.compile(
-    r"^\s*except\s*"
-    r"(?:"
-    r":|"
-    r"\(?.*\b(?:Exception|BaseException|KeyboardInterrupt)\b"
-    r")",
+    (
+        r"^\s*except\s*"
+        r"(?:"
+        r":|"
+        r"\(?.*\b(?:Exception|BaseException|KeyboardInterrupt)\b"
+        r")"
+    ),
     re.MULTILINE,
 )
 

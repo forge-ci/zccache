@@ -231,8 +231,10 @@ sha2 = { workspace = true, optional = true }
     hash_src = root / "crates" / "zccache-hash" / "src"
     hash_src.mkdir(parents=True)
     (hash_src / "lib.rs").write_text(
-        '#[cfg(feature = "native")]\nmod native;\n'
-        '#[cfg(feature = "native")]\npub use native::*;\n',
+        (
+            '#[cfg(feature = "native")]\nmod native;\n'
+            '#[cfg(feature = "native")]\npub use native::*;\n'
+        ),
         encoding="utf-8",
     )
     (hash_src / "native.rs").write_text(

@@ -799,17 +799,19 @@ def render_html(payload: Mapping[str, Any]) -> str:
         )
         for row in rows:
             rows_html.append(
-                "<tr>"
-                f"<td>{escape(row['scenario'])}</td>"
-                f"<td>{escape(_format_seconds(row['bare_seconds']))}</td>"
-                f"<td>{escape(_format_seconds(row['sccache_seconds']))}</td>"
-                f'<td class="strong">{escape(_format_seconds(row["zccache_seconds"]))}</td>'
-                f"<td>{escape(_format_bytes(row.get('bare_cache_bytes')))}</td>"
-                f"<td>{escape(_format_bytes(row.get('sccache_cache_bytes')))}</td>"
-                f"<td>{escape(_format_bytes(row.get('zccache_cache_bytes')))}</td>"
-                f"<td>{escape(_format_ratio(row['zccache_vs_sccache_ratio']))}</td>"
-                f"<td>{escape(_format_ratio(row['zccache_vs_bare_ratio']))}</td>"
-                "</tr>"
+                (
+                    "<tr>"
+                    f"<td>{escape(row['scenario'])}</td>"
+                    f"<td>{escape(_format_seconds(row['bare_seconds']))}</td>"
+                    f"<td>{escape(_format_seconds(row['sccache_seconds']))}</td>"
+                    f'<td class="strong">{escape(_format_seconds(row["zccache_seconds"]))}</td>'
+                    f"<td>{escape(_format_bytes(row.get('bare_cache_bytes')))}</td>"
+                    f"<td>{escape(_format_bytes(row.get('sccache_cache_bytes')))}</td>"
+                    f"<td>{escape(_format_bytes(row.get('zccache_cache_bytes')))}</td>"
+                    f"<td>{escape(_format_ratio(row['zccache_vs_sccache_ratio']))}</td>"
+                    f"<td>{escape(_format_ratio(row['zccache_vs_bare_ratio']))}</td>"
+                    "</tr>"
+                )
             )
 
     versions = metadata["versions"]
@@ -826,13 +828,15 @@ def render_html(payload: Mapping[str, Any]) -> str:
         for image_file in LANGUAGE_IMAGE_FILES.values()
     )
     image_figures = "\n".join(
-        "<figure>"
-        f'<a href="{escape(image_file)}">'
-        f'<img src="{escape(image_file)}" '
-        f'alt="Latest zccache {escape(LANGUAGE_LABELS[language])} benchmark stats" />'
-        "</a>"
-        f"<figcaption>{escape(LANGUAGE_LABELS[language])}</figcaption>"
-        "</figure>"
+        (
+            "<figure>"
+            f'<a href="{escape(image_file)}">'
+            f'<img src="{escape(image_file)}" '
+            f'alt="Latest zccache {escape(LANGUAGE_LABELS[language])} benchmark stats" />'
+            "</a>"
+            f"<figcaption>{escape(LANGUAGE_LABELS[language])}</figcaption>"
+            "</figure>"
+        )
         for language, image_file in LANGUAGE_IMAGE_FILES.items()
     )
 
@@ -1238,8 +1242,10 @@ def render_language_jpg(payload: Mapping[str, Any], language: str, path: Path) -
         from PIL import Image, ImageDraw
     except ImportError as exc:
         raise SystemExit(
-            "Pillow is required to write benchmark JPGs. Install it with "
-            "`uv run --with pillow` or `python -m pip install Pillow`."
+            (
+                "Pillow is required to write benchmark JPGs. Install it with "
+                "`uv run --with pillow` or `python -m pip install Pillow`."
+            )
         ) from exc
 
     language_results = group_results_by_language(payload["results"])[language]
@@ -1338,8 +1344,10 @@ def render_language_jpg(payload: Mapping[str, Any], language: str, path: Path) -
     draw_fit(
         margin,
         92,
-        f"Runner: {metadata.get('runner', {}).get('os') or 'n/a'} / "
-        f"{metadata.get('runner', {}).get('arch') or 'n/a'} | full provenance: latest.json",
+        (
+            f"Runner: {metadata.get('runner', {}).get('os') or 'n/a'} / "
+            f"{metadata.get('runner', {}).get('arch') or 'n/a'} | full provenance: latest.json"
+        ),
         subtitle_font,
         "#8b949e",
         width - margin * 2,

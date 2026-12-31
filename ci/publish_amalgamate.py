@@ -414,8 +414,10 @@ def merge_internal_dependencies(
                 continue
             if isinstance(spec, dict) and "path" in spec:
                 raise RuntimeError(
-                    f"{module.crate} depends on non-inlined path crate {name}; "
-                    "add it to INTERNAL_MODULES"
+                    (
+                        f"{module.crate} depends on non-inlined path crate {name}; "
+                        "add it to INTERNAL_MODULES"
+                    )
                 )
             if name not in known:
                 additions.setdefault(section, []).append(

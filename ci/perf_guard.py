@@ -230,8 +230,10 @@ def run_benchmarks_once(
                 sys.stdout.flush()
 
             status(
-                f"[{cmd_index}/{len(commands)}] "
-                f"[T+{_format_elapsed(time.monotonic() - total_start)}] starting {label}"
+                (
+                    f"[{cmd_index}/{len(commands)}] "
+                    f"[T+{_format_elapsed(time.monotonic() - total_start)}] starting {label}"
+                )
             )
             cache_dir = Path(tempfile.mkdtemp(prefix="zccache-perf-guard-cache-"))
             env = _benchmark_env(cache_dir, language)
@@ -255,8 +257,10 @@ def run_benchmarks_once(
                     returncode = cmd_returncode
                 cmd_elapsed = time.monotonic() - cmd_start
                 status(
-                    f"[{cmd_index}/{len(commands)}] finished {label} "
-                    f"(exit={cmd_returncode}, elapsed={_format_elapsed(cmd_elapsed)})"
+                    (
+                        f"[{cmd_index}/{len(commands)}] finished {label} "
+                        f"(exit={cmd_returncode}, elapsed={_format_elapsed(cmd_elapsed)})"
+                    )
                 )
             finally:
                 audit_label = f"{cmd_index}-{label}"
@@ -336,8 +340,10 @@ def audit_cache_logs(
         )
         human_path.write_text(f"log audit could not start: {error}\n", encoding="utf-8")
         _append_step_summary(
-            f"\n### Log audit: `{label}` ({context})\n\n"
-            f"failed to start — reports: `{json_path}`, `{human_path}`\n"
+            (
+                f"\n### Log audit: `{label}` ({context})\n\n"
+                f"failed to start — reports: `{json_path}`, `{human_path}`\n"
+            )
         )
         return False
     json_path.write_text(result.stdout, encoding="utf-8")
@@ -345,10 +351,12 @@ def audit_cache_logs(
     human_path.write_text(human_report, encoding="utf-8")
     summary_report = human_report.rstrip().replace("```", "'''")
     _append_step_summary(
-        f"\n### Log audit: `{label}` ({context})\n\n"
-        f"{'passed' if result.returncode == 0 else 'failed'} — "
-        f"reports: `{json_path}`, `{human_path}`\n\n"
-        f"```text\n{summary_report}\n```\n"
+        (
+            f"\n### Log audit: `{label}` ({context})\n\n"
+            f"{'passed' if result.returncode == 0 else 'failed'} — "
+            f"reports: `{json_path}`, `{human_path}`\n\n"
+            f"```text\n{summary_report}\n```\n"
+        )
     )
     return result.returncode == 0
 
@@ -627,10 +635,12 @@ def format_report(
         bl_time = _format_seconds(None if sample is None else sample.baseline_seconds)
         attempt = "n/a" if sample is None else str(sample.attempt)
         lines.append(
-            "| "
-            f"{state} | {status.language} | {status.benchmark_label} | "
-            f"{status.scenario} | {status.baseline_label} | {zc_time} | {bl_time} | {ratio} | "
-            f"{status.floor_for(sample):.2f}x | {attempt} | {status.attempts_seen} |"
+            (
+                "| "
+                f"{state} | {status.language} | {status.benchmark_label} | "
+                f"{status.scenario} | {status.baseline_label} | {zc_time} | {bl_time} | {ratio} | "
+                f"{status.floor_for(sample):.2f}x | {attempt} | {status.attempts_seen} |"
+            )
         )
 
     if report.missing_requirements:
@@ -695,7 +705,7 @@ def format_floor_margin(status: ScenarioStatus, sample: ScenarioSample | None) -
     substance of #1445. Stating the margin lets a reader judge that without
     picking a resolvability threshold here.
     """
-    if sample is None or sample.baseline_seconds is None:
+    if sample is None:
         return ""
     floor = status.floor_for(sample)
     if floor <= 0:
@@ -1171,8 +1181,10 @@ def main() -> int:
         known_tests = benchmark_stats.BENCHMARK_TESTS_BY_LANGUAGE.get(args.language, ())
         if args.test not in known_tests:
             parser.error(
-                f"--test {args.test!r} is not a known test for language {args.language!r}; "
-                f"known tests: {', '.join(known_tests)}"
+                (
+                    f"--test {args.test!r} is not a known test for language {args.language!r}; "
+                    f"known tests: {', '.join(known_tests)}"
+                )
             )
 
     languages = (args.language,) if args.language else REQUIRED_LANGUAGES

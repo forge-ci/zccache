@@ -767,10 +767,12 @@ def _dylint_cargo_shim(env: dict[str, str]) -> Path:
     shim_dir.mkdir(parents=True, exist_ok=True)
     shim = shim_dir / "cargo"
     shim.write_text(
-        "#!/usr/bin/env bash\n"
-        "unset IN_SOLDR_PID\n"
-        f"export RUSTUP_TOOLCHAIN={DYLINT_TOOLCHAIN}\n"
-        f'exec soldr rustup run {DYLINT_TOOLCHAIN} cargo "$@"\n',
+        (
+            "#!/usr/bin/env bash\n"
+            "unset IN_SOLDR_PID\n"
+            f"export RUSTUP_TOOLCHAIN={DYLINT_TOOLCHAIN}\n"
+            f'exec soldr rustup run {DYLINT_TOOLCHAIN} cargo "$@"\n'
+        ),
         encoding="utf-8",
     )
     shim.chmod(0o755)

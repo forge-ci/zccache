@@ -72,9 +72,11 @@ def test_pr_history_retains_real_merge_base(tmp_path: Path, diverged: bool):
         parent = "HEAD^0" if first == 1 else ":14"
         for mark in range(first, first + count):
             history.append(
-                f"commit refs/heads/{branch}\nmark :{mark}\n"
-                "committer probe <probe@example.org> 1000000000 +0000\n"
-                f"data 1\n{branch[0]}\nfrom {parent}\n\n"
+                (
+                    f"commit refs/heads/{branch}\nmark :{mark}\n"
+                    "committer probe <probe@example.org> 1000000000 +0000\n"
+                    f"data 1\n{branch[0]}\nfrom {parent}\n\n"
+                )
             )
             parent = f":{mark}"
     subprocess.run(

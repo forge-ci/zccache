@@ -221,8 +221,10 @@ def parse_proto_files(paths: Iterable[Path]) -> ProtoSchema:
             for number, value in table.items():
                 if number in target and target[number] != value:
                     raise ProtoParseError(
-                        f"{path}: {name}.{number} disagrees across proto files: "
-                        f"{target[number]} vs {value}"
+                        (
+                            f"{path}: {name}.{number} disagrees across proto files: "
+                            f"{target[number]} vs {value}"
+                        )
                     )
                 target[number] = value
         for name, numbers in parsed.reserved_numbers.items():
@@ -364,11 +366,13 @@ def main(argv: list[str] | None = None) -> int:
         for v in violations:
             print(f"  {v}", file=sys.stderr)
         print(
-            "\nThe zccache wire is a frozen contract (see docs/WIRE_STABILITY.md).\n"
-            "If this change is intentional and you understand the compatibility\n"
-            "impact, regenerate the snapshot with:\n"
-            "  uv run python ci/check_wire_stability.py --write-snapshot\n"
-            "and document the bump in the commit message.",
+            (
+                "\nThe zccache wire is a frozen contract (see docs/WIRE_STABILITY.md).\n"
+                "If this change is intentional and you understand the compatibility\n"
+                "impact, regenerate the snapshot with:\n"
+                "  uv run python ci/check_wire_stability.py --write-snapshot\n"
+                "and document the bump in the commit message."
+            ),
             file=sys.stderr,
         )
         return 1

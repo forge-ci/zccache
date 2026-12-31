@@ -162,8 +162,10 @@ def run_streamed_command(
                     phase = _infer_phase(recent_lines)
                     _safe_status(
                         status,
-                        f"{label} is still running after {_elapsed(now - started)}; "
-                        f"last phase={phase!r}; capturing logs and symbolic stacks",
+                        (
+                            f"{label} is still running after {_elapsed(now - started)}; "
+                            f"last phase={phase!r}; capturing logs and symbolic stacks"
+                        ),
                     )
                     try:
                         capture_hang_diagnostics(
@@ -187,10 +189,12 @@ def run_streamed_command(
                         _safe_status(status, f"hang diagnostic capture failed: {error}")
                     try:
                         _append_step_summary(
-                            f"### Perf watchdog: {label}\n\n"
-                            f"Still running after {_elapsed(now - started)}. Live stacks and full "
-                            f"logs are in the perf-guard artifact. Last phase: `{phase}`. "
-                            f"Last output: `{last_line}`\n"
+                            (
+                                f"### Perf watchdog: {label}\n\n"
+                                f"Still running after {_elapsed(now - started)}. Live stacks and full "
+                                f"logs are in the perf-guard artifact. Last phase: `{phase}`. "
+                                f"Last output: `{last_line}`\n"
+                            )
                         )
                     except OSError as error:
                         _safe_status(status, f"step-summary write failed: {error}")
@@ -198,16 +202,20 @@ def run_streamed_command(
                 if now >= next_heartbeat and running:
                     _safe_status(
                         status,
-                        f"{label} heartbeat: elapsed={_elapsed(now - started)}, "
-                        f"silent={_elapsed(now - last_output)}, last={last_line!r}",
+                        (
+                            f"{label} heartbeat: elapsed={_elapsed(now - started)}, "
+                            f"silent={_elapsed(now - last_output)}, last={last_line!r}"
+                        ),
                     )
                     next_heartbeat = now + config.heartbeat_seconds
 
                 if now >= timeout_at and running:
                     _safe_status(
                         status,
-                        f"{label} exceeded {_elapsed(config.timeout_seconds)}; "
-                        "terminating its process group immediately",
+                        (
+                            f"{label} exceeded {_elapsed(config.timeout_seconds)}; "
+                            "terminating its process group immediately"
+                        ),
                     )
                     _terminate_process_group(proc, status)
                     reader.join(timeout=5)
@@ -224,8 +232,10 @@ def run_streamed_command(
                     if now - root_exited_at >= config.output_drain_grace_seconds:
                         _safe_status(
                             status,
-                            f"{label} root exited but descendants kept output open; "
-                            "terminating the remaining process group",
+                            (
+                                f"{label} root exited but descendants kept output open; "
+                                "terminating the remaining process group"
+                            ),
                         )
                         _terminate_process_group(proc, status)
                         reader.join(timeout=5)
@@ -273,15 +283,19 @@ def capture_hang_diagnostics(
         json.dumps(summary, indent=2) + "\n", encoding="utf-8"
     )
     (destination / "summary.md").write_text(
-        "# Perf hang snapshot\n\n"
-        f"- Reason: `{reason}`\n"
-        f"- Root PID: `{root_pid}`\n"
-        f"- Elapsed: `{_elapsed(elapsed_seconds)}`\n"
-        f"- Time since output: `{_elapsed(silent_seconds)}`\n"
-        f"- Processes: `{', '.join(map(str, pids)) or 'none'}`\n"
-        f"- Inferred phase: `{_infer_phase(recent_output)}`\n"
-        f"- Last output: `{last_line}`\n\n"
-        "## Recent output\n\n```text\n" + "\n".join(recent_output) + "\n```\n",
+        (
+            "# Perf hang snapshot\n\n"
+            f"- Reason: `{reason}`\n"
+            f"- Root PID: `{root_pid}`\n"
+            f"- Elapsed: `{_elapsed(elapsed_seconds)}`\n"
+            f"- Time since output: `{_elapsed(silent_seconds)}`\n"
+            f"- Processes: `{', '.join(map(str, pids)) or 'none'}`\n"
+            f"- Inferred phase: `{_infer_phase(recent_output)}`\n"
+            f"- Last output: `{last_line}`\n\n"
+            "## Recent output\n\n```text\n"
+        )
+        + "\n".join(recent_output)
+        + "\n```\n",
         encoding="utf-8",
     )
     _capture_process_snapshot(pids, destination)
@@ -332,8 +346,10 @@ def capture_hang_diagnostics(
             ):
                 _safe_status(
                     status,
-                    f"symbolic stack capture for PID {pid} was incomplete "
-                    f"(gdb exit={debugger_exit})",
+                    (
+                        f"symbolic stack capture for PID {pid} was incomplete "
+                        f"(gdb exit={debugger_exit})"
+                    ),
                 )
     return destination
 

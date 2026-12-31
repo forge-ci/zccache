@@ -127,8 +127,10 @@ def stamp_internal_dependency_versions(manifest_path: Path | None = None) -> lis
         actual = spec.get("version")
         if actual != expected_dependency_version:
             errors.append(
-                f"workspace dependency {name} has version {actual}, "
-                f"expected {expected_dependency_version}"
+                (
+                    f"workspace dependency {name} has version {actual}, "
+                    f"expected {expected_dependency_version}"
+                )
             )
 
     if errors:
@@ -161,8 +163,10 @@ def validate_release_versions() -> None:
     for name, spec in _internal_workspace_dependencies(workspace_data).items():
         if "version" in spec:
             errors.append(
-                f"workspace dependency {name} duplicates version {spec['version']}; "
-                "omit it and let the release publish flow stamp exact pins"
+                (
+                    f"workspace dependency {name} duplicates version {spec['version']}; "
+                    "omit it and let the release publish flow stamp exact pins"
+                )
             )
 
     if errors:

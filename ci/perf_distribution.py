@@ -73,9 +73,11 @@ def format_markdown(statuses: Sequence[Status]) -> str:
     for status in statuses:
         if not status.samples:
             lines.append(
-                f"| {status.language} | {status.benchmark_label} | "
-                f"{status.scenario} | {status.baseline_label} | "
-                "0 | n/a | n/a | n/a | n/a |"
+                (
+                    f"| {status.language} | {status.benchmark_label} | "
+                    f"{status.scenario} | {status.baseline_label} | "
+                    "0 | n/a | n/a | n/a | n/a |"
+                )
             )
             continue
         distributions = status_distributions(status)
@@ -83,10 +85,12 @@ def format_markdown(statuses: Sequence[Status]) -> str:
         zccache = distributions["zccache_seconds"]
         baseline = distributions["baseline_seconds"]
         lines.append(
-            f"| {status.language} | {status.benchmark_label} | "
-            f"{status.scenario} | {status.baseline_label} | {ratio['count']} | "
-            f"{ratio['median']:.3f}x | {ratio['mad']:.3f}x | "
-            f"{_format_seconds(float(zccache['median']))} | "
-            f"{_format_seconds(float(baseline['median']))} |"
+            (
+                f"| {status.language} | {status.benchmark_label} | "
+                f"{status.scenario} | {status.baseline_label} | {ratio['count']} | "
+                f"{ratio['median']:.3f}x | {ratio['mad']:.3f}x | "
+                f"{_format_seconds(float(zccache['median']))} | "
+                f"{_format_seconds(float(baseline['median']))} |"
+            )
         )
     return "\n".join(lines) + "\n"

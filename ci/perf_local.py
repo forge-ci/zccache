@@ -542,8 +542,10 @@ def pin_soldr_zccache_source(
         version = zccache_checkout_version()
         aligned = align_soldr_zccache_requirement(soldr_src, version)
         print(
-            "[perf-local] soldr registry dependency patched to the local zccache checkout "
-            f"(zccache ={version} in {aligned} manifest(s))"
+            (
+                "[perf-local] soldr registry dependency patched to the local zccache checkout "
+                f"(zccache ={version} in {aligned} manifest(s))"
+            )
         )
         for change in perf_local_pins.align_soldr_exact_pins(
             soldr_src, perf_local_pins.exact_workspace_pins(REPO_ROOT)

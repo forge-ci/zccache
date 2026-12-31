@@ -103,8 +103,9 @@ def test_remove_previous_results_repairs_container_owned_tree(tmp_path, monkeypa
     monkeypatch.setattr(
         perf_local,
         "run",
-        lambda command, **_kwargs: commands.append(command)
-        or subprocess.CompletedProcess(command, 0),
+        lambda command, **_kwargs: (
+            commands.append(command) or subprocess.CompletedProcess(command, 0)
+        ),
     )
 
     perf_local.remove_previous_results(results_dir)
@@ -153,8 +154,9 @@ def test_pin_soldr_zccache_source_initializes_and_pins_current_checkout(
     monkeypatch.setattr(
         perf_local,
         "run",
-        lambda command, **_kwargs: commands.append(command)
-        or subprocess.CompletedProcess(command, 0),
+        lambda command, **_kwargs: (
+            commands.append(command) or subprocess.CompletedProcess(command, 0)
+        ),
     )
     heads = iter(["abc123", "def456", "abc123"])
     monkeypatch.setattr(perf_local, "git_head", lambda _repo: next(heads))
@@ -239,8 +241,10 @@ def test_pin_soldr_zccache_source_aligns_exact_zccache_requirement(
     for manifest in (cache, cli, ignored):
         manifest.parent.mkdir(parents=True)
     cache.write_text(
-        '[dependencies]\nzccache = { version = "=1.14.0", default-features = false }\n'
-        'zccache-extra = { version = "=1.14.0" }\n',
+        (
+            '[dependencies]\nzccache = { version = "=1.14.0", default-features = false }\n'
+            'zccache-extra = { version = "=1.14.0" }\n'
+        ),
         encoding="utf-8",
     )
     cli.write_text('[dependencies]\nzccache = "=1.14.0"\n', encoding="utf-8")
@@ -270,8 +274,9 @@ def test_ensure_soldr_source_refreshes_requested_ref(tmp_path, monkeypatch):
     monkeypatch.setattr(
         perf_local,
         "run",
-        lambda command, **_kwargs: commands.append(command)
-        or subprocess.CompletedProcess(command, 0),
+        lambda command, **_kwargs: (
+            commands.append(command) or subprocess.CompletedProcess(command, 0)
+        ),
     )
     monkeypatch.setattr(
         perf_local.subprocess,
@@ -318,8 +323,9 @@ def test_ensure_soldr_source_does_not_mutate_unchanged_checkout(tmp_path, monkey
     monkeypatch.setattr(
         perf_local,
         "run",
-        lambda command, **_kwargs: commands.append(command)
-        or subprocess.CompletedProcess(command, 0),
+        lambda command, **_kwargs: (
+            commands.append(command) or subprocess.CompletedProcess(command, 0)
+        ),
     )
     monkeypatch.setattr(
         perf_local.subprocess,

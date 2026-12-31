@@ -240,8 +240,10 @@ def _workspace_domain(
         runner_temp.mkdir(parents=True, exist_ok=True)
         (runner_temp / FALLBACK_STATE_FILE).write_text(str(domain), encoding="utf-8")
         print(
-            f"node cache: selected {domain} "
-            f"(workspace fallback, {fstype or 'filesystem type unavailable'})"
+            (
+                f"node cache: selected {domain} "
+                f"(workspace fallback, {fstype or 'filesystem type unavailable'})"
+            )
         )
         return domain
     return None

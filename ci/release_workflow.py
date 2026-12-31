@@ -183,13 +183,17 @@ def check_pypi_version(name: str, version: str) -> set[str]:
             expected_files = expected_pypi_filenames(name, version)
             if latest_version == version and expected_files.issubset(release_files):
                 log(
-                    f"  {version} is already the latest PyPI release and all "
-                    "expected wheels and sdist are present; PyPI publish will be skipped."
+                    (
+                        f"  {version} is already the latest PyPI release and all "
+                        "expected wheels and sdist are present; PyPI publish will be skipped."
+                    )
                 )
                 return release_files
             log(
-                f"  {name} {version} already exists on PyPI with {len(release_files)} "
-                "file(s); missing files may still be published."
+                (
+                    f"  {name} {version} already exists on PyPI with {len(release_files)} "
+                    "file(s); missing files may still be published."
+                )
             )
             return release_files
         log(
@@ -426,10 +430,12 @@ def assert_wheel_script_metadata(wheel_path: Path) -> None:
             is_regular_file = stat.S_ISREG(mode)
             if info.create_system != 3 or not is_regular_file or not has_exec_bit:
                 raise SystemExit(
-                    "ERROR: invalid wheel script metadata for "
-                    f"{wheel_path.name}:{info.filename} "
-                    f"(create_system={info.create_system}, mode={oct(mode)}, "
-                    f"is_regular_file={is_regular_file}, has_exec_bit={has_exec_bit})"
+                    (
+                        "ERROR: invalid wheel script metadata for "
+                        f"{wheel_path.name}:{info.filename} "
+                        f"(create_system={info.create_system}, mode={oct(mode)}, "
+                        f"is_regular_file={is_regular_file}, has_exec_bit={has_exec_bit})"
+                    )
                 )
 
     if not script_entries:
@@ -496,15 +502,19 @@ def assert_installed_wheel_scripts_executable(wheel_path: Path) -> None:
             installed = scripts_dir / script_name
             if not installed.is_file():
                 raise SystemExit(
-                    "ERROR: installed wheel script missing for "
-                    f"{wheel_path.name}:{script_name} at {installed}"
+                    (
+                        "ERROR: installed wheel script missing for "
+                        f"{wheel_path.name}:{script_name} at {installed}"
+                    )
                 )
             mode = installed.stat().st_mode
             if not stat.S_ISREG(mode) or not mode & exec_mask:
                 raise SystemExit(
-                    "ERROR: installed wheel script is not executable for "
-                    f"{wheel_path.name}:{script_name} "
-                    f"(path={installed}, mode={oct(mode)})"
+                    (
+                        "ERROR: installed wheel script is not executable for "
+                        f"{wheel_path.name}:{script_name} "
+                        f"(path={installed}, mode={oct(mode)})"
+                    )
                 )
 
 
@@ -649,9 +659,11 @@ def command_check_registries(_args: argparse.Namespace | None = None) -> None:
         }
     )
     log(
-        "\n=== Registry publish plan ===\n"
-        f"  PyPI: {'skip' if pypi_complete else 'publish missing files'}\n"
-        f"  crates.io: {'skip' if crates_complete else 'publish missing crates'}"
+        (
+            "\n=== Registry publish plan ===\n"
+            f"  PyPI: {'skip' if pypi_complete else 'publish missing files'}\n"
+            f"  crates.io: {'skip' if crates_complete else 'publish missing crates'}"
+        )
     )
 
 
@@ -761,8 +773,10 @@ def verify_pypi_publish(
         missing = expected - seen
         if not missing:
             log(
-                f"verify-pypi: all {len(expected)} wheels visible for "
-                f"{project}=={version} (attempt {attempt})"
+                (
+                    f"verify-pypi: all {len(expected)} wheels visible for "
+                    f"{project}=={version} (attempt {attempt})"
+                )
             )
             return
         # One-line progress: count of missing, plus the first few names
@@ -771,15 +785,19 @@ def verify_pypi_publish(
         if len(missing) > 3:
             preview += f", … ({len(missing) - 3} more)"
         log(
-            f"verify-pypi: attempt {attempt} — {len(seen)}/{len(expected)} "
-            f"wheels visible, waiting for: {preview}"
+            (
+                f"verify-pypi: attempt {attempt} — {len(seen)}/{len(expected)} "
+                f"wheels visible, waiting for: {preview}"
+            )
         )
         if clock() >= deadline:
             raise RuntimeError(
-                f"verify-pypi: timed out after {timeout_s:.0f}s waiting for "
-                f"{project}=={version} on PyPI. "
-                f"Seen {len(last_seen)}/{len(expected)} wheels. "
-                f"Missing: {sorted(expected - last_seen)}"
+                (
+                    f"verify-pypi: timed out after {timeout_s:.0f}s waiting for "
+                    f"{project}=={version} on PyPI. "
+                    f"Seen {len(last_seen)}/{len(expected)} wheels. "
+                    f"Missing: {sorted(expected - last_seen)}"
+                )
             )
         sleep(poll_interval_s)
 
@@ -794,8 +812,10 @@ def command_verify_pypi(args: argparse.Namespace) -> None:
     if not expected:
         raise SystemExit(f"ERROR: no *.whl files found in {wheels_dir}")
     log(
-        f"verify-pypi: checking PyPI for {len(expected)} wheel(s) of "
-        f"{args.project}=={args.version}"
+        (
+            f"verify-pypi: checking PyPI for {len(expected)} wheel(s) of "
+            f"{args.project}=={args.version}"
+        )
     )
     verify_pypi_publish(
         args.project,

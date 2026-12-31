@@ -93,8 +93,10 @@ def check_platform_baseline(root: Path, path: Path) -> list[str]:
         expected = list(range(len(values)))
         if sorted(values) != expected:
             errors.append(
-                f"platform baseline ordinals are not contiguous from zero "
-                f"for {key}: {sorted(values)}"
+                (
+                    f"platform baseline ordinals are not contiguous from zero "
+                    f"for {key}: {sorted(values)}"
+                )
             )
     if declared_total is not None and declared_total != entry_count:
         errors.append(f"platform baseline total {declared_total} != {entry_count} rows")
@@ -132,10 +134,12 @@ def check_cfg_coverage(root: Path) -> list[str]:
                     continue
                 line = text.count("\n", 0, start + predicate.start()) + 1
                 errors.append(
-                    f"{path.relative_to(root).as_posix()}:{line}: "
-                    f'{key} = "{value}" gates source no Dylint OS leg selects '
-                    "(gate on unix/windows/target_os, or add a leg to "
-                    "ci/lint.py DYLINT_OS_TARGETS)"
+                    (
+                        f"{path.relative_to(root).as_posix()}:{line}: "
+                        f'{key} = "{value}" gates source no Dylint OS leg selects '
+                        "(gate on unix/windows/target_os, or add a leg to "
+                        "ci/lint.py DYLINT_OS_TARGETS)"
+                    )
                 )
     return errors
 
@@ -171,8 +175,10 @@ def check_feature_inventory(root: Path) -> list[str]:
             pending.append(child if "/" in child else f"{crate}/{child}")
     excluded = set(_lint_constant(root, "DYLINT_EXCLUDED_FEATURES") or {})
     return [
-        f"{crate}/{name}: feature hidden from Dylint; add it to "
-        "DYLINT_PRODUCT_FEATURES or DYLINT_EXCLUDED_FEATURES in ci/lint.py"
+        (
+            f"{crate}/{name}: feature hidden from Dylint; add it to "
+            "DYLINT_PRODUCT_FEATURES or DYLINT_EXCLUDED_FEATURES in ci/lint.py"
+        )
         for crate, features in sorted(tables.items())
         for name in sorted(features)
         if f"{crate}/{name}" not in reached | excluded
@@ -193,8 +199,10 @@ def check_soldr_lint_wiring(workspace: dict, expected: set[str]) -> list[str]:
     runs_dylint_via_extras = any("ci.lint --ci-extras" in extra for extra in extras)
     if "dylint" not in steps and not runs_dylint_via_extras:
         errors.append(
-            '[workspace.metadata.soldr.lint] must include "dylint" in steps or '
-            "run `ci.lint --ci-extras` in extra so `soldr lint` runs the dylints/* libraries"
+            (
+                '[workspace.metadata.soldr.lint] must include "dylint" in steps or '
+                "run `ci.lint --ci-extras` in extra so `soldr lint` runs the dylints/* libraries"
+            )
         )
     paths = {
         entry.get("path")

@@ -188,8 +188,10 @@ def validate_resume_identity(existing: dict[str, Any], current: dict[str, Any]) 
     ):
         if existing.get(field) != current.get(field):
             raise ValueError(
-                f"resume identity mismatch for {field}: "
-                f"{existing.get(field)!r} != {current.get(field)!r}"
+                (
+                    f"resume identity mismatch for {field}: "
+                    f"{existing.get(field)!r} != {current.get(field)!r}"
+                )
             )
 
 
@@ -231,8 +233,8 @@ def _reject_contaminated_sample(sample_dir: Path, contamination: list[str]) -> N
     )
     quarantine = _quarantine_contaminated_sample(sample_dir)
     raise RuntimeError(
-        "timed sample was contaminated; evidence retained at "
-        f"{quarantine}: " + "; ".join(contamination)
+        (f"timed sample was contaminated; evidence retained at {quarantine}: ")
+        + "; ".join(contamination)
     )
 
 
@@ -801,9 +803,11 @@ def _render_markdown(campaign: dict[str, Any]) -> str:
             for index, path in enumerate(artifacts["raw_logs"], start=1)
         )
         lines.append(
-            f"| {item['language']} | `{item['test']}` | "
-            f"{'PASS' if item.get('passed', True) else 'FAIL'} | {rss_text} | "
-            f"[JSON]({artifacts['summary_json']}) | {log_links} |"
+            (
+                f"| {item['language']} | `{item['test']}` | "
+                f"{'PASS' if item.get('passed', True) else 'FAIL'} | {rss_text} | "
+                f"[JSON]({artifacts['summary_json']}) | {log_links} |"
+            )
         )
     return "\n".join(lines) + "\n"
 
@@ -924,8 +928,10 @@ def run_campaign(args: argparse.Namespace) -> Path:
             # structural reasons rather than fixable ones (#1437), so
             # stopping at the first red row makes that criterion unreachable.
             print(
-                f"WARNING: {language}/{test_name} missed its floor; continuing "
-                "because --keep-going was passed",
+                (
+                    f"WARNING: {language}/{test_name} missed its floor; continuing "
+                    "because --keep-going was passed"
+                ),
                 file=sys.stderr,
             )
             continue

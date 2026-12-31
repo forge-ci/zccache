@@ -37,8 +37,10 @@ GLOB_IMPORT = re.compile(
     r"^\s*use\s+(?:super|crate::daemon::server)::\*;", re.MULTILINE
 )
 PRIVATE_ITEM = re.compile(
-    r"\bpub\(super\)\s+(?:async\s+)?"
-    r"(?:struct|enum|trait|fn|const|static|type)\s+([A-Za-z_][A-Za-z0-9_]*)"
+    (
+        r"\bpub\(super\)\s+(?:async\s+)?"
+        r"(?:struct|enum|trait|fn|const|static|type)\s+([A-Za-z_][A-Za-z0-9_]*)"
+    )
 )
 CFG_TEST = re.compile(r"^\s*#\[cfg\(test\)\]\s*$")
 PATH_ATTR = re.compile(r'^\s*#\[path\s*=\s*"([^"]+)"\]')

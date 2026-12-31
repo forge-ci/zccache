@@ -101,8 +101,10 @@ def runtime_violations(jobs: list[dict]) -> list[str]:
         budget_ns = budget_min * 60 * 1_000_000_000
         if elapsed_ns > budget_ns:
             errors.append(
-                f"{job['name']}: runtime {elapsed_ns / 1_000_000_000:.1f}s exceeds "
-                f"{budget_min}m (80% of the {timeout_min}m timeout); split or remove duplicated work"
+                (
+                    f"{job['name']}: runtime {elapsed_ns / 1_000_000_000:.1f}s exceeds "
+                    f"{budget_min}m (80% of the {timeout_min}m timeout); split or remove duplicated work"
+                )
             )
     return errors
 

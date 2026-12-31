@@ -36,8 +36,10 @@ from zccache.cpp_lint._types import AstQuery
 _HIT_RE = re.compile(
     # `.+?` is non-greedy so the path absorbs Windows drive letters
     # (e.g. `C:\foo\bar.cpp`) without stopping at the first colon.
-    r"^(?P<path>.+?):(?P<line>\d+):(?P<col>\d+):\s+note:\s+"
-    r'"(?P<bind>[A-Za-z_][A-Za-z0-9_]*)" binds here',
+    (
+        r"^(?P<path>.+?):(?P<line>\d+):(?P<col>\d+):\s+note:\s+"
+        r'"(?P<bind>[A-Za-z_][A-Za-z0-9_]*)" binds here'
+    ),
 )
 
 

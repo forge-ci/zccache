@@ -474,9 +474,11 @@ def evaluate_rollout_result(
         overhead_limit = int(LOCAL_MAX_STAGED_OVERHEAD_MS_PER_PUBLICATION[fixture])
         if overhead_ms_per_publication > overhead_limit:
             failures.append(
-                "staged miss overhead "
-                f"{overhead_ms_per_publication}ms/publication exceeds "
-                f"{overhead_limit}ms/publication for {fixture}"
+                (
+                    "staged miss overhead "
+                    f"{overhead_ms_per_publication}ms/publication exceeds "
+                    f"{overhead_limit}ms/publication for {fixture}"
+                )
             )
 
     counter_sets: list[Mapping[str, int]] = [cold_telemetry.counters]
@@ -623,11 +625,13 @@ def render_summary(results_dir: Path, scenario: str, fixture: str) -> int:
     print(row)
     print()
     print(
-        f"{fixture}/{scenario}: speedup={speedup:.2f}x (need >={threshold:.2f}x); "
-        f"cold={fmt_ms(cold_ms)} warm={fmt_ms(warm_ms)}; "
-        f"compiles={compiles or 0} hits={hits or 0} misses={misses or 0} "
-        f"ignored={non_cache or 0} errors={errs or 0}; "
-        f"bytes_W={fmt_bytes(bytes_w)} daemon_RSS={fmt_bytes(daemon_rss)}"
+        (
+            f"{fixture}/{scenario}: speedup={speedup:.2f}x (need >={threshold:.2f}x); "
+            f"cold={fmt_ms(cold_ms)} warm={fmt_ms(warm_ms)}; "
+            f"compiles={compiles or 0} hits={hits or 0} misses={misses or 0} "
+            f"ignored={non_cache or 0} errors={errs or 0}; "
+            f"bytes_W={fmt_bytes(bytes_w)} daemon_RSS={fmt_bytes(daemon_rss)}"
+        )
     )
 
     render_phase_breakdown(report.get("phase_profile"))

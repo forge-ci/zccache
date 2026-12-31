@@ -219,14 +219,18 @@ def check(root: Path = ROOT) -> list[str]:
                 previous_disposition, previous_index = previous
                 if previous_disposition != disposition:
                     errors.append(
-                        "duplicate backend dependency mapping has conflicting dispositions: "
-                        f"{manifest}: {name} (entries {previous_index} and {dependency_index}: "
-                        f"{previous_disposition!r} vs {disposition!r})"
+                        (
+                            "duplicate backend dependency mapping has conflicting dispositions: "
+                            f"{manifest}: {name} (entries {previous_index} and {dependency_index}: "
+                            f"{previous_disposition!r} vs {disposition!r})"
+                        )
                     )
                 else:
                     errors.append(
-                        f"duplicate backend dependency mapping: {manifest}: {name} "
-                        f"(entries {previous_index} and {dependency_index})"
+                        (
+                            f"duplicate backend dependency mapping: {manifest}: {name} "
+                            f"(entries {previous_index} and {dependency_index})"
+                        )
                     )
             else:
                 backend_mappings[key] = (disposition, dependency_index)

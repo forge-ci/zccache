@@ -97,15 +97,17 @@ def test_a_test_module_glob_is_not_compile_coupling(tmp_path):
     for name in compile_boundary.COMPILE_ROOT_FILES:
         (server / name).write_text("fn placeholder() {}\n", encoding="utf-8")
     (server / "handle_compile" / "pipeline.rs").write_text(
-        "fn run() {}\n"
-        "\n"
-        "#[cfg(test)]\n"
-        "mod tests {\n"
-        "    use super::*;\n"
-        "\n"
-        "    #[test]\n"
-        "    fn it_runs() { run(); }\n"
-        "}\n",
+        (
+            "fn run() {}\n"
+            "\n"
+            "#[cfg(test)]\n"
+            "mod tests {\n"
+            "    use super::*;\n"
+            "\n"
+            "    #[test]\n"
+            "    fn it_runs() { run(); }\n"
+            "}\n"
+        ),
         encoding="utf-8",
     )
 
