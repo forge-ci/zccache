@@ -4,7 +4,7 @@
 //! not silently recover partially mutated cache metadata. An overdue
 //! acquisition is reported while the caller remains queued.
 
-use super::sync_watchdog::Ticket;
+use super::sync_watchdog::{Ticket, WaitKind};
 use std::mem::ManuallyDrop;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Condvar, LockResult, PoisonError, TryLockError, TryLockResult};
@@ -231,7 +231,7 @@ impl<T: ?Sized> Mutex<T> {
     /// Acquire, warning if the wait exceeds `bound`.
     #[track_caller]
     pub fn lock_for(&self, bound: Duration) -> LockResult<MutexGuard<'_, T>> {
-        let ticket = Ticket::waiting(self, "Mutex", std::panic::Location::caller());
+        let ticket = Ticket::waiting(self, WaitKind::Mutex, std::panic::Location::caller());
         tracked(
             acquire_for(bound, &self.wakeup, || self.inner.try_lock()),
             ticket,
@@ -246,7 +246,7 @@ impl<T: ?Sized> Mutex<T> {
     /// Attempt without blocking.
     #[track_caller]
     pub fn try_lock(&self) -> TryLockResult<MutexGuard<'_, T>> {
-        let ticket = Ticket::waiting(self, "Mutex", std::panic::Location::caller());
+        let ticket = Ticket::waiting(self, WaitKind::Mutex, std::panic::Location::caller());
         tracked_try(
             self.inner.try_lock(),
             ticket,
@@ -309,7 +309,7 @@ impl<T: ?Sized> RwLock<T> {
     /// Acquire shared access, warning if the wait exceeds `bound`.
     #[track_caller]
     pub fn read_for(&self, bound: Duration) -> LockResult<RwLockReadGuard<'_, T>> {
-        let ticket = Ticket::waiting(self, "RwLock(read)", std::panic::Location::caller());
+        let ticket = Ticket::waiting(self, WaitKind::RwLockRead, std::panic::Location::caller());
         tracked(
             acquire_for(bound, &self.wakeup, || {
                 if self.waiting_writers.load(Ordering::Acquire) > 0 {
@@ -335,7 +335,7 @@ impl<T: ?Sized> RwLock<T> {
         // intent before polling so later readers preserve writer preference.
         self.waiting_writers.fetch_add(1, Ordering::AcqRel);
         let _waiting = WaitingWriter(self);
-        let ticket = Ticket::waiting(self, "RwLock(write)", std::panic::Location::caller());
+        let ticket = Ticket::waiting(self, WaitKind::RwLockWrite, std::panic::Location::caller());
         tracked(
             acquire_for(bound, &self.wakeup, || self.inner.try_write()),
             ticket,
@@ -353,7 +353,8 @@ impl<T: ?Sized> RwLock<T> {
         if self.waiting_writers.load(Ordering::Acquire) > 0 {
             Err(TryLockError::WouldBlock)
         } else {
-            let ticket = Ticket::waiting(self, "RwLock(read)", std::panic::Location::caller());
+            let ticket =
+                Ticket::waiting(self, WaitKind::RwLockRead, std::panic::Location::caller());
             tracked_try(
                 self.inner.try_read(),
                 ticket,
@@ -369,7 +370,7 @@ impl<T: ?Sized> RwLock<T> {
     /// Attempt exclusive access without blocking.
     #[track_caller]
     pub fn try_write(&self) -> TryLockResult<RwLockWriteGuard<'_, T>> {
-        let ticket = Ticket::waiting(self, "RwLock(write)", std::panic::Location::caller());
+        let ticket = Ticket::waiting(self, WaitKind::RwLockWrite, std::panic::Location::caller());
         tracked_try(
             self.inner.try_write(),
             ticket,

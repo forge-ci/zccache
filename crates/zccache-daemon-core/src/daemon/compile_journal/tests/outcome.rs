@@ -6,7 +6,7 @@ use crate::protocol::{LookupOutcomes, Response};
 
 #[cfg(unix)]
 use super::super::termination_signal;
-use super::super::{extract_outcome, miss_reason};
+use super::super::{extract_outcome, miss_reason, JournalOutcome};
 
 #[test]
 fn test_extract_outcome_compile_hit() {
@@ -16,7 +16,7 @@ fn test_extract_outcome_compile_hit() {
         stderr: Arc::new(vec![]),
         cached: true,
     };
-    assert_eq!(extract_outcome(&resp), Some(("hit", 0, None)));
+    assert_eq!(extract_outcome(&resp), Some((JournalOutcome::Hit, 0, None)));
 }
 
 #[test]
@@ -29,7 +29,7 @@ fn test_extract_outcome_compile_miss() {
     };
     assert_eq!(
         extract_outcome(&resp),
-        Some(("miss", 0, Some(miss_reason::UNKNOWN)))
+        Some((JournalOutcome::Miss, 0, Some(miss_reason::UNKNOWN)))
     );
 }
 
@@ -41,7 +41,10 @@ fn test_extract_outcome_compile_error() {
         stderr: Arc::new(vec![]),
         cached: false,
     };
-    assert_eq!(extract_outcome(&resp), Some(("error", 1, None)));
+    assert_eq!(
+        extract_outcome(&resp),
+        Some((JournalOutcome::Error, 1, None))
+    );
 }
 
 #[test]
@@ -53,7 +56,10 @@ fn test_extract_outcome_link_hit() {
         cached: true,
         warning: None,
     };
-    assert_eq!(extract_outcome(&resp), Some(("link_hit", 0, None)));
+    assert_eq!(
+        extract_outcome(&resp),
+        Some((JournalOutcome::LinkHit, 0, None))
+    );
 }
 
 #[test]
@@ -67,7 +73,7 @@ fn test_extract_outcome_link_miss() {
     };
     assert_eq!(
         extract_outcome(&resp),
-        Some(("link_miss", 0, Some(miss_reason::UNKNOWN)))
+        Some((JournalOutcome::LinkMiss, 0, Some(miss_reason::UNKNOWN)))
     );
 }
 
@@ -76,7 +82,10 @@ fn test_extract_outcome_error_response() {
     let resp = Response::Error {
         message: "something broke".to_string(),
     };
-    assert_eq!(extract_outcome(&resp), Some(("error", -1, None)));
+    assert_eq!(
+        extract_outcome(&resp),
+        Some((JournalOutcome::Error, -1, None))
+    );
 }
 
 #[cfg(unix)]
@@ -111,7 +120,10 @@ fn test_extract_outcome_compile_cached_nonzero_exit() {
         stderr: Arc::new(vec![]),
         cached: true,
     };
-    assert_eq!(extract_outcome(&resp), Some(("cached_error", 1, None)));
+    assert_eq!(
+        extract_outcome(&resp),
+        Some((JournalOutcome::CachedError, 1, None))
+    );
 }
 
 #[test]
@@ -123,7 +135,10 @@ fn test_extract_outcome_link_cached_nonzero_exit() {
         cached: true,
         warning: None,
     };
-    assert_eq!(extract_outcome(&resp), Some(("error", 2, None)));
+    assert_eq!(
+        extract_outcome(&resp),
+        Some((JournalOutcome::Error, 2, None))
+    );
 }
 
 #[test]
@@ -135,7 +150,10 @@ fn test_extract_outcome_link_error() {
         cached: false,
         warning: None,
     };
-    assert_eq!(extract_outcome(&resp), Some(("error", 1, None)));
+    assert_eq!(
+        extract_outcome(&resp),
+        Some((JournalOutcome::Error, 1, None))
+    );
 }
 
 #[test]
@@ -229,7 +247,10 @@ fn test_extract_outcome_negative_exit_codes() {
         stderr: Arc::new(vec![]),
         cached: false,
     };
-    assert_eq!(extract_outcome(&resp_neg1), Some(("error", -1, None)));
+    assert_eq!(
+        extract_outcome(&resp_neg1),
+        Some((JournalOutcome::Error, -1, None))
+    );
 
     let resp_min = Response::CompileResult {
         exit_code: i32::MIN,
@@ -237,7 +258,10 @@ fn test_extract_outcome_negative_exit_codes() {
         stderr: Arc::new(vec![]),
         cached: true,
     };
-    assert_eq!(extract_outcome(&resp_min), Some(("error", i32::MIN, None)));
+    assert_eq!(
+        extract_outcome(&resp_min),
+        Some((JournalOutcome::Error, i32::MIN, None))
+    );
 
     let resp_link_neg = Response::LinkResult {
         exit_code: -1,
@@ -246,7 +270,10 @@ fn test_extract_outcome_negative_exit_codes() {
         cached: false,
         warning: None,
     };
-    assert_eq!(extract_outcome(&resp_link_neg), Some(("error", -1, None)));
+    assert_eq!(
+        extract_outcome(&resp_link_neg),
+        Some((JournalOutcome::Error, -1, None))
+    );
 }
 
 #[test]
@@ -257,7 +284,10 @@ fn test_extract_outcome_i32_max_exit_code() {
         stderr: Arc::new(vec![]),
         cached: false,
     };
-    assert_eq!(extract_outcome(&resp), Some(("error", i32::MAX, None)));
+    assert_eq!(
+        extract_outcome(&resp),
+        Some((JournalOutcome::Error, i32::MAX, None))
+    );
 }
 
 // ─── Issue #322 — miss_reason wiring ──────────────────────────────────────
@@ -274,7 +304,7 @@ fn extract_outcome_compile_miss_supplies_default_reason() {
         cached: false,
     };
     let (outcome, exit_code, miss) = extract_outcome(&resp).unwrap();
-    assert_eq!(outcome, "miss");
+    assert_eq!(outcome, JournalOutcome::Miss);
     assert_eq!(exit_code, 0);
     assert_eq!(miss, Some(miss_reason::UNKNOWN));
 }
@@ -289,7 +319,7 @@ fn extract_outcome_link_miss_supplies_default_reason() {
         warning: None,
     };
     let (outcome, _exit, miss) = extract_outcome(&resp).unwrap();
-    assert_eq!(outcome, "link_miss");
+    assert_eq!(outcome, JournalOutcome::LinkMiss);
     assert_eq!(miss, Some(miss_reason::UNKNOWN));
 }
 
@@ -303,7 +333,7 @@ fn extract_outcome_hit_has_no_miss_reason() {
         cached: true,
     };
     let (outcome, _, miss) = extract_outcome(&resp).unwrap();
-    assert_eq!(outcome, "hit");
+    assert_eq!(outcome, JournalOutcome::Hit);
     assert_eq!(miss, None);
 }
 
@@ -317,6 +347,24 @@ fn extract_outcome_error_has_no_miss_reason() {
         cached: false,
     };
     let (outcome, _, miss) = extract_outcome(&resp).unwrap();
-    assert_eq!(outcome, "error");
+    assert_eq!(outcome, JournalOutcome::Error);
     assert_eq!(miss, None);
+}
+
+#[test]
+fn journal_outcome_spellings_are_the_schema() {
+    for (outcome, text) in [
+        (JournalOutcome::Hit, "hit"),
+        (JournalOutcome::Miss, "miss"),
+        (JournalOutcome::Passthrough, "passthrough"),
+        (JournalOutcome::Error, "error"),
+        (JournalOutcome::CachedError, "cached_error"),
+        (JournalOutcome::LinkHit, "link_hit"),
+        (JournalOutcome::LinkMiss, "link_miss"),
+    ] {
+        assert_eq!(serde_json::to_value(outcome).unwrap(), text);
+        assert_eq!(outcome.as_str(), text);
+        assert_eq!(JournalOutcome::parse(text), Some(outcome));
+    }
+    assert_eq!(JournalOutcome::parse("HIT"), None);
 }

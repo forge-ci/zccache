@@ -9,6 +9,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use dashmap::DashMap;
+use zccache_fingerprint::RunStatus;
 
 use self::verify::FileObservation;
 
@@ -86,7 +87,7 @@ struct WatchState {
     /// Generation at the time of the last `check` that returned "run".
     checked_generation: u64,
     /// "success", "pending", or "failure".
-    status: String,
+    status: RunStatus,
     /// Cache algorithm: "hash" or "two-layer".
     cache_type: String,
     /// Root directory (canonical).
@@ -194,7 +195,7 @@ impl FingerprintManager {
                         dirty_files: HashSet::new(),
                         generation: 0,
                         checked_generation: 0,
-                        status: "pending".into(),
+                        status: RunStatus::Pending,
                         cache_type: cache_type.to_string(),
                         root: canon_root,
                     });
@@ -227,7 +228,7 @@ impl FingerprintManager {
             w.dirty = true;
             w.generation += 1;
         }
-        if !w.dirty && w.status == "success" {
+        if !w.dirty && w.status == RunStatus::Success {
             return FpCheckResult {
                 decision: "skip".into(),
                 reason: None,
@@ -237,12 +238,12 @@ impl FingerprintManager {
 
         let reason = if w.dirty {
             "content changed"
-        } else if w.status == "failure" {
+        } else if w.status == RunStatus::Failure {
             "previous failure"
         } else {
             "pending"
         };
-        w.status = "pending".into();
+        w.status = RunStatus::Pending;
         w.checked_generation = w.generation;
         FpCheckResult {
             decision: "run".into(),
@@ -265,7 +266,7 @@ impl FingerprintManager {
                     w.dirty = false;
                     w.dirty_files.clear();
                 }
-                w.status = "success".into();
+                w.status = RunStatus::Success;
                 tracing::debug!("fingerprint mark-success: {}", cache_file.display());
                 return;
             }
@@ -281,7 +282,7 @@ impl FingerprintManager {
         let canon_cf = canon_maybe_missing(cache_file);
         for mut entry in self.watches.iter_mut() {
             if entry.key().cache_file == canon_cf {
-                entry.value_mut().status = "failure".into();
+                entry.value_mut().status = RunStatus::Failure;
                 tracing::debug!("fingerprint mark-failure: {}", cache_file.display());
                 return;
             }

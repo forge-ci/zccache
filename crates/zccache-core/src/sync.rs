@@ -9,7 +9,7 @@ pub use super::sync_publication::{
     PublicationBarrier, PublicationCommitPermit, PublicationDrainPermit, PublicationReadPermit,
 };
 
-use super::sync_watchdog::Ticket;
+use super::sync_watchdog::{Ticket, WaitKind};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -83,7 +83,7 @@ impl<T> State<T> {
         operation: impl FnOnce(&mut T) -> R,
         site: &'static std::panic::Location<'static>,
     ) -> Result<R, LockTimeout> {
-        let mut ticket = Ticket::waiting(self, "State", site);
+        let mut ticket = Ticket::waiting(self, WaitKind::State, site);
         let mut guard = tokio::time::timeout(bound, self.inner.lock())
             .await
             .map_err(|_| LockTimeout(bound))?;
@@ -103,7 +103,7 @@ impl<T> State<T> {
     ) -> impl std::future::Future<Output = R> + use<'_, R, T, F> {
         let site = std::panic::Location::caller();
         async move {
-            let mut ticket = Ticket::waiting(self, "State", site);
+            let mut ticket = Ticket::waiting(self, WaitKind::State, site);
             let mut guard = super::sync_barrier::acquire(self.inner.lock(), bound, site).await;
             ticket.holding(STATE_TIMEOUT);
             operation(&mut guard)
@@ -114,7 +114,7 @@ impl<T> State<T> {
     #[track_caller]
     pub fn with_blocking_for<R>(&self, bound: Duration, operation: impl FnOnce(&mut T) -> R) -> R {
         let site = std::panic::Location::caller();
-        let mut ticket = Ticket::waiting(self, "State(blocking)", site);
+        let mut ticket = Ticket::waiting(self, WaitKind::StateBlocking, site);
         let mut guard = super::sync_barrier::blocking_for(self.inner.lock(), bound);
         ticket.holding(STATE_TIMEOUT);
         operation(&mut guard)
@@ -127,7 +127,11 @@ impl<T> State<T> {
         bound: Duration,
         operation: impl FnOnce(&mut T) -> R,
     ) -> Result<R, LockTimeout> {
-        let mut ticket = Ticket::waiting(self, "State(blocking)", std::panic::Location::caller());
+        let mut ticket = Ticket::waiting(
+            self,
+            WaitKind::StateBlocking,
+            std::panic::Location::caller(),
+        );
         let mut guard = super::sync_barrier::try_blocking_for(self.inner.lock(), bound)?;
         ticket.holding(STATE_TIMEOUT);
         Ok(operation(&mut guard))

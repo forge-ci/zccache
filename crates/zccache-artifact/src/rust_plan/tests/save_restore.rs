@@ -151,7 +151,10 @@ fn restore_skips_mismatched_bundles_without_mutating_target_dir() {
 
     let restored = restore_rust_plan_local(&plan, &cache).unwrap();
     assert_eq!(restored.restored_file_count, 0);
-    assert_eq!(restored.compatibility.status, "warning");
+    assert_eq!(
+        restored.compatibility.status,
+        RustPlanCompatibilityStatus::Warning
+    );
     assert_eq!(restored.key_input_mismatches.len(), 3);
     assert_eq!(
         restored

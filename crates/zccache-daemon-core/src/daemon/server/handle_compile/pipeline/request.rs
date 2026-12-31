@@ -351,12 +351,12 @@ pub(in crate::daemon::server::handle_compile) async fn handle_compile_request(
         .as_ref()
         .map(|rustc_args| {
             if rustc_args.emit_types.iter().any(|emit| emit == "link") {
-                "build"
+                super::super::miss_profile::RustProfileMode::Build
             } else {
-                "check"
+                super::super::miss_profile::RustProfileMode::Check
             }
         })
-        .unwrap_or("other");
+        .unwrap_or(super::super::miss_profile::RustProfileMode::Other);
     let build_context_ns = t1.elapsed().as_nanos() as u64;
 
     // Ultra-fast context cache: per-file freshness lets us skip source/header

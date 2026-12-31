@@ -5,9 +5,10 @@
 
 use super::super::analyze::{
     analyze_error_json, analyze_journal, analyze_journal_with, extract_flag_value, AnalyzeError,
-    AnalyzeOptions, AnalyzeReport, AnalyzeSort, ANALYZE_EXPECTED_INPUT,
+    AnalyzeOptions, AnalyzeReport, AnalyzeSort, OutcomeFilter, ANALYZE_EXPECTED_INPUT,
 };
 use super::super::session::session_stats_json;
+use zccache_daemon_core::daemon::compile_journal::JournalOutcome;
 
 #[test]
 fn analyze_passthrough_excludes_deliberate_skips_from_hit_rate() {
@@ -46,7 +47,7 @@ fn analyze_passthrough_journal_files_keep_skips_without_counting_misses() {
     assert_eq!(report.hit_rate(), Some(0.5));
     for outcome in ["passthrough", "non-cacheable"] {
         let mut opts = default_opts();
-        opts.outcome = Some(outcome.into());
+        opts.outcome = Some(OutcomeFilter::parse(outcome));
         let report =
             analyze_journal_with(path.to_str().unwrap(), &opts).expect("passthrough filter");
         assert_eq!(report.parsed_count, 1);
@@ -426,7 +427,7 @@ fn default_opts() -> AnalyzeOptions {
         session: None,
         crate_name: None,
         outcome: None,
-        sort: "wall-clock".into(),
+        sort: AnalyzeSort::WallClock,
         top: None,
     }
 }
@@ -457,7 +458,7 @@ fn analyze_sort_misses_orders_by_miss_count() {
     ];
     let (_tmp, path) = write_fixture_journal(&entries);
     let mut opts = default_opts();
-    opts.sort = "misses".into();
+    opts.sort = AnalyzeSort::Misses;
     let report = analyze_journal_with(path.to_str().unwrap(), &opts).expect("ok");
     let rows = report.crate_rows(&opts);
     assert_eq!(rows[0].crate_name, "a");
@@ -527,7 +528,7 @@ fn analyze_outcome_filter_miss_includes_link_miss() {
     ];
     let (_tmp, path) = write_fixture_journal(&entries);
     let mut opts = default_opts();
-    opts.outcome = Some("miss".into());
+    opts.outcome = Some(OutcomeFilter::Misses);
     let report = analyze_journal_with(path.to_str().unwrap(), &opts).expect("ok");
     // Both `miss` and `link_miss` flow through; the `hit` is excluded.
     assert_eq!(report.miss_count, 1);
@@ -536,13 +537,17 @@ fn analyze_outcome_filter_miss_includes_link_miss() {
 }
 
 #[test]
-fn analyze_options_sort_mode_defaults_to_wall_clock() {
-    let opts = default_opts();
-    assert_eq!(opts.sort_mode(), AnalyzeSort::WallClock);
-    let mut opts = default_opts();
-    opts.sort = "nonsense".into();
+fn analyze_sort_and_outcome_flags_parse_permissively() {
+    assert_eq!(AnalyzeSort::parse("misses"), AnalyzeSort::Misses);
+    assert_eq!(AnalyzeSort::parse("hits"), AnalyzeSort::Hits);
     // Unknown sort key falls back to wall-clock.
-    assert_eq!(opts.sort_mode(), AnalyzeSort::WallClock);
+    assert_eq!(AnalyzeSort::parse("nonsense"), AnalyzeSort::WallClock);
+    assert_eq!(
+        OutcomeFilter::parse("link_hit"),
+        OutcomeFilter::Exact(JournalOutcome::LinkHit)
+    );
+    // Unknown outcome selects no rows.
+    assert_eq!(OutcomeFilter::parse("nonsense"), OutcomeFilter::Nothing);
 }
 
 #[test]

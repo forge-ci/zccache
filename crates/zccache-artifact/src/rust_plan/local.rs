@@ -17,7 +17,7 @@ use super::schema::{
     RUST_ARTIFACT_CACHE_SCHEMA_VERSION,
 };
 use super::selection::{resolve_cargo_artifacts, select_artifacts, SelectedArtifact};
-use super::summary::{RustPlanOperation, RustPlanSummary};
+use super::summary::{RustPlanCompatibilityStatus, RustPlanOperation, RustPlanSummary};
 use super::threads::resolve_rust_plan_tar_threads;
 
 pub fn rust_plan_cache_key(plan: &RustArtifactPlanV1) -> String {
@@ -329,7 +329,7 @@ fn restore_manifest_artifacts(
                 }
             }
             RestoreArtifactOutcome::Error { path, error } => {
-                summary.compatibility.status = "warning".to_string();
+                summary.compatibility.status = RustPlanCompatibilityStatus::Warning;
                 summary
                     .compatibility
                     .errors

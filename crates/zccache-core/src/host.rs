@@ -95,6 +95,16 @@ impl TargetTriple {
     }
 }
 
+/// Whether rustc names a target's libraries the MSVC way because its triple
+/// ends in `-msvc`.
+///
+/// [`TargetTriple::is_msvc`] also requires Windows and the `pc` vendor; this
+/// predicate accepts every vendor (`x86_64-win7-windows-msvc`).
+#[must_use]
+pub fn triple_has_msvc_suffix(triple: &str) -> bool {
+    triple.ends_with("-msvc")
+}
+
 /// Preserve zccache's environment-first home namespace selection.
 pub fn home_dir() -> Option<NormalizedPath> {
     crate::config::EnvKey::Home

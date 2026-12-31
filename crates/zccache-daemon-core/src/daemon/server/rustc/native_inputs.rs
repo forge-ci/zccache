@@ -13,7 +13,12 @@ fn native_search_dirs(parsed: &RustcParsedArgs) -> Vec<NormalizedPath> {
     parsed
         .search_paths
         .iter()
-        .filter(|path| path.kind == "native" || path.kind == "all")
+        .filter(|path| {
+            matches!(
+                path.kind,
+                crate::depgraph::RustcSearchKind::Native | crate::depgraph::RustcSearchKind::All
+            )
+        })
         .map(|path| path.path.clone())
         .collect()
 }
@@ -107,7 +112,7 @@ fn resolve_target_archive(
     if target.is_some_and(|target| target.ends_with(".json")) {
         return Err("custom target archive naming is not modeled");
     }
-    let msvc = target.map_or(host_windows, |target| target.ends_with("-msvc"));
+    let msvc = target.map_or(host_windows, zccache_core::host::triple_has_msvc_suffix);
     let path = resolve_archive(name, static_only, dirs, cwd, msvc)?;
     if target.is_none()
         && host_windows

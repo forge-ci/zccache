@@ -31,8 +31,8 @@ pub use schema::{
     THIN_V3_OWNERSHIP_POLICY_ID,
 };
 pub use summary::{
-    RustPlanArtifactEffectiveness, RustPlanCompatibility, RustPlanOperation, RustPlanSkippedSample,
-    RustPlanSummary,
+    RustPlanArtifactEffectiveness, RustPlanBackend, RustPlanCompatibility,
+    RustPlanCompatibilityStatus, RustPlanOperation, RustPlanSkippedSample, RustPlanSummary,
 };
 #[cfg(feature = "cli")]
 pub use targz::{tar_gz_decode, tar_gz_encode};

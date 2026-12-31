@@ -180,7 +180,7 @@ fn restore_missing_bundle_is_a_diagnostic_cache_miss() {
     let dir = tempfile::tempdir().unwrap();
     let plan = sample_plan(dir.path(), RustPlanMode::Thin);
     let summary = restore_rust_plan_local(&plan, &dir.path().join("cache")).unwrap();
-    assert_eq!(summary.backend, "local");
+    assert_eq!(summary.backend, RustPlanBackend::Local);
     assert_eq!(summary.restored_file_count, 0);
     assert_eq!(
         summary

@@ -7,7 +7,7 @@ use zccache_core::NormalizedPath;
 
 use super::decision::{CacheDecision, RunReason};
 use super::error::Result;
-use super::persist::{self, HashCacheData};
+use super::persist::{self, HashCacheData, RunStatus};
 use super::scan::ScannedFile;
 
 /// Compute an aggregate blake3 hash over a sorted list of files.
@@ -86,7 +86,7 @@ impl HashCache {
 
         let decision = match cached {
             None => CacheDecision::Run(RunReason::NoCacheFile),
-            Some(data) if data.status == "failure" => {
+            Some(data) if data.status == RunStatus::Failure => {
                 CacheDecision::Run(RunReason::PreviousFailure)
             }
             Some(data) if data.hash != current_hash => {
@@ -96,8 +96,12 @@ impl HashCache {
         };
 
         // Write pending with current state regardless of decision.
-        let pending =
-            HashCacheData::with_max_mtime(current_hash, "pending", file_count, max_source_mtime);
+        let pending = HashCacheData::with_max_mtime(
+            current_hash,
+            RunStatus::Pending,
+            file_count,
+            max_source_mtime,
+        );
         persist::write_pending(&self.cache_file, &pending)?;
         *self
             .staged
@@ -109,12 +113,12 @@ impl HashCache {
 
     /// Mark the operation as successful.
     pub fn mark_success(&self) -> Result<()> {
-        self.promote_with_status("success")
+        self.promote_with_status(RunStatus::Success)
     }
 
     /// Mark the operation as failed.
     pub fn mark_failure(&self) -> Result<()> {
-        self.promote_with_status("failure")
+        self.promote_with_status(RunStatus::Failure)
     }
 
     /// Attempt to skip without walking the filesystem.
@@ -141,7 +145,7 @@ impl HashCache {
     /// Commit this cycle's snapshot: the one staged by this value's own
     /// `check()`, else (a `mark-*` in a separate process) the on-disk
     /// `.pending`.
-    fn promote_with_status(&self, status: &str) -> Result<()> {
+    fn promote_with_status(&self, status: RunStatus) -> Result<()> {
         let staged = self
             .staged
             .lock_for(zccache_core::sync::STATE_TIMEOUT)
@@ -156,7 +160,7 @@ impl HashCache {
             })?,
         };
         persist::commit_pending(&self.cache_file, claimed, |data| {
-            data.status = status.to_string();
+            data.status = status;
             data.timestamp_ns = persist::now_ns();
         })
     }
@@ -183,7 +187,7 @@ impl HashCache {
         let cached: Option<HashCacheData> = persist::read_json(&self.cache_file)?;
         match cached {
             Some(data)
-                if data.status == "success"
+                if data.status == RunStatus::Success
                     && data.file_count == files.len()
                     && data.max_source_mtime_ns == max_source_mtime =>
             {
@@ -495,7 +499,7 @@ pub(crate) mod tests {
         cache.mark_success().unwrap();
 
         let data: persist::HashCacheData = persist::read_json(&cache_path).unwrap().unwrap();
-        assert_eq!(data.status, "success");
+        assert_eq!(data.status, RunStatus::Success);
     }
 
     #[test]
@@ -509,7 +513,7 @@ pub(crate) mod tests {
         cache.mark_failure().unwrap();
 
         let data: persist::HashCacheData = persist::read_json(&cache_path).unwrap().unwrap();
-        assert_eq!(data.status, "failure");
+        assert_eq!(data.status, RunStatus::Failure);
     }
 
     #[test]

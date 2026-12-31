@@ -9,7 +9,7 @@ use crate::protocol::Response;
 use super::super::{
     capture_miss_reason, extract_outcome, miss_reason, record_child_memory, record_child_peak_rss,
     record_context_key, record_miss_reason, ChildMemory, CompileJournal, JournalContext,
-    JournalEntry, MissDiff,
+    JournalEntry, JournalOutcome, MissDiff,
 };
 use super::wait_for_lines;
 
@@ -209,7 +209,13 @@ fn journal_entry_new_records_miss_reason() {
         env: None,
         session_id: None,
     };
-    let entry = JournalEntry::new(ctx, "miss", 0, 0, Some(miss_reason::CONTEXT_NOT_FOUND));
+    let entry = JournalEntry::new(
+        ctx,
+        JournalOutcome::Miss,
+        0,
+        0,
+        Some(miss_reason::CONTEXT_NOT_FOUND),
+    );
     assert_eq!(entry.miss_reason.as_deref(), Some("context_not_found"));
 }
 
@@ -222,7 +228,7 @@ fn journal_entry_new_hit_omits_miss_reason() {
         env: None,
         session_id: None,
     };
-    let entry = JournalEntry::new(ctx, "hit", 0, 0, None);
+    let entry = JournalEntry::new(ctx, JournalOutcome::Hit, 0, 0, None);
     assert_eq!(entry.miss_reason, None);
     let json = serde_json::to_string(&entry).unwrap();
     assert!(

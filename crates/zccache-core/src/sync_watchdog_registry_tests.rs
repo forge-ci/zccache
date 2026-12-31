@@ -6,7 +6,7 @@ fn long_wait_reports_once_without_terminating_legitimate_holder() {
     let entry = Entry {
         id: 1,
         owner: 1,
-        kind: "test",
+        kind: WaitKind::State,
         phase: Phase::Waiting,
         site: Location::caller(),
         thread: "test".into(),
@@ -149,7 +149,7 @@ fn wait_facades_register_and_unregister_in_watchdog() {
         with_entries(|entries| {
             entries
                 .iter()
-                .filter(|e| e.kind == "wait::recv_for" && e.owner == owner)
+                .filter(|e| e.kind == WaitKind::RecvFor && e.owner == owner)
                 .count()
         })
     };

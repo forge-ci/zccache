@@ -10,17 +10,17 @@ fn summary_records_backend_identity_and_manual_skips() {
     let dir = tempfile::tempdir().unwrap();
     let plan = sample_plan(dir.path(), RustPlanMode::Thin);
     let mut summary = RustPlanSummary::validation_success(&plan, &dir.path().join("cache"));
-    assert_eq!(summary.backend, "local");
+    assert_eq!(summary.backend, RustPlanBackend::Local);
     assert!(summary.backend_cache_key.is_none());
 
     summary.set_backend(
-        "gha",
+        RustPlanBackend::Gha,
         Some("rust-plan-v1-key".to_string()),
         Some("version".to_string()),
     );
     summary.record_skip("<gha-cache>", "backend_cache_miss");
 
-    assert_eq!(summary.backend, "gha");
+    assert_eq!(summary.backend, RustPlanBackend::Gha);
     assert_eq!(
         summary.backend_cache_key.as_deref(),
         Some("rust-plan-v1-key")
@@ -111,4 +111,24 @@ fn serialized_summary_recomputes_miss_classifications_from_session_stats() {
             .as_u64(),
         Some(2)
     );
+}
+
+#[test]
+fn status_and_backend_spellings_are_stable() {
+    for (status, text) in [
+        (RustPlanCompatibilityStatus::Ok, "ok"),
+        (RustPlanCompatibilityStatus::Warning, "warning"),
+        (RustPlanCompatibilityStatus::Error, "error"),
+    ] {
+        assert_eq!(serde_json::to_value(status).unwrap(), text);
+        assert_eq!(status.to_string(), text);
+    }
+    for (backend, text) in [
+        (RustPlanBackend::Local, "local"),
+        (RustPlanBackend::Gha, "gha"),
+        (RustPlanBackend::Unknown, "unknown"),
+    ] {
+        assert_eq!(serde_json::to_value(backend).unwrap(), text);
+        assert_eq!(backend.to_string(), text);
+    }
 }

@@ -2,7 +2,7 @@
 
 use serde::Deserialize;
 
-use super::super::{sanitize_journal_env, JournalContext, JournalEntry};
+use super::super::{sanitize_journal_env, JournalContext, JournalEntry, JournalOutcome};
 use super::legacy_entry;
 
 #[derive(Debug, Deserialize)]
@@ -30,7 +30,7 @@ fn representative_secrets_are_omitted_and_build_diagnostics_remain() {
 
     let entry = legacy_entry(
         "2026-07-22T00:00:00Z",
-        "hit",
+        JournalOutcome::Hit,
         "rustc",
         vec![],
         "/project",
@@ -95,7 +95,7 @@ fn representative_secrets_are_omitted_and_build_diagnostics_remain() {
 fn sanitized_env_type_prevents_raw_entry_serialization() {
     let entry = legacy_entry(
         "2026-07-22T00:00:00Z",
-        "hit",
+        JournalOutcome::Hit,
         "rustc",
         vec![],
         "/project",
@@ -138,7 +138,7 @@ fn journal_context_and_entry_builder_store_only_sanitized_env() {
         env: sanitize_journal_env(raw),
         session_id: None,
     };
-    let entry = JournalEntry::new(direct_ctx, "hit", 0, 1, None);
+    let entry = JournalEntry::new(direct_ctx, JournalOutcome::Hit, 0, 1, None);
     assert_eq!(
         entry.env.as_ref().unwrap().as_slice(),
         &[("CC".into(), "clang".into())]

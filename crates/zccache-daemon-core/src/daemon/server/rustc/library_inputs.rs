@@ -535,7 +535,13 @@ pub(in crate::daemon::server) async fn complete_context(
     let dirs = rustc_args
         .search_paths
         .iter()
-        .filter(|path| path.kind == "dependency" || path.kind == "all")
+        .filter(|path| {
+            matches!(
+                path.kind,
+                crate::depgraph::RustcSearchKind::Dependency
+                    | crate::depgraph::RustcSearchKind::All
+            )
+        })
         .map(|path| &path.path)
         .filter(|path| seen.insert(*path))
         .cloned()
