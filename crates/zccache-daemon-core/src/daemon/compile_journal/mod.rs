@@ -41,7 +41,7 @@ mod tests;
 
 pub use derive::{derive_crate_name, derive_crate_type, derive_output_ext};
 pub use env::{sanitize_journal_env, SanitizedJournalEnv};
-pub use outcome::{extract_outcome, termination_signal};
+pub use outcome::{extract_outcome, termination_signal, JournalOutcome};
 pub use passthrough::{capture_passthrough_reason, record_passthrough_reason};
 
 use journal_thread::{journal_thread, JournalMessage};
@@ -288,8 +288,8 @@ pub struct JournalEntry {
     pub execution: Option<crate::embedded::CompileExecution>,
     /// ISO 8601 UTC timestamp.
     pub ts: String,
-    /// Outcome: "hit", "miss", "passthrough", "error", "cached_error", "link_hit", "link_miss".
-    pub outcome: &'static str,
+    /// How the request ended.
+    pub outcome: JournalOutcome,
     /// Full path to compiler/tool.
     pub compiler: String,
     /// Full argument list (for replay).
@@ -426,13 +426,13 @@ impl JournalContext {
 impl JournalEntry {
     /// Create a new journal entry with the current UTC timestamp.
     ///
-    /// `miss_reason` must be `Some(_)` when `outcome == "miss" | "link_miss"`
+    /// `miss_reason` must be `Some(_)` when `outcome.is_miss()`
     /// and `None` otherwise. The canonical caller threads the value from
     /// [`extract_outcome`], which enforces this invariant. The string must
     /// be one of the constants in the [`miss_reason`] module.
     pub fn new(
         ctx: JournalContext,
-        outcome: &'static str,
+        outcome: JournalOutcome,
         exit_code: i32,
         latency_ns: u128,
         miss_reason: Option<&'static str>,
@@ -514,7 +514,7 @@ impl JournalEntry {
         self.crate_type = derived_type.map(str::to_string);
         self.crate_name = derived_name;
         self.self_profile_ns = spans.map(SelfProfileSpans::finish);
-        if matches!(self.outcome, "miss" | "link_miss") {
+        if self.outcome.is_miss() {
             self.miss_diff = Some(MissDiff::default());
         }
         self

@@ -5,7 +5,7 @@
 use std::fs;
 use std::time::{Duration, Instant};
 
-use super::{sanitize_journal_env, JournalContext, JournalEntry};
+use super::{sanitize_journal_env, JournalContext, JournalEntry, JournalOutcome};
 
 mod derive;
 mod entry;
@@ -40,7 +40,7 @@ pub(super) fn wait_for_lines(path: &std::path::Path, expected: usize) {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn legacy_entry(
     ts: &str,
-    outcome: &'static str,
+    outcome: JournalOutcome,
     compiler: &str,
     args: Vec<String>,
     cwd: &str,

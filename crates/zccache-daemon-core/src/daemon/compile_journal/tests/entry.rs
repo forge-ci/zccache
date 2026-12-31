@@ -2,7 +2,8 @@
 //! and the `SelfProfileSpans` accumulator / `with_profile_fields` builder.
 
 use super::super::{
-    miss_reason, JournalContext, JournalEntry, MissDiff, SelfProfileNs, SelfProfileSpans,
+    miss_reason, JournalContext, JournalEntry, JournalOutcome, MissDiff, SelfProfileNs,
+    SelfProfileSpans,
 };
 use super::{legacy_entry, make_ctx};
 
@@ -12,7 +13,7 @@ use super::{legacy_entry, make_ctx};
 fn test_journal_entry_serialization() {
     let entry = legacy_entry(
         "2026-03-17T10:30:00.123Z",
-        "hit",
+        JournalOutcome::Hit,
         "/usr/bin/clang++",
         vec!["-c".to_string(), "foo.cpp".to_string()],
         "/project/build",
@@ -40,7 +41,7 @@ fn test_journal_entry_serialization() {
 fn test_journal_entry_env_omitted_when_none() {
     let entry = legacy_entry(
         "2026-03-17T10:30:00.123Z",
-        "miss",
+        JournalOutcome::Miss,
         "clang",
         vec![],
         "/tmp",
@@ -58,7 +59,7 @@ fn test_journal_entry_env_omitted_when_none() {
 
 #[test]
 fn test_serialization_empty_fields() {
-    let entry = legacy_entry("", "miss", "", vec![], "", None, 0, None, 0);
+    let entry = legacy_entry("", JournalOutcome::Miss, "", vec![], "", None, 0, None, 0);
     let json = serde_json::to_string(&entry).unwrap();
     let v: serde_json::Value = serde_json::from_str(&json).unwrap();
     assert_eq!(v["compiler"], "");
@@ -70,7 +71,7 @@ fn test_serialization_empty_fields() {
 fn test_serialization_special_characters() {
     let entry = legacy_entry(
         "2026-03-17T10:30:00Z",
-        "hit",
+        JournalOutcome::Hit,
         r"C:\Program Files\LLVM\bin\clang++.exe",
         vec![
             "-DFOO=\"bar baz\"".to_string(),
@@ -96,7 +97,7 @@ fn test_serialization_large_args() {
     let args: Vec<String> = (0..10_000).map(|i| format!("-DVAR_{i}=val")).collect();
     let entry = legacy_entry(
         "2026-03-17T10:30:00Z",
-        "miss",
+        JournalOutcome::Miss,
         "clang",
         args,
         "/tmp",
@@ -114,7 +115,7 @@ fn test_serialization_large_args() {
 fn test_serialization_u128_max_latency() {
     let entry = legacy_entry(
         "2026-03-17T10:30:00Z",
-        "miss",
+        JournalOutcome::Miss,
         "clang",
         vec![],
         "/tmp",
@@ -144,7 +145,7 @@ fn test_serialization_newline_injection() {
     // serde_json should escape them as \n in the JSON string.
     let entry = legacy_entry(
         "2026-03-17T10:30:00Z",
-        "miss",
+        JournalOutcome::Miss,
         "clang",
         vec!["-DMSG=\"line1\nline2\"".to_string()],
         "/tmp",
@@ -170,7 +171,7 @@ fn test_serialization_control_chars_and_null_bytes() {
     // Strings with control characters (including NUL) must serialize to valid JSON.
     let entry = legacy_entry(
         "2026-03-17T10:30:00Z",
-        "hit",
+        JournalOutcome::Hit,
         "clang",
         vec![
             "has\0null".to_string(),
@@ -196,7 +197,7 @@ fn test_serialization_exit_code_boundary_values() {
     for exit_code in [i32::MIN, -1, 0, 1, 127, 255, i32::MAX] {
         let entry = legacy_entry(
             "2026-03-17T10:30:00Z",
-            "error",
+            JournalOutcome::Error,
             "clang",
             vec![],
             "/tmp",
@@ -217,8 +218,14 @@ fn test_serialization_exit_code_boundary_values() {
 
 #[test]
 fn signal_termination_is_explicit_and_additive_in_json() {
-    let entry = JournalEntry::new(make_ctx(vec!["--version"]), "error", -143, 42, None)
-        .with_termination_signal(Some(15));
+    let entry = JournalEntry::new(
+        make_ctx(vec!["--version"]),
+        JournalOutcome::Error,
+        -143,
+        42,
+        None,
+    )
+    .with_termination_signal(Some(15));
 
     let value = serde_json::to_value(entry).expect("serialize signaled compile");
 
@@ -236,7 +243,7 @@ fn test_serialization_latency_precision_boundary() {
     // u64::MAX round-trips exactly through serde_json::Value
     let entry_u64max = legacy_entry(
         "2026-03-17T10:30:00Z",
-        "miss",
+        JournalOutcome::Miss,
         "clang",
         vec![],
         "/tmp",
@@ -256,7 +263,7 @@ fn test_serialization_latency_precision_boundary() {
     // u64::MAX + 1 does NOT round-trip (falls to f64)
     let entry_above = legacy_entry(
         "2026-03-17T10:30:00Z",
-        "miss",
+        JournalOutcome::Miss,
         "clang",
         vec![],
         "/tmp",
@@ -279,7 +286,7 @@ fn test_serialization_latency_precision_boundary() {
 fn child_peak_rss_serializes_only_when_measured() {
     let measured = JournalEntry::new(
         super::make_ctx(vec!["--crate-name", "a"]),
-        "miss",
+        JournalOutcome::Miss,
         0,
         1,
         None,
@@ -290,7 +297,7 @@ fn child_peak_rss_serializes_only_when_measured() {
 
     let hit = JournalEntry::new(
         super::make_ctx(vec!["--crate-name", "a"]),
-        "hit",
+        JournalOutcome::Hit,
         0,
         1,
         None,
@@ -304,7 +311,7 @@ fn child_peak_rss_serializes_only_when_measured() {
 fn tree_peak_rss_serializes_with_its_sampled_source() {
     let measured = JournalEntry::new(
         super::make_ctx(vec!["--crate-name", "a"]),
-        "miss",
+        JournalOutcome::Miss,
         0,
         1,
         None,
@@ -320,7 +327,7 @@ fn tree_peak_rss_serializes_with_its_sampled_source() {
 
     let hit = JournalEntry::new(
         super::make_ctx(vec!["--crate-name", "a"]),
-        "hit",
+        JournalOutcome::Hit,
         0,
         1,
         None,
@@ -337,7 +344,7 @@ fn serializes_extended_fields_when_present() {
     let entry = JournalEntry {
         execution: None,
         ts: "2026-03-17T10:30:00.123Z".to_string(),
-        outcome: "miss",
+        outcome: JournalOutcome::Miss,
         compiler: "/usr/bin/rustc".to_string(),
         args: vec!["--crate-name".into(), "soldr_cli".into()],
         cwd: "/project".to_string(),
@@ -410,8 +417,14 @@ fn serializes_extended_fields_when_present() {
 #[test]
 fn serializes_context_key_without_profile_mode() {
     let key = "ab".repeat(32);
-    let entry = JournalEntry::new(make_ctx(vec!["src/lib.rs"]), "miss", 0, 10, None)
-        .with_context_key(Some(key.clone()));
+    let entry = JournalEntry::new(
+        make_ctx(vec!["src/lib.rs"]),
+        JournalOutcome::Miss,
+        0,
+        10,
+        None,
+    )
+    .with_context_key(Some(key.clone()));
     let value = serde_json::to_value(entry).unwrap();
     assert_eq!(value["context_key"], key);
     assert!(value.get("crate_name").is_none());
@@ -428,7 +441,7 @@ fn omits_extended_fields_when_none() {
         env: None,
         session_id: Some("s".to_string()),
     };
-    let entry = JournalEntry::new(ctx, "hit", 0, 1000, None);
+    let entry = JournalEntry::new(ctx, JournalOutcome::Hit, 0, 1000, None);
     let json = serde_json::to_string(&entry).unwrap();
 
     for forbidden in [
@@ -457,7 +470,8 @@ fn with_profile_fields_populates_crate_name_type_and_ext() {
         "bin",
         "src/main.rs",
     ]);
-    let entry = JournalEntry::new(ctx, "hit", 0, 1_234, None).with_profile_fields(None);
+    let entry =
+        JournalEntry::new(ctx, JournalOutcome::Hit, 0, 1_234, None).with_profile_fields(None);
     assert_eq!(entry.crate_name.as_deref(), Some("soldr_cli"));
     assert_eq!(entry.crate_type.as_deref(), Some("bin"));
     assert_eq!(entry.output_ext.as_deref(), Some("exe"));
@@ -472,7 +486,8 @@ fn with_profile_fields_threads_self_profile_spans() {
     spans.add_lookup_ns(22);
     spans.add_decompress_ns(33);
     spans.add_store_ns(44);
-    let entry = JournalEntry::new(ctx, "hit", 0, 0, None).with_profile_fields(Some(spans));
+    let entry =
+        JournalEntry::new(ctx, JournalOutcome::Hit, 0, 0, None).with_profile_fields(Some(spans));
     let sp = entry.self_profile_ns.unwrap();
     assert_eq!(sp.hash_inputs, 11);
     assert_eq!(sp.lookup, 22);
@@ -488,8 +503,14 @@ fn with_profile_fields_emits_empty_miss_diff_on_miss() {
     // signal between "diff was computed but nothing changed" and "diff was
     // not computed because --profile is off" (the latter omits the field).
     let ctx = make_ctx(vec!["--crate-name", "x", "--crate-type", "lib"]);
-    let entry = JournalEntry::new(ctx, "miss", 0, 1_234, Some(miss_reason::UNKNOWN))
-        .with_profile_fields(None);
+    let entry = JournalEntry::new(
+        ctx,
+        JournalOutcome::Miss,
+        0,
+        1_234,
+        Some(miss_reason::UNKNOWN),
+    )
+    .with_profile_fields(None);
     let diff = entry.miss_diff.as_ref().expect("miss_diff must be Some");
     assert!(diff.changed_files.is_empty());
     assert!(diff.changed_flags.is_empty());
@@ -499,8 +520,14 @@ fn with_profile_fields_emits_empty_miss_diff_on_miss() {
 #[test]
 fn with_profile_fields_emits_empty_miss_diff_on_link_miss() {
     let ctx = make_ctx(vec!["--crate-name", "x", "--crate-type", "lib"]);
-    let entry = JournalEntry::new(ctx, "link_miss", 0, 1_234, Some(miss_reason::UNKNOWN))
-        .with_profile_fields(None);
+    let entry = JournalEntry::new(
+        ctx,
+        JournalOutcome::LinkMiss,
+        0,
+        1_234,
+        Some(miss_reason::UNKNOWN),
+    )
+    .with_profile_fields(None);
     assert!(entry.miss_diff.is_some());
 }
 
@@ -508,7 +535,8 @@ fn with_profile_fields_emits_empty_miss_diff_on_link_miss() {
 fn with_profile_fields_omits_miss_diff_on_hit() {
     // Hits never carry miss_diff regardless of --profile state.
     let ctx = make_ctx(vec!["--crate-name", "x", "--crate-type", "lib"]);
-    let entry = JournalEntry::new(ctx, "hit", 0, 1_234, None).with_profile_fields(None);
+    let entry =
+        JournalEntry::new(ctx, JournalOutcome::Hit, 0, 1_234, None).with_profile_fields(None);
     assert!(entry.miss_diff.is_none());
 }
 
@@ -518,7 +546,7 @@ fn legacy_entry_without_with_profile_fields_omits_all_new_fields() {
     // journal record must serialize without crate_name, crate_type,
     // output_ext, self_profile_ns, or miss_diff.
     let ctx = make_ctx(vec!["--crate-name", "x", "--crate-type", "lib"]);
-    let entry = JournalEntry::new(ctx, "hit", 0, 5, None);
+    let entry = JournalEntry::new(ctx, JournalOutcome::Hit, 0, 5, None);
     let json = serde_json::to_string(&entry).unwrap();
     for absent in [
         "\"crate_name\"",
@@ -542,8 +570,14 @@ fn profile_entry_roundtrips_through_serde() {
     let mut spans = SelfProfileSpans::default();
     spans.add_hash_inputs_ns(100);
     spans.add_lookup_ns(200);
-    let mut entry = JournalEntry::new(ctx, "miss", 0, 999, Some(miss_reason::UNKNOWN))
-        .with_profile_fields(Some(spans));
+    let mut entry = JournalEntry::new(
+        ctx,
+        JournalOutcome::Miss,
+        0,
+        999,
+        Some(miss_reason::UNKNOWN),
+    )
+    .with_profile_fields(Some(spans));
     entry.miss_diff = Some(MissDiff {
         changed_files: vec!["src/lib.rs".to_string()],
         changed_flags: vec!["-C".into(), "debuginfo=2".into()],
@@ -584,7 +618,13 @@ fn journal_rows_carry_generation_and_session() {
         None,
         Some("sess-gen".to_string()),
     );
-    let entry = JournalEntry::new(ctx, "miss", 0, 1, Some(miss_reason::CONTEXT_NOT_FOUND));
+    let entry = JournalEntry::new(
+        ctx,
+        JournalOutcome::Miss,
+        0,
+        1,
+        Some(miss_reason::CONTEXT_NOT_FOUND),
+    );
     let generation = entry
         .daemon_generation
         .as_deref()
@@ -603,7 +643,7 @@ fn journal_rows_carry_generation_and_session() {
             None,
             None,
         ),
-        "hit",
+        JournalOutcome::Hit,
         0,
         1,
         None,

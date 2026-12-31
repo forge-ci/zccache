@@ -13,7 +13,7 @@
 
 use std::time::{Duration, Instant};
 
-use super::super::{JournalContext, JournalEntry};
+use super::super::{JournalContext, JournalEntry, JournalOutcome};
 use super::make_ctx;
 
 /// Pass on the first batch within `budget_per_call` per call, up to `calls`.
@@ -68,7 +68,7 @@ fn journal_entry_new_stays_under_budget() {
         Duration::from_micros(10),
         || {
             let ctx = make_ctx(vec!["--crate-name", "x", "--crate-type", "lib"]);
-            let _e = JournalEntry::new(ctx, "hit", 0, 1_000_000, None);
+            let _e = JournalEntry::new(ctx, JournalOutcome::Hit, 0, 1_000_000, None);
         },
     );
 }
@@ -102,7 +102,7 @@ fn env_sanitization_and_serialization_stay_under_budget() {
                 Some(request_env.clone()),
                 None,
             );
-            let entry = JournalEntry::new(ctx, "hit", 0, 1_000_000, None);
+            let entry = JournalEntry::new(ctx, JournalOutcome::Hit, 0, 1_000_000, None);
             let _json = serde_json::to_vec(&entry).unwrap();
         },
     );

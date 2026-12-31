@@ -89,6 +89,7 @@ pub(super) async fn run_index_writer_with_shared(
     let flush_interval = wal_flush_interval();
     let max_pending = wal_max_pending();
     let mut wal: HashMap<String, ArtifactIndex> = HashMap::with_capacity(max_pending);
+    #[expect(clippy::expect_used, reason = "wal_flush_interval never returns zero")]
     let mut ticker = kernal_api::async_engine::PeriodicTimer::new_unbounded(flush_interval)
         .expect("WAL flush interval must be valid inside the daemon runtime");
     // Don't immediately fire on the first tick — wait one interval.

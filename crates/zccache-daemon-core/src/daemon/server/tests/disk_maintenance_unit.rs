@@ -1,6 +1,7 @@
 //! Unit tests for daemon-owned bounded retention (issue #1148).
 
 use super::*;
+use crate::daemon::compile_journal::JournalOutcome;
 
 // Link-count-aware eviction and retired sibling-store bytes (#1659, #1673,
 // #1687) live in `disk_maintenance_retired_stores.rs`, split out to keep this
@@ -1132,7 +1133,13 @@ async fn reaping_a_dead_client_releases_its_journal_handle() {
     };
     // `latency_ns` doubles as the marker for which entry a line belongs to.
     daemon.state.journal.log(
-        &crate::daemon::compile_journal::JournalEntry::new(context(), "hit", 0, 100, None),
+        &crate::daemon::compile_journal::JournalEntry::new(
+            context(),
+            JournalOutcome::Hit,
+            0,
+            100,
+            None,
+        ),
         Some(&session_path),
     );
     // Wait for the first line before unlinking: the writer opens the file lazily
@@ -1157,7 +1164,13 @@ async fn reaping_a_dead_client_releases_its_journal_handle() {
     );
 
     daemon.state.journal.log(
-        &crate::daemon::compile_journal::JournalEntry::new(context(), "hit", 0, 200, None),
+        &crate::daemon::compile_journal::JournalEntry::new(
+            context(),
+            JournalOutcome::Hit,
+            0,
+            200,
+            None,
+        ),
         Some(&session_path),
     );
 

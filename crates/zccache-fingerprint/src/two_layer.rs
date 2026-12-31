@@ -8,7 +8,7 @@ use zccache_core::NormalizedPath;
 
 use super::decision::{CacheDecision, RunReason};
 use super::error::Result;
-use super::persist::{self, FileEntry, TwoLayerData};
+use super::persist::{self, FileEntry, RunStatus, TwoLayerData};
 use super::scan::ScannedFile;
 
 /// Per-file fingerprint cache with mtime fast-path and blake3 verification.
@@ -54,15 +54,15 @@ impl TwoLayerCache {
             None => {
                 // No cache — compute everything and write pending.
                 let entries = self.compute_all(files)?;
-                let pending = TwoLayerData::new("pending", entries);
+                let pending = TwoLayerData::new(RunStatus::Pending, entries);
                 self.stage(pending)?;
                 return Ok(CacheDecision::Run(RunReason::NoCacheFile));
             }
         };
 
-        if prev_status == "failure" {
+        if prev_status == RunStatus::Failure {
             let entries = self.compute_all(files)?;
-            let pending = TwoLayerData::new("pending", entries);
+            let pending = TwoLayerData::new(RunStatus::Pending, entries);
             self.stage(pending)?;
             return Ok(CacheDecision::Run(RunReason::PreviousFailure));
         }
@@ -121,7 +121,7 @@ impl TwoLayerCache {
             changed = true;
         }
 
-        let pending = TwoLayerData::new("pending", entries);
+        let pending = TwoLayerData::new(RunStatus::Pending, entries);
         self.stage(pending)?;
 
         if changed {
@@ -134,12 +134,12 @@ impl TwoLayerCache {
     /// Mark the operation as successful. Promotes the pending snapshot to the
     /// cache file with status `"success"`.
     pub fn mark_success(&self) -> Result<()> {
-        self.promote_with_status("success")
+        self.promote_with_status(RunStatus::Success)
     }
 
     /// Mark the operation as failed.
     pub fn mark_failure(&self) -> Result<()> {
-        self.promote_with_status("failure")
+        self.promote_with_status(RunStatus::Failure)
     }
 
     /// Attempt to skip without walking the filesystem.
@@ -181,7 +181,7 @@ impl TwoLayerCache {
         let cached: Option<TwoLayerData> = persist::read_json(&self.cache_file)?;
         match cached {
             Some(data)
-                if data.status == "success"
+                if data.status == RunStatus::Success
                     && data.files.len() == files.len()
                     && data.max_source_mtime_ns == max_source_mtime =>
             {
@@ -213,7 +213,7 @@ impl TwoLayerCache {
     /// Commit this cycle's snapshot: the one staged by this value's own
     /// `check()`, else (a `mark-*` in a separate process) the on-disk
     /// `.pending`.
-    fn promote_with_status(&self, status: &str) -> Result<()> {
+    fn promote_with_status(&self, status: RunStatus) -> Result<()> {
         let staged = self
             .staged
             .lock_for(zccache_core::sync::STATE_TIMEOUT)
@@ -228,7 +228,7 @@ impl TwoLayerCache {
             })?,
         };
         persist::commit_pending(&self.cache_file, claimed, |data| {
-            data.status = status.to_string();
+            data.status = status;
             data.timestamp_ns = persist::now_ns();
         })
     }
@@ -533,7 +533,7 @@ mod tests {
         cache.mark_success().unwrap();
 
         let data: persist::TwoLayerData = persist::read_json(&cache_path).unwrap().unwrap();
-        assert_eq!(data.status, "success");
+        assert_eq!(data.status, RunStatus::Success);
     }
 
     #[test]
@@ -547,7 +547,7 @@ mod tests {
         cache.mark_failure().unwrap();
 
         let data: persist::TwoLayerData = persist::read_json(&cache_path).unwrap().unwrap();
-        assert_eq!(data.status, "failure");
+        assert_eq!(data.status, RunStatus::Failure);
     }
 
     #[test]

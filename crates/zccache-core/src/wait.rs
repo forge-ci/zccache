@@ -4,7 +4,7 @@ use std::io;
 use std::panic::Location;
 use std::time::{Duration, Instant};
 
-use crate::sync_watchdog::Ticket;
+use crate::sync_watchdog::{Ticket, WaitKind};
 
 /// A brief external-tool probe.
 pub const PROBE: Duration = Duration::from_secs(30);
@@ -30,7 +30,7 @@ pub fn recv_for<T>(
 ) -> Result<T, std::sync::mpsc::RecvTimeoutError> {
     let _ticket = Ticket::waiting_with_limit(
         rx,
-        "wait::recv_for",
+        WaitKind::RecvFor,
         Location::caller(),
         watchdog_limit(bound),
     );
@@ -48,7 +48,7 @@ pub fn send_for<T>(
 ) -> Result<(), std::sync::mpsc::TrySendError<T>> {
     let _ticket = Ticket::waiting_with_limit(
         tx,
-        "wait::send_for",
+        WaitKind::SendFor,
         Location::caller(),
         watchdog_limit(bound),
     );
@@ -78,7 +78,7 @@ pub fn join_for<T>(
 ) -> Result<std::thread::Result<T>, std::thread::JoinHandle<T>> {
     let _ticket = Ticket::waiting_with_limit(
         &handle,
-        "wait::join_for",
+        WaitKind::JoinFor,
         Location::caller(),
         watchdog_limit(bound),
     );
@@ -168,7 +168,7 @@ fn file_lock_for<G>(
     mut attempt: impl FnMut() -> io::Result<G>,
 ) -> io::Result<G> {
     let _ticket =
-        Ticket::waiting_with_limit(&bound, "wait::file_lock_for", site, watchdog_limit(bound));
+        Ticket::waiting_with_limit(&bound, WaitKind::FileLockFor, site, watchdog_limit(bound));
     let started = Instant::now();
     loop {
         match attempt() {

@@ -1,0 +1,12 @@
+# Closed-set struct fields that stay strings. The list may only shrink.
+# path<TAB>struct<TAB>field<TAB>reason
+crates/zccache-artifact/src/rust_plan/proto.rs	RustArtifactPlanV1	target_triple	target triples are an open set; the value is persisted verbatim
+crates/zccache-artifact/src/rust_plan/schema.rs	RustArtifactPlanV1	target_triple	target triples are an open set; the value is persisted verbatim
+crates/zccache-cli/src/lib.rs	NativeFetchResult	status	PyO3 attribute; Python callers read a str
+crates/zccache-cli/src/lib.rs	NativeFetchState	kind	PyO3 attribute; Python callers read a str
+crates/zccache-daemon-core/src/daemon/server/rustc/library_metadata.rs	Metadata	triple	target triples are an open set; read from rustc metadata
+crates/zccache-depgraph/src/rustc_args.rs	RustcParsedArgs	error_format	raw rustc flag value, hashed into the cache key
+crates/zccache-depgraph/src/rustc_args.rs	RustcParsedArgs	json_format	raw rustc flag value, hashed into the cache key
+crates/zccache-protocol/src/messages/status.rs	MaterializationStatus	mode	IPC wire field; a newer daemon may send a new mode
+crates/zccache-symbols/src/marker.rs	ReleaseMarker	triple	target triples are an open set; the value is persisted verbatim
+crates/zccache/src/bin/zccache-stamp.rs	Args	triple	target triples are an open set; stamped verbatim

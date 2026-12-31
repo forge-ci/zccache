@@ -881,6 +881,10 @@ pub(super) async fn handle_link_ephemeral(
                     let published = cached.clone();
                     let persist_state = Arc::clone(state);
                     let failure_state = Arc::clone(state);
+                    #[expect(
+                        clippy::expect_used,
+                        reason = "the publication path acquired its guard above"
+                    )]
                     let publication_guard_for_task = publication_guard
                         .take()
                         .expect("link publication acquired an owned guard");

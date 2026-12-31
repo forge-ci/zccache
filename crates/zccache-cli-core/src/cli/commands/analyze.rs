@@ -6,29 +6,46 @@ use std::process::ExitCode;
 use serde::{Deserialize, Serialize};
 
 use super::util::print_json;
+use zccache_daemon_core::daemon::compile_journal::JournalOutcome;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// `status` of an `analyze --json` document.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum JournalOutcome {
-    Hit,
-    Miss,
-    Passthrough,
+enum AnalyzeStatus {
+    Ok,
     Error,
-    CachedError,
-    LinkHit,
-    LinkMiss,
 }
 
-impl JournalOutcome {
-    const fn as_str(self) -> &'static str {
+/// `--outcome` filter: a class of outcomes, or one exact journal outcome.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OutcomeFilter {
+    Hits,
+    Misses,
+    NonCacheable,
+    Exact(JournalOutcome),
+    /// An unrecognized spelling selects no rows.
+    Nothing,
+}
+
+impl OutcomeFilter {
+    pub(crate) fn parse(text: &str) -> Self {
+        match text {
+            "hit" => Self::Hits,
+            "miss" => Self::Misses,
+            "non-cacheable" => Self::NonCacheable,
+            other => JournalOutcome::parse(other).map_or(Self::Nothing, Self::Exact),
+        }
+    }
+
+    fn matches(self, outcome: JournalOutcome) -> bool {
         match self {
-            Self::Hit => "hit",
-            Self::Miss => "miss",
-            Self::Passthrough => "passthrough",
-            Self::Error => "error",
-            Self::CachedError => "cached_error",
-            Self::LinkHit => "link_hit",
-            Self::LinkMiss => "link_miss",
+            Self::Hits => matches!(outcome, JournalOutcome::Hit | JournalOutcome::LinkHit),
+            Self::Misses => outcome.is_miss(),
+            Self::NonCacheable => {
+                matches!(outcome, JournalOutcome::Error | JournalOutcome::Passthrough)
+            }
+            Self::Exact(want) => outcome == want,
+            Self::Nothing => false,
         }
     }
 }
@@ -73,7 +90,7 @@ struct SessionStatsProbe {
 
 #[derive(Serialize)]
 struct AnalyzeNoJournalPayload<'a> {
-    status: &'static str,
+    status: AnalyzeStatus,
     schema_version: u32,
     journal_path: &'a str,
     line_count: u64,
@@ -82,7 +99,7 @@ struct AnalyzeNoJournalPayload<'a> {
 
 #[derive(Serialize)]
 struct AnalyzeErrorPayload<'a> {
-    status: &'static str,
+    status: AnalyzeStatus,
     journal_path: &'a str,
     error: String,
     expected_input: &'static str,
@@ -97,7 +114,7 @@ struct ExtensionBucketPayload {
 
 #[derive(Serialize)]
 struct SlowestEntryPayload<'a> {
-    outcome: &'a str,
+    outcome: JournalOutcome,
     crate_name: Option<&'a str>,
     crate_type: Option<&'a str>,
     tool: &'a str,
@@ -121,7 +138,7 @@ struct CrateBucketPayload<'a> {
 
 #[derive(Serialize)]
 struct AnalyzeReportPayload<'a> {
-    status: &'static str,
+    status: AnalyzeStatus,
     schema_version: u32,
     journal_path: &'a str,
     line_count: u64,
@@ -152,19 +169,9 @@ pub(crate) struct AnalyzeOptions {
     pub json: bool,
     pub session: Option<String>,
     pub crate_name: Option<String>,
-    pub outcome: Option<String>,
-    pub sort: String,
+    pub outcome: Option<OutcomeFilter>,
+    pub sort: AnalyzeSort,
     pub top: Option<usize>,
-}
-
-impl AnalyzeOptions {
-    pub(crate) fn sort_mode(&self) -> AnalyzeSort {
-        match self.sort.as_str() {
-            "misses" => AnalyzeSort::Misses,
-            "hits" => AnalyzeSort::Hits,
-            _ => AnalyzeSort::WallClock,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -172,6 +179,25 @@ pub(crate) enum AnalyzeSort {
     WallClock,
     Misses,
     Hits,
+}
+
+impl AnalyzeSort {
+    /// Parse `--sort`; an unrecognized spelling keeps the default order.
+    pub(crate) fn parse(text: &str) -> Self {
+        match text {
+            "misses" => Self::Misses,
+            "hits" => Self::Hits,
+            _ => Self::WallClock,
+        }
+    }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::WallClock => "wall-clock",
+            Self::Misses => "misses",
+            Self::Hits => "hits",
+        }
+    }
 }
 
 pub(crate) fn cmd_analyze(journal_path: &str, opts: AnalyzeOptions) -> ExitCode {
@@ -183,7 +209,7 @@ pub(crate) fn cmd_analyze(journal_path: &str, opts: AnalyzeOptions) -> ExitCode 
             // can scaffold the file before the first build runs.
             if opts.json {
                 print_json(&AnalyzeNoJournalPayload {
-                    status: "ok",
+                    status: AnalyzeStatus::Ok,
                     schema_version: 1,
                     journal_path,
                     line_count: 0,
@@ -258,7 +284,7 @@ pub(crate) fn format_analyze_error(journal_path: &str, err: &AnalyzeError) -> St
 
 fn analyze_error_payload<'a>(journal_path: &'a str, err: &AnalyzeError) -> AnalyzeErrorPayload<'a> {
     AnalyzeErrorPayload {
-        status: "error",
+        status: AnalyzeStatus::Error,
         journal_path,
         error: format_analyze_error(journal_path, err),
         expected_input: ANALYZE_EXPECTED_INPUT,
@@ -317,7 +343,7 @@ pub(crate) struct ExtensionBucket {
 
 #[derive(Debug, Clone)]
 pub(crate) struct SlowestEntry {
-    pub(crate) outcome: String,
+    pub(crate) outcome: JournalOutcome,
     pub(crate) crate_name: Option<String>,
     pub(crate) crate_type: Option<String>,
     pub(crate) tool: String,
@@ -403,7 +429,7 @@ impl AnalyzeReport {
         *tool_entry = tool_entry.saturating_add(latency_ns);
 
         let entry = SlowestEntry {
-            outcome: outcome.as_str().to_string(),
+            outcome,
             crate_name,
             crate_type,
             tool,
@@ -480,7 +506,7 @@ impl AnalyzeReport {
             .slowest_entries
             .iter()
             .map(|e| SlowestEntryPayload {
-                outcome: &e.outcome,
+                outcome: e.outcome,
                 crate_name: e.crate_name.as_deref(),
                 crate_type: e.crate_type.as_deref(),
                 tool: &e.tool,
@@ -508,7 +534,7 @@ impl AnalyzeReport {
             })
             .collect();
         AnalyzeReportPayload {
-            status: "ok",
+            status: AnalyzeStatus::Ok,
             schema_version: 1,
             journal_path,
             line_count: self.line_count,
@@ -602,7 +628,7 @@ impl AnalyzeReport {
                     .unwrap_or_else(|| e.crate_type.as_deref().unwrap_or("?"));
                 println!(
                     "    {:<10} {:<24}  ms={}  tool={}",
-                    e.outcome,
+                    e.outcome.as_str(),
                     crate_label,
                     e.latency_ns / 1_000_000,
                     e.tool
@@ -643,7 +669,7 @@ impl AnalyzeReport {
             return;
         }
         println!();
-        println!("  by crate (sorted by {}):", opts.sort);
+        println!("  by crate (sorted by {}):", opts.sort.as_str());
         println!(
             "    {col:<32}  hits={h:>6}  misses={m:>6}  errors={e:>4}  ms",
             col = "crate",
@@ -678,7 +704,7 @@ impl AnalyzeReport {
                 total_ns: b.total_ns,
             })
             .collect();
-        match opts.sort_mode() {
+        match opts.sort {
             AnalyzeSort::WallClock => rows.sort_by(|a, b| {
                 b.total_ns
                     .cmp(&a.total_ns)
@@ -784,27 +810,7 @@ fn analyze_passes_filters(record: &JournalLineRecord, opts: &AnalyzeOptions) -> 
             return false;
         }
     }
-    if let Some(want) = &opts.outcome {
-        let matches_outcome = match want.as_str() {
-            "hit" => matches!(
-                record.outcome,
-                JournalOutcome::Hit | JournalOutcome::LinkHit
-            ),
-            "miss" => matches!(
-                record.outcome,
-                JournalOutcome::Miss | JournalOutcome::LinkMiss
-            ),
-            "non-cacheable" => matches!(
-                record.outcome,
-                JournalOutcome::Error | JournalOutcome::Passthrough
-            ),
-            other => record.outcome.as_str() == other,
-        };
-        if !matches_outcome {
-            return false;
-        }
-    }
-    true
+    opts.outcome.is_none_or(|want| want.matches(record.outcome))
 }
 
 /// Legacy unfiltered analyze entry point. Production callers use
