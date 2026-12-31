@@ -67,7 +67,6 @@ def test_ci_plan_decisions_and_cli(tmp_path: Path) -> None:
         )
     )
     assert pr_plan.is_main_push is False
-    assert pr_plan.lease_eligible is True
     assert pr_plan.run_lint is True
     assert pr_plan.run_dylint_libraries is True
     assert pr_plan.run_cache_janitor is False
@@ -89,7 +88,6 @@ def test_ci_plan_decisions_and_cli(tmp_path: Path) -> None:
             skip_lint=True,
         )
     )
-    assert fork_attested.lease_eligible is False
     assert fork_attested.run_lint is True
     assert fork_attested.run_full is True
     assert fork_attested.run_cache_janitor is False
@@ -116,11 +114,6 @@ def test_ci_plan_decisions_and_cli(tmp_path: Path) -> None:
     queue = mod.compute_ci_plan(replace(writer, event=mod.CiEventKind.MERGE_GROUP))
     assert queue.run_tests and queue.run_ci_summary
     assert queue.queue_tests_only and not fast.queue_tests_only
-    queued = replace(configured, event=mod.CiEventKind.MERGE_GROUP)
-    assert mod.compute_ci_plan(queued).select_priority
-    assert mod.compute_ci_plan(configured).select_priority
-    assert not fork_attested.select_priority and not fast.select_priority
-    assert not mod.compute_ci_plan(replace(queued, pool_mode="hosted")).select_priority
     assert not queue.run_cache_janitor
     assert not (queue.run_full or queue.run_lint or queue.run_dylint_libraries)
     jobs = yaml.safe_load((WORKFLOWS_DIR / "ci.yml").read_text())["jobs"]
@@ -166,7 +159,6 @@ def test_ci_plan_decisions_and_cli(tmp_path: Path) -> None:
     assert main_push.is_main_push is True
     assert main_push.run_lint is False
     assert main_push.run_cache_janitor is True
-    assert main_push.lease_eligible is True
 
     main_full = mod.compute_ci_plan(
         mod.CiPlanInput(
@@ -201,18 +193,68 @@ def test_ci_plan_decisions_and_cli(tmp_path: Path) -> None:
     payload = _read_plan_output(out)
     assert payload == {
         "is_main_push": False,
-        "lease_eligible": True,
         "allow_lease": False,
         "run_cache_janitor": True,
         "run_ci_summary": True,
         "run_dylint_libraries": True,
         "run_full": True,
-        "skip_lint": False,
         "queue_tests_only": False,
-        "select_priority": False,
         "run_tests": True,
         "run_lint": True,
     }
+
+
+def test_ci_mode_step_outputs(tmp_path: Path) -> None:
+    """`select_priority` and `skip_lint` are step outputs, not plan fields."""
+    mod = _load_script("ci_plan")
+    writer = mod.CiPlanInput(
+        event=mod.CiEventKind.PULL_REQUEST,
+        ref="refs/pull/7/merge",
+        pr_action=mod.PullRequestAction.OTHER,
+        head_repo="org/repo",
+        repository="org/repo",
+        head_commit_message="",
+        skip_lint=False,
+        pool_labels="dell",
+        lease_class="ci",
+    )
+    attested = replace(writer, skip_lint=True)
+    queued = replace(writer, event=mod.CiEventKind.MERGE_GROUP)
+    push = replace(writer, event=mod.CiEventKind.PUSH, ref="refs/heads/main")
+    target = mod.CiEventKind.PULL_REQUEST_TARGET
+
+    # (input, select_priority, skip_lint)
+    cases = [
+        (writer, True, False),
+        (queued, True, False),
+        (push, True, False),
+        (attested, False, True),
+        (replace(queued, skip_lint=True), True, True),
+        (replace(attested, head_repo="fork/repo"), False, False),
+        (replace(attested, event=target), False, False),
+        (replace(push, skip_lint=True), True, False),
+        (replace(queued, pool_mode="hosted"), False, False),
+        (replace(queued, pool_labels=" "), False, False),
+    ]
+    for inp, priority, skip_lint in cases:
+        plan = mod.compute_ci_plan(inp)
+        outputs = mod.compute_mode_outputs(inp, plan)
+        assert outputs == mod.CiModeOutputs(priority, skip_lint), inp
+        # The two halves of the `lint` gate can never disagree.
+        assert not (outputs.skip_lint and plan.run_lint), inp
+
+    out = tmp_path / "mode.txt"
+    argv = ["--event-name", "merge_group", "--ref", "refs/heads/q"]
+    argv += ["--pool-labels", "dell", "--skip-lint", "true"]
+    assert mod.main([*argv, "--github-output", str(out)]) == 0
+    flat = out.read_text(encoding="utf-8").splitlines()
+    assert "select_priority=true" in flat
+    assert "skip_lint=true" in flat
+
+    mode = yaml.safe_load((WORKFLOWS_DIR / "ci.yml").read_text())["jobs"]["ci-mode"]
+    assert mode["outputs"]["skip_lint"] == "${{ steps.plan.outputs.skip_lint }}"
+    step = next(step for step in mode["steps"] if step.get("id") == "priority")
+    assert step["if"] == "${{ steps.plan.outputs.select_priority == 'true' }}"
 
 
 def test_release_plan_and_gates_cli(tmp_path: Path) -> None:
