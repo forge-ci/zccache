@@ -12,10 +12,12 @@ import re
 import subprocess
 import sys
 import time
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any
 
 from ci import benchmark_stats, perf_sample_monitor
+from ci.perf_records import JsonObject, parse_json_object, to_json
+from ci.perf_sample_monitor import ContainerActivity, HostProcess, MonitoredExit
 from ci.perf_standalone_artifacts import (
     _enrich_summary,
     _load_json,
@@ -24,6 +26,24 @@ from ci.perf_standalone_artifacts import (
     _write_json,
     artifact_paths,
     validate_sample_summary,
+)
+from ci.perf_standalone_records import (
+    BenchmarkTest,
+    Campaign,
+    CampaignCommands,
+    CampaignIdentity,
+    DockerIdentity,
+    Fixture,
+    FixtureHashes,
+    HostFacts,
+    HostIdentity,
+    SampleInvalidity,
+    SampleResult,
+    VerifiedTools,
+    parse_campaign,
+    parse_docker_identity,
+    parse_tool_versions,
+    validate_resume_identity,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -71,9 +91,9 @@ RECIPE_FILES = (
 )
 
 
-def campaign_inventory() -> list[tuple[str, str]]:
+def campaign_inventory() -> list[BenchmarkTest]:
     return [
-        (language, test_name)
+        BenchmarkTest(language, test_name)
         for language in benchmark_stats.LANGUAGES
         for test_name in benchmark_stats.BENCHMARK_TESTS_BY_LANGUAGE[language]
     ]
@@ -167,45 +187,28 @@ def docker_run_command(
     return command
 
 
-def validate_tool_versions(versions: dict[str, str]) -> None:
+def validate_tool_versions(versions: JsonObject) -> None:
     for tool, marker in TOOL_VERSION_MARKERS.items():
-        actual = versions.get(tool)
-        if not isinstance(actual, str) or marker not in actual:
+        actual = versions.text(tool)
+        if actual is None or marker not in actual:
             raise ValueError(
-                f"{tool} version mismatch: expected marker {marker!r}, got {actual!r}"
-            )
-
-
-def validate_resume_identity(existing: dict[str, Any], current: dict[str, Any]) -> None:
-    for field in (
-        "commit",
-        "ref",
-        "image_digest",
-        "host_fingerprint",
-        "inventory",
-        "attempts",
-        "fixture",
-    ):
-        if existing.get(field) != current.get(field):
-            raise ValueError(
-                (
-                    f"resume identity mismatch for {field}: "
-                    f"{existing.get(field)!r} != {current.get(field)!r}"
-                )
+                f"{tool} version mismatch: expected marker {marker!r}, got {versions.value(tool)!r}"
             )
 
 
 def busy_reasons(
-    containers: list[tuple[str, float]], process_names: list[str]
+    containers: list[ContainerActivity], process_names: list[str]
 ) -> list[str]:
     reasons = []
-    for name, cpu_percent in containers:
-        lowered = name.lower()
+    for container in containers:
+        lowered = container.name.lower()
         if (
             any(marker in lowered for marker in COMPETING_CONTAINERS)
-            and cpu_percent >= BUSY_CPU_PERCENT
+            and container.cpu_percent >= BUSY_CPU_PERCENT
         ):
-            reasons.append(f"container {name} is using {cpu_percent:.2f}% CPU")
+            reasons.append(
+                f"container {container.name} is using {container.cpu_percent:.2f}% CPU"
+            )
     for name in sorted(set(process_names)):
         normalized = Path(name).stem.lower()
         if normalized in COMPETING_PROCESSES:
@@ -224,12 +227,12 @@ def _quarantine_contaminated_sample(sample_dir: Path) -> Path:
 def _reject_contaminated_sample(sample_dir: Path, contamination: list[str]) -> None:
     _write_json(
         sample_dir / "infrastructure-invalid.json",
-        {
-            "valid": False,
-            "invalid_reasons": [
+        SampleInvalidity(
+            valid=False,
+            invalid_reasons=[
                 f"timed sample overlapped {reason}" for reason in contamination
             ],
-        },
+        ),
     )
     quarantine = _quarantine_contaminated_sample(sample_dir)
     raise RuntimeError(
@@ -246,56 +249,41 @@ class SampleGuardFailure(RuntimeError):
     sample to record.
     """
 
-    def __init__(self, item: dict[str, Any], cause: Exception) -> None:
+    def __init__(self, item: SampleResult, cause: Exception) -> None:
         super().__init__(str(cause))
         self.item = item
 
 
-def failed_rows(campaign: dict[str, Any]) -> list[tuple[str, str]]:
-    """`(language, test)` for every recorded sample that missed its floor.
+def failed_rows(results: list[SampleResult]) -> list[BenchmarkTest]:
+    """The test of every recorded sample that missed its floor.
 
     Reads the campaign index rather than a parallel tally, so a run cannot
     report success while `campaign.json` records a failure.
     """
-    return [
-        (item["language"], item["test"])
-        for item in campaign.get("results", [])
-        if not item.get("passed", True)
-    ]
+    return [item.test_key for item in results if not item.met_floor]
 
 
 def validate_completed_results(
-    campaign_dir: Path, campaign: dict[str, Any], expected_attempts: int
+    campaign_dir: Path, results: list[SampleResult], expected_attempts: int
 ) -> None:
-    for item in campaign.get("results", []):
-        artifacts = item.get("artifacts")
-        if not isinstance(artifacts, dict):
-            raise ValueError("completed campaign result has no artifact index")
-        raw_logs = artifacts.get("raw_logs")
-        attempt_json = artifacts.get("attempt_json")
-        if not isinstance(raw_logs, list) or not isinstance(attempt_json, list):
-            raise ValueError("completed campaign result has invalid sample artifacts")
-        if len(raw_logs) != expected_attempts or len(attempt_json) != expected_attempts:
+    for item in results:
+        artifacts = item.artifacts
+        if (
+            len(artifacts.raw_logs) != expected_attempts
+            or len(artifacts.attempt_json) != expected_attempts
+        ):
             raise ValueError(
                 "completed campaign result has incomplete sample artifacts"
             )
-        paths = [
-            artifacts.get("summary_json"),
-            artifacts.get("summary_markdown"),
-            artifacts.get("result"),
-            artifacts.get("resource_usage"),
-            *raw_logs,
-            *attempt_json,
+        missing = [
+            path for path in artifacts.paths() if not (campaign_dir / path).is_file()
         ]
-        if any(not isinstance(path, str) for path in paths):
-            raise ValueError("completed campaign result has an invalid artifact path")
-        missing = [path for path in paths if not (campaign_dir / path).is_file()]
         if missing:
             raise ValueError(
                 "completed campaign result is missing artifacts: " + ", ".join(missing)
             )
         validate_sample_summary(
-            _load_json(campaign_dir / artifacts["summary_json"]), expected_attempts
+            _load_json(campaign_dir / artifacts.summary_json), expected_attempts
         )
 
 
@@ -319,19 +307,16 @@ def _run(
     )
 
 
-def _run_sample_command(
-    command: list[str], container_name: str
-) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+def _run_sample_command(command: list[str], container_name: str) -> MonitoredExit:
     print("+ " + subprocess.list2cmdline(command), flush=True)
     process = subprocess.Popen(command, cwd=REPO_ROOT, text=True, encoding="utf-8")
-    return_code, contamination = perf_sample_monitor.monitor_sample_process(
+    return perf_sample_monitor.monitor_sample_process(
         process,
         container_name,
         lambda finished: _sample_process_names(container_name, finished),
         _container_stats,
         busy_reasons,
     )
-    return subprocess.CompletedProcess(command, return_code), contamination
 
 
 def _git_output(*args: str) -> str:
@@ -377,7 +362,7 @@ def _image_digest() -> str:
     ).stdout.strip()
 
 
-def _container_stats() -> list[tuple[str, float]]:
+def _container_stats() -> list[ContainerActivity]:
     try:
         output = _run(
             [
@@ -397,7 +382,7 @@ def _container_stats() -> list[tuple[str, float]]:
         name, separator, percent = line.partition("|")
         if separator:
             try:
-                parsed.append((name, float(percent.rstrip("%"))))
+                parsed.append(ContainerActivity(name, float(percent.rstrip("%"))))
             except ValueError:
                 continue
     return parsed
@@ -466,7 +451,7 @@ def _linux_sample_process_names(container_name: str) -> list[str]:
     for line in host.stdout.splitlines():
         fields = line.strip().split(maxsplit=2)
         if len(fields) == 3 and fields[0].isdigit() and fields[1].isdigit():
-            processes.append((int(fields[0]), int(fields[1]), fields[2]))
+            processes.append(HostProcess(int(fields[0]), int(fields[1]), fields[2]))
     container_pids_after = _sample_container_process_ids(container_name)
     return perf_sample_monitor.process_names_outside_container(
         processes, container_pids_before, container_pids_after
@@ -501,9 +486,17 @@ def _sample_process_names(container_name: str, finished: bool) -> list[str]:
     return _linux_sample_process_names(container_name)
 
 
+@dataclass(frozen=True, slots=True)
+class ProcessCpu:
+    """One process of a host snapshot and the CPU time it has used so far."""
+
+    name: str
+    cpu_seconds: float
+
+
 def active_windows_process_names(
-    first: dict[int, tuple[str, float]],
-    second: dict[int, tuple[str, float]],
+    first: dict[int, ProcessCpu],
+    second: dict[int, ProcessCpu],
     minimum_cpu_seconds: float = 0.001,
 ) -> list[str]:
     def progressed(pid: int, cpu_seconds: float) -> bool:
@@ -513,35 +506,38 @@ def active_windows_process_names(
         and is assumed active -- it may be about to do work.
         """
         previous = first.get(pid)
-        return previous is None or (cpu_seconds - previous[1] >= minimum_cpu_seconds)
+        return previous is None or (
+            cpu_seconds - previous.cpu_seconds >= minimum_cpu_seconds
+        )
 
     # A cargo that is *working* implies rustc children are imminent even if
     # none has burned measurable CPU yet. A cargo sitting idle implies
     # nothing, which is the distinction this used to miss.
     cargo_active = any(
-        Path(name).stem.lower() == "cargo" and progressed(pid, cpu_seconds)
-        for pid, (name, cpu_seconds) in second.items()
+        Path(process.name).stem.lower() == "cargo"
+        and progressed(pid, process.cpu_seconds)
+        for pid, process in second.items()
     )
 
     active = []
-    for pid, (name, cpu_seconds) in second.items():
-        normalized = Path(name).stem.lower()
+    for pid, process in second.items():
+        normalized = Path(process.name).stem.lower()
         if normalized not in COMPETING_PROCESSES:
             continue
         if normalized == "rustc" and cargo_active:
-            active.append(name)
+            active.append(process.name)
             continue
         # Presence alone used to mean "busy" for everything except rustc, so a
         # single idle orphan -- a cargo left behind by a killed build, burning
         # no CPU -- marked the host permanently busy and blocked every
         # campaign. Consuming no CPU between two samples is not competing for
         # it, whatever the process is called.
-        if progressed(pid, cpu_seconds):
-            active.append(name)
+        if progressed(pid, process.cpu_seconds):
+            active.append(process.name)
     return active
 
 
-def _windows_process_snapshot() -> dict[int, tuple[str, float]] | None:
+def _windows_process_snapshot() -> dict[int, ProcessCpu] | None:
     import ctypes
     from ctypes import wintypes
 
@@ -574,7 +570,7 @@ def _windows_process_snapshot() -> dict[int, tuple[str, float]] | None:
     kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
     kernel32.CloseHandle.restype = wintypes.BOOL
 
-    snapshot = {}
+    snapshot: dict[int, ProcessCpu] = {}
     for row in csv.reader(result.stdout.splitlines()):
         if len(row) < 2 or Path(row[0]).stem.lower() not in COMPETING_PROCESSES:
             continue
@@ -600,7 +596,7 @@ def _windows_process_snapshot() -> dict[int, tuple[str, float]] | None:
                 continue
             kernel_ticks = kernel.dwLowDateTime | (kernel.dwHighDateTime << 32)
             user_ticks = user.dwLowDateTime | (user.dwHighDateTime << 32)
-            snapshot[pid] = (row[0], (kernel_ticks + user_ticks) / 10_000_000)
+            snapshot[pid] = ProcessCpu(row[0], (kernel_ticks + user_ticks) / 10_000_000)
         finally:
             kernel32.CloseHandle(handle)
     return snapshot
@@ -651,38 +647,29 @@ def _require_quiet_host(samples: int = 3, delay_seconds: float = 2.0) -> None:
             time.sleep(delay_seconds)
 
 
-def stable_docker_identity(info: dict[str, Any]) -> dict[str, Any]:
-    fields = (
-        "ID",
-        "Name",
-        "ServerVersion",
-        "Driver",
-        "OperatingSystem",
-        "OSType",
-        "Architecture",
-        "NCPU",
-        "MemTotal",
-        "DockerRootDir",
-        "KernelVersion",
-    )
-    return {field: info.get(field) for field in fields}
-
-
-def _host_identity() -> dict[str, Any]:
+def _docker_identity() -> DockerIdentity:
     docker = _run(
         ["docker", "info", "--format", "{{json .}}"], capture=True
     ).stdout.strip()
-    payload = {
-        "node": platform.node(),
-        "platform": platform.platform(),
-        "machine": platform.machine(),
-        "processor": platform.processor(),
-        "cpu_count": os.cpu_count(),
-        "docker": stable_docker_identity(json.loads(docker)),
-    }
-    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
-    payload["fingerprint"] = hashlib.sha256(canonical.encode()).hexdigest()
-    return payload
+    return parse_docker_identity(parse_json_object(docker))
+
+
+def fingerprint_host(facts: HostFacts) -> HostIdentity:
+    canonical = json.dumps(to_json(facts), sort_keys=True, separators=(",", ":"))
+    return HostIdentity(facts, hashlib.sha256(canonical.encode()).hexdigest())
+
+
+def _host_identity() -> HostIdentity:
+    return fingerprint_host(
+        HostFacts(
+            node=platform.node(),
+            platform=platform.platform(),
+            machine=platform.machine(),
+            processor=platform.processor(),
+            cpu_count=os.cpu_count(),
+            docker=_docker_identity(),
+        )
+    )
 
 
 def _benchmark_build_command(campaign_dir: Path) -> list[str]:
@@ -702,9 +689,14 @@ def _build_benchmark(campaign_dir: Path) -> list[str]:
     return command
 
 
-def _tool_versions(
-    campaign_dir: Path,
-) -> tuple[dict[str, str], dict[str, str], list[str]]:
+def _fixture_hash(versions: JsonObject, artifact: str) -> str:
+    sha256 = versions.text(FIXTURE_HASH_FIELDS[artifact]) or ""
+    if not re.fullmatch(r"[0-9a-f]{64}", sha256):
+        raise ValueError(f"{artifact} fixture SHA-256 is missing or invalid")
+    return sha256
+
+
+def _tool_versions(campaign_dir: Path) -> VerifiedTools:
     command = docker_run_command(
         repo_root=REPO_ROOT,
         results_dir=campaign_dir,
@@ -713,15 +705,16 @@ def _tool_versions(
         artifacts_dir=campaign_dir / "fixture",
         results_read_only=True,
     )
-    versions = json.loads(_run(command, capture=True).stdout)
+    versions = parse_json_object(_run(command, capture=True).stdout)
     validate_tool_versions(versions)
-    fixture_hashes = {}
-    for artifact, field in FIXTURE_HASH_FIELDS.items():
-        sha256 = versions.pop(field, "")
-        if not isinstance(sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", sha256):
-            raise ValueError(f"{artifact} fixture SHA-256 is missing or invalid")
-        fixture_hashes[artifact] = sha256
-    return versions, fixture_hashes, command
+    return VerifiedTools(
+        versions=parse_tool_versions(versions),
+        fixture_hashes=FixtureHashes(
+            perf_bench_test=_fixture_hash(versions, "perf_bench_test"),
+            zccache_ci=_fixture_hash(versions, "zccache-ci"),
+        ),
+        command=command,
+    )
 
 
 def _run_sample(
@@ -729,8 +722,8 @@ def _run_sample(
     language: str,
     test_name: str,
     attempts: int,
-    identity: dict[str, Any],
-) -> dict[str, Any]:
+    identity: CampaignIdentity,
+) -> SampleResult:
     sample_dir = campaign_dir / language.replace("+", "p") / test_name
     sample_dir.mkdir(parents=True, exist_ok=True)
     container_name = f"zccache-standalone-{language.replace('+', 'p')}-{test_name}"[:63]
@@ -741,7 +734,8 @@ def _run_sample(
         entrypoint_args=["run", language, test_name, str(attempts)],
         artifacts_dir=campaign_dir / "fixture",
     )
-    result, contamination = _run_sample_command(command, container_name)
+    result = _run_sample_command(command, container_name)
+    contamination = result.contamination
     summary_path = sample_dir / "perf-guard-summary.json"
     if contamination and not summary_path.is_file():
         _reject_contaminated_sample(sample_dir, contamination)
@@ -751,62 +745,54 @@ def _run_sample(
         )
     telemetry = _sample_cache_telemetry(sample_dir)
     summary = _enrich_summary(
-        summary_path, result.returncode, identity, command, telemetry
+        summary_path, result.returncode, identity, command, telemetry, contamination
     )
     if contamination:
-        infrastructure = summary["infrastructure"]
-        infrastructure["valid"] = False
-        infrastructure["invalid_reasons"].extend(
-            f"timed sample overlapped {reason}" for reason in contamination
-        )
-        _write_json(summary_path, summary)
         _reject_contaminated_sample(sample_dir, contamination)
-    item = {
-        "language": language,
-        "test": test_name,
-        "passed": True,
-        "peak_rss_bytes": _peak_rss_bytes(sample_dir / "resource-usage.txt"),
-        "command": command,
-        "cache_telemetry": telemetry,
-        "artifacts": artifact_paths(campaign_dir, sample_dir),
-    }
+    item = SampleResult(
+        language=language,
+        test=test_name,
+        passed=True,
+        peak_rss_bytes=_peak_rss_bytes(sample_dir / "resource-usage.txt"),
+        command=command,
+        cache_telemetry=telemetry,
+        artifacts=artifact_paths(campaign_dir, sample_dir),
+    )
     try:
         validate_sample_summary(summary, attempts)
     except (ValueError, RuntimeError) as error:
         # The sample is real evidence -- it ran, produced artifacts, and was
         # measured. Losing it from the index because it missed a floor is
         # exactly backwards: a failing row is the row you most want linked.
-        item["passed"] = False
-        item["failure"] = str(error)
-        raise SampleGuardFailure(item, error) from error
+        failed = replace(item, passed=False, failure=str(error))
+        raise SampleGuardFailure(failed, error) from error
     return item
 
 
-def _render_markdown(campaign: dict[str, Any]) -> str:
+def _render_markdown(identity: CampaignIdentity, results: list[SampleResult]) -> str:
     lines = [
         "# Standalone Linux Docker performance campaign",
         "",
-        f"- Commit: `{campaign['identity']['commit']}`",
-        f"- Image: `{campaign['identity']['image_digest']}`",
-        f"- Attempts per test: {campaign['identity']['attempts']}",
-        f"- Host: `{campaign['identity']['host_fingerprint']}`",
+        f"- Commit: `{identity.commit}`",
+        f"- Image: `{identity.image_digest}`",
+        f"- Attempts per test: {identity.attempts}",
+        f"- Host: `{identity.host_fingerprint}`",
         "",
         "| Language | Test | Status | Peak RSS | Summary | Raw logs |",
         "|---|---|---|---:|---|---|",
     ]
-    for item in campaign["results"]:
-        rss = item.get("peak_rss_bytes")
+    for item in results:
+        rss = item.peak_rss_bytes
         rss_text = "n/a" if rss is None else f"{rss / 1024 / 1024:.1f} MiB"
-        artifacts = item["artifacts"]
         log_links = ", ".join(
             f"[#{index}]({path})"
-            for index, path in enumerate(artifacts["raw_logs"], start=1)
+            for index, path in enumerate(item.artifacts.raw_logs, start=1)
         )
         lines.append(
             (
-                f"| {item['language']} | `{item['test']}` | "
-                f"{'PASS' if item.get('passed', True) else 'FAIL'} | {rss_text} | "
-                f"[JSON]({artifacts['summary_json']}) | {log_links} |"
+                f"| {item.language} | `{item.test}` | "
+                f"{'PASS' if item.met_floor else 'FAIL'} | {rss_text} | "
+                f"[JSON]({item.artifacts.summary_json}) | {log_links} |"
             )
         )
     return "\n".join(lines) + "\n"
@@ -814,12 +800,12 @@ def _render_markdown(campaign: dict[str, Any]) -> str:
 
 def _selected_inventory(
     language: str | None, test_name: str | None
-) -> list[tuple[str, str]]:
+) -> list[BenchmarkTest]:
     inventory = campaign_inventory()
     if language:
-        inventory = [item for item in inventory if item[0] == language]
+        inventory = [item for item in inventory if item.language == language]
     if test_name:
-        inventory = [item for item in inventory if item[1] == test_name]
+        inventory = [item for item in inventory if item.test == test_name]
     if not inventory:
         raise ValueError("no registered benchmark matches the requested filters")
     return inventory
@@ -851,20 +837,18 @@ def run_campaign(args: argparse.Namespace) -> Path:
         if args.resume
         else _build_benchmark(campaign_dir)
     )
-    versions, fixture_hashes, verify_command = _tool_versions(campaign_dir)
+    tools = _tool_versions(campaign_dir)
     host = _host_identity()
-    identity = {
-        "commit": commit,
-        "ref": _git_output("rev-parse", "--abbrev-ref", "HEAD"),
-        "dirty": False,
-        "image_digest": _image_digest(),
-        "host_fingerprint": host["fingerprint"],
-        "inventory": [list(item) for item in inventory],
-        "attempts": args.attempts,
-        "fixture": {
-            "artifacts": fixture_hashes,
-        },
-    }
+    identity = CampaignIdentity(
+        commit=commit,
+        ref=_git_output("rev-parse", "--abbrev-ref", "HEAD"),
+        dirty=False,
+        image_digest=_image_digest(),
+        host_fingerprint=host.fingerprint,
+        inventory=[item.to_wire() for item in inventory],
+        attempts=args.attempts,
+        fixture=Fixture(tools.fixture_hashes),
+    )
     if args.resume:
         validate_resume_identity(_load_json(identity_path), identity)
     else:
@@ -872,51 +856,51 @@ def run_campaign(args: argparse.Namespace) -> Path:
 
     campaign_path = campaign_dir / "campaign.json"
     campaign = (
-        _load_json(campaign_path)
+        parse_campaign(_load_json(campaign_path))
         if args.resume and campaign_path.exists()
-        else {
-            "schema_version": 1,
-            "identity": identity,
-            "host": host,
-            "tool_versions": versions,
-            "commands": {
-                "image_build": docker_build_command(),
-                "benchmark_build": benchmark_build_command,
-                "verify": verify_command,
-            },
-            "results": [],
-        }
+        else Campaign(
+            schema_version=1,
+            identity=identity,
+            host=host,
+            tool_versions=tools.versions,
+            commands=CampaignCommands(
+                image_build=docker_build_command(),
+                benchmark_build=benchmark_build_command,
+                verify=tools.command,
+            ),
+            results=[],
+        )
     )
     if args.resume:
-        validate_completed_results(campaign_dir, campaign, args.attempts)
+        validate_completed_results(campaign_dir, campaign.results, args.attempts)
     # Only passing samples count as done, so `--resume` retries a row that
     # missed its floor rather than treating the failure as settled.
-    completed = {
-        (item["language"], item["test"])
-        for item in campaign["results"]
-        if item.get("passed", True)
-    }
+    completed = {item.test_key for item in campaign.results if item.met_floor}
 
-    def record(item: dict[str, Any]) -> None:
-        campaign["results"] = [
+    def record(item: SampleResult) -> None:
+        nonlocal campaign
+        others = [
             existing
-            for existing in campaign["results"]
-            if (existing["language"], existing["test"])
-            != (item["language"], item["test"])
+            for existing in campaign.results
+            if existing.test_key != item.test_key
         ]
-        campaign["results"].append(item)
+        campaign = replace(campaign, results=[*others, item])
         _write_json(campaign_path, campaign)
         (campaign_dir / "README.md").write_text(
-            _render_markdown(campaign), encoding="utf-8"
+            _render_markdown(campaign.identity, campaign.results), encoding="utf-8"
         )
 
-    for language, test_name in inventory:
-        if (language, test_name) in completed:
+    for selected in inventory:
+        if selected in completed:
             continue
         _require_quiet_host()
         try:
             item = _run_sample(
-                campaign_dir, language, test_name, args.attempts, identity
+                campaign_dir,
+                selected.language,
+                selected.test,
+                args.attempts,
+                identity,
             )
         except SampleGuardFailure as failure:
             record(failure.item)
@@ -929,7 +913,7 @@ def run_campaign(args: argparse.Namespace) -> Path:
             # stopping at the first red row makes that criterion unreachable.
             print(
                 (
-                    f"WARNING: {language}/{test_name} missed its floor; continuing "
+                    f"WARNING: {selected.language}/{selected.test} missed its floor; continuing "
                     "because --keep-going was passed"
                 ),
                 file=sys.stderr,
@@ -975,9 +959,9 @@ def main() -> int:
     # Derived from the recorded results rather than tracked separately, so the
     # exit code cannot disagree with the campaign index (#1458 records a
     # failing sample; this reads it back).
-    failed = failed_rows(_load_json(output / "campaign.json"))
+    failed = failed_rows(parse_campaign(_load_json(output / "campaign.json")).results)
     if failed:
-        rows = ", ".join(f"{language}/{test}" for language, test in failed)
+        rows = ", ".join(f"{item.language}/{item.test}" for item in failed)
         print(f"campaign complete with failing rows: {output}")
         print(f"ERROR: {len(failed)} sample(s) below floor: {rows}", file=sys.stderr)
         return 1

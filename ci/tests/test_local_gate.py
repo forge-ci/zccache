@@ -195,7 +195,10 @@ def test_linux_check_lane_matches_hosted_commands(monkeypatch) -> None:
         command + ("--target", "aarch64-unknown-linux-gnu"),
         *(command + ("--target", target) for target in targets),
     }
-    assert all(dict(check.env)["RUSTFLAGS"] == "-D warnings" for check in checks)
+    assert all(
+        local_gate.EnvSetting(EnvKey.RUSTFLAGS, "-D warnings") in check.env
+        for check in checks
+    )
 
 
 def test_ci_mode_checks_out_only_what_the_gate_reads() -> None:
@@ -362,7 +365,7 @@ def test_soldr_lint_covers_the_skipped_lint_jobs() -> None:
     extras = [" ".join(extra) for extra in config["extra"]]
     assert any("ci/check_dylint_wiring.py" in extra for extra in extras), extras
     assert any("ci.lint --ci-extras" in extra for extra in extras), extras
-    orchestrated = [shlex.join(cmd) for _, cmd in lint.CI_EXTRAS]
+    orchestrated = [shlex.join(extra.argv) for extra in lint.CI_EXTRAS]
     for command in (
         "ci.lint --static-checks",
         "ci.lint --docs",

@@ -293,7 +293,7 @@ class FingerprintManager:
             if max_file_mtime > fp_mtime:
                 return False
             prev = self.read(name)
-            if prev is None or prev.status != "success":
+            if prev is None or not prev.succeeded():
                 return False
             self._prev_fingerprints[name] = prev
             self._fingerprints[name] = FingerprintResult(hash=prev.hash)

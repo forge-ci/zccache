@@ -1,10 +1,12 @@
 """Contract tests for #1754's typed Rust producer / Python publisher seam."""
 
 import json
+import re
 
 import pytest
 
 from ci import benchmark_metrics, benchmark_stats
+from ci.tests.test_benchmark_stats import published
 
 # Literal rows from the 2026-09-28 benchmark-log artifact (run 36373820598).
 # They reproduce the warm-only phantom cold label, 0 B Rust sccache rows,
@@ -25,36 +27,34 @@ SEPT_28_LOG_EXCERPT = """
 def test_september_28_log_fixture_reproduces_warm_only_and_mode_specific_bytes():
     rows = benchmark_stats.parse_benchmark_log(SEPT_28_LOG_EXCERPT)
     assert len(rows) == 3
-    combined = benchmark_stats.build_combined_image_rows(rows)
-    sibling = next(row for row in combined if row["benchmark"] == "rust-sibling-remap")
-    link = next(row for row in combined if row["benchmark"] == "rust-workspace-link")
-    assert all(value is None for value in sibling["cold"].values())
-    assert sibling["cache_bytes"]["warm"]["sccache"] == 0
-    assert (
-        link["cache_bytes"]["cold"]["zccache"] != link["cache_bytes"]["warm"]["zccache"]
+    combined = benchmark_stats.build_combined_image_rows(
+        [published(row) for row in rows]
     )
+    sibling = next(row for row in combined if row.benchmark == "rust-sibling-remap")
+    link = next(row for row in combined if row.benchmark == "rust-workspace-link")
+    assert not sibling.cold.has_samples()
+    assert sibling.warm_cache_bytes.sccache == 0
+    assert link.cold_cache_bytes.zccache != link.warm_cache_bytes.zccache
 
 
 def typed_records():
-    tables = {table["id"]: table for table in benchmark_stats.TABLES.values()}
+    tables = {table.id: table for table in benchmark_stats.TABLES.values()}
     records = []
-    for benchmark, scenario_id, mode in benchmark_metrics.EXPECTED_RECORDS:
-        scenario, methodology = benchmark_metrics.EXPECTED_RECORDS[
-            (benchmark, scenario_id, mode)
-        ]
-        table = tables[benchmark]
+    for key, identity in benchmark_metrics.EXPECTED_RECORDS.items():
+        warm = key.mode is benchmark_metrics.Mode.WARM
+        table = tables[key.benchmark]
         records.append(
             {
                 "schema_version": 1,
-                "benchmark": benchmark,
-                "language": table["language"],
-                "test_name": benchmark_metrics.EXPECTED_TESTS[benchmark],
-                "scenario_id": scenario_id,
-                "scenario": scenario,
-                "mode": mode,
-                "methodology": methodology,
-                "trial_count": 5 if mode == "warm" else 1,
-                "bare_label": table["bare_label"],
+                "benchmark": key.benchmark,
+                "language": table.language,
+                "test_name": benchmark_metrics.EXPECTED_TESTS[key.benchmark],
+                "scenario_id": key.scenario_id,
+                "scenario": identity.scenario,
+                "mode": key.mode.value,
+                "methodology": identity.methodology,
+                "trial_count": 5 if warm else 1,
+                "bare_label": table.bare_label,
                 "bare_duration_ns": 360_000_000,
                 "sccache_duration_ns": 360_000_000,
                 "zccache_duration_ns": 878_000,
@@ -62,9 +62,9 @@ def typed_records():
                 "sccache_cache_bytes": 1024,
                 "zccache_cache_bytes": 2048,
                 "sccache_evidence": {
-                    "status": "hit" if mode == "warm" else "miss",
-                    "hits": 5 if mode == "warm" else 0,
-                    "misses": 0 if mode == "warm" else 1,
+                    "status": "hit" if warm else "miss",
+                    "hits": 5 if warm else 0,
+                    "misses": 0 if warm else 1,
                     "non_cacheable": 0,
                     "cache_location": "Local disk: fixture",
                 },
@@ -83,7 +83,7 @@ def metric_log(records):
 def test_typed_contract_requires_all_32_records_and_exact_identity():
     records = typed_records()
     assert len(records) == 32
-    tables = {table["id"]: table for table in benchmark_stats.TABLES.values()}
+    tables = {table.id: table for table in benchmark_stats.TABLES.values()}
     parsed = benchmark_metrics.parse_metric_records(metric_log(records), tables)
     assert len(parsed) == 32
     assert all(isinstance(record, benchmark_metrics.MetricRecord) for record in parsed)
@@ -114,9 +114,31 @@ def test_typed_contract_requires_all_32_records_and_exact_identity():
         )
 
 
+def test_contract_errors_name_the_row_as_a_plain_tuple():
+    # The nightly log prints these; they are read by people grepping for a row.
+    tables = {table.id: table for table in benchmark_stats.TABLES.values()}
+    records = typed_records()
+    missing_two = [records[0], *records[3:]]
+    with pytest.raises(
+        benchmark_metrics.MetricContractError,
+        match=re.escape(
+            """missing 2 metric records: [('c-inline', 'single-file', 'warm'), \
+('c-static-library-link', 'static-archive', 'cold')]"""
+        ),
+    ):
+        benchmark_metrics.parse_metric_records(metric_log(missing_two), tables)
+    with pytest.raises(
+        benchmark_metrics.MetricContractError,
+        match=re.escape("duplicate metric ('c-inline', 'single-file', 'cold')"),
+    ):
+        benchmark_metrics.parse_metric_records(
+            metric_log([*records, records[0]]), tables
+        )
+
+
 def test_typed_contract_keeps_exact_ns_and_does_not_claim_unverified_hits():
     records = typed_records()
-    tables = {table["id"]: table for table in benchmark_stats.TABLES.values()}
+    tables = {table.id: table for table in benchmark_stats.TABLES.values()}
     warm = next(record for record in records if record["mode"] == "warm")
     warm["sccache_evidence"] = {
         "status": "unverified",
@@ -176,11 +198,15 @@ def test_publisher_consumes_typed_records_and_rejects_partial_log(
     assert any("Multi-file, Cold (per-TU)" in value for value in captured_text), [
         value for value in captured_text if "Multi" in value or "per-TU" in value
     ]
-    image_rows = benchmark_stats.build_combined_image_rows(payload["results"])
-    per_tu = next(
-        row for row in image_rows if row["scenario_root"] == "multi-file-per-tu"
+    tables = {table.id: table for table in benchmark_stats.TABLES.values()}
+    image_rows = benchmark_stats.build_combined_image_rows(
+        benchmark_metrics.records_to_results(
+            benchmark_metrics.parse_metric_records(metric_log(typed_records()), tables),
+            tables,
+        )
     )
-    assert per_tu["compact_scenario"] == "Multi-file, Cold (per-TU)"
+    per_tu = next(row for row in image_rows if row.scenario_root == "multi-file-per-tu")
+    assert per_tu.compact_scenario == "Multi-file, Cold (per-TU)"
     history = json.loads(
         (output_dir / "history.jsonl").read_text(encoding="utf-8").splitlines()[-1]
     )

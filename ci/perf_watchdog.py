@@ -15,6 +15,7 @@ import threading
 import time
 from collections import deque
 from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
 from typing import IO, Callable
 
@@ -27,12 +28,35 @@ from ci.env_keys import EnvKey
 TIMEOUT_EXIT_CODE = 124
 
 
+class ConsoleOutput(Enum):
+    """How much child output reaches the console; the log always keeps all of it."""
+
+    FULL = "full"
+    LITE = "lite"
+
+
+class AuditContext(Enum):
+    """The `zccache-ci audit-logs --context` rule set for one evidence root."""
+
+    PERF = "perf"
+    INTEGRATION = "integration"
+
+    def to_wire(self) -> str:
+        return self.value
+
+
+@dataclass(frozen=True, slots=True)
+class AuditTarget:
+    root: Path
+    context: AuditContext
+
+
 @dataclass(frozen=True)
 class WatchdogConfig:
     diagnostic_after_seconds: float = 60.0 * 60.0
     timeout_seconds: float = 75.0 * 60.0
     heartbeat_seconds: float = 5.0 * 60.0
-    console_output: str = "full"
+    console_output: ConsoleOutput = ConsoleOutput.FULL
     debugger_timeout_seconds: float = 30.0
     enable_debugger: bool = True
     output_drain_grace_seconds: float = 2.0
@@ -53,9 +77,10 @@ def config_from_env(env: dict[str, str] | None = None) -> WatchdogConfig:
             raise ValueError(f"{name} must be non-negative")
         return value
 
-    console_output = values.get("PERF_GUARD_CONSOLE_OUTPUT", "full")
-    if console_output not in ("full", "lite"):
-        raise ValueError("PERF_GUARD_CONSOLE_OUTPUT must be 'full' or 'lite'")
+    try:
+        console_output = ConsoleOutput(values.get("PERF_GUARD_CONSOLE_OUTPUT", "full"))
+    except ValueError:
+        raise ValueError("PERF_GUARD_CONSOLE_OUTPUT must be 'full' or 'lite'") from None
     return WatchdogConfig(
         diagnostic_after_seconds=number("PERF_GUARD_DIAGNOSTIC_AFTER_SECONDS", 3600),
         timeout_seconds=number("PERF_GUARD_TIMEOUT_SECONDS", 4500),
@@ -153,7 +178,7 @@ def run_streamed_command(
                     last_output = now
                     last_line = item.rstrip()[-500:]
                     recent_lines.append(item.rstrip())
-                    if config.console_output == "full" or _is_lite_console_line(item):
+                    if _reaches_console(item, config.console_output):
                         print(item, end="", flush=True)
 
                 running = proc.poll() is None
@@ -434,7 +459,7 @@ def runtime_cache_roots(cache_dir: Path, output_dir: Path, label: str) -> list[P
 
 def audit_cache_targets(
     cache_dir: Path, output_dir: Path, label: str
-) -> list[tuple[Path, str]]:
+) -> list[AuditTarget]:
     """Return every evidence root and the policy context it needs.
 
     In-process benchmark daemons write compile journals under their reported
@@ -450,13 +475,18 @@ def audit_cache_targets(
         )
     )
     if not reported:
-        return [(configured, "perf")]
-    if configured in reported:
-        return [
-            (configured, "perf"),
-            *((root, "perf") for root in reported if root != configured),
-        ]
-    return [(configured, "integration"), *((root, "perf") for root in reported)]
+        return [AuditTarget(configured, AuditContext.PERF)]
+    configured_context = (
+        AuditContext.PERF if configured in reported else AuditContext.INTEGRATION
+    )
+    return [
+        AuditTarget(configured, configured_context),
+        *(
+            AuditTarget(root, AuditContext.PERF)
+            for root in reported
+            if root != configured
+        ),
+    ]
 
 
 def _reported_runtime_cache_roots(output_dir: Path, label: str) -> list[Path]:
@@ -501,14 +531,18 @@ def _capture_process_snapshot(pids: list[int], destination: Path) -> None:
         proc_dir = Path("/proc") / str(pid)
         pid_dir = destination / f"proc-{pid}"
         pid_dir.mkdir(parents=True, exist_ok=True)
-        for name in ("cmdline", "status", "wchan", "stack", "maps"):
-            try:
-                data = (proc_dir / name).read_bytes()
-            except OSError as error:
-                data = f"unavailable: {error}\n".encode()
-            if name == "cmdline":
-                data = data.replace(b"\0", b" ")
-            (pid_dir / f"{name}.txt").write_bytes(data)
+        # `cmdline` separates its arguments with NUL; the rest is already text.
+        cmdline = _read_proc_file(proc_dir / "cmdline").replace(b"\0", b" ")
+        (pid_dir / "cmdline.txt").write_bytes(cmdline)
+        for name in ("status", "wchan", "stack", "maps"):
+            (pid_dir / f"{name}.txt").write_bytes(_read_proc_file(proc_dir / name))
+
+
+def _read_proc_file(path: Path) -> bytes:
+    try:
+        return path.read_bytes()
+    except OSError as error:
+        return f"unavailable: {error}\n".encode()
 
 
 def _process_tree(root_pid: int) -> list[int]:
@@ -604,7 +638,7 @@ def _runtime_roots_file(output_dir: Path, label: str) -> Path:
 
 
 def _drain_output_queue(
-    lines: queue.Queue[str | None], log: IO[str], console_output: str
+    lines: queue.Queue[str | None], log: IO[str], console_output: ConsoleOutput
 ) -> None:
     while True:
         try:
@@ -615,8 +649,16 @@ def _drain_output_queue(
             continue
         log.write(item)
         log.flush()
-        if console_output == "full" or _is_lite_console_line(item):
+        if _reaches_console(item, console_output):
             print(item, end="", flush=True)
+
+
+def _reaches_console(line: str, console_output: ConsoleOutput) -> bool:
+    match console_output:
+        case ConsoleOutput.FULL:
+            return True
+        case ConsoleOutput.LITE:
+            return _is_lite_console_line(line)
 
 
 def _is_lite_console_line(line: str) -> bool:

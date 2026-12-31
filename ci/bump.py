@@ -22,12 +22,19 @@ from __future__ import annotations
 
 import re
 import sys
+from enum import Enum
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 CARGO_TOML = ROOT / "Cargo.toml"
 
 VERSION_RE = re.compile(r'(\[workspace\.package\]\s*\nversion\s*=\s*")([^"]+)(")')
+
+
+class BumpPart(Enum):
+    PATCH = "patch"
+    MINOR = "minor"
+    MAJOR = "major"
 
 
 def read_version() -> str:
@@ -41,7 +48,7 @@ def read_version() -> str:
     return match.group(2)
 
 
-def bump(current: str, part: str) -> str:
+def bump(current: str, part: BumpPart) -> str:
     parts = list(map(int, current.split(".")))
     if len(parts) != 3:
         print(
@@ -49,18 +56,16 @@ def bump(current: str, part: str) -> str:
             file=sys.stderr,
         )
         sys.exit(1)
-    if part == "patch":
-        parts[2] += 1
-    elif part == "minor":
-        parts[1] += 1
-        parts[2] = 0
-    elif part == "major":
-        parts[0] += 1
-        parts[1] = 0
-        parts[2] = 0
-    else:
-        print(f"ERROR: Unknown bump type {part!r}", file=sys.stderr)
-        sys.exit(1)
+    match part:
+        case BumpPart.PATCH:
+            parts[2] += 1
+        case BumpPart.MINOR:
+            parts[1] += 1
+            parts[2] = 0
+        case BumpPart.MAJOR:
+            parts[0] += 1
+            parts[1] = 0
+            parts[2] = 0
     return ".".join(map(str, parts))
 
 
@@ -84,8 +89,8 @@ def main() -> None:
     arg = sys.argv[1]
     current = read_version()
 
-    if arg in ("patch", "minor", "major"):
-        new_version = bump(current, arg)
+    if arg in {part.value for part in BumpPart}:
+        new_version = bump(current, BumpPart(arg))
     elif re.fullmatch(r"\d+\.\d+\.\d+", arg):
         new_version = arg
     else:

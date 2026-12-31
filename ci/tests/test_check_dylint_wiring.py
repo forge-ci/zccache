@@ -190,7 +190,10 @@ def test_platform_baseline_rejects_duplicates_and_gaps(tmp_path: Path) -> None:
 
     errors = check_dylint_wiring.check(tmp_path)
     assert any("duplicate row" in error for error in errors)
-    assert any("not contiguous" in error for error in errors)
+    assert (
+        "platform baseline ordinals are not contiguous from zero for "
+        "('crates/zccache-ipc/src/lib.rs', 'attr_cfg', 'unix'): [2]"
+    ) in errors
 
 
 def test_platform_baseline_total_must_match_rows(tmp_path: Path) -> None:

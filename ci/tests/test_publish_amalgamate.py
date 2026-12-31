@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import shutil
 import tomllib
 from pathlib import Path
@@ -299,12 +300,16 @@ def test_release_metadata_allows_only_public_zccache_crate(
     monkeypatch.setattr(
         release_checks,
         "read_workspace_metadata",
-        lambda: {
-            "packages": [
-                {"name": "zccache", "dependencies": []},
-                {"name": "zccache-core", "dependencies": []},
-            ]
-        },
+        lambda: release_checks.parse_workspace_packages(
+            json.dumps(
+                {
+                    "packages": [
+                        {"name": "zccache", "dependencies": []},
+                        {"name": "zccache-core", "dependencies": []},
+                    ]
+                }
+            )
+        ),
     )
 
     with pytest.raises(release_checks.ReleaseCheckError, match="zccache-core"):
@@ -382,7 +387,8 @@ def test_merged_manifest_declares_every_inlined_crate_dependency(
     for module in INTERNAL_MODULES:
         unconditional = not module.declaration.lstrip().startswith("#[cfg")
         source = repo / "crates" / module.crate / "Cargo.toml"
-        for _section, name, spec in internal_manifest_dependencies(source):
+        for dep in internal_manifest_dependencies(source):
+            name, spec = dep.name, dep.spec
             if name in module_map:
                 continue
             assert name in declared, f"{module.crate} needs {name}"

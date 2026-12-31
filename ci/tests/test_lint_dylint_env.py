@@ -2,6 +2,7 @@ import subprocess
 from collections import Counter
 
 from ci import lint
+from ci.lint_records import FindingKey, ProductFindings
 
 
 def _captured_envs(monkeypatch, configured: str | None) -> list[dict[str, str]]:
@@ -44,11 +45,13 @@ def test_parse_counts_located_warnings_and_ignores_summaries() -> None:
         "warning: `a` (lib) generated 2 warnings\n"
         " 88.1 warning: raw wait\n  --> crates/a/src/x.rs:9:2\n"
     )
-    assert lint.parse_feature_findings(output) == {("crates/a/src/x.rs", "raw wait"): 2}
+    assert lint.parse_feature_findings(output) == {
+        FindingKey("crates/a/src/x.rs", "raw wait"): 2
+    }
 
 
 def test_ratchet_rejects_new_findings_and_stale_entries() -> None:
-    key = ("crates/a/src/x.rs", "raw wait")
+    key = FindingKey("crates/a/src/x.rs", "raw wait")
     assert lint.compare_feature_findings(Counter({key: 1}), Counter({key: 1})) == []
     assert (
         "new" in lint.compare_feature_findings(Counter({key: 2}), Counter({key: 1}))[0]
@@ -104,7 +107,9 @@ def test_parse_handles_ci_forced_color() -> None:
         "\x1b[1m\x1b[33mwarning\x1b[0m\x1b[1m: raw wait\x1b[0m\n"
         "   \x1b[1m\x1b[94m--> \x1b[0mcrates/a/src/x.rs:1:2\n"
     )
-    assert lint.parse_feature_findings(output) == {("crates/a/src/x.rs", "raw wait"): 1}
+    assert lint.parse_feature_findings(output) == {
+        FindingKey("crates/a/src/x.rs", "raw wait"): 1
+    }
 
 
 def test_product_wait_lint_fails_from_the_single_capped_run(
@@ -141,10 +146,12 @@ def test_json_findings_split_ratcheted_from_strict() -> None:
             "   Compiling a v0.1.0",
         ]
     )
-    findings, strict, seen = lint.parse_json_findings(out)
-    assert findings == {("crates/a/src/x.rs", "use NormalizedPath"): 2}
-    assert strict == ["crates/b/src/y.rs: guard (ban_guard_across_await)"]
-    assert seen
+    found = lint.parse_json_findings(out)
+    assert found == ProductFindings(
+        Counter({FindingKey("crates/a/src/x.rs", "use NormalizedPath"): 2}),
+        ["crates/b/src/y.rs: guard (ban_guard_across_await)"],
+        seen=True,
+    )
 
 
 def test_clippy_only_entrypoint_runs_both_feature_selections(monkeypatch) -> None:

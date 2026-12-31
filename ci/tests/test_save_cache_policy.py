@@ -10,7 +10,7 @@ GITHUB_ENV = {
 
 
 def _save(mode: str, event: str, env: dict) -> bool:
-    return policy.decide(policy.parse_mode(mode), event, env)[0]
+    return policy.decide(policy.parse_mode(mode), event, env).save
 
 
 def test_auto_pull_request_under_act_saves() -> None:
@@ -40,7 +40,7 @@ def test_auto_push_saves() -> None:
 @pytest.mark.parametrize("var", ["ACTIONS_CACHE_URL", "ACTIONS_RESULTS_URL"])
 def test_local_cache_endpoint_is_local_runner(var: str, url: str) -> None:
     env = {var: url}
-    assert policy.detect_runner(env)[0] == "local"
+    assert policy.local_runner_reason(env) == f"{var} is a local address"
     assert _save("auto", "pull_request", env) is True
 
 
@@ -54,11 +54,11 @@ def test_local_cache_endpoint_is_local_runner(var: str, url: str) -> None:
     ],
 )
 def test_public_or_missing_cache_endpoint_is_github(url: str) -> None:
-    assert policy.detect_runner({"ACTIONS_CACHE_URL": url})[0] == "github"
+    assert policy.local_runner_reason({"ACTIONS_CACHE_URL": url}) is None
 
 
 def test_act_must_be_exactly_true() -> None:
-    assert policy.detect_runner({"ACT": "false"})[0] == "github"
+    assert policy.local_runner_reason({"ACT": "false"}) is None
 
 
 @pytest.mark.parametrize("event", ["pull_request", "push", "schedule"])
@@ -69,19 +69,25 @@ def test_explicit_true_and_false_ignore_runner_and_event(event: str, env: dict) 
 
 
 def test_empty_mode_is_auto_and_aliases_parse() -> None:
-    assert policy.parse_mode("") == "auto"
-    assert policy.parse_mode(None) == "auto"
-    assert policy.parse_mode(" TRUE ") == "true"
-    assert policy.parse_mode("off") == "false"
+    assert policy.parse_mode("") is policy.SaveMode.AUTO
+    assert policy.parse_mode(None) is policy.SaveMode.AUTO
+    assert policy.parse_mode(" TRUE ") is policy.SaveMode.ALWAYS
+    assert policy.parse_mode("off") is policy.SaveMode.NEVER
     with pytest.raises(ValueError):
         policy.parse_mode("sometimes")
 
 
 def test_log_line_names_runner_and_decision() -> None:
-    _, line = policy.decide("auto", "pull_request", {"ACT": "true"})
+    line = policy.decide(policy.SaveMode.AUTO, "pull_request", {"ACT": "true"}).log_line
     assert line == "save-policy: runner=local (ACT=true) mode=auto → save"
-    _, line = policy.decide("auto", "pull_request", GITHUB_ENV)
+    line = policy.decide(policy.SaveMode.AUTO, "pull_request", GITHUB_ENV).log_line
     assert line == "save-policy: runner=github event=pull_request mode=auto → skip"
+
+
+@pytest.mark.parametrize(("mode", "verb"), [("true", "save"), ("false", "skip")])
+def test_explicit_mode_log_line(mode: str, verb: str) -> None:
+    decision = policy.decide(policy.parse_mode(mode), "push", {})
+    assert decision.log_line == f"save-policy: mode={mode} → {verb}"
 
 
 def test_main_prints_resolved_value_and_logs_once(capsys) -> None:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import statistics
+from dataclasses import dataclass
 from typing import Protocol, Sequence
 
 
@@ -28,33 +29,48 @@ class Status(Protocol):
     def samples(self) -> Sequence[Sample]: ...
 
 
-def distribution(values: list[float]) -> dict[str, float | int]:
+@dataclass(frozen=True, slots=True)
+class Distribution:
+    count: int
+    min: float
+    median: float
+    p95: float
+    mad: float
+    max: float
+
+
+@dataclass(frozen=True, slots=True)
+class StatusDistributions:
+    ratio: Distribution
+    zccache_seconds: Distribution
+    baseline_seconds: Distribution
+
+
+def distribution(values: list[float]) -> Distribution:
     """Return nearest-rank p95 and robust summary statistics."""
     ordered = sorted(values)
     median = statistics.median(ordered)
     p95_index = max(0, (len(ordered) * 95 + 99) // 100 - 1)
-    return {
-        "count": len(ordered),
-        "min": ordered[0],
-        "median": median,
-        "p95": ordered[p95_index],
-        "mad": statistics.median(abs(value - median) for value in ordered),
-        "max": ordered[-1],
-    }
+    return Distribution(
+        count=len(ordered),
+        min=ordered[0],
+        median=median,
+        p95=ordered[p95_index],
+        mad=statistics.median(abs(value - median) for value in ordered),
+        max=ordered[-1],
+    )
 
 
-def status_distributions(
-    status: Status,
-) -> dict[str, dict[str, float | int]]:
-    return {
-        "ratio": distribution([sample.ratio for sample in status.samples]),
-        "zccache_seconds": distribution(
+def status_distributions(status: Status) -> StatusDistributions:
+    return StatusDistributions(
+        ratio=distribution([sample.ratio for sample in status.samples]),
+        zccache_seconds=distribution(
             [sample.zccache_seconds for sample in status.samples]
         ),
-        "baseline_seconds": distribution(
+        baseline_seconds=distribution(
             [sample.baseline_seconds for sample in status.samples]
         ),
-    }
+    )
 
 
 def _format_seconds(value: float) -> str:
@@ -81,16 +97,14 @@ def format_markdown(statuses: Sequence[Status]) -> str:
             )
             continue
         distributions = status_distributions(status)
-        ratio = distributions["ratio"]
-        zccache = distributions["zccache_seconds"]
-        baseline = distributions["baseline_seconds"]
+        ratio = distributions.ratio
         lines.append(
             (
                 f"| {status.language} | {status.benchmark_label} | "
-                f"{status.scenario} | {status.baseline_label} | {ratio['count']} | "
-                f"{ratio['median']:.3f}x | {ratio['mad']:.3f}x | "
-                f"{_format_seconds(float(zccache['median']))} | "
-                f"{_format_seconds(float(baseline['median']))} |"
+                f"{status.scenario} | {status.baseline_label} | {ratio.count} | "
+                f"{ratio.median:.3f}x | {ratio.mad:.3f}x | "
+                f"{_format_seconds(distributions.zccache_seconds.median)} | "
+                f"{_format_seconds(distributions.baseline_seconds.median)} |"
             )
         )
     return "\n".join(lines) + "\n"

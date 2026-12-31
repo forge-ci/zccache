@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -129,7 +130,41 @@ def module_private_items(text: str) -> set[str]:
     return items
 
 
-def inventory(root: Path) -> dict[str, object]:
+@dataclass(frozen=True, slots=True)
+class SymbolReferences:
+    """Compile files that name one server-private symbol."""
+
+    symbol: str
+    files: list[str]
+
+
+@dataclass(frozen=True, slots=True)
+class CompileBoundary:
+    compile_files: int
+    glob_imports: list[str]
+    allowed_glob_imports: list[str]
+    unexpected_glob_imports: list[str]
+    server_private_references: list[SymbolReferences]
+    shared_state_reference_files: list[str]
+
+    def to_json(self) -> str:
+        document = {
+            "schema_version": 1,
+            "compile_files": self.compile_files,
+            "glob_imports": self.glob_imports,
+            "allowed_glob_imports": self.allowed_glob_imports,
+            "unexpected_glob_imports": self.unexpected_glob_imports,
+            "server_private_references": {
+                reference.symbol: reference.files
+                for reference in self.server_private_references
+            },
+            "server_private_symbol_count": len(self.server_private_references),
+            "shared_state_reference_files": self.shared_state_reference_files,
+        }
+        return json.dumps(document, indent=2, sort_keys=True) + "\n"
+
+
+def inventory(root: Path) -> CompileBoundary:
     server = root / SERVER
     files = compile_files(root)
     # Files that exist only as test modules are test code end to end, so their
@@ -158,22 +193,21 @@ def inventory(root: Path) -> dict[str, object]:
             if re.search(rf"\b{re.escape(symbol)}\b", text):
                 references.setdefault(symbol, []).append(relative)
     unexpected = sorted(set(glob_files) - ALLOWED_GLOB_IMPORTS)
-    return {
-        "schema_version": 1,
-        "compile_files": len(files),
-        "glob_imports": sorted(glob_files),
-        "allowed_glob_imports": sorted(ALLOWED_GLOB_IMPORTS),
-        "unexpected_glob_imports": unexpected,
-        "server_private_references": {
-            key: sorted(value) for key, value in sorted(references.items())
-        },
-        "server_private_symbol_count": len(references),
-        "shared_state_reference_files": sorted(
+    return CompileBoundary(
+        compile_files=len(files),
+        glob_imports=sorted(glob_files),
+        allowed_glob_imports=sorted(ALLOWED_GLOB_IMPORTS),
+        unexpected_glob_imports=unexpected,
+        server_private_references=[
+            SymbolReferences(symbol, sorted(paths))
+            for symbol, paths in sorted(references.items())
+        ],
+        shared_state_reference_files=sorted(
             path.relative_to(server).as_posix()
             for path in files
             if re.search(r"\bSharedState\b", path.read_text(encoding="utf-8"))
         ),
-    }
+    )
 
 
 def main() -> int:
@@ -183,14 +217,14 @@ def main() -> int:
     parser.add_argument("--deny-all-globs", action="store_true")
     args = parser.parse_args()
     result = inventory(args.root)
-    encoded = json.dumps(result, indent=2, sort_keys=True) + "\n"
+    encoded = result.to_json()
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(encoded, encoding="utf-8")
     print(encoded, end="")
-    if result["unexpected_glob_imports"]:
+    if result.unexpected_glob_imports:
         return 1
-    if args.deny_all_globs and result["glob_imports"]:
+    if args.deny_all_globs and result.glob_imports:
         return 1
     return 0
 

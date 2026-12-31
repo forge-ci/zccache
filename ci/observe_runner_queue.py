@@ -38,7 +38,7 @@ class QueueState(Enum):
     COMPLETED = "completed"
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class QueueObservation:
     """One expected job's observable scheduling state."""
 
@@ -46,9 +46,29 @@ class QueueObservation:
     configured_runner: str
     runner_labels: tuple[str, ...]
     state: QueueState
-    status: str
-    conclusion: str | None
     queue_age: timedelta | None
+
+
+@dataclass(frozen=True, slots=True)
+class WorkflowJob:
+    """One job from the Actions API.
+
+    Timestamps stay raw until an expected job needs them, so a malformed
+    unrelated job cannot fail the observer.
+    """
+
+    name: str | None
+    runner_name: str | None
+    runner_labels: tuple[str, ...]
+    created_at: object
+    started_at: object
+    completed: bool
+
+
+@dataclass(frozen=True, slots=True)
+class JobsPage:
+    total_count: int
+    jobs: list[WorkflowJob]
 
 
 class JsonApi(Protocol):
@@ -66,10 +86,45 @@ def _parse_timestamp(value: object, field: str) -> datetime:
         ) from error
 
 
-def _mapping(value: object, context: str) -> Mapping[str, object]:
-    if not isinstance(value, Mapping):
-        raise GitHubApiError(f"GitHub Actions response has non-object {context}")
-    return value
+def parse_workflow_job(job: object) -> WorkflowJob:
+    if not isinstance(job, Mapping):
+        raise GitHubApiError("GitHub Actions response has non-object job")
+    name = job.get("name")
+    runner_name = job.get("runner_name")
+    labels = job.get("labels")
+    started_at = job.get("started_at")
+    completed = job.get("completed_at") is not None
+    # GitHub can stamp started_at on a job no hosted runner has acquired
+    # (runner_name "", status "queued"); that is still queue time.
+    unacquired = "runner_name" in job and not runner_name
+    if not completed and unacquired and job.get("status") != "in_progress":
+        started_at = None
+    return WorkflowJob(
+        name=name if isinstance(name, str) else None,
+        runner_name=runner_name if isinstance(runner_name, str) else None,
+        runner_labels=(
+            tuple(label for label in labels if isinstance(label, str))
+            if isinstance(labels, list)
+            else ()
+        ),
+        created_at=job.get("created_at"),
+        started_at=started_at,
+        completed=completed,
+    )
+
+
+def parse_jobs_page(payload: object, page: int) -> JobsPage:
+    if not isinstance(payload, Mapping):
+        raise GitHubApiError(f"GitHub Actions response has non-object jobs page {page}")
+    raw_jobs = payload.get("jobs")
+    total_count = payload.get("total_count")
+    if (
+        not isinstance(raw_jobs, list)
+        or not all(isinstance(job, Mapping) for job in raw_jobs)
+        or not isinstance(total_count, int)
+    ):
+        raise GitHubApiError(f"GitHub Actions response has invalid jobs page {page}")
+    return JobsPage(total_count, [parse_workflow_job(job) for job in raw_jobs])
 
 
 class GitHubApi:
@@ -101,52 +156,41 @@ class GitHubApi:
             ) from error
 
 
-def fetch_workflow_state(
+def fetch_workflow_jobs(
     api: JsonApi, repository: str, run_id: int
-) -> tuple[Mapping[str, object], list[Mapping[str, object]]]:
-    """Fetch the run and its complete job list, refusing partial API output."""
-    run = _mapping(api.get_json(f"/repos/{repository}/actions/runs/{run_id}"), "run")
-    jobs: list[Mapping[str, object]] = []
+) -> list[WorkflowJob]:
+    """Fetch the run's complete job list, refusing partial API output."""
+    run = api.get_json(f"/repos/{repository}/actions/runs/{run_id}")
+    if not isinstance(run, Mapping):
+        raise GitHubApiError("GitHub Actions response has non-object run")
+    jobs: list[WorkflowJob] = []
     page = 1
     while True:
-        payload = _mapping(
+        fetched = parse_jobs_page(
             api.get_json(
                 f"/repos/{repository}/actions/runs/{run_id}/jobs?per_page=100&page={page}"
             ),
-            f"jobs page {page}",
+            page,
         )
-        raw_jobs = payload.get("jobs")
-        total_count = payload.get("total_count")
-        if (
-            not isinstance(raw_jobs, list)
-            or not all(isinstance(job, Mapping) for job in raw_jobs)
-            or not isinstance(total_count, int)
-        ):
+        jobs.extend(fetched.jobs)
+        if len(jobs) >= fetched.total_count:
+            return jobs
+        if not fetched.jobs:
             raise GitHubApiError(
-                f"GitHub Actions response has invalid jobs page {page}"
-            )
-        jobs.extend(raw_jobs)
-        if len(jobs) >= total_count:
-            return run, jobs
-        if not raw_jobs:
-            raise GitHubApiError(
-                f"GitHub Actions jobs pagination ended at {len(jobs)} of declared {total_count} jobs"
+                f"GitHub Actions jobs pagination ended at {len(jobs)} of declared {fetched.total_count} jobs"
             )
         page += 1
 
 
 def observe_once(
-    run: Mapping[str, object],
-    jobs: Sequence[Mapping[str, object]],
+    jobs: Sequence[WorkflowJob],
     expected_jobs: Sequence[str],
     *,
     now: datetime,
     configured_runner: str,
 ) -> list[QueueObservation]:
     """Classify expected job names without relying on mutable presentation text."""
-    jobs_by_name = {
-        name: job for job in jobs if isinstance((name := job.get("name")), str)
-    }
+    jobs_by_name = {job.name: job for job in jobs if job.name is not None}
     observations: list[QueueObservation] = []
     for name in expected_jobs:
         job = jobs_by_name.get(name)
@@ -157,58 +201,26 @@ def observe_once(
                     configured_runner,
                     (),
                     QueueState.MISSING,
-                    "missing",
-                    None,
                     None,
                 )
             )
             continue
 
-        created = _parse_timestamp(job.get("created_at"), f"job {name!r}.created_at")
-        started_at = job.get("started_at")
-        completed_at = job.get("completed_at")
-        labels = job.get("labels")
-        runner_labels = (
-            tuple(label for label in labels if isinstance(label, str))
-            if isinstance(labels, list)
-            else ()
-        )
-        status = str(job.get("status", "unknown"))
-        raw_conclusion = job.get("conclusion")
-        conclusion: str | None = (
-            raw_conclusion if isinstance(raw_conclusion, str) else None
-        )
-        # GitHub can stamp started_at on a job no hosted runner has acquired
-        # (runner_name "", status "queued"); that is still queue time.
-        unacquired = "runner_name" in job and not job.get("runner_name")
-        if (
-            completed_at is None
-            and started_at is not None
-            and unacquired
-            and status != "in_progress"
-        ):
-            started_at = None
-        if completed_at is not None:
-            state = QueueState.COMPLETED
-            queue_end = (
-                _parse_timestamp(started_at, f"job {name!r}.started_at")
-                if started_at is not None
-                else now
-            )
-        elif started_at is not None:
+        created = _parse_timestamp(job.created_at, f"job {name!r}.created_at")
+        if job.started_at is not None:
             state = QueueState.STARTED
-            queue_end = _parse_timestamp(started_at, f"job {name!r}.started_at")
+            queue_end = _parse_timestamp(job.started_at, f"job {name!r}.started_at")
         else:
             state = QueueState.QUEUED
             queue_end = now
+        if job.completed:
+            state = QueueState.COMPLETED
         observations.append(
             QueueObservation(
                 name,
                 configured_runner,
-                runner_labels,
+                job.runner_labels,
                 state,
-                status,
-                conclusion,
                 queue_end - created,
             )
         )
@@ -216,7 +228,7 @@ def observe_once(
 
 
 def upstream_pending(
-    jobs: Sequence[Mapping[str, object]],
+    jobs: Sequence[WorkflowJob],
     expected_jobs: Sequence[str],
     *,
     self_runner: str | None,
@@ -228,9 +240,9 @@ def upstream_pending(
     starved (#1815). The observer's own job is excluded by runner name.
     """
     for job in jobs:
-        if job.get("name") in expected_jobs or job.get("completed_at") is not None:
+        if job.name in expected_jobs or job.completed:
             continue
-        if self_runner and job.get("runner_name") == self_runner:
+        if self_runner and job.runner_name == self_runner:
             continue
         return True
     return False
@@ -265,13 +277,19 @@ class Verdict(Enum):
     DEADLINE_UPSTREAM = "deadline-expired-behind-upstream"
 
 
+@dataclass(frozen=True, slots=True)
+class Decision:
+    verdict: Verdict
+    offenders: list[QueueObservation]
+
+
 def decide(
     observations: Sequence[QueueObservation],
     maximum: timedelta,
     *,
     missing_visible: bool,
     deadline_expired: bool,
-) -> tuple[Verdict, list[QueueObservation]]:
+) -> Decision:
     """Pure decision over one poll.
 
     A job that acquired a runner (started or completed, pass or fail) is never
@@ -284,22 +302,33 @@ def decide(
         observation.state in {QueueState.STARTED, QueueState.COMPLETED}
         for observation in observations
     ):
-        return Verdict.PASS, []
+        return Decision(Verdict.PASS, [])
     violations = queue_violations(
         observations, maximum, missing_visible=missing_visible
     )
     if violations:
-        return Verdict.STARVED, violations
+        return Decision(Verdict.STARVED, violations)
     if not deadline_expired:
-        return Verdict.WAIT, []
+        return Decision(Verdict.WAIT, [])
     pending = [
         observation
         for observation in observations
         if observation.state in {QueueState.QUEUED, QueueState.MISSING}
     ]
     if any(observation.state is QueueState.QUEUED for observation in pending):
-        return Verdict.DEADLINE_QUEUED, pending
-    return Verdict.DEADLINE_UPSTREAM, pending
+        return Decision(Verdict.DEADLINE_QUEUED, pending)
+    return Decision(Verdict.DEADLINE_UPSTREAM, pending)
+
+
+def _observation_report(observation: QueueObservation) -> str:
+    """One Markdown table row."""
+    labels = ", ".join(observation.runner_labels) or "(not assigned)"
+    age = (
+        f"{int(observation.queue_age.total_seconds())}s"
+        if observation.queue_age is not None
+        else "not visible"
+    )
+    return f"| `{observation.job_name}` | `{observation.configured_runner}` | `{observation.state.value}` | {age} | {labels} |"
 
 
 def render_summary(
@@ -317,16 +346,7 @@ def render_summary(
     ]
     if repository is not None and run_id is not None:
         lines[2:2] = [f"Workflow: `{repository}` run `{run_id}`", ""]
-    for observation in observations:
-        labels = ", ".join(observation.runner_labels) or "(not assigned)"
-        age = (
-            f"{int(observation.queue_age.total_seconds())}s"
-            if observation.queue_age is not None
-            else "not visible"
-        )
-        lines.append(
-            f"| `{observation.job_name}` | `{observation.configured_runner}` | `{observation.state.value}` | {age} | {labels} |"
-        )
+    lines.extend(_observation_report(observation) for observation in observations)
     return "\n".join(lines) + "\n"
 
 
@@ -370,9 +390,8 @@ def main() -> int:
     deadline = time.monotonic() + args.deadline_seconds
     while True:
         try:
-            run, jobs = fetch_workflow_state(api, args.repository, args.run_id)
+            jobs = fetch_workflow_jobs(api, args.repository, args.run_id)
             observations = observe_once(
-                run,
                 jobs,
                 args.jobs,
                 now=datetime.now(UTC),
@@ -395,18 +414,20 @@ def main() -> int:
                 jobs, args.jobs, self_runner=_env.get(EnvKey.RUNNER_NAME)
             )
         )
-        verdict, offenders = decide(
+        decision = decide(
             observations,
             maximum,
             missing_visible=missing_visible,
             deadline_expired=time.monotonic() >= deadline,
         )
-        if verdict is Verdict.PASS:
+        if decision.verdict is Verdict.PASS:
             return 0
-        if verdict is not Verdict.WAIT:
+        if decision.verdict is not Verdict.WAIT:
             diagnostic = (
-                f"Hosted runner queue observer FAILED [{verdict.value}]: "
-                + ", ".join(f"{o.job_name} ({o.state.value})" for o in offenders)
+                f"Hosted runner queue observer FAILED [{decision.verdict.value}]: "
+                + ", ".join(
+                    f"{o.job_name} ({o.state.value})" for o in decision.offenders
+                )
             )
             print(diagnostic, file=sys.stderr)
             _append_summary(f"\n**{diagnostic}**\n")

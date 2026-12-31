@@ -23,6 +23,8 @@ from __future__ import annotations
 
 import ipaddress
 import sys
+from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
 from typing import Mapping
 from urllib.parse import urlsplit
@@ -35,14 +37,32 @@ from ci import typed_env as _env
 CACHE_URL_VARS = ("ACTIONS_CACHE_URL", "ACTIONS_RESULTS_URL")
 
 
-def parse_mode(raw: str | None) -> str:
+# `auto` does not save for these GitHub events.
+UNSAVED_EVENTS = frozenset({"pull_request"})
+
+
+class SaveMode(Enum):
+    AUTO = "auto"
+    ALWAYS = "true"
+    NEVER = "false"
+
+
+# action.yml runs this file with whatever python3 the user's runner has, so it
+# avoids `match` and `slots=True` (Python 3.10).
+@dataclass(frozen=True)
+class SaveDecision:
+    save: bool
+    log_line: str
+
+
+def parse_mode(raw: str | None) -> SaveMode:
     value = (raw or "").strip().lower()
     if not value or value == "auto":
-        return "auto"
+        return SaveMode.AUTO
     if _env.is_truthy(value):
-        return "true"
+        return SaveMode.ALWAYS
     if _env.is_off(value):
-        return "false"
+        return SaveMode.NEVER
     raise ValueError(f"save-cache must be one of auto, true, false (got {raw!r})")
 
 
@@ -63,29 +83,33 @@ def is_local_host(url: str) -> bool:
     return addr.is_loopback or addr.is_private or addr.is_link_local
 
 
-def detect_runner(env: Mapping[str, str]) -> tuple[str, str]:
-    """Return ``("local", why)`` or ``("github", "")``."""
+def local_runner_reason(env: Mapping[str, str]) -> str | None:
+    """Why this is a local runner, or ``None`` on a GitHub-hosted one."""
     if env.get("ACT", "").strip().lower() == "true":
-        return "local", "ACT=true"
+        return "ACT=true"
     for var in CACHE_URL_VARS:
         if is_local_host(env.get(var, "")):
-            return "local", f"{var} is a local address"
-    return "github", ""
+            return f"{var} is a local address"
+    return None
 
 
-def decide(mode: str, event: str, env: Mapping[str, str]) -> tuple[bool, str]:
-    """Return ``(save, log_line)`` for an already-parsed ``mode``."""
-    if mode in ("true", "false"):
-        save = mode == "true"
-        return save, f"save-policy: mode={mode} → {'save' if save else 'skip'}"
-    runner, why = detect_runner(env)
-    if runner == "local":
-        return True, f"save-policy: runner=local ({why}) mode=auto → save"
-    event = event.strip()
-    save = event != "pull_request"
-    return save, (
+def decide(mode: SaveMode, event: str, env: Mapping[str, str]) -> SaveDecision:
+    if mode is SaveMode.ALWAYS:
+        return SaveDecision(True, "save-policy: mode=true → save")
+    if mode is SaveMode.NEVER:
+        return SaveDecision(False, "save-policy: mode=false → skip")
+    return _decide_auto(event.strip(), env)
+
+
+def _decide_auto(event: str, env: Mapping[str, str]) -> SaveDecision:
+    why = local_runner_reason(env)
+    if why is not None:
+        return SaveDecision(True, f"save-policy: runner=local ({why}) mode=auto → save")
+    save = event not in UNSAVED_EVENTS
+    return SaveDecision(
+        save,
         f"save-policy: runner=github event={event or 'unknown'} mode=auto → "
-        f"{'save' if save else 'skip'}"
+        + ("save" if save else "skip"),
     )
 
 
@@ -96,9 +120,9 @@ def main(env: Mapping[str, str] | None = None) -> int:
     except ValueError as exc:
         print(f"::error::{exc}", file=sys.stderr)
         return 2
-    save, line = decide(mode, env.get("GITHUB_EVENT_NAME", ""), env)
-    print(line, file=sys.stderr)
-    print("true" if save else "false")
+    decision = decide(mode, env.get("GITHUB_EVENT_NAME", ""), env)
+    print(decision.log_line, file=sys.stderr)
+    print("true" if decision.save else "false")
     return 0
 
 

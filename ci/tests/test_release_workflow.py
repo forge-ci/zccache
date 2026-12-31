@@ -150,7 +150,7 @@ def test_command_check_registries_writes_registry_completion_outputs(
     monkeypatch.setattr(
         release_workflow,
         "read_project_meta",
-        lambda: ("zccache", "1.2.3", "", ">=3.9", ""),
+        lambda: release_workflow.ProjectMeta("zccache", "1.2.3", "", ">=3.9", ""),
     )
     expected_wheels = release_workflow.expected_pypi_filenames("zccache", "1.2.3")
     monkeypatch.setattr(
@@ -211,7 +211,7 @@ def test_release_metadata_uses_soldr(monkeypatch: pytest.MonkeyPatch) -> None:
         return subprocess.CompletedProcess(cmd, 0, stdout='{"packages": []}')
 
     monkeypatch.setattr(release_checks.subprocess, "run", run)
-    assert release_checks.read_workspace_metadata() == {"packages": []}
+    assert release_checks.read_workspace_metadata() == []
     assert commands == [
         ["/managed/soldr", "cargo", "metadata", "--no-deps", "--format-version", "1"]
     ]

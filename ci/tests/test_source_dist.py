@@ -97,7 +97,7 @@ def test_wheels_alone_do_not_complete_pypi(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setattr(
         release_workflow,
         "read_project_meta",
-        lambda: ("zccache", "1.15.17", "", "", ""),
+        lambda: release_workflow.ProjectMeta("zccache", "1.15.17", "", "", ""),
     )
     monkeypatch.setattr(
         release_workflow, "check_crates_versions", lambda _: {"zccache"}

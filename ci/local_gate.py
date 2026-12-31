@@ -76,9 +76,17 @@ LANES = (
     "test-compile",
 )
 PY = ("uv", "run", "--no-project", "--python", "3.13")
+
+
+@dataclass(frozen=True, slots=True)
+class EnvSetting:
+    key: EnvKey
+    value: str
+
+
 # ci.yml's and integration.yml's workflow-level env: warnings are errors. It
 # also replaces .cargo/config.toml's build.rustflags, exactly as on CI.
-RUST_ENV = (("RUSTFLAGS", "-D warnings"),)
+RUST_ENV = (EnvSetting(EnvKey.RUSTFLAGS, "-D warnings"),)
 REPO_TARGET_NAME = "zccache"
 # integration.yml's ZCCACHE_INTEGRATION_FEATURES, guarded by test_local_gate.py.
 INTEGRATION_FEATURES = (
@@ -296,7 +304,7 @@ class Check:
     name: str
     argv: tuple[str, ...]
     lane: str
-    env: tuple[tuple[str, str], ...] = ()
+    env: tuple[EnvSetting, ...] = ()
     # Run after every parallel check, alone: it saturates every core.
     exclusive: bool = False
 
@@ -410,7 +418,7 @@ def checks() -> list[Check]:
             "rustdoc",
             ("soldr", "cargo", "doc", "--workspace", "--no-deps"),
             "docs",
-            (*RUST_ENV, ("RUSTDOCFLAGS", "-D warnings")),
+            (*RUST_ENV, EnvSetting(EnvKey.RUSTDOCFLAGS, "-D warnings")),
             exclusive=True,
         ),
     ]
@@ -521,7 +529,7 @@ def _run(check: Check) -> Result:
     if tool is None:
         return Result(check, 127, 0.0, f"{check.argv[0]}: not found on PATH")
     target = shared_target_dir(check.lane)
-    values = {EnvKey(k): v for k, v in check.env}
+    values = {setting.key: setting.value for setting in check.env}
     if target:
         values[EnvKey.CARGO_TARGET_DIR] = target
     env = _env.child_env(values=values) if values else None
@@ -565,7 +573,7 @@ def main(argv: list[str] | None = None) -> int:
     ]
     if args.list:
         for check in selected:
-            env = " ".join(f"{k}={v!r}" for k, v in check.env)
+            env = " ".join(f"{s.key.value}={s.value!r}" for s in check.env)
             print(
                 f"[{check.lane}] {check.name}: {env + ' ' if env else ''}{shlex.join(check.argv)}"
             )

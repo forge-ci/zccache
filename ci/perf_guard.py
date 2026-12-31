@@ -10,7 +10,6 @@ import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
 
 from ci import (
     benchmark_stats,
@@ -21,7 +20,26 @@ from ci import (
     runner_identity,
 )
 from ci import typed_env as _env
+from ci.benchmark_records import Mode, TableRow
 from ci.env_keys import EnvKey
+from ci.perf_guard_records import (
+    AttemptPolicy,
+    AttemptRecord,
+    AttemptRuns,
+    AttemptSource,
+    AuditLaunchFailure,
+    Baseline,
+    BaselineComparison,
+    BenchmarkRun,
+    GuardSummary,
+    Language,
+    LanguageMode,
+    RunMetadata,
+    SampleSummary,
+    StatusSummary,
+    ThresholdSummary,
+)
+from ci.perf_records import dump_record, to_json
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_OUTPUT_DIR = REPO_ROOT / "perf-guard-output"
@@ -36,7 +54,7 @@ DEFAULT_ATTEMPTS = 3
 REQUIRED_LANGUAGES = ("c", "c++", "rust")
 OPTIONAL_LANGUAGES = ("emscripten",)
 KNOWN_LANGUAGES = REQUIRED_LANGUAGES + OPTIONAL_LANGUAGES
-REQUIRED_MODES = ("cold", "warm")
+REQUIRED_MODES = (Mode.COLD, Mode.WARM)
 CPP_SIBLING_REMAP_BENCHMARK = "cpp-sibling-remap"
 CPP_SIBLING_REMAP_NO_FILE_SCENARIO = "Sibling-workspace no __FILE__, Warm"
 CPP_SIBLING_REMAP_WITH_FILE_SCENARIO = "Sibling-workspace with __FILE__, Warm"
@@ -65,7 +83,7 @@ RUST_WORKSPACE_LINK_COLD_SCCACHE_THRESHOLD = 0.85
 class ScenarioKey:
     benchmark: str
     scenario: str
-    baseline: str
+    baseline: Baseline
 
 
 @dataclass(frozen=True)
@@ -81,9 +99,9 @@ class ScenarioStatus:
     key: ScenarioKey
     benchmark_label: str
     language: str
-    mode: str
+    mode: Mode
     scenario: str
-    baseline: str
+    baseline: Baseline
     baseline_label: str
     threshold: float
     best_ratio: float | None = None
@@ -212,7 +230,7 @@ def run_benchmarks_once(
     benchmark_binary: Path | None = None,
     test_name: str | None = None,
     watchdog_config: perf_watchdog.WatchdogConfig | None = None,
-) -> tuple[int, str]:
+) -> BenchmarkRun:
     watchdog_config = watchdog_config or perf_watchdog.config_from_env()
     returncode = 0
     commands = _benchmark_commands(language, benchmark_binary, test_name)
@@ -268,12 +286,12 @@ def run_benchmarks_once(
                     cache_dir, log_path.parent, label
                 )
                 audit_ok = True
-                for root_index, (root, context) in enumerate(audit_targets):
+                for root_index, target in enumerate(audit_targets):
                     root_ok = audit_cache_logs(
-                        root,
+                        target.root,
                         log_path.parent,
                         f"{audit_label}-root-{root_index}",
-                        context,
+                        target.context,
                     )
                     audit_ok = root_ok and audit_ok
                 if not audit_ok and returncode == 0:
@@ -290,21 +308,21 @@ def run_benchmarks_once(
                             log_path.parent, label
                         ),
                     )
-                    retained = ", ".join(str(root) for root, _context in audit_targets)
+                    retained = ", ".join(str(target.root) for target in audit_targets)
                     status(f"retaining cache roots after log audit failure: {retained}")
             if timed_out:
                 marker = log_path.parent.parent / ".watchdog-timeout"
                 marker.write_text(f"{label}\n", encoding="utf-8")
                 status(f"stopping this attempt after {label} timed out")
                 break
-    return returncode, log_path.read_text(encoding="utf-8")
+    return BenchmarkRun(returncode, log_path.read_text(encoding="utf-8"))
 
 
 def audit_cache_logs(
     cache_dir: Path,
     output_dir: Path,
     label: str,
-    context: str,
+    context: perf_watchdog.AuditContext,
 ) -> bool:
     """Run the Rust-owned cache-root audit before teardown.
 
@@ -317,7 +335,7 @@ def audit_cache_logs(
         "audit-logs",
         str(cache_dir),
         "--context",
-        context,
+        context.to_wire(),
     ]
     report_dir = output_dir / "log-audits"
     json_path = report_dir / f"{label}.json"
@@ -335,13 +353,13 @@ def audit_cache_logs(
         )
     except OSError as error:
         json_path.write_text(
-            json.dumps({"error": str(error), "command": command}) + "\n",
+            json.dumps(to_json(AuditLaunchFailure(str(error), command))) + "\n",
             encoding="utf-8",
         )
         human_path.write_text(f"log audit could not start: {error}\n", encoding="utf-8")
         _append_step_summary(
             (
-                f"\n### Log audit: `{label}` ({context})\n\n"
+                f"\n### Log audit: `{label}` ({context.to_wire()})\n\n"
                 f"failed to start — reports: `{json_path}`, `{human_path}`\n"
             )
         )
@@ -352,7 +370,7 @@ def audit_cache_logs(
     summary_report = human_report.rstrip().replace("```", "'''")
     _append_step_summary(
         (
-            f"\n### Log audit: `{label}` ({context})\n\n"
+            f"\n### Log audit: `{label}` ({context.to_wire()})\n\n"
             f"{'passed' if result.returncode == 0 else 'failed'} — "
             f"reports: `{json_path}`, `{human_path}`\n\n"
             f"```text\n{summary_report}\n```\n"
@@ -368,95 +386,160 @@ def _benchmark_env(cache_dir: Path, language: str | None) -> dict[str, str]:
     # #1792: gate the same explicit delivery chain the published benchmarks
     # use (reflink, else hardlink, else copy), not the standalone AUTO.
     env["ZCCACHE_MODE"] = "REFLINK_OR_LINK_OR_COPY"
-    if language == "rust":
-        env["ZCCACHE_PROFILE_RUST_MISS"] = "1"
-    elif language in ("c", "c++", "emscripten"):
-        # Issue #535: emit the non-rustc cold-miss profile for
-        # c-static-library-link / cpp-driver-link / emscripten-link
-        # cold rows so perf-guard logs include phase data the same way
-        # the rust language path already does.
-        env["ZCCACHE_PROFILE_CC_MISS"] = "1"
+    if language is not None:
+        match Language(language):
+            case Language.RUST:
+                env["ZCCACHE_PROFILE_RUST_MISS"] = "1"
+            case Language.C | Language.CPP | Language.EMSCRIPTEN:
+                # Issue #535: emit the non-rustc cold-miss profile for
+                # c-static-library-link / cpp-driver-link / emscripten-link
+                # cold rows so perf-guard logs include phase data the same way
+                # the rust language path already does.
+                env["ZCCACHE_PROFILE_CC_MISS"] = "1"
     env.pop("RUSTC_WRAPPER", None)
     return env
 
 
-def _required_rows(
-    rows: list[dict[str, Any]],
-    languages: tuple[str, ...],
-) -> list[dict[str, Any]]:
+def _required_rows(rows: list[TableRow], languages: tuple[str, ...]) -> list[TableRow]:
     return [
-        row
-        for row in rows
-        if row.get("language") in languages and row.get("mode") in REQUIRED_MODES
+        row for row in rows if row.language in languages and row.mode in REQUIRED_MODES
     ]
 
 
-def _required_scenarios(languages: tuple[str, ...]) -> tuple[tuple[str, str], ...]:
-    if "c++" not in languages:
+def _required_scenarios(languages: tuple[str, ...]) -> tuple[perf_floor.RowKey, ...]:
+    if Language.CPP.to_wire() not in languages:
         return ()
-    return ((CPP_SIBLING_REMAP_BENCHMARK, CPP_SIBLING_REMAP_WITH_FILE_SCENARIO),)
+    return (
+        perf_floor.RowKey(
+            CPP_SIBLING_REMAP_BENCHMARK, CPP_SIBLING_REMAP_WITH_FILE_SCENARIO
+        ),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class FloorPair:
+    bare: float
+    sccache: float
+
+    def for_baseline(self, baseline: Baseline) -> float:
+        match baseline:
+            case Baseline.BARE:
+                return self.bare
+            case Baseline.SCCACHE:
+                return self.sccache
+
+
+def _dedicated_cold_floors(row: TableRow, language: Language) -> FloorPair | None:
+    """Floors for cold rows whose own cost profile overrides the defaults."""
+    if (
+        language is Language.RUST
+        and row.benchmark == "rust"
+        and row.scenario == RUST_BUILD_COLD_SCENARIO
+    ):
+        return FloorPair(
+            RUST_BUILD_COLD_BARE_THRESHOLD, RUST_BUILD_COLD_SCCACHE_THRESHOLD
+        )
+    if (
+        language is Language.RUST
+        and row.benchmark == RUST_WORKSPACE_LINK_BENCHMARK
+        and row.scenario == RUST_WORKSPACE_LINK_COLD_SCENARIO
+    ):
+        return FloorPair(
+            RUST_WORKSPACE_LINK_COLD_BARE_THRESHOLD,
+            RUST_WORKSPACE_LINK_COLD_SCCACHE_THRESHOLD,
+        )
+    if (
+        language is Language.C
+        and row.benchmark == C_STATIC_LIBRARY_LINK_BENCHMARK
+        and row.scenario == C_STATIC_LIBRARY_LINK_COLD_SCENARIO
+    ):
+        return FloorPair(
+            C_STATIC_LIBRARY_LINK_COLD_BARE_THRESHOLD,
+            C_STATIC_LIBRARY_LINK_COLD_SCCACHE_THRESHOLD,
+        )
+    return None
 
 
 def _comparison_threshold(
-    row: dict[str, Any],
-    baseline: str,
-    bare_floor: float,
-    sccache_floor: float,
+    row: TableRow,
+    baseline: Baseline,
+    default_floors: FloorPair,
     *,
     apply_warm_ratchet: bool = False,
 ) -> float:
-    if apply_warm_ratchet and row.get("mode") == "warm":
+    if apply_warm_ratchet and row.mode is Mode.WARM:
         # #1773: release-profile ratchet. Takes priority over the generic
         # 1.5x default for every row it has hosted samples for; rows without
         # samples (e.g. emscripten) fall through to the checks below.
         warm_floor = perf_floor.warm_ratio_floor(
-            str(row.get("benchmark")), str(row.get("scenario")), baseline
+            row.benchmark, row.scenario, baseline.to_wire()
         )
         if warm_floor is not None:
             return warm_floor
-    if (
-        row.get("language") == "rust"
-        and row.get("benchmark") == "rust"
-        and row.get("scenario") == RUST_BUILD_COLD_SCENARIO
-        and row.get("mode") == "cold"
-    ):
-        if baseline == "bare":
-            return RUST_BUILD_COLD_BARE_THRESHOLD
-        return RUST_BUILD_COLD_SCCACHE_THRESHOLD
-    if (
-        row.get("language") == "rust"
-        and row.get("benchmark") == RUST_WORKSPACE_LINK_BENCHMARK
-        and row.get("scenario") == RUST_WORKSPACE_LINK_COLD_SCENARIO
-        and row.get("mode") == "cold"
-    ):
-        if baseline == "bare":
-            return RUST_WORKSPACE_LINK_COLD_BARE_THRESHOLD
-        return RUST_WORKSPACE_LINK_COLD_SCCACHE_THRESHOLD
-    if (
-        row.get("language") == "c"
-        and row.get("benchmark") == C_STATIC_LIBRARY_LINK_BENCHMARK
-        and row.get("scenario") == C_STATIC_LIBRARY_LINK_COLD_SCENARIO
-        and row.get("mode") == "cold"
-    ):
-        if baseline == "bare":
-            return C_STATIC_LIBRARY_LINK_COLD_BARE_THRESHOLD
-        return C_STATIC_LIBRARY_LINK_COLD_SCCACHE_THRESHOLD
-    if baseline == "bare":
-        return bare_floor
-    if (
-        row.get("language") == "c++"
-        and row.get("benchmark") == CPP_SIBLING_REMAP_BENCHMARK
-        and row.get("scenario") == CPP_SIBLING_REMAP_NO_FILE_SCENARIO
-        and row.get("mode") == "warm"
-    ):
-        return CPP_SIBLING_REMAP_NO_FILE_SCCACHE_THRESHOLD
-    if row.get("language") == "c++" and row.get("mode") == "cold":
-        return CPP_COLD_SCCACHE_THRESHOLD
-    return sccache_floor
+    language = Language(row.language)
+    if row.mode is Mode.COLD:
+        dedicated = _dedicated_cold_floors(row, language)
+        if dedicated is not None:
+            return dedicated.for_baseline(baseline)
+    if baseline is Baseline.SCCACHE and language is Language.CPP:
+        match row.mode:
+            case Mode.COLD:
+                return CPP_COLD_SCCACHE_THRESHOLD
+            case Mode.WARM:
+                if (
+                    row.benchmark == CPP_SIBLING_REMAP_BENCHMARK
+                    and row.scenario == CPP_SIBLING_REMAP_NO_FILE_SCENARIO
+                ):
+                    return CPP_SIBLING_REMAP_NO_FILE_SCCACHE_THRESHOLD
+    return default_floors.for_baseline(baseline)
+
+
+def _baseline_comparisons(row: TableRow) -> tuple[BaselineComparison, ...]:
+    return (
+        BaselineComparison(
+            Baseline.BARE, row.bare_label, row.zccache_vs_bare_ratio, row.bare_seconds
+        ),
+        BaselineComparison(
+            Baseline.SCCACHE,
+            Baseline.SCCACHE.to_wire(),
+            row.zccache_vs_sccache_ratio,
+            row.sccache_seconds,
+        ),
+    )
+
+
+def _record_comparison(
+    status: ScenarioStatus,
+    attempt: int,
+    zccache_seconds: float | None,
+    comparison: BaselineComparison,
+) -> None:
+    """Count one attempt against `status` and keep its best and raw samples."""
+    status.attempts_seen += 1
+    ratio = comparison.ratio
+    baseline_seconds = comparison.baseline_seconds
+    if ratio is None:
+        return
+    if zccache_seconds is not None and baseline_seconds is not None:
+        status.samples.append(
+            ScenarioSample(
+                attempt=attempt,
+                ratio=float(ratio),
+                zccache_seconds=float(zccache_seconds),
+                baseline_seconds=float(baseline_seconds),
+            )
+        )
+    if status.best_ratio is None or ratio > status.best_ratio:
+        status.best_ratio = float(ratio)
+        status.best_attempt = attempt
+        if zccache_seconds is not None:
+            status.best_zccache_seconds = float(zccache_seconds)
+        if baseline_seconds is not None:
+            status.best_baseline_seconds = float(baseline_seconds)
 
 
 def evaluate_attempts(
-    attempts: list[list[dict[str, Any]]],
+    attempts: list[list[TableRow]],
     *,
     threshold: float | None = None,
     bare_threshold: float = DEFAULT_BARE_THRESHOLD,
@@ -475,98 +558,65 @@ def evaluate_attempts(
         cold_bare_threshold = threshold
         cold_sccache_threshold = threshold
     statuses: dict[ScenarioKey, ScenarioStatus] = {}
-    language_modes: set[tuple[str, str]] = set()
-    seen_scenarios: set[tuple[str, str]] = set()
+    language_modes: set[LanguageMode] = set()
+    seen_scenarios: set[perf_floor.RowKey] = set()
 
     for attempt_index, rows in enumerate(attempts, start=1):
         for row in _required_rows(rows, languages):
-            language = str(row["language"])
-            mode = str(row["mode"])
-            language_modes.add((language, mode))
-            seen_scenarios.add((str(row["benchmark"]), str(row["scenario"])))
-            bare_floor = cold_bare_threshold if mode == "cold" else bare_threshold
-            sccache_floor = (
-                cold_sccache_threshold if mode == "cold" else sccache_threshold
-            )
-            comparisons = (
-                (
-                    "bare",
-                    str(row["bare_label"]),
-                    row.get("zccache_vs_bare_ratio"),
-                    row.get("bare_seconds"),
-                ),
-                (
-                    "sccache",
-                    "sccache",
-                    row.get("zccache_vs_sccache_ratio"),
-                    row.get("sccache_seconds"),
-                ),
-            )
-            for baseline, baseline_label, ratio, baseline_seconds in comparisons:
-                ratio_threshold = _comparison_threshold(
-                    row,
-                    baseline,
-                    bare_floor,
-                    sccache_floor,
-                    apply_warm_ratchet=apply_warm_ratchet,
-                )
-                key = ScenarioKey(str(row["benchmark"]), str(row["scenario"]), baseline)
-                hit_budget = (
-                    perf_floor.warm_hit_budget_seconds(key.benchmark, key.scenario)
-                    if apply_warm_ratchet and mode == "warm"
-                    else None
-                )
+            language_modes.add(LanguageMode(row.language, row.mode))
+            seen_scenarios.add(perf_floor.RowKey(row.benchmark, row.scenario))
+            match row.mode:
+                case Mode.COLD:
+                    default_floors = FloorPair(
+                        cold_bare_threshold, cold_sccache_threshold
+                    )
+                    hit_budget = None
+                case Mode.WARM:
+                    default_floors = FloorPair(bare_threshold, sccache_threshold)
+                    hit_budget = (
+                        perf_floor.warm_hit_budget_seconds(row.benchmark, row.scenario)
+                        if apply_warm_ratchet
+                        else None
+                    )
+            for comparison in _baseline_comparisons(row):
+                key = ScenarioKey(row.benchmark, row.scenario, comparison.baseline)
                 status = statuses.get(key)
                 if status is None:
                     status = ScenarioStatus(
                         key=key,
-                        benchmark_label=str(row["benchmark_label"]),
-                        language=language,
-                        mode=mode,
-                        scenario=str(row["scenario"]),
-                        baseline=baseline,
-                        baseline_label=baseline_label,
-                        threshold=ratio_threshold,
+                        benchmark_label=row.benchmark_label,
+                        language=row.language,
+                        mode=row.mode,
+                        scenario=row.scenario,
+                        baseline=comparison.baseline,
+                        baseline_label=comparison.label,
+                        threshold=_comparison_threshold(
+                            row,
+                            comparison.baseline,
+                            default_floors,
+                            apply_warm_ratchet=apply_warm_ratchet,
+                        ),
                         reference_baseline_seconds=perf_floor.reference_bare_seconds(
-                            key.benchmark, key.scenario, baseline
+                            key.benchmark, key.scenario, key.baseline.to_wire()
                         ),
                         hit_budget_seconds=hit_budget,
                     )
                     statuses[key] = status
-                status.attempts_seen += 1
-
-                if isinstance(ratio, int | float):
-                    zccache_seconds = row.get("zccache_seconds")
-                    if isinstance(zccache_seconds, int | float) and isinstance(
-                        baseline_seconds, int | float
-                    ):
-                        status.samples.append(
-                            ScenarioSample(
-                                attempt=attempt_index,
-                                ratio=float(ratio),
-                                zccache_seconds=float(zccache_seconds),
-                                baseline_seconds=float(baseline_seconds),
-                            )
-                        )
-                    if status.best_ratio is None or ratio > status.best_ratio:
-                        status.best_ratio = float(ratio)
-                        status.best_attempt = attempt_index
-                        if isinstance(zccache_seconds, int | float):
-                            status.best_zccache_seconds = float(zccache_seconds)
-                        if isinstance(baseline_seconds, int | float):
-                            status.best_baseline_seconds = float(baseline_seconds)
+                _record_comparison(
+                    status, attempt_index, row.zccache_seconds, comparison
+                )
 
     if require_coverage:
         missing = [
-            f"{language} {mode}"
+            required.to_wire()
             for language in languages
             for mode in REQUIRED_MODES
-            if (language, mode) not in language_modes
+            if (required := LanguageMode(language, mode)) not in language_modes
         ]
         missing.extend(
-            f"{benchmark} / {scenario}"
-            for benchmark, scenario in _required_scenarios(languages)
-            if (benchmark, scenario) not in seen_scenarios
+            f"{required.benchmark} / {required.scenario}"
+            for required in _required_scenarios(languages)
+            if required not in seen_scenarios
         )
     else:
         missing = []
@@ -576,9 +626,9 @@ def evaluate_attempts(
         key=lambda item: (
             item.language,
             item.benchmark_label,
-            item.mode,
+            REQUIRED_MODES.index(item.mode),
             item.scenario,
-            item.baseline,
+            item.baseline.to_wire(),
         ),
     )
     return GuardReport(
@@ -855,17 +905,46 @@ def format_final_status(report: GuardReport) -> str:
     return "PERF GUARD FAILED: no benchmark rows were parsed."
 
 
-_distribution = perf_distribution.distribution
-
-
-def _status_distributions(
-    status: ScenarioStatus,
-) -> dict[str, dict[str, float | int]]:
-    return perf_distribution.status_distributions(status)
-
-
 def format_distribution_report(report: GuardReport) -> str:
     return perf_distribution.format_markdown(report.statuses)
+
+
+def _status_summary(report: GuardReport, status: ScenarioStatus) -> StatusSummary:
+    return StatusSummary(
+        passed=report.status_passed(status),
+        benchmark=status.key.benchmark,
+        benchmark_label=status.benchmark_label,
+        language=status.language,
+        mode=status.mode,
+        scenario=status.scenario,
+        baseline=status.baseline,
+        baseline_label=status.baseline_label,
+        threshold=status.threshold,
+        reference_baseline_seconds=status.reference_baseline_seconds,
+        hit_budget_seconds=status.hit_budget_seconds,
+        best_ratio=status.best_ratio,
+        best_attempt=status.best_attempt,
+        attempts_seen=status.attempts_seen,
+        samples=[
+            SampleSummary(
+                attempt=sample.attempt,
+                ratio=sample.ratio,
+                floor=status.floor_for(sample),
+                zccache_seconds=sample.zccache_seconds,
+                baseline_seconds=sample.baseline_seconds,
+                attempt_json=f"attempt-{sample.attempt}.json",
+                raw_log=(
+                    f"attempt-{sample.attempt}.log"
+                    if report.require_all_attempts
+                    else None
+                ),
+            )
+            for sample in status.samples
+        ],
+        distributions=(
+            perf_distribution.status_distributions(status) if status.samples else None
+        ),
+    )
 
 
 def format_report_json(
@@ -876,94 +955,62 @@ def format_report_json(
     *,
     cold_bare_threshold: float = DEFAULT_COLD_BARE_THRESHOLD,
     cold_sccache_threshold: float = DEFAULT_COLD_SCCACHE_THRESHOLD,
-    metadata: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    payload = {
-        "schema_version": 2,
-        "passed": report.passed,
-        "attempt_policy": (
-            "all-required" if report.require_all_attempts else "best-passing"
-        ),
-        "languages": list(languages),
-        "thresholds": {
-            "bare": bare_threshold,
-            "sccache": sccache_threshold,
-            "cold_bare": cold_bare_threshold,
-            "cold_sccache": cold_sccache_threshold,
-        },
-        "attempt_count": report.attempt_count,
-        "command_failures": report.command_failures,
-        "missing_requirements": report.missing_requirements,
-        "statuses": [
-            {
-                "passed": report.status_passed(status),
-                "benchmark": status.key.benchmark,
-                "benchmark_label": status.benchmark_label,
-                "language": status.language,
-                "mode": status.mode,
-                "scenario": status.scenario,
-                "baseline": status.baseline,
-                "baseline_label": status.baseline_label,
-                "threshold": status.threshold,
-                "reference_baseline_seconds": status.reference_baseline_seconds,
-                "hit_budget_seconds": status.hit_budget_seconds,
-                "best_ratio": status.best_ratio,
-                "best_attempt": status.best_attempt,
-                "attempts_seen": status.attempts_seen,
-                "samples": [
-                    {
-                        "attempt": sample.attempt,
-                        "ratio": sample.ratio,
-                        "floor": status.floor_for(sample),
-                        "zccache_seconds": sample.zccache_seconds,
-                        "baseline_seconds": sample.baseline_seconds,
-                        "attempt_json": f"attempt-{sample.attempt}.json",
-                        "raw_log": f"attempt-{sample.attempt}.log"
-                        if report.require_all_attempts
-                        else None,
-                    }
-                    for sample in status.samples
-                ],
-                "distributions": (
-                    _status_distributions(status) if status.samples else None
-                ),
-            }
-            for status in report.statuses
-        ],
-    }
-    if metadata is not None:
-        payload["metadata"] = metadata
-    return payload
-
-
-def _write_json(path: Path, payload: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    metadata: RunMetadata | None = None,
+) -> str:
+    """The text of `perf-guard-summary.json`."""
+    return dump_record(
+        GuardSummary(
+            schema_version=2,
+            passed=report.passed,
+            attempt_policy=(
+                AttemptPolicy.ALL_REQUIRED
+                if report.require_all_attempts
+                else AttemptPolicy.BEST_PASSING
+            ),
+            languages=list(languages),
+            thresholds=ThresholdSummary(
+                bare=bare_threshold,
+                sccache=sccache_threshold,
+                cold_bare=cold_bare_threshold,
+                cold_sccache=cold_sccache_threshold,
+            ),
+            attempt_count=report.attempt_count,
+            command_failures=report.command_failures,
+            missing_requirements=report.missing_requirements,
+            statuses=[_status_summary(report, status) for status in report.statuses],
+            metadata=metadata,
+        )
     )
+
+
+def _write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
 
 
 def write_attempt_json(
     output_dir: Path,
     attempt: int,
-    rows: list[dict[str, Any]],
+    rows: list[TableRow],
     returncode: int | None,
     *,
-    source: str,
+    source: AttemptSource,
     language: str | None = None,
 ) -> None:
-    _write_json(
+    _write_text(
         output_dir / f"attempt-{attempt}.json",
-        {
-            "schema_version": 1,
-            "attempt": attempt,
-            "recorded_at_unix_ns": time.time_ns(),
-            "source": source,
-            "language": language,
-            "returncode": returncode,
-            "row_count": len(rows),
-            "rows": rows,
-        },
+        dump_record(
+            AttemptRecord(
+                schema_version=1,
+                attempt=attempt,
+                recorded_at_unix_ns=time.time_ns(),
+                source=source,
+                language=language,
+                returncode=returncode,
+                row_count=len(rows),
+                rows=rows,
+            )
+        ),
     )
 
 
@@ -976,9 +1023,9 @@ def write_report_json(
     *,
     cold_bare_threshold: float = DEFAULT_COLD_BARE_THRESHOLD,
     cold_sccache_threshold: float = DEFAULT_COLD_SCCACHE_THRESHOLD,
-    metadata: dict[str, Any] | None = None,
+    metadata: RunMetadata | None = None,
 ) -> None:
-    _write_json(
+    _write_text(
         output_dir / "perf-guard-summary.json",
         format_report_json(
             report,
@@ -1005,25 +1052,25 @@ def _append_step_summary(markdown: str) -> None:
         handle.write(markdown)
 
 
-def parse_attempt_log(text: str) -> list[dict[str, Any]]:
+def parse_attempt_log(text: str) -> list[TableRow]:
     """Parse one benchmark attempt's output into guard rows."""
     return perf_precision.apply_metric_precision(
         benchmark_stats.parse_benchmark_log(text), text
     )
 
 
-def parse_runner_identity(text: str) -> list[dict[str, Any]]:
+def parse_runner_identity(text: str) -> list[runner_identity.RunnerIdentity]:
     """Parse the runner-identity block(s) from a Perf Guard job log (#1861)."""
     return runner_identity.parse_runner_identity(text)
 
 
-def _load_input_log(path: Path) -> list[list[dict[str, Any]]]:
+def _load_input_log(path: Path) -> list[list[TableRow]]:
     text = path.read_text(encoding="utf-8")
     return [parse_attempt_log(text)]
 
 
-def collect_run_metadata(command: list[str]) -> dict[str, Any]:
-    metadata: dict[str, Any] = dict(benchmark_stats.collect_metadata())
+def collect_run_metadata(command: list[str]) -> RunMetadata:
+    benchmark = benchmark_stats.collect_metadata()
     dirty = subprocess.run(
         ["git", "status", "--porcelain"],
         cwd=REPO_ROOT,
@@ -1033,9 +1080,11 @@ def collect_run_metadata(command: list[str]) -> dict[str, Any]:
         errors="replace",
         check=False,
     )
-    metadata["dirty"] = dirty.returncode != 0 or bool(dirty.stdout.strip())
-    metadata["command"] = command
-    return metadata
+    return RunMetadata(
+        benchmark=benchmark,
+        dirty=dirty.returncode != 0 or bool(dirty.stdout.strip()),
+        command=command,
+    )
 
 
 def _run_attempts(
@@ -1052,24 +1101,29 @@ def _run_attempts(
     require_coverage: bool = True,
     collect_all_attempts: bool = False,
     apply_warm_ratchet: bool = False,
-) -> tuple[list[list[dict[str, Any]]], list[int]]:
-    parsed_attempts: list[list[dict[str, Any]]] = []
+) -> AttemptRuns:
+    parsed_attempts: list[list[TableRow]] = []
     command_failures: list[int] = []
 
     for attempt in range(1, attempts + 1):
         log_path = output_dir / f"attempt-{attempt}.log"
         print(f"=== Perf guard attempt {attempt}/{attempts} ===")
-        returncode, output = run_benchmarks_once(
+        run = run_benchmarks_once(
             log_path, benchmark_language, benchmark_binary, test_name
         )
-        rows = parse_attempt_log(output)
+        returncode = run.returncode
+        rows = parse_attempt_log(run.output)
         parsed_attempts.append(rows)
         write_attempt_json(
             output_dir,
             attempt,
             rows,
             returncode,
-            source="benchmark-binary" if benchmark_binary else "benchmark-run",
+            source=(
+                AttemptSource.BENCHMARK_BINARY
+                if benchmark_binary
+                else AttemptSource.BENCHMARK_RUN
+            ),
             language=benchmark_language,
         )
         if returncode != 0:
@@ -1091,7 +1145,7 @@ def _run_attempts(
         if not collect_all_attempts and returncode == 0 and interim.passed:
             break
 
-    return parsed_attempts, command_failures
+    return AttemptRuns(parsed_attempts, command_failures)
 
 
 def main() -> int:
@@ -1197,12 +1251,12 @@ def main() -> int:
             1,
             attempts[0],
             None,
-            source="input-log",
+            source=AttemptSource.INPUT_LOG,
             language=args.language,
         )
         command_failures: list[int] = []
     else:
-        attempts, command_failures = _run_attempts(
+        runs = _run_attempts(
             args.output_dir,
             args.attempts,
             args.bare_threshold,
@@ -1217,6 +1271,7 @@ def main() -> int:
             collect_all_attempts=args.collect_all_attempts,
             apply_warm_ratchet=True,
         )
+        attempts, command_failures = runs.rows, runs.command_failures
 
     report = evaluate_attempts(
         attempts,

@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from ci import lint
+from ci.lint_records import DylintPass
 
 
 def test_single_soldr_lint_job_replaces_sharded_dylint_and_clippy_jobs():
@@ -49,7 +50,7 @@ def test_ci_lint_job_installs_targets_for_every_os_and_proves_fixture():
     assert "soldr lint --check" in job
     cargo = (lint.SCRIPT_DIR / "Cargo.toml").read_text(encoding="utf-8")
     assert '"--ci-extras"' in cargo
-    extras = [shlex.join(cmd) for _, cmd in lint.CI_EXTRAS]
+    extras = [shlex.join(extra.argv) for extra in lint.CI_EXTRAS]
     assert any("--dylint-fixture" in extra for extra in extras)
 
 
@@ -214,7 +215,9 @@ def test_split_dylint_passes_preserve_every_os_and_product_check(
 
     monkeypatch.setattr(lint.subprocess, "run", fake_run)
     monkeypatch.setattr(lint, "dylint_product_pass", product)
-    assert lint.lint_dylint_only(pass_name) == (0 if pass_name == "default" else 7)
+    assert lint.lint_dylint_only(DylintPass(pass_name)) == (
+        0 if pass_name == "default" else 7
+    )
     analyses = [c for c in calls if "--all" in c and "list" not in c]
     targets = [
         c[c.index("--target") + 1] if "--target" in c else None for c in analyses
@@ -246,7 +249,7 @@ def test_dylint_cli_selects_the_requested_pass(monkeypatch, pass_name):
         lint, "lint_dylint_only", lambda selected: calls.append(selected) or 7
     )
     assert lint.main() == 7
-    assert calls == [pass_name]
+    assert calls == [DylintPass(pass_name)]
 
 
 def test_dylint_command_keeps_the_plugin_subcommand(monkeypatch):
@@ -313,7 +316,7 @@ def test_cross_pass_leaves_the_host_pass_to_soldr_lint(monkeypatch):
     monkeypatch.setattr(
         lint, "dylint_product_pass", lambda *_: pytest.fail("product ran")
     )
-    assert lint.lint_dylint_only("cross") == 0
+    assert lint.lint_dylint_only(DylintPass.CROSS) == 0
     analyses = [c for c in calls if "--all" in c]
     assert [c[c.index("--target") + 1] for c in analyses] == [
         "x86_64-pc-windows-msvc",

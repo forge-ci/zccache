@@ -22,6 +22,7 @@ import tomllib
 import urllib.error
 import urllib.request
 import zipfile
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -113,7 +114,25 @@ def run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[Any]:
     return subprocess.run(cmd, check=True, **kwargs)
 
 
-def read_project_meta() -> tuple[str, str, str, str, str]:
+@dataclass(frozen=True, slots=True)
+class ProjectMeta:
+    name: str
+    version: str
+    summary: str
+    requires_python: str
+    readme: str
+
+
+@dataclass(frozen=True, slots=True)
+class RecordRow:
+    """One file entry of a wheel's `RECORD`."""
+
+    path: str
+    digest: str
+    size: int
+
+
+def read_project_meta() -> ProjectMeta:
     with open(ROOT / "pyproject.toml", "rb") as f:
         data = tomllib.load(f)
     project = data["project"]
@@ -127,12 +146,12 @@ def read_project_meta() -> tuple[str, str, str, str, str]:
         )
         if readme_path.exists():
             readme = readme_path.read_text(encoding="utf-8")
-    return (
-        project["name"],
-        read_workspace_version(),
-        project.get("description", ""),
-        project.get("requires-python", ">=3.9"),
-        readme,
+    return ProjectMeta(
+        name=project["name"],
+        version=read_workspace_version(),
+        summary=project.get("description", ""),
+        requires_python=project.get("requires-python", ">=3.9"),
+        readme=readme,
     )
 
 
@@ -308,11 +327,7 @@ def organize_downloaded_artifacts(artifacts_root: Path) -> None:
 
 
 def build_wheel(
-    name: str,
-    version: str,
-    summary: str,
-    requires_python: str,
-    readme: str,
+    meta: ProjectMeta,
     platform_subdir: str,
     plat_tags: list[str],
 ) -> Path | None:
@@ -325,7 +340,8 @@ def build_wheel(
     if not binaries:
         return None
 
-    name_norm = name.replace("-", "_")
+    version = meta.version
+    name_norm = meta.name.replace("-", "_")
     tag_plat = ".".join(plat_tags)
     wheel_filename = f"{name_norm}-{version}-py3-none-{tag_plat}.whl"
     data_dir = f"{name_norm}-{version}.data"
@@ -333,13 +349,13 @@ def build_wheel(
 
     metadata = (
         "Metadata-Version: 2.1\n"
-        f"Name: {name}\n"
+        f"Name: {meta.name}\n"
         f"Version: {version}\n"
-        f"Summary: {summary}\n"
-        f"Requires-Python: {requires_python}\n"
+        f"Summary: {meta.summary}\n"
+        f"Requires-Python: {meta.requires_python}\n"
     )
-    if readme:
-        metadata += f"Description-Content-Type: text/markdown\n\n{readme}\n"
+    if meta.readme:
+        metadata += f"Description-Content-Type: text/markdown\n\n{meta.readme}\n"
 
     wheel_meta = "Wheel-Version: 1.0\nGenerator: zccache-release-workflow\nRoot-Is-Purelib: false\n"
     for plat_tag in plat_tags:
@@ -358,7 +374,7 @@ def build_wheel(
 
     WHEEL_DIR.mkdir(parents=True, exist_ok=True)
     wheel_path = WHEEL_DIR / wheel_filename
-    record_rows: list[tuple[str, str, int]] = []
+    record_rows: list[RecordRow] = []
 
     with zipfile.ZipFile(wheel_path, "w", zipfile.ZIP_DEFLATED) as whl:
         for binary in binaries:
@@ -369,7 +385,7 @@ def build_wheel(
             info.external_attr = exec_perms << 16
             info.compress_type = zipfile.ZIP_DEFLATED
             whl.writestr(info, data)
-            record_rows.append((arcname, record_hash(data), len(data)))
+            record_rows.append(RecordRow(arcname, record_hash(data), len(data)))
 
         source_root = ROOT / "python"
         for source in sorted(source_root.rglob("*")):
@@ -378,7 +394,7 @@ def build_wheel(
             rel = source.relative_to(source_root).as_posix()
             data = source.read_bytes()
             whl.writestr(rel, data)
-            record_rows.append((rel, record_hash(data), len(data)))
+            record_rows.append(RecordRow(rel, record_hash(data), len(data)))
 
         if native_root.exists():
             for native in sorted(native_root.rglob("*")):
@@ -387,24 +403,28 @@ def build_wheel(
                 rel = native.relative_to(native_root).as_posix()
                 data = native.read_bytes()
                 whl.writestr(rel, data)
-                record_rows.append((rel, record_hash(data), len(data)))
+                record_rows.append(RecordRow(rel, record_hash(data), len(data)))
 
         metadata_bytes = metadata.encode()
         whl.writestr(f"{dist_info}/METADATA", metadata_bytes)
         record_rows.append(
-            (f"{dist_info}/METADATA", record_hash(metadata_bytes), len(metadata_bytes))
+            RecordRow(
+                f"{dist_info}/METADATA",
+                record_hash(metadata_bytes),
+                len(metadata_bytes),
+            )
         )
 
         wheel_bytes = wheel_meta.encode()
         whl.writestr(f"{dist_info}/WHEEL", wheel_bytes)
         record_rows.append(
-            (f"{dist_info}/WHEEL", record_hash(wheel_bytes), len(wheel_bytes))
+            RecordRow(f"{dist_info}/WHEEL", record_hash(wheel_bytes), len(wheel_bytes))
         )
 
         buf = io.StringIO()
         writer = csv.writer(buf, lineterminator="\n")
         for row in record_rows:
-            writer.writerow(row)
+            writer.writerow((row.path, row.digest, row.size))
         writer.writerow((f"{dist_info}/RECORD", "", ""))
         whl.writestr(f"{dist_info}/RECORD", buf.getvalue().encode())
 
@@ -563,22 +583,14 @@ def _normalized_host_arch() -> str:
     }.get(machine, machine)
 
 
-def build_all_wheels(
-    name: str,
-    version: str,
-    summary: str,
-    requires_python: str,
-    readme: str,
-) -> list[Path]:
+def build_all_wheels(meta: ProjectMeta) -> list[Path]:
     if WHEEL_DIR.exists():
         shutil.rmtree(WHEEL_DIR)
 
     wheels: list[Path] = []
     missing_platforms: list[str] = []
     for subdir, plat_tags in PLATFORMS.items():
-        wheel = build_wheel(
-            name, version, summary, requires_python, readme, subdir, plat_tags
-        )
+        wheel = build_wheel(meta, subdir, plat_tags)
         if wheel is None:
             missing_platforms.append(subdir)
         else:
@@ -646,10 +658,10 @@ def publish_rust_crates(version: str, existing_crates: set[str] | None = None) -
 
 
 def command_check_registries(_args: argparse.Namespace | None = None) -> None:
-    name, version, *_rest = read_project_meta()
-    pypi_files = check_pypi_version(name, version)
-    expected_pypi_files = expected_pypi_filenames(name, version)
-    existing_crates = check_crates_versions(version)
+    meta = read_project_meta()
+    pypi_files = check_pypi_version(meta.name, meta.version)
+    expected_pypi_files = expected_pypi_filenames(meta.name, meta.version)
+    existing_crates = check_crates_versions(meta.version)
     pypi_complete = expected_pypi_files.issubset(pypi_files)
     crates_complete = len(existing_crates) == len(RUST_PUBLISH_ORDER)
     write_github_output(
@@ -672,9 +684,9 @@ def command_build_wheels(args: argparse.Namespace) -> None:
     if not artifacts_root.is_dir():
         raise SystemExit(f"ERROR: artifact directory does not exist: {artifacts_root}")
 
-    name, version, summary, requires_python, readme = read_project_meta()
+    meta = read_project_meta()
     organize_downloaded_artifacts(artifacts_root)
-    build_all_wheels(name, version, summary, requires_python, readme)
+    build_all_wheels(meta)
 
 
 def command_publish_crates(_: argparse.Namespace) -> None:

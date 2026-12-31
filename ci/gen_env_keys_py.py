@@ -53,28 +53,47 @@ class EnvKey(Enum):
 LINE_LENGTH = 88
 
 
-def registry_entries(source: str) -> list[tuple[str, str]]:
+@dataclass(frozen=True, slots=True)
+class RegistryEntry:
+    """One `env_keys!` row: the Rust variant and the variable it names."""
+
+    symbol: str
+    name: str
+
+
+@dataclass(frozen=True, slots=True)
+class BooleanPolicy:
+    """One `env_policy.rs` declaration."""
+
+    default_on: bool
+    help: str
+
+
+def registry_entries(source: str) -> list[RegistryEntry]:
     start = source.index("env_keys! {")
     end = source.index("\n}\n", start)
-    return sorted(ENTRY.findall(source[start:end]), key=lambda pair: pair[1])
+    return sorted(
+        (RegistryEntry(*row) for row in ENTRY.findall(source[start:end])),
+        key=lambda entry: entry.name,
+    )
 
 
 def registry_names(source: str) -> list[str]:
-    return [name for _, name in registry_entries(source)]
+    return [entry.name for entry in registry_entries(source)]
 
 
-def _policy_metadata(policy_source: str) -> dict[str, tuple[str, str]]:
+def _policy_metadata(policy_source: str) -> dict[str, BooleanPolicy]:
     const_map: dict[str, str] = {
         "COLOCATE_ENV": "ZCCACHE_COLOCATE",
         "QUIET_ENV": "ZCCACHE_QUIET",
     }
     for const_name, env_name in POLICY_CONST_RE.findall(policy_source):
         const_map[const_name] = env_name
-    meta: dict[str, tuple[str, str]] = {}
+    meta: dict[str, BooleanPolicy] = {}
     for const_name, kind, help_text in POLICY_DECL_RE.findall(policy_source):
         env_name = const_map.get(const_name)
         if env_name:
-            meta[env_name] = (kind, help_text)
+            meta[env_name] = BooleanPolicy(kind == "DefaultOnBoolean", help_text)
     return meta
 
 
@@ -117,10 +136,15 @@ class Visibility(Enum):
     PUBLIC = "public"
 
 
-class ShellKeyWire(TypedDict):
-    """A docs/env.json entry; the keys match `_classify_key`."""
+class Owner(Enum):
+    OWNED = "owned"
+    FOREIGN = "foreign"
 
-    default: None
+
+class DeclarationWire(TypedDict):
+    """A docs/env.json entry."""
+
+    default: bool | None
     help: str
     kind: str
     name: str
@@ -130,7 +154,32 @@ class ShellKeyWire(TypedDict):
     visibility: str
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
+class Declaration:
+    """One documented key. `symbol` is empty for a key outside the registry."""
+
+    name: str
+    kind: KeyKind
+    visibility: Visibility
+    help: str
+    owner: Owner = Owner.OWNED
+    symbol: str = ""
+    default: bool | None = None
+
+    def to_wire(self) -> DeclarationWire:
+        return {
+            "default": self.default,
+            "help": self.help,
+            "kind": self.kind.value,
+            "name": self.name,
+            "owner": self.owner.value,
+            "symbol": self.symbol,
+            "type": self.kind.value,
+            "visibility": self.visibility.value,
+        }
+
+
+@dataclass(frozen=True, slots=True)
 class ShellKey:
     """An owned key that only shell, PowerShell, Docker or workflow code uses."""
 
@@ -139,17 +188,8 @@ class ShellKey:
     visibility: Visibility
     help: str
 
-    def to_wire(self) -> ShellKeyWire:
-        return {
-            "default": None,
-            "help": self.help,
-            "kind": self.kind.value,
-            "name": self.name,
-            "owner": "owned",
-            "symbol": "",
-            "type": self.kind.value,
-            "visibility": self.visibility.value,
-        }
+    def declaration(self) -> Declaration:
+        return Declaration(self.name, self.kind, self.visibility, self.help)
 
 
 # Neither Rust nor Python reads these, so they are not `EnvKey` variants. They
@@ -224,22 +264,23 @@ GEN_035_NAME = re.compile(r"[A-Z][A-Z0-9_]+")
 
 
 def _classify_key(
-    symbol: str, name: str, policy: dict[str, tuple[str, str]]
-) -> dict[str, object]:
-    owner = "owned" if name.startswith("ZCCACHE_") else "foreign"
+    entry: RegistryEntry, policy: dict[str, BooleanPolicy]
+) -> Declaration:
+    name = entry.name
+    owner = Owner.OWNED if name.startswith("ZCCACHE_") else Owner.FOREIGN
     if name == "ZCCACHE_" or name.startswith(_INTERNAL_PREFIXES):
-        visibility = "internal"
-    elif owner == "owned":
-        visibility = "public"
+        visibility = Visibility.INTERNAL
+    elif owner is Owner.OWNED:
+        visibility = Visibility.PUBLIC
     else:
-        visibility = "internal"
+        visibility = Visibility.INTERNAL
 
     policy_info = policy.get(name)
-    default: object = None
+    default: bool | None = None
     if policy_info is not None:
-        policy_kind, help_text = policy_info
-        kind = "boolean"
-        default = policy_kind == "DefaultOnBoolean"
+        help_text = policy_info.help
+        kind = KeyKind.BOOLEAN
+        default = policy_info.default_on
     else:
         if name.endswith(
             ("_DIR", "_ROOT", "_FILE", "_PATH", "_HOME", "_WORKSPACE", "_BIN")
@@ -253,7 +294,7 @@ def _classify_key(
             "OUT_DIR",
             "VIRTUAL_ENV",
         }:
-            kind = "path"
+            kind = KeyKind.PATH
         elif name.endswith(
             (
                 "_MS",
@@ -275,7 +316,7 @@ def _classify_key(
                 "_PER_JOB",
             )
         ):
-            kind = "integer"
+            kind = KeyKind.INTEGER
         elif name.endswith(
             (
                 "_DISABLE",
@@ -318,41 +359,42 @@ def _classify_key(
             "ZCCACHE_DISABLE_MTIME_FLOOR",
             "ZCCACHE_LINT_SKIP_EXTRA",
         }:
-            kind = "boolean"
+            kind = KeyKind.BOOLEAN
         else:
-            kind = "string"
+            kind = KeyKind.STRING
         help_text = (
             f"zccache environment variable `{name}`."
-            if owner == "owned"
+            if owner is Owner.OWNED
             else f"Foreign environment variable `{name}` read from or passed to child processes."
         )
 
-    return {
-        "default": default,
-        "help": help_text,
-        "kind": kind,
-        "name": name,
-        "owner": owner,
-        "symbol": symbol,
-        "type": kind,
-        "visibility": visibility,
-    }
+    return Declaration(
+        name=name,
+        kind=kind,
+        visibility=visibility,
+        help=help_text,
+        owner=owner,
+        symbol=entry.symbol,
+        default=default,
+    )
 
 
 def render_env_json(registry_source: str, policy_source: str) -> str:
     """Render GEN-035 `docs/env.json` from `env_key.rs`, `env_policy.rs` and SHELL_KEYS."""
     policy = _policy_metadata(policy_source)
     registered = registry_entries(registry_source)
-    both = sorted({key.name for key in SHELL_KEYS} & {name for _, name in registered})
+    both = sorted(
+        {key.name for key in SHELL_KEYS} & {entry.name for entry in registered}
+    )
     if both:
         raise ValueError(f"remove from SHELL_KEYS, now in env_key.rs: {both}")
-    typed = [
-        (name, _classify_key(symbol, name, policy))
-        for symbol, name in registered
-        if GEN_035_NAME.fullmatch(name)
+    declared = [
+        _classify_key(entry, policy)
+        for entry in registered
+        if GEN_035_NAME.fullmatch(entry.name)
     ]
-    shell = [(key.name, key.to_wire()) for key in SHELL_KEYS]
-    entries = [entry for _, entry in sorted([*typed, *shell], key=lambda pair: pair[0])]
+    declared.extend(key.declaration() for key in SHELL_KEYS)
+    entries = [item.to_wire() for item in sorted(declared, key=lambda item: item.name)]
     return json.dumps({"keys": entries}, indent=2, sort_keys=True) + "\n"
 
 

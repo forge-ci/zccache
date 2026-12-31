@@ -60,6 +60,8 @@ LEASE = ".lease"
 WARM = ".warm"
 STATE_FILE = "forge-node-cache-slot"
 FALLBACK_STATE_FILE = "forge-host-ci-fallback"
+# Mount types that keep file data in memory, so nothing persists there.
+RAM_FILESYSTEMS = frozenset({"tmpfs", "ramfs"})
 DYLINT_ATTACHED = "forge-node-cache-dylint-attached"
 DYLINT_TREES = ("libraries", "target")
 # soldr#4442: workspace-relative staging root so @actions/cache hashes one
@@ -227,7 +229,7 @@ def _workspace_domain(
     for base in dict.fromkeys(candidates):
         domain = base.resolve() / ".soldr-host-ci" / target
         fstype = _mount_fstype(domain)
-        if fstype in {"tmpfs", "ramfs"}:
+        if fstype in RAM_FILESYSTEMS:
             print(f"node cache: skipping {domain} on {fstype}")
             continue
         if domain.is_symlink() or domain.parent.is_symlink():

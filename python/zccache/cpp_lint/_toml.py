@@ -16,7 +16,6 @@ across the boundary.
 from __future__ import annotations
 
 import sys
-from collections.abc import Mapping
 from pathlib import Path
 from typing import TypeAlias, TypedDict, cast
 
@@ -207,7 +206,7 @@ def _to_toml_str(payload: LintInputPayload) -> str:
     return _stdlib_toml_dumps(payload)
 
 
-def _stdlib_toml_dumps(payload: Mapping[str, object]) -> str:
+def _stdlib_toml_dumps(payload: LintInputPayload) -> str:
     """Minimal TOML writer covering the shape `dump_lint_input_toml` emits.
 
     Limited to the constructs we actually use:
@@ -221,19 +220,23 @@ def _stdlib_toml_dumps(payload: Mapping[str, object]) -> str:
     dep on tomli_w.
     """
     out: list[str] = []
-    array_blocks: list[tuple[str, list[Mapping[str, object]]]] = []
+    # Top-level keys must precede the first `[[table]]` header.
     for key, value in payload.items():
-        if isinstance(value, list) and value and isinstance(value[0], dict):
-            array_blocks.append((key, value))
+        if not _is_table_array(value):
+            out.append(f"{_toml_key(key)} = {_toml_value(value)}")
+    for key, value in payload.items():
+        if not isinstance(value, list) or not _is_table_array(value):
             continue
-        out.append(f"{_toml_key(key)} = {_toml_value(value)}")
-    for name, items in array_blocks:
-        for item in items:
+        for item in value:
             out.append("")
-            out.append(f"[[{_toml_key(name)}]]")
+            out.append(f"[[{_toml_key(key)}]]")
             for k, v in item.items():
                 out.append(f"{_toml_key(k)} = {_toml_value(v)}")
     return "\n".join(out) + ("\n" if out else "")
+
+
+def _is_table_array(value: object) -> bool:
+    return isinstance(value, list) and bool(value) and isinstance(value[0], dict)
 
 
 def _toml_key(key: str) -> str:
