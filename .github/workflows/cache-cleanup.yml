@@ -9,7 +9,7 @@ name: Cache Cleanup
 # release-and-cascade work. It runs before cache-budget.yml so stale
 # per-commit generations are retired before the budget check. It does not run
 # directly from push or pull-request events, where cache saves could race with
-# pruning. A code push is handled after Integration completes. That delayed
+# pruning. A code push is handled after CI completes. That delayed
 # delivery follows the current main head (not the triggering SHA), waits for
 # its exact pre-prune and producer cycle, and restarts if main advances. That
 # check runs in a separate quick-label job (#2410) that fits the lane's 120 s
@@ -38,7 +38,8 @@ on:
         required: true
         default: true
   workflow_run:
-    workflows: [Integration]
+    workflows: [CI]
+    branches: [main]
     types: [completed]
 
 # Serialize main cleanups so scheduled, manual, and producer-completion runs
@@ -101,7 +102,7 @@ jobs:
   # lane allows 120 s and 256 MiB, so this is a few `gh api` calls with no
   # checkout and no node action. Worst case: 3 checks x 3 calls x 5 s, plus
   # 2 x 15 s of sleep, is 75 s. When main is not settled it succeeds without
-  # `ready` and the next trigger (Integration completion, schedule) retries.
+  # `ready` and the next trigger (CI completion, schedule) retries.
   wait-for-main-settled:
     name: Wait for current main producer cycle
     needs: [plan]
@@ -120,7 +121,7 @@ jobs:
       # is settled too: refusing there deadlocked main whenever the inventory
       # alone was over the forecast target (#1875), because this cleanup is
       # the run that shrinks it. The 30 s quiet window covers run updates that
-      # lag the Integration completion event.
+      # lag the CI completion event.
       - name: Check that current main's producer cycle has settled
         id: producer-barrier
         env:

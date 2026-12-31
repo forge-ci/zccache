@@ -2,12 +2,8 @@ name: Benchmark - zccache vs sccache vs bare
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - "action.yml"
-      - "action/**"
-      - ".github/workflows/bench-action.yml"
+  schedule:
+    - cron: "13 9 * * *"
 
 permissions:
   contents: read
@@ -369,6 +365,8 @@ jobs:
         run: |
           echo "## Benchmark: \`cargo build -p zccache\` on ubuntu-24.04" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "Commit: $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
           echo "| Scenario | Bare | sccache | zccache | zccache vs sccache | zccache vs bare |" >> "$GITHUB_STEP_SUMMARY"
           echo "|---|---|---|---|---|---|" >> "$GITHUB_STEP_SUMMARY"
 
@@ -432,7 +430,7 @@ jobs:
           echo ""
           echo "| **Cached target (2nd CI run)** | — | — | **${CACHED}ms** | — | — |" >> "$GITHUB_STEP_SUMMARY"
 
-  # Push/schedule-only gate (too slow for the merge queue): report a red main
+  # Report a failed nightly run on main
   # to a `main-red` tracking issue instead of reddening it silently.
   main-red-notify:
     name: Main red notifier
