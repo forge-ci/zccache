@@ -12,6 +12,10 @@ struct CountingHostPolicy {
 }
 
 impl HostAdmissionClassifier for CountingHostPolicy {
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "the test double checks its input"
+    )]
     fn requires_exclusive(
         &self,
         request: &HostCompilerRequest<'_>,

@@ -195,6 +195,10 @@ impl EmbeddedDaemon {
         if let Some(rx) = self.index_writer_rx.take() {
             let store = Arc::clone(&self.state.artifact_store);
             let shutdown = Arc::clone(&self.state.index_writer_shutdown);
+            #[expect(
+                clippy::expect_used,
+                reason = "startup owns the cache root lock before launching the writer"
+            )]
             let root = self
                 .state
                 .cache_root_lock
