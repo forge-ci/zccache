@@ -204,7 +204,7 @@ jobs:
           SOLDR_TARGET_BLOCK_FREE_GB: "2"
         run: |
           set -euo pipefail
-          export NEXTEST_TEST_THREADS="${ZCCACHE_LOCAL_TEST_THREADS:-num-cpus}"
+          export NEXTEST_TEST_THREADS=num-cpus
           unset ZCCACHE_CACHE_DIR
           export PATH="$PCH_TEST_TOOLS:$PATH"
           clang++ --version
@@ -219,9 +219,8 @@ jobs:
           SOLDR_TARGET_BLOCK_FREE_GB: "2"
         run: |
           set +e
-          # The local Bosn run caps concurrency using host load. On GitHub,
-          # use the whole runner. Timing-sensitive cases still reserve every slot.
-          export NEXTEST_TEST_THREADS="${ZCCACHE_LOCAL_TEST_THREADS:-num-cpus}"
+          # Use the whole runner. Timing-sensitive cases still reserve every slot.
+          export NEXTEST_TEST_THREADS=num-cpus
           unset ZCCACHE_CACHE_DIR
           echo "Using isolated test SOLDR_CACHE_DIR=$SOLDR_CACHE_DIR"
           start=$SECONDS

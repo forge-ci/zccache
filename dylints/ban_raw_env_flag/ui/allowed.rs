@@ -42,7 +42,7 @@ fn sentinel(value: &str) -> bool {
 
 // Environment reads compared with non-boolean strings are enum-like modes.
 fn env_mode() -> bool {
-    std::env::var("MODE").is_ok_and(|value| value == "fast")
+    std::env::var("MODE").is_ok_and(|value| value == "fast") // ci-lint: allow GEN-035 lint fixture
 }
 
 fn main() {}

@@ -161,6 +161,12 @@ extra = [
         "uvx", "--from", "git+https://github.com/forge-ci/ci.yml@67cde9f3d0ad120b6a2dc6f191821225577aee84",
         "--with", "pyyaml", "ci-lint", "py", "lint", "--root", ".", "--baseline", "ci/py-lint-baseline.json",
     ],
+    # GEN-035 (#2565): every `ZCCACHE_*` key in workflows, shell, Python and
+    # Rust must be declared in docs/env.json (`[env]` in ci.toml).
+    [
+        "uvx", "--from", "git+https://github.com/forge-ci/ci.yml@67cde9f3d0ad120b6a2dc6f191821225577aee84",
+        "--with", "pyyaml", "ci-lint", "env-registry",
+    ],
     [
         "uv",
         "run",

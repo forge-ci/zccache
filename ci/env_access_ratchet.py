@@ -171,9 +171,9 @@ def python_count(source: str) -> int:
 # Pin the complete source (normalized for Git line endings). Any edit restores
 # the full raw count until the fixture is reviewed again.
 FIXTURE_SHA256 = {
-    "dylints/ban_registered_env_read/ui/disallowed.rs": "73cb825ea97f3d6e558254224c9a688fd2112990dec8b0d51c72cca7e59551bd",
-    "dylints/ban_raw_env_flag/ui/allowed.rs": "d7a6a39057ab17d2fa1ea14d14677ec84865753444d661ecc38ef1d80f33fb10",
-    "dylints/ban_raw_env_flag/ui/disallowed.rs": "8e4829aca209f341b65694cc008d3cc5322ca37049369047753679c66f8452b2",
+    "dylints/ban_registered_env_read/ui/disallowed.rs": "0bdb00016abe635e85e0736626ca11c1ffb4bfa1686de3e9d060a792542f65d4",
+    "dylints/ban_raw_env_flag/ui/allowed.rs": "cea4dc8cffb70e2faa6b786efc9e70c1429243b5f9cf464d0f6c1692c0aec395",
+    "dylints/ban_raw_env_flag/ui/disallowed.rs": "edf30e36c65da566e513f1876937e38dcee0ab1d904c333b06196695624f3233",
 }
 
 

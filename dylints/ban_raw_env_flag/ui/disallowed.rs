@@ -23,7 +23,7 @@ fn denylist(value: &str) -> bool {
 }
 
 fn env_equals_one() -> bool {
-    std::env::var("ANY_FLAG").is_ok_and(|value| value == "1")
+    std::env::var("ANY_FLAG").is_ok_and(|value| value == "1") // ci-lint: allow GEN-035 lint fixture
 }
 
 fn main() {}
