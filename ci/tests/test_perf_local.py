@@ -67,8 +67,12 @@ def test_managed_volume_create_commands_label_every_persistent_volume() -> None:
 
 
 def test_persistent_volume_budget_is_a_hard_ceiling() -> None:
-    assert not perf_local.volumes_over_budget(perf_local.VOLUME_BUDGET_BYTES)
-    assert perf_local.volumes_over_budget(perf_local.VOLUME_BUDGET_BYTES + 1)
+    assert not perf_local.volumes_over_budget(
+        perf_local.DOCKER_LIMITS.volume_budget_bytes
+    )
+    assert perf_local.volumes_over_budget(
+        perf_local.DOCKER_LIMITS.volume_budget_bytes + 1
+    )
 
 
 def test_volume_usage_command_mounts_every_managed_volume() -> None:

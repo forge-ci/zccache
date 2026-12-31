@@ -42,8 +42,6 @@ does not execute wall-clock benchmarks; it only runs deterministic tests and
 platform correctness checks.
 """
 
-from __future__ import annotations
-
 import argparse
 import json
 import re
@@ -53,6 +51,7 @@ import statistics
 import subprocess
 import sys
 import tomllib
+from dataclasses import dataclass
 from pathlib import Path
 
 from ci import typed_env as _env
@@ -96,9 +95,16 @@ MANAGED_VOLUMES = (
 )
 LABEL_PREFIX = "io.zccache.perf-local"
 BUILDER_NAME = "zccache-perf-local"
-VOLUME_BUDGET_BYTES = 80 * (1 << 30)
-MAX_MANAGED_IMAGES = 6
-MAX_BUILDKIT_RECORDS = 100
+
+
+@dataclass(frozen=True)
+class DockerLimits:
+    volume_budget_bytes: int = 80 * (1 << 30)
+    max_managed_images: int = 6
+    max_buildkit_records: int = 100
+
+
+DOCKER_LIMITS = DockerLimits()
 
 VALID_SCENARIOS = (
     "build-then-check",
@@ -288,14 +294,18 @@ def incremental_docker_gc() -> None:
     """Prune only old zccache-owned artifacts during ordinary harness use."""
     if _builder_exists():
         result = subprocess.run(
-            buildkit_prune_command(fast=buildkit_record_count() > MAX_BUILDKIT_RECORDS),
+            buildkit_prune_command(
+                fast=buildkit_record_count() > DOCKER_LIMITS.max_buildkit_records
+            ),
             capture_output=True,
             check=False,
         )
         if result.returncode != 0:
             print("[perf-local] warning: BuildKit GC failed", file=sys.stderr)
     result = subprocess.run(
-        image_prune_command(fast=managed_image_count() > MAX_MANAGED_IMAGES),
+        image_prune_command(
+            fast=managed_image_count() > DOCKER_LIMITS.max_managed_images
+        ),
         capture_output=True,
         check=False,
     )
@@ -309,7 +319,7 @@ def prepare_docker_storage() -> None:
 
 
 def volumes_over_budget(usage_bytes: int) -> bool:
-    return usage_bytes > VOLUME_BUDGET_BYTES
+    return usage_bytes > DOCKER_LIMITS.volume_budget_bytes
 
 
 def volume_usage_command() -> list[str]:

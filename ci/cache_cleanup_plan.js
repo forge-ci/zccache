@@ -28,19 +28,21 @@ const RETIRED_MAIN_PATTERNS = [
   /^setup-soldr-buildcache-v2-(?:linux|macos|windows)-(?:x64|arm64)-[0-9a-f]{16}-build-release-[a-z0-9_.-]+-[0-9a-f]{16}$/i,
 ];
 
-const LOCK_TRANSITION_TARGET_BYTES = 9_200_000_000;
-// Latest measured native-Python release cook archive was 1,093,942,322 B.
-// Reserve 1,120,000,000 B so small payload growth does not make the forecast
-// depend on that one archive being exactly repeatable.
-const NATIVE_PYTHON_F9_RESERVE_BYTES = 1_120_000_000;
-// #1885: the Integration unit store measured 1,056,628,741 B at local
-// zstd -1. Reserve its first writer even before an archive is listed.
-const INTEGRATION_BUILD_CACHE_RESERVE_BYTES = 1_200_000_000;
-// #1822: floor for what still-running older main writers can add before they
-// finish. Per-commit `zccache-<OS>-test-*-<sha>` action entries dominate at
-// about 1.6 GB per generation; the floor applies when the live inventory
-// carries no such entry to measure.
-const IN_FLIGHT_WRITER_MIN_RESERVE_BYTES = 1_600_000_000;
+const CACHE_BUDGET = Object.freeze({
+  lockTransitionTargetBytes: 9_200_000_000,
+  // Latest measured native-Python release cook archive was 1,093,942,322 B.
+  // Reserve 1,120,000,000 B so small payload growth does not make the forecast
+  // depend on that one archive being exactly repeatable.
+  nativePythonF9ReserveBytes: 1_120_000_000,
+  // #1885: the Integration unit store measured 1,056,628,741 B at local
+  // zstd -1. Reserve its first writer even before an archive is listed.
+  integrationBuildCacheReserveBytes: 1_200_000_000,
+  // #1822: floor for what still-running older main writers can add before they
+  // finish. Per-commit `zccache-<OS>-test-*-<sha>` action entries dominate at
+  // about 1.6 GB per generation; the floor applies when the live inventory
+  // carries no such entry to measure.
+  inFlightWriterMinReserveBytes: 1_600_000_000,
+});
 
 // Old-lock build-cache fallbacks deliberately retired at a lock transition.
 // #1850: selected by (os, arch) only. The toolchain digest in the key moves
@@ -623,7 +625,7 @@ function planLockTransitionPrePruneOnce(
   currentRootLockHashes,
   usageBytes,
   listedBytes,
-  targetBytes = LOCK_TRANSITION_TARGET_BYTES,
+  targetBytes = CACHE_BUDGET.lockTransitionTargetBytes,
 ) {
   const currentHashes = currentLockHashesByOs(currentRootLockHashes);
   const currentBytes = effectiveCacheBytes(usageBytes, listedBytes);
@@ -758,7 +760,7 @@ function planLockTransitionPrePruneOnce(
   // exists. Add only the reserve beyond that observed size, not a duplicate.
   const nativePythonReserve = hasCurrentNativePythonF9
     ? 0
-    : Math.max(0, NATIVE_PYTHON_F9_RESERVE_BYTES - nativePythonObservedBytes);
+    : Math.max(0, CACHE_BUDGET.nativePythonF9ReserveBytes - nativePythonObservedBytes);
   const integrationRows = forecastBuildRows.filter((cache) => {
     const parts = setupSoldrBuildCacheKeyParts(cache.key);
     return parts && parts.os === "linux" && parts.arch === "x64" &&
@@ -774,7 +776,7 @@ function planLockTransitionPrePruneOnce(
   // missing part of the measured floor, never a second replacement charge.
   const integrationReserve = hasCurrentIntegration
     ? 0
-    : Math.max(0, INTEGRATION_BUILD_CACHE_RESERVE_BYTES - integrationObservedBytes);
+    : Math.max(0, CACHE_BUDGET.integrationBuildCacheReserveBytes - integrationObservedBytes);
   const deletedCaches = [...new Map([
     ...staleCooks, ...staleRegistries, ...selectedBuilds, ...retiredBuilds, ...orphanedBuilds,
     ...supersededOtherRows, ...reseeds.stale,
@@ -841,7 +843,7 @@ function planLockTransitionPrePrune(
   currentRootLockHashes,
   usageBytes,
   listedBytes,
-  targetBytes = LOCK_TRANSITION_TARGET_BYTES,
+  targetBytes = CACHE_BUDGET.lockTransitionTargetBytes,
 ) {
   const plan = planLockTransitionPrePruneOnce(
     caches, currentRootLockHashes, usageBytes, listedBytes, targetBytes,
@@ -910,7 +912,7 @@ function inFlightWriterReserveBytes(caches) {
   }
   let reserve = 0;
   for (const bytes of largestByShape.values()) reserve += bytes;
-  return Math.max(reserve, IN_FLIGHT_WRITER_MIN_RESERVE_BYTES);
+  return Math.max(reserve, CACHE_BUDGET.inFlightWriterMinReserveBytes);
 }
 
 // #1822: decide whether the pre-prune may release producers without waiting
@@ -1049,11 +1051,9 @@ function planHardCap(caches, currentBytes, targetBytes, alreadyPlannedIds = []) 
 }
 
 module.exports = {
+  CACHE_BUDGET,
   CACHE_PREFIXES,
-  IN_FLIGHT_WRITER_MIN_RESERVE_BYTES,
-  LOCK_TRANSITION_TARGET_BYTES,
   MAIN_CACHE_WRITER_WORKFLOW_NAMES,
-  NATIVE_PYTHON_F9_RESERVE_BYTES,
   RETIRED_MAIN_PREFIXES,
   RETIRED_MAIN_PATTERNS,
   TRANSITION_BUILD_CACHE_FALLBACKS,
