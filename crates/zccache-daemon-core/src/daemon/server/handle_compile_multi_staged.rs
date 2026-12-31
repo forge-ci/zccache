@@ -637,6 +637,10 @@ pub(super) async fn try_handle_staged_misses(
             }
         }
         if let Some((key, cached)) = miss.cache_entry.take() {
+            #[expect(
+                clippy::expect_used,
+                reason = "a cacheable miss acquired its guard above"
+            )]
             insert_staged_multi_cache_visibility(
                 state,
                 _publication_guard

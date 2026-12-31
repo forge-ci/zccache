@@ -3,7 +3,8 @@
 use crate::artifact::{
     restore_rust_plan_gha, restore_rust_plan_layered_local, restore_rust_plan_local,
     rust_plan_gha_version, save_rust_plan_delta_local, save_rust_plan_gha, save_rust_plan_local,
-    RustArtifactPlanV1, RustPlanError, RustPlanGhaError, RustPlanOperation, RustPlanSummary,
+    RustArtifactPlanV1, RustPlanBackend, RustPlanCompatibilityStatus, RustPlanError,
+    RustPlanGhaError, RustPlanOperation, RustPlanSummary,
 };
 use crate::core::NormalizedPath;
 use crate::gha::GhaCache;
@@ -392,8 +393,8 @@ fn rust_plan_runtime_failure_summary(
     let mut summary = RustPlanSummary::validation_success(plan, cache_dir);
     summary.operation = operation;
     summary.backend = match backend {
-        RustPlanBackendArg::Local => "local".to_string(),
-        RustPlanBackendArg::Gha => "gha".to_string(),
+        RustPlanBackendArg::Local => RustPlanBackend::Local,
+        RustPlanBackendArg::Gha => RustPlanBackend::Gha,
         RustPlanBackendArg::Auto => unreachable!("auto backend is resolved before execution"),
     };
     if matches!(backend, RustPlanBackendArg::Gha) {
@@ -401,7 +402,7 @@ fn rust_plan_runtime_failure_summary(
         summary.backend_cache_key = Some(cache_key.clone());
         summary.backend_cache_version = Some(rust_plan_gha_version(&cache_key));
     }
-    summary.compatibility.status = "error".to_string();
+    summary.compatibility.status = RustPlanCompatibilityStatus::Error;
     summary.compatibility.errors = vec![rust_plan_runtime_error_message(err)];
     summary
 }

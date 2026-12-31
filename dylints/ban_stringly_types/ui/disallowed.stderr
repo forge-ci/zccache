@@ -1,0 +1,102 @@
+error: struct field `status` holds the closed set `status` as a string; use a domain enum
+  --> $DIR/disallowed.rs:6:5
+   |
+LL |     status: String,
+   |     ^^^^^^^^^^^^^^
+   |
+   = note: `#[deny(ban_stringly_closed_set_struct_field)]` on by default
+
+error: struct field `link_mode` holds the closed set `mode` as a string; use a domain enum
+  --> $DIR/disallowed.rs:7:5
+   |
+LL |     link_mode: &'static str,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^
+
+error: struct field `driver_kind` holds the closed set `kind` as a string; use a domain enum
+  --> $DIR/disallowed.rs:8:5
+   |
+LL |     driver_kind: Option<String>,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: struct field `backend` holds the closed set `backend` as a string; use a domain enum
+  --> $DIR/disallowed.rs:9:5
+   |
+LL |     backend: Option<&'static str>,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: struct field `outcome` holds the closed set `outcome` as a string; use a domain enum
+  --> $DIR/disallowed.rs:10:5
+   |
+LL |     outcome: std::borrow::Cow<'static, str>,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: struct field `target_triple` holds the closed set `triple` as a string; use a domain enum
+  --> $DIR/disallowed.rs:11:5
+   |
+LL |     target_triple: Alias,
+   |     ^^^^^^^^^^^^^^^^^^^^
+
+error: target-triple string check `pc-windows`; parse with `zccache_core::host::TargetTriple`
+  --> $DIR/disallowed.rs:15:5
+   |
+LL |     triple.contains("pc-windows")
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[deny(ban_raw_target_triple_string_ops)]` on by default
+
+error: target-triple string check `-msvc`; parse with `zccache_core::host::TargetTriple`
+  --> $DIR/disallowed.rs:16:12
+   |
+LL |         || triple.ends_with("-msvc")
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: target-triple string check `aarch64-`; parse with `zccache_core::host::TargetTriple`
+  --> $DIR/disallowed.rs:17:12
+   |
+LL |         || triple.starts_with("aarch64-")
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: target-triple string check `x86_64-unknown-linux-gnu`; parse with `zccache_core::host::TargetTriple`
+  --> $DIR/disallowed.rs:18:12
+   |
+LL |         || triple == "x86_64-unknown-linux-gnu"
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: target-triple string check `aarch64-apple-darwin`; parse with `zccache_core::host::TargetTriple`
+  --> $DIR/disallowed.rs:20:13
+   |
+LL |             "aarch64-apple-darwin" | "x86_64-apple-darwin" => true,
+   |             ^^^^^^^^^^^^^^^^^^^^^^
+
+error: target-triple string check `x86_64-apple-darwin`; parse with `zccache_core::host::TargetTriple`
+  --> $DIR/disallowed.rs:20:38
+   |
+LL |             "aarch64-apple-darwin" | "x86_64-apple-darwin" => true,
+   |                                      ^^^^^^^^^^^^^^^^^^^^^
+
+error: string comparison against `std::env::consts::OS`; use `zccache_core::host`
+  --> $DIR/disallowed.rs:26:5
+   |
+LL |     std::env::consts::OS == "windows"
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[deny(ban_raw_std_env_consts_cmp)]` on by default
+
+error: string comparison against `std::env::consts::ARCH`; use `zccache_core::host`
+  --> $DIR/disallowed.rs:27:12
+   |
+LL |         || std::env::consts::ARCH.starts_with("x86")
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: string comparison against `std::env::consts::FAMILY`; use `zccache_core::host`
+  --> $DIR/disallowed.rs:28:12
+   |
+LL |           || match std::env::consts::FAMILY {
+   |  ____________^
+LL | |             "unix" => true,
+LL | |             _ => false,
+LL | |         }
+   | |_________^
+
+error: aborting due to 15 previous errors
+

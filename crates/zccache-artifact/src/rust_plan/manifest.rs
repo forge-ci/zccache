@@ -12,7 +12,7 @@ use super::schema::{
     RustArtifactClass, RustArtifactPlanV1, RustPlanArtifactOwnerKind, RustPlanError, RustPlanMode,
     RustPlanOwnershipMode, RUST_ARTIFACT_CACHE_SCHEMA_VERSION,
 };
-use super::summary::RustPlanSummary;
+use super::summary::{RustPlanCompatibilityStatus, RustPlanSummary};
 
 pub(super) const BUNDLE_MANIFEST_NAME: &str = "manifest.pb";
 pub(super) const LEGACY_BUNDLE_MANIFEST_NAME: &str = "manifest.json";
@@ -168,7 +168,7 @@ pub(super) fn validate_manifest(
     if compatible {
         Ok(true)
     } else {
-        summary.compatibility.status = "warning".to_string();
+        summary.compatibility.status = RustPlanCompatibilityStatus::Warning;
         summary.compatibility.errors = summary.key_input_mismatches.clone();
         Ok(false)
     }

@@ -1,8 +1,62 @@
 //! Map a [`crate::protocol::Response`] to a journal-ready tuple.
 
+use serde::{Deserialize, Serialize};
+
 use crate::protocol::Response;
 
 use super::miss_reason;
+
+/// Closed set of `outcome` values in the compile journal.
+///
+/// The serialized spellings are the journal schema (`docs/journal-schema.md`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JournalOutcome {
+    Hit,
+    Miss,
+    Passthrough,
+    Error,
+    CachedError,
+    LinkHit,
+    LinkMiss,
+}
+
+impl JournalOutcome {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Hit => "hit",
+            Self::Miss => "miss",
+            Self::Passthrough => "passthrough",
+            Self::Error => "error",
+            Self::CachedError => "cached_error",
+            Self::LinkHit => "link_hit",
+            Self::LinkMiss => "link_miss",
+        }
+    }
+
+    /// Parse the journal spelling.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        [
+            Self::Hit,
+            Self::Miss,
+            Self::Passthrough,
+            Self::Error,
+            Self::CachedError,
+            Self::LinkHit,
+            Self::LinkMiss,
+        ]
+        .into_iter()
+        .find(|outcome| outcome.as_str() == text)
+    }
+
+    /// Whether the row describes a cache miss, compile or link.
+    #[must_use]
+    pub const fn is_miss(self) -> bool {
+        matches!(self, Self::Miss | Self::LinkMiss)
+    }
+}
 
 /// Extract outcome string, exit code, and default miss reason from a Response.
 ///
@@ -13,35 +67,39 @@ use super::miss_reason;
 /// on by the compile-handler in follow-up work; this function is the
 /// canonical *default* so the journal-writer cannot accidentally omit the
 /// field.
-pub fn extract_outcome(response: &Response) -> Option<(&'static str, i32, Option<&'static str>)> {
+pub fn extract_outcome(response: &Response) -> Option<(JournalOutcome, i32, Option<&'static str>)> {
     match response {
         Response::CompileResult {
             exit_code, cached, ..
         } => {
             if *exit_code != 0 {
                 if *cached && *exit_code > 0 {
-                    Some(("cached_error", *exit_code, None))
+                    Some((JournalOutcome::CachedError, *exit_code, None))
                 } else {
-                    Some(("error", *exit_code, None))
+                    Some((JournalOutcome::Error, *exit_code, None))
                 }
             } else if *cached {
-                Some(("hit", *exit_code, None))
+                Some((JournalOutcome::Hit, *exit_code, None))
             } else {
-                Some(("miss", *exit_code, Some(miss_reason::UNKNOWN)))
+                Some((JournalOutcome::Miss, *exit_code, Some(miss_reason::UNKNOWN)))
             }
         }
         Response::LinkResult {
             exit_code, cached, ..
         } => {
             if *exit_code != 0 {
-                Some(("error", *exit_code, None))
+                Some((JournalOutcome::Error, *exit_code, None))
             } else if *cached {
-                Some(("link_hit", *exit_code, None))
+                Some((JournalOutcome::LinkHit, *exit_code, None))
             } else {
-                Some(("link_miss", *exit_code, Some(miss_reason::UNKNOWN)))
+                Some((
+                    JournalOutcome::LinkMiss,
+                    *exit_code,
+                    Some(miss_reason::UNKNOWN),
+                ))
             }
         }
-        Response::Error { .. } => Some(("error", -1, None)),
+        Response::Error { .. } => Some((JournalOutcome::Error, -1, None)),
         Response::Pong
         | Response::ShuttingDown
         | Response::Status(_)

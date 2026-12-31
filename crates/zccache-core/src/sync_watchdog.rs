@@ -11,11 +11,41 @@ enum Phase {
     Holding,
 }
 
+/// What a registered thread waits for or holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WaitKind {
+    Mutex,
+    RwLockRead,
+    RwLockWrite,
+    State,
+    StateBlocking,
+    RecvFor,
+    SendFor,
+    JoinFor,
+    FileLockFor,
+}
+
+impl std::fmt::Display for WaitKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Mutex => "Mutex",
+            Self::RwLockRead => "RwLock(read)",
+            Self::RwLockWrite => "RwLock(write)",
+            Self::State => "State",
+            Self::StateBlocking => "State(blocking)",
+            Self::RecvFor => "wait::recv_for",
+            Self::SendFor => "wait::send_for",
+            Self::JoinFor => "wait::join_for",
+            Self::FileLockFor => "wait::file_lock_for",
+        })
+    }
+}
+
 #[derive(Clone, Debug)]
 struct Entry {
     id: u64,
     owner: usize,
-    kind: &'static str,
+    kind: WaitKind,
     phase: Phase,
     site: &'static Location<'static>,
     thread: String,
@@ -170,7 +200,7 @@ pub(crate) struct Ticket(u64);
 impl Ticket {
     pub(crate) fn waiting<T: ?Sized>(
         owner: &T,
-        kind: &'static str,
+        kind: WaitKind,
         site: &'static Location<'static>,
     ) -> Self {
         Self::waiting_with_limit(owner, kind, site, super::sync::STATE_TIMEOUT)
@@ -178,7 +208,7 @@ impl Ticket {
 
     pub(crate) fn waiting_with_limit<T: ?Sized>(
         owner: &T,
-        kind: &'static str,
+        kind: WaitKind,
         site: &'static Location<'static>,
         limit: Duration,
     ) -> Self {

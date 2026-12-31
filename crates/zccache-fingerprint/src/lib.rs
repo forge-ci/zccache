@@ -48,6 +48,6 @@ pub use decision::{CacheDecision, RunReason};
 pub use error::{FingerprintError, Result};
 pub use hash_cache::{compute_aggregate_hash, HashCache};
 pub use mtime_replay::{MtimeEntry, MtimeManifest, ReplayOutcome, ReplayReport, MANIFEST_VERSION};
-pub use persist::detect_pending_type;
+pub use persist::{detect_pending_type, RunStatus};
 pub use scan::{walk_files, walk_files_glob, ScannedFile};
 pub use two_layer::TwoLayerCache;

@@ -18,23 +18,33 @@ struct SessionStartedOutput<'a> {
     journal_path: Option<String>,
 }
 
+/// `status` of a `session-stats --json` document.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+enum SessionStatsStatus {
+    Ok,
+    Unavailable,
+    Error,
+    NotTracked,
+}
+
 #[derive(serde::Serialize)]
 struct SessionStatsUnavailablePayload<'a> {
-    status: &'static str,
+    status: SessionStatsStatus,
     session_id: &'a str,
     reason: &'a str,
 }
 
 #[derive(serde::Serialize)]
 struct SessionStatsErrorPayload<'a> {
-    status: &'static str,
+    status: SessionStatsStatus,
     session_id: &'a str,
     error: &'a str,
 }
 
 #[derive(serde::Serialize)]
 struct SessionStatsNotTrackedPayload<'a> {
-    status: &'static str,
+    status: SessionStatsStatus,
     session_id: &'a str,
     message: &'static str,
 }
@@ -90,7 +100,7 @@ impl<'a> From<&'a crate::protocol::PhaseProfileSummary> for PhaseProfileSummaryP
 
 #[derive(serde::Serialize)]
 struct SessionStatsPayload<'a> {
-    status: &'static str,
+    status: SessionStatsStatus,
     session_id: &'a str,
     duration_ms: u64,
     compilations: u64,
@@ -117,7 +127,7 @@ impl<'a> SessionStatsPayload<'a> {
             None
         };
         Self {
-            status: "ok",
+            status: SessionStatsStatus::Ok,
             session_id,
             duration_ms: stats.duration_ms,
             compilations: stats.compilations,
@@ -477,7 +487,7 @@ pub(crate) fn print_session_stats_json(session_id: &str, stats: &crate::protocol
 
 pub(crate) fn print_session_stats_unavailable_json(session_id: &str, reason: &str) {
     print_json(&SessionStatsUnavailablePayload {
-        status: "unavailable",
+        status: SessionStatsStatus::Unavailable,
         session_id,
         reason,
     });
@@ -485,7 +495,7 @@ pub(crate) fn print_session_stats_unavailable_json(session_id: &str, reason: &st
 
 pub(crate) fn print_session_stats_error_json(session_id: &str, error: &str) {
     print_json(&SessionStatsErrorPayload {
-        status: "error",
+        status: SessionStatsStatus::Error,
         session_id,
         error,
     });
@@ -494,7 +504,7 @@ pub(crate) fn print_session_stats_error_json(session_id: &str, error: &str) {
 #[cfg(test)]
 pub(crate) fn session_stats_unavailable_json(session_id: &str, reason: &str) -> serde_json::Value {
     serde_json::to_value(SessionStatsUnavailablePayload {
-        status: "unavailable",
+        status: SessionStatsStatus::Unavailable,
         session_id,
         reason,
     })
@@ -503,7 +513,7 @@ pub(crate) fn session_stats_unavailable_json(session_id: &str, reason: &str) -> 
 
 pub(crate) fn session_stats_error_json(session_id: &str, error: &str) -> serde_json::Value {
     serde_json::to_value(SessionStatsErrorPayload {
-        status: "error",
+        status: SessionStatsStatus::Error,
         session_id,
         error,
     })
@@ -631,7 +641,7 @@ pub(crate) async fn query_session_stats_json(
     match query_session_stats(endpoint, session_id).await {
         Ok(Some(stats)) => session_stats_json(session_id, &stats),
         Ok(None) => serde_json::to_value(SessionStatsNotTrackedPayload {
-            status: "not_tracked",
+            status: SessionStatsStatus::NotTracked,
             session_id,
             message: "session exists but stats tracking is not enabled",
         })
