@@ -546,7 +546,7 @@ impl MetadataCache {
         match meta.confidence {
             Confidence::High if elapsed > self.high_decay => Confidence::Medium,
             Confidence::Medium if elapsed > self.medium_decay => Confidence::Low,
-            other => other,
+            other @ (Confidence::Low | Confidence::Medium | Confidence::High) => other,
         }
     }
 }

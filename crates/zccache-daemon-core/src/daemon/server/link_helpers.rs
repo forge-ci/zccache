@@ -61,7 +61,10 @@ pub(super) fn parse_link_tool(tool: &Path, args: &[String]) -> ParseLinkToolOutc
                     crate::compiler::parse_archiver::ArchiverFamily::MsvcLib => {
                         NonDeterminismHint::MsvcLibBrepro
                     }
-                    _ => NonDeterminismHint::ArDeterministic,
+                    crate::compiler::parse_archiver::ArchiverFamily::Ar
+                    | crate::compiler::parse_archiver::ArchiverFamily::LlvmAr => {
+                        NonDeterminismHint::ArDeterministic
+                    }
                 },
                 input_files: parsed.input_files,
                 output_file: parsed.output_file,
@@ -84,7 +87,11 @@ pub(super) fn parse_link_tool(tool: &Path, args: &[String]) -> ParseLinkToolOutc
                         crate::compiler::parse_linker::LinkerFamily::Dsymutil => {
                             NonDeterminismHint::DsymutilDebugInfo
                         }
-                        _ => NonDeterminismHint::LdBuildIdSha1,
+                        crate::compiler::parse_linker::LinkerFamily::Ld
+                        | crate::compiler::parse_linker::LinkerFamily::Lld
+                        | crate::compiler::parse_linker::LinkerFamily::CompilerDriver => {
+                            NonDeterminismHint::LdBuildIdSha1
+                        }
                     },
                     input_files: parsed.input_files,
                     output_file: parsed.output_file,

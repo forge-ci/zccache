@@ -353,7 +353,10 @@ impl DepGraphLoadOutcome {
     pub fn into_graph(self) -> Option<DepGraph> {
         match self {
             Self::Loaded { graph } => Some(graph),
-            _ => None,
+            Self::Missing
+            | Self::VersionMismatch { .. }
+            | Self::Corrupt { .. }
+            | Self::IoError { .. } => None,
         }
     }
 

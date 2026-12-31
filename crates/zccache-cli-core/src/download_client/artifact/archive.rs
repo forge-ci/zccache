@@ -12,7 +12,14 @@ pub(super) fn detect_archive_format(
 ) -> Result<ArchiveFormat, String> {
     match request.archive_format {
         ArchiveFormat::Auto => auto_archive_format(&request.cache_path),
-        other => Ok(other),
+        other @ (ArchiveFormat::None
+        | ArchiveFormat::Zst
+        | ArchiveFormat::Zip
+        | ArchiveFormat::Xz
+        | ArchiveFormat::TarGz
+        | ArchiveFormat::TarXz
+        | ArchiveFormat::TarZst
+        | ArchiveFormat::SevenZip) => Ok(other),
     }
 }
 
@@ -232,7 +239,9 @@ pub(super) fn safe_join(base: &Path, entry: &Path) -> Result<NormalizedPath, Str
     for component in entry.components() {
         match component {
             Component::Normal(_) | Component::CurDir => {}
-            _ => return Err(format!("unsafe archive entry: {}", entry.display())),
+            Component::Prefix(_) | Component::RootDir | Component::ParentDir => {
+                return Err(format!("unsafe archive entry: {}", entry.display()))
+            }
         }
     }
     Ok(NormalizedPath::new(base).join(entry))

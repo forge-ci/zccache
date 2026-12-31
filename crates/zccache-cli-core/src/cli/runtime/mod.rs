@@ -784,7 +784,12 @@ async fn ensure_daemon_ladder(endpoint: &str) -> Result<(), String> {
     if crate::core::config::daemon_spawn_disabled() {
         return match check_daemon_version(endpoint).await {
             VersionCheck::Ok | VersionCheck::DaemonNewer => Ok(()),
-            _ => Err(crate::core::config::no_spawn_error("zccache-daemon")),
+            VersionCheck::Unreachable
+            | VersionCheck::DaemonOlder { .. }
+            | VersionCheck::CommError
+            | VersionCheck::ClientConfigError(_) => {
+                Err(crate::core::config::no_spawn_error("zccache-daemon"))
+            }
         };
     }
     // #1161: capture *before* probing. This names the instance we are about

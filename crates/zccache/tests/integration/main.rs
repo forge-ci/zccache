@@ -10,6 +10,12 @@
 //! and every per-module `#![cfg(...)]` / `#![allow(...)]` inner attribute while
 //! eliminating 8 redundant full-graph static links of `zccache`.
 
+#![allow(
+    clippy::wildcard_enum_match_arm,
+    clippy::match_wildcard_for_single_variants,
+    reason = "a wildcard in a test panics on an unexpected variant, so it cannot hide one"
+)]
+
 #[path = "../common/mod.rs"]
 mod common;
 #[path = "../common/sccache.rs"]

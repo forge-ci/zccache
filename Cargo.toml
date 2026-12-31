@@ -202,6 +202,11 @@ unwrap_used        = "deny"
 unwrap_in_result   = "deny"
 panic_in_result_fn = "deny"
 expect_used        = "deny"
+# TYPE-003 (forge-ci/ci.yml#646, #2562): list every variant, so adding one is a
+# compile error at each match instead of falling into `_`. Test roots opt out:
+# their wildcard arms panic, which already reports a new variant.
+wildcard_enum_match_arm            = "deny"
+match_wildcard_for_single_variants = "deny"
 
 # Keep just enough debug info for readable stack traces (function names +
 # source-line numbers) while dropping the DWARF variable/type tables that

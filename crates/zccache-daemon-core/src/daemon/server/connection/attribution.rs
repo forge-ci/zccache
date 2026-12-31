@@ -56,7 +56,8 @@ pub(in crate::daemon::server) fn compile_miss_reason(
             crate::compiler::ParsedInvocation::NonCacheable { .. } => {
                 Some(miss_reason::UNCACHEABLE_INPUT)
             }
-            _ => default_reason,
+            crate::compiler::ParsedInvocation::Cacheable(_)
+            | crate::compiler::ParsedInvocation::MultiFile { .. } => default_reason,
         },
         Err(_) => default_reason,
     };
@@ -156,7 +157,25 @@ pub(in crate::daemon::server) fn append_unknown_miss_warning(
 ) {
     let stderr = match response {
         Response::CompileResult { stderr, .. } | Response::LinkResult { stderr, .. } => stderr,
-        _ => return,
+        Response::Pong
+        | Response::ShuttingDown
+        | Response::Status(_)
+        | Response::LookupResult(_)
+        | Response::StoreResult(_)
+        | Response::SessionStarted { .. }
+        | Response::SessionEnded { .. }
+        | Response::Error { .. }
+        | Response::Cleared { .. }
+        | Response::SessionStatsResult { .. }
+        | Response::FingerprintCheckResult { .. }
+        | Response::FingerprintAck
+        | Response::RustArtifactList { .. }
+        | Response::GenericToolExecResult { .. }
+        | Response::Backpressure { .. }
+        | Response::ReleaseWorktreeHandlesResult { .. }
+        | Response::ExecProbeResult { .. }
+        | Response::ExecStoreAck { .. }
+        | Response::CompileProgress { .. } => return,
     };
     let args_preview = serde_json::to_string(&redacted_args_preview(&ctx.args))
         .unwrap_or_else(|_| "[]".to_string());

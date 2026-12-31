@@ -393,7 +393,10 @@ fn scan_one_level(
             IncludeKind::Computed(_) => {
                 saw_computed = true;
             }
-            _ => {
+            IncludeKind::Quoted
+            | IncludeKind::AngleBracket
+            | IncludeKind::QuotedNext
+            | IncludeKind::AngleBracketNext => {
                 if let Some(abs_path) = resolve_include(directive, search, file_dir) {
                     if retain(file, directive, &abs_path) && visited.insert(abs_path.clone()) {
                         local_resolved.push(abs_path.clone());

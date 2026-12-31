@@ -16,6 +16,14 @@
 //! and [`parse_rustc_plan_with_syntax`]. Native features additionally provide
 //! `ParsedInvocation`, `CacheableCompilation`, and `parse_invocation`.
 
+#![cfg_attr(
+    test,
+    allow(
+        clippy::wildcard_enum_match_arm,
+        clippy::match_wildcard_for_single_variants,
+        reason = "a wildcard in a test panics on an unexpected variant, so it cannot hide one"
+    )
+)]
 #![allow(clippy::missing_errors_doc)]
 
 #[cfg(feature = "native")]

@@ -25,6 +25,15 @@
 //!   stale timestamp on changed content. Independent of the two caches
 //!   above: no pending/promote step, just `snapshot()` then `replay()`.
 
+#![cfg_attr(
+    test,
+    allow(
+        clippy::wildcard_enum_match_arm,
+        clippy::match_wildcard_for_single_variants,
+        reason = "a wildcard in a test panics on an unexpected variant, so it cannot hide one"
+    )
+)]
+
 pub mod decision;
 pub mod error;
 pub mod file_lock;

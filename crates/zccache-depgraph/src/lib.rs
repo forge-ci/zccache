@@ -4,6 +4,15 @@
 //! resolves include paths against search directories, and determines
 //! whether a compilation can use a cached artifact.
 
+#![cfg_attr(
+    test,
+    allow(
+        clippy::wildcard_enum_match_arm,
+        clippy::match_wildcard_for_single_variants,
+        reason = "a wildcard in a test panics on an unexpected variant, so it cannot hide one"
+    )
+)]
+
 pub mod args;
 pub mod compile_commands;
 pub mod context;

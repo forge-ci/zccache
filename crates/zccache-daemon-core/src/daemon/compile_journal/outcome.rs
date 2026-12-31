@@ -42,7 +42,24 @@ pub fn extract_outcome(response: &Response) -> Option<(&'static str, i32, Option
             }
         }
         Response::Error { .. } => Some(("error", -1, None)),
-        _ => None,
+        Response::Pong
+        | Response::ShuttingDown
+        | Response::Status(_)
+        | Response::LookupResult(_)
+        | Response::StoreResult(_)
+        | Response::SessionStarted { .. }
+        | Response::SessionEnded { .. }
+        | Response::Cleared { .. }
+        | Response::SessionStatsResult { .. }
+        | Response::FingerprintCheckResult { .. }
+        | Response::FingerprintAck
+        | Response::RustArtifactList { .. }
+        | Response::GenericToolExecResult { .. }
+        | Response::Backpressure { .. }
+        | Response::ReleaseWorktreeHandlesResult { .. }
+        | Response::ExecProbeResult { .. }
+        | Response::ExecStoreAck { .. }
+        | Response::CompileProgress { .. } => None,
     }
 }
 
@@ -55,6 +72,25 @@ pub fn termination_signal(response: &Response) -> Option<i32> {
         Response::CompileResult { exit_code, .. } => {
             crate::platform::process::exit::termination_signal_from_exit_code(*exit_code)
         }
-        _ => None,
+        Response::Pong
+        | Response::ShuttingDown
+        | Response::Status(_)
+        | Response::LookupResult(_)
+        | Response::StoreResult(_)
+        | Response::SessionStarted { .. }
+        | Response::SessionEnded { .. }
+        | Response::LinkResult { .. }
+        | Response::Error { .. }
+        | Response::Cleared { .. }
+        | Response::SessionStatsResult { .. }
+        | Response::FingerprintCheckResult { .. }
+        | Response::FingerprintAck
+        | Response::RustArtifactList { .. }
+        | Response::GenericToolExecResult { .. }
+        | Response::Backpressure { .. }
+        | Response::ReleaseWorktreeHandlesResult { .. }
+        | Response::ExecProbeResult { .. }
+        | Response::ExecStoreAck { .. }
+        | Response::CompileProgress { .. } => None,
     }
 }

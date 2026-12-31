@@ -38,7 +38,27 @@ pub(super) async fn dispatch_request(
                 "received private session-start request"
             );
         }
-        _ => tracing::debug!(?request, "received request"),
+        Request::Ping
+        | Request::Shutdown
+        | Request::Status
+        | Request::Lookup { .. }
+        | Request::Store { .. }
+        | Request::SessionStart { .. }
+        | Request::Compile { .. }
+        | Request::SessionEnd { .. }
+        | Request::Clear
+        | Request::CompileEphemeral { .. }
+        | Request::LinkEphemeral { .. }
+        | Request::SessionStats { .. }
+        | Request::FingerprintCheck { .. }
+        | Request::FingerprintMarkSuccess { .. }
+        | Request::FingerprintMarkFailure { .. }
+        | Request::FingerprintInvalidate { .. }
+        | Request::ListRustArtifacts
+        | Request::GenericToolExec { .. }
+        | Request::ReleaseWorktreeHandles { .. }
+        | Request::ExecProbe { .. }
+        | Request::ExecStore { .. } => tracing::debug!(?request, "received request"),
     }
 
     let (response, journal_ctx): (Response, Option<PendingJournalContext>) = match request {
