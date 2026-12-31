@@ -79,11 +79,8 @@ class CiPlan:
     """Typed Stage-1 workflow plan for `.github/workflows/ci.yml`."""
 
     is_main_push: bool
-    lease_eligible: bool
     allow_lease: bool
     run_full: bool
-    skip_lint: bool
-    select_priority: bool
     queue_tests_only: bool
     run_tests: bool
     run_lint: bool
@@ -95,6 +92,57 @@ class CiPlan:
         return json.dumps(asdict(self), separators=(",", ":"), sort_keys=True)
 
 
+def _lease_eligible(inp: CiPlanInput) -> bool:
+    """Whether this event may use the Dell pool: every trusted, non-fork event."""
+    if inp.event is CiEventKind.PULL_REQUEST_TARGET:
+        return False
+    if inp.event is CiEventKind.PULL_REQUEST:
+        head = inp.head_repo.strip().casefold()
+        repo = inp.repository.strip().casefold()
+        return bool(head and repo and head == repo)
+    return True
+
+
+def _use_pool(inp: CiPlanInput) -> bool:
+    return (
+        _lease_eligible(inp)
+        and inp.pool_mode.strip().casefold() != "hosted"
+        and bool(inp.pool_labels.strip())
+    )
+
+
+def _attested(inp: CiPlanInput) -> bool:
+    """Whether the pinned verifier's verdict may skip the hosted lint.
+
+    Only the verifier can grant credit. Its merge_group verdict checks the
+    queued tree independently of the earlier PR decision.
+    """
+    return inp.skip_lint and (
+        (inp.event is CiEventKind.PULL_REQUEST and _lease_eligible(inp))
+        or inp.event is CiEventKind.MERGE_GROUP
+    )
+
+
+@dataclass(frozen=True)
+class CiModeOutputs:
+    """Flat step outputs beside the plan.
+
+    No downstream job reads these from the plan, so they are not `CiPlan`
+    fields (GEN-043f). `select_priority` gates a later step of `ci-mode`;
+    `skip_lint` is the job output GATE-008 looks for in the `lint` gate.
+    """
+
+    select_priority: bool
+    skip_lint: bool
+
+
+def compute_mode_outputs(inp: CiPlanInput, plan: CiPlan) -> CiModeOutputs:
+    return CiModeOutputs(
+        select_priority=_use_pool(inp) and plan.run_tests,
+        skip_lint=_attested(inp),
+    )
+
+
 def compute_ci_plan(inp: CiPlanInput) -> CiPlan:
     """Compute mutually-consistent job and cache decisions for `ci.yml`."""
     is_closed_pr = (
@@ -103,24 +151,10 @@ def compute_ci_plan(inp: CiPlanInput) -> CiPlan:
     )
     is_main_push = inp.event is CiEventKind.PUSH and inp.ref.strip() == MAIN_REF
 
-    if inp.event is CiEventKind.PULL_REQUEST_TARGET:
-        lease_eligible = False
-    elif inp.event is CiEventKind.PULL_REQUEST:
-        head = inp.head_repo.strip().casefold()
-        repo = inp.repository.strip().casefold()
-        lease_eligible = bool(head and repo and head == repo)
-    else:
-        lease_eligible = True
-
     lint_lane_active = not (
         is_main_push and CI_FULL_MARKER not in inp.head_commit_message
     )
-    # Only the pinned verifier can grant credit. Its merge_group verdict
-    # checks the queued tree independently of the earlier PR decision.
-    verified = inp.skip_lint and (
-        (inp.event is CiEventKind.PULL_REQUEST and lease_eligible)
-        or inp.event is CiEventKind.MERGE_GROUP
-    )
+    verified = _attested(inp)
     run_full = not is_closed_pr and not verified
     queue_tests_only = verified and inp.event is CiEventKind.MERGE_GROUP
     run_tests = run_full or queue_tests_only
@@ -129,20 +163,12 @@ def compute_ci_plan(inp: CiPlanInput) -> CiPlan:
     run_cache_janitor = run_full and inp.event is not CiEventKind.PULL_REQUEST
     run_ci_summary = not is_closed_pr
 
-    use_pool = (
-        lease_eligible
-        and inp.pool_mode.strip().casefold() != "hosted"
-        and bool(inp.pool_labels.strip())
-    )
     return CiPlan(
         is_main_push=is_main_push,
-        lease_eligible=lease_eligible,
-        allow_lease=use_pool and run_full and bool(inp.lease_class.strip()),
-        select_priority=use_pool and run_tests,
+        allow_lease=_use_pool(inp) and run_full and bool(inp.lease_class.strip()),
         queue_tests_only=queue_tests_only,
         run_tests=run_tests,
         run_full=run_full,
-        skip_lint=verified,
         run_lint=run_lint,
         run_dylint_libraries=run_dylint_libraries,
         run_cache_janitor=run_cache_janitor,
@@ -150,10 +176,12 @@ def compute_ci_plan(inp: CiPlanInput) -> CiPlan:
     )
 
 
-def write_plan_output(output_path: Path, plan: CiPlan) -> None:
+def write_plan_output(output_path: Path, plan: CiPlan, mode: CiModeOutputs) -> None:
     output_path.parent.mkdir(parents=True, exist_ok=True)
     with output_path.open("a", encoding="utf-8") as handle:
         handle.write(f"plan={plan.to_json()}\n")
+        handle.write(f"select_priority={json.dumps(mode.select_priority)}\n")
+        handle.write(f"skip_lint={json.dumps(mode.skip_lint)}\n")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -174,22 +202,25 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    plan = compute_ci_plan(
-        CiPlanInput(
-            event=parse_event_kind(args.event_name),
-            ref=args.ref,
-            pr_action=parse_pr_action(args.action),
-            head_repo=args.head_repo,
-            repository=args.repository,
-            head_commit_message=args.head_commit_message,
-            pool_labels=args.pool_labels,
-            pool_mode=args.pool_mode,
-            lease_class=args.lease_class,
-            skip_lint=parse_bool_flag(args.skip_lint),
-        )
+    inp = CiPlanInput(
+        event=parse_event_kind(args.event_name),
+        ref=args.ref,
+        pr_action=parse_pr_action(args.action),
+        head_repo=args.head_repo,
+        repository=args.repository,
+        head_commit_message=args.head_commit_message,
+        pool_labels=args.pool_labels,
+        pool_mode=args.pool_mode,
+        lease_class=args.lease_class,
+        skip_lint=parse_bool_flag(args.skip_lint),
     )
+    plan = compute_ci_plan(inp)
     if args.github_output.strip():
-        write_plan_output(Path(args.github_output.strip()), plan)
+        write_plan_output(
+            Path(args.github_output.strip()),
+            plan,
+            compute_mode_outputs(inp, plan),
+        )
     print(f"ci_plan: {plan.to_json()}")
     return 0
 
