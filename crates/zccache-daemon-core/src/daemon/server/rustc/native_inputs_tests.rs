@@ -403,3 +403,45 @@ fn metadata_only_skips_link_arg_files() {
         .collect();
     assert_eq!(paths, vec![object]);
 }
+
+#[test]
+fn native_search_directory_accepts_build_script_object_bursts() {
+    let temp = tempfile::tempdir().expect("fixture");
+    let dir = temp.path().join("native");
+    std::fs::create_dir_all(&dir).expect("directory");
+    // aws-lc-sys emits ~395 relocatable objects plus an archive; the old 256
+    // cap refused every rustc unit carrying its -L native= path.
+    for i in 0..300 {
+        // Minimal ELF64 LE ET_REL header (16-byte e_type = 1).
+        let mut elf = [0u8; 20];
+        elf[..4].copy_from_slice(b"\x7fELF");
+        elf[4] = 2;
+        elf[5] = 1;
+        elf[16] = 1;
+        std::fs::write(dir.join(format!("{:08x}-obj.o", i)), elf).expect("object");
+    }
+    let (args, raw) = parsed(&["--crate-type=rlib", "-L", "native=native"], temp.path());
+    let inputs = inputs(&args, &raw, temp.path()).expect("300 objects are keyed");
+    assert_eq!(inputs.len(), 300);
+}
+
+#[test]
+fn native_search_directory_still_refuses_broad_system_directories() {
+    let temp = tempfile::tempdir().expect("fixture");
+    let dir = temp.path().join("native");
+    std::fs::create_dir_all(&dir).expect("directory");
+    for i in 0..(DEFAULT_MAX_NATIVE_SEARCH_INPUTS + 1) {
+        // Minimal ELF64 LE ET_REL header (16-byte e_type = 1).
+        let mut elf = [0u8; 20];
+        elf[..4].copy_from_slice(b"\x7fELF");
+        elf[4] = 2;
+        elf[5] = 1;
+        elf[16] = 1;
+        std::fs::write(dir.join(format!("{:08x}-obj.o", i)), elf).expect("object");
+    }
+    let (args, raw) = parsed(&["--crate-type=rlib", "-L", "native=native"], temp.path());
+    assert_eq!(
+        inputs(&args, &raw, temp.path()).err(),
+        Some("native search directory holds too many link inputs")
+    );
+}
