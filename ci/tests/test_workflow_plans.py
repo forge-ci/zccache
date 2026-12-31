@@ -591,7 +591,7 @@ def test_benchmark_stats_perf_guard_and_integration_plans(tmp_path: Path) -> Non
         perf.main(
             [
                 "--event-name",
-                "push",
+                "schedule",
                 "--ref",
                 "refs/heads/main",
                 "--github-output",
@@ -601,7 +601,7 @@ def test_benchmark_stats_perf_guard_and_integration_plans(tmp_path: Path) -> Non
         == 0
     )
     assert _read_plan_output(out_perf) == {
-        "is_main_push": True,
+        "is_main_push": False,
         "run_benchmark": True,
         "run_main_red_notify": True,
     }
@@ -691,3 +691,34 @@ def test_workflow_ci_plan_directive_and_field_parity(
             producer,
             field_name,
         )
+
+
+def test_nightly_build_routes() -> None:
+    routes = {
+        "perf-guard.yml": (
+            "21 7 * * *",
+            {"cow-materialization-budget", "build-perf-benchmark", "perf-guard"},
+        ),
+        "integration.yml": ("43 5 * * *", {"integration"}),
+        "bench-action.yml": (
+            "13 9 * * *",
+            {"bare", "sccache", "zccache", "zccache-cached", "report"},
+        ),
+    }
+    for filename, (cron, jobs) in routes.items():
+        workflow = yaml.load(
+            (WORKFLOWS_DIR / filename).read_text(encoding="utf-8"),
+            Loader=yaml.BaseLoader,
+        )
+        triggers = workflow["on"]
+        assert set(triggers) == {"schedule", "workflow_dispatch"}, filename
+        assert triggers["schedule"] == [{"cron": cron}], filename
+        for job in jobs:
+            condition = workflow["jobs"][job].get("if")
+            if job in {"build-perf-benchmark", "perf-guard"}:
+                assert (
+                    condition
+                    == "${{ fromJSON(needs.plan.outputs.plan || '{}').run_benchmark }}"
+                )
+            else:
+                assert condition is None, (filename, job)

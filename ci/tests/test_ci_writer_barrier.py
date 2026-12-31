@@ -150,7 +150,11 @@ def test_writer_matrix_gates_main_push_and_disables_other_main_ref_saves() -> No
                 workflow, job, path.name, has_wait_job
             ):
                 observed.add(str(workflow["name"]))
-    assert EXPECTED_WRITERS <= observed | {"Auto-Release"}
+    # Keep the barrier aware of in-flight pushes from before #2537.
+    # New scheduled runs must never qualify as remote main-push writers.
+    nightly = {"Integration", "Perf Guard"}
+    assert observed.isdisjoint(nightly)
+    assert EXPECTED_WRITERS - nightly <= observed | {"Auto-Release"}
 
 
 def test_perf_guard_preserves_independent_build_cache_writer_barrier() -> None:

@@ -11,30 +11,13 @@ name: Integration
 on:
   workflow_dispatch:
   schedule:
-    - cron: "43 5 * * 0"
-  push:
-    branches: [main]
-    paths-ignore:
-      - "**/*.md"
-      - "LICENSE*"
-      - "NOTICE*"
-      - "AUTHORS*"
-      - "CODEOWNERS"
-      - "CONTRIBUTING*"
-      - ".gitignore"
-      - ".gitattributes"
-      - ".editorconfig"
-      - "tasks/**"
-  # pull_request deliberately absent: expensive lane deferred to main push,
-  # nightly schedule and workflow_dispatch (PR queue is Linux-only; CI summary gate).
+    - cron: "43 5 * * *"
 
 permissions:
   actions: read
   contents: read
 
 concurrency:
-  # Keep scheduled/manual discovery runs together while separating them from
-  # normal push/PR gates on the same ref.
   group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
@@ -368,7 +351,7 @@ jobs:
           isolated-soldr-cache-dir: ${{ runner.temp }}/zccache-self-tests/integration
           build-cache-path: ${{ steps.soldr.outputs.build-cache-path }}
 
-  # Push/schedule-only gate (too slow for the merge queue): report a red main
+  # Report a failed nightly run on main
   # to a `main-red` tracking issue instead of reddening it silently.
   main-red-notify:
     name: Main red notifier

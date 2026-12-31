@@ -29,7 +29,8 @@ def test_cache_cleanup_runs_daily_on_main_before_budget_check() -> None:
     assert cleanup_hour * 60 + cleanup_minute < budget_hour * 60 + budget_minute
     assert "workflow_dispatch" in triggers
     assert triggers["workflow_run"] == {
-        "workflows": ["Integration"],
+        "workflows": ["CI"],
+        "branches": ["main"],
         "types": ["completed"],
     }
     assert not {"push", "pull_request", "pull_request_target"} & set(triggers)
