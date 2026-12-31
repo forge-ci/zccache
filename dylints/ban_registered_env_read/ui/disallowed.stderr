@@ -1,7 +1,7 @@
 error: `ZCCACHE_DISABLE` is registered environment policy; use its typed zccache_core::config accessor instead of std::env::var
   --> $DIR/disallowed.rs:11:13
    |
-LL |     let _ = std::env::var("ZCCACHE_DISABLE");
+LL |     let _ = std::env::var("ZCCACHE_DISABLE"); // ci-lint: allow GEN-035 lint fixture
    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |
    = note: `#[deny(ban_registered_env_read)]` on by default

@@ -15,7 +15,10 @@ import argparse
 import json
 import re
 import sys
+from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
+from typing import TypedDict
 
 REPO = Path(__file__).resolve().parents[1]
 REGISTRY = REPO / "crates" / "zccache-core" / "src" / "config" / "env_key.rs"
@@ -100,6 +103,124 @@ _INTERNAL_PREFIXES = (
     "PERSIST_BENCH_",
     "PERF_GUARD_",
 )
+
+
+class KeyKind(Enum):
+    BOOLEAN = "boolean"
+    INTEGER = "integer"
+    PATH = "path"
+    STRING = "string"
+
+
+class Visibility(Enum):
+    INTERNAL = "internal"
+    PUBLIC = "public"
+
+
+class ShellKeyWire(TypedDict):
+    """A docs/env.json entry; the keys match `_classify_key`."""
+
+    default: None
+    help: str
+    kind: str
+    name: str
+    owner: str
+    symbol: str
+    type: str
+    visibility: str
+
+
+@dataclass(frozen=True)
+class ShellKey:
+    """An owned key that only shell, PowerShell, Docker or workflow code uses."""
+
+    name: str
+    kind: KeyKind
+    visibility: Visibility
+    help: str
+
+    def to_wire(self) -> ShellKeyWire:
+        return {
+            "default": None,
+            "help": self.help,
+            "kind": self.kind.value,
+            "name": self.name,
+            "owner": "owned",
+            "symbol": "",
+            "type": self.kind.value,
+            "visibility": self.visibility.value,
+        }
+
+
+# Neither Rust nor Python reads these, so they are not `EnvKey` variants. They
+# are still owned keys, so GEN-035 needs them declared in docs/env.json. A key
+# that gains a Rust or Python reader moves to the `env_keys!` table.
+SHELL_KEYS = (
+    ShellKey(
+        "ZCCACHE_CACHE_WRITES",
+        KeyKind.BOOLEAN,
+        Visibility.INTERNAL,
+        "Set by the wait-cache-pre-prune action: whether this job may save Actions caches.",
+    ),
+    ShellKey(
+        "ZCCACHE_INSTALL_DIR",
+        KeyKind.PATH,
+        Visibility.PUBLIC,
+        "Explicit install directory for install.sh and install.ps1.",
+    ),
+    ShellKey(
+        "ZCCACHE_INSTALL_MODE",
+        KeyKind.STRING,
+        Visibility.PUBLIC,
+        "Install scope for install.sh and install.ps1: `user` or `global`.",
+    ),
+    ShellKey(
+        "ZCCACHE_INSTALL_REPO",
+        KeyKind.STRING,
+        Visibility.PUBLIC,
+        "GitHub `owner/name` that install.sh and install.ps1 download from.",
+    ),
+    ShellKey(
+        "ZCCACHE_INTEGRATION_FEATURES",
+        KeyKind.STRING,
+        Visibility.INTERNAL,
+        "Cargo features that every integration.yml test command builds with.",
+    ),
+    ShellKey(
+        "ZCCACHE_PROFILE_HZ",
+        KeyKind.INTEGER,
+        Visibility.INTERNAL,
+        "Sampling frequency for the ci/docker/profile scripts.",
+    ),
+    ShellKey(
+        "ZCCACHE_PROFILE_WORKLOAD",
+        KeyKind.STRING,
+        Visibility.INTERNAL,
+        "Perf test that the ci/docker/profile scripts record.",
+    ),
+    ShellKey(
+        "ZCCACHE_SHA",
+        KeyKind.STRING,
+        Visibility.INTERNAL,
+        "zccache revision that the embedded-lifecycle perf scenario records.",
+    ),
+    ShellKey(
+        "ZCCACHE_TEST_CACHE_DIR",
+        KeyKind.PATH,
+        Visibility.INTERNAL,
+        "Isolated Soldr cache root for the self-tests in ci-check.yml.",
+    ),
+    ShellKey(
+        "ZCCACHE_TEST_ISOLATED",
+        KeyKind.BOOLEAN,
+        Visibility.INTERNAL,
+        "Set by the bosn gate image; ci/nextest_isolation_guard.sh accepts it.",
+    ),
+)
+
+# GEN-035 accepts uppercase identifiers only. The registry's mixed-case names
+# are foreign Windows variables, so docs/env.json leaves them out.
+GEN_035_NAME = re.compile(r"[A-Z][A-Z0-9_]+")
 
 
 def _classify_key(
@@ -219,12 +340,19 @@ def _classify_key(
 
 
 def render_env_json(registry_source: str, policy_source: str) -> str:
-    """Render GEN-035 `docs/env.json` synced with `env_key.rs` and `env_policy.rs`."""
+    """Render GEN-035 `docs/env.json` from `env_key.rs`, `env_policy.rs` and SHELL_KEYS."""
     policy = _policy_metadata(policy_source)
-    entries = [
-        _classify_key(symbol, name, policy)
-        for symbol, name in registry_entries(registry_source)
+    registered = registry_entries(registry_source)
+    both = sorted({key.name for key in SHELL_KEYS} & {name for _, name in registered})
+    if both:
+        raise ValueError(f"remove from SHELL_KEYS, now in env_key.rs: {both}")
+    typed = [
+        (name, _classify_key(symbol, name, policy))
+        for symbol, name in registered
+        if GEN_035_NAME.fullmatch(name)
     ]
+    shell = [(key.name, key.to_wire()) for key in SHELL_KEYS]
+    entries = [entry for _, entry in sorted([*typed, *shell], key=lambda pair: pair[0])]
     return json.dumps({"keys": entries}, indent=2, sort_keys=True) + "\n"
 
 

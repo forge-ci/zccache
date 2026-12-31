@@ -66,10 +66,7 @@ def test_integration_nextest_keeps_parallel_execution() -> None:
     steps = workflow["jobs"]["integration"]["steps"]
     for name in ("Strict PCH regressions (Clang 21)", "Test (full workspace)"):
         test = next(step for step in steps if step.get("name") == name)
-        assert (
-            'export NEXTEST_TEST_THREADS="${ZCCACHE_LOCAL_TEST_THREADS:-num-cpus}"'
-            in test["run"]
-        )
+        assert "export NEXTEST_TEST_THREADS=num-cpus" in test["run"]
 
 
 def test_integration_cache_planner_retires_and_reserves_generations() -> None:
