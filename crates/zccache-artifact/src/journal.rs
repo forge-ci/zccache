@@ -44,7 +44,11 @@ fn invalid(error: impl std::fmt::Display) -> io::Error {
 fn kv_error(error: KvError) -> io::Error {
     match error {
         KvError::Io(error) => error,
-        error => invalid(error),
+        error @ (KvError::BadNamespace
+        | KvError::BadKey
+        | KvError::Corrupt(..)
+        | KvError::TooLarge(..)
+        | KvError::BlockingJoin(_)) => invalid(error),
     }
 }
 

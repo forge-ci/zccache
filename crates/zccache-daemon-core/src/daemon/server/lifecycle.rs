@@ -207,7 +207,13 @@ pub(super) fn new_shared_state(
     let cache_system = CacheSystem::new();
     let exec_store = KvStore::open(cache_dir).map_err(|error| match error {
         KvError::Io(error) => error,
-        other => std::io::Error::other(format!("cannot open exec cache: {other}")),
+        other @ (KvError::BadNamespace
+        | KvError::BadKey
+        | KvError::Corrupt(..)
+        | KvError::TooLarge(..)
+        | KvError::BlockingJoin(_)) => {
+            std::io::Error::other(format!("cannot open exec cache: {other}"))
+        }
     })?;
     let kv_store = if cache_dir.as_path().join("kv").exists() {
         kv_checkpoint::open_daemon_kv(cache_dir.as_path())

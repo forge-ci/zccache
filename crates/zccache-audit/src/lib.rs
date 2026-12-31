@@ -4,6 +4,15 @@
 //! or daemon hot-path behavior. Hosts can serialize them directly to JSONL or
 //! adapt them into their own audit sink.
 
+#![cfg_attr(
+    test,
+    allow(
+        clippy::wildcard_enum_match_arm,
+        clippy::match_wildcard_for_single_variants,
+        reason = "a wildcard in a test panics on an unexpected variant, so it cannot hide one"
+    )
+)]
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;

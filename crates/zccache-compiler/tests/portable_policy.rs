@@ -1,3 +1,9 @@
+#![allow(
+    clippy::wildcard_enum_match_arm,
+    clippy::match_wildcard_for_single_variants,
+    reason = "a wildcard in a test panics on an unexpected variant, so it cannot hide one"
+)]
+
 use zccache_compiler::{
     detect_family, parse_rustc_plan_with_syntax, CompilerFamily, RustcHost, RustcOutputPlan,
     RustcPathSyntax, RustcPlan,

@@ -342,7 +342,7 @@ fn resolve_rust_plan_backend(backend: RustPlanBackendArg) -> RustPlanBackendArg 
     match backend {
         RustPlanBackendArg::Auto if GhaCache::is_available() => RustPlanBackendArg::Gha,
         RustPlanBackendArg::Auto => RustPlanBackendArg::Local,
-        other => other,
+        other @ (RustPlanBackendArg::Local | RustPlanBackendArg::Gha) => other,
     }
 }
 

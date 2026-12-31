@@ -47,7 +47,25 @@ pub(super) async fn handle_compile_ephemeral(
     let session_id = match session_resp {
         Response::SessionStarted { session_id, .. } => session_id,
         Response::Error { message } => return Response::Error { message },
-        other => {
+        other @ (Response::Pong
+        | Response::ShuttingDown
+        | Response::Status(_)
+        | Response::LookupResult(_)
+        | Response::StoreResult(_)
+        | Response::CompileResult { .. }
+        | Response::SessionEnded { .. }
+        | Response::LinkResult { .. }
+        | Response::Cleared { .. }
+        | Response::SessionStatsResult { .. }
+        | Response::FingerprintCheckResult { .. }
+        | Response::FingerprintAck
+        | Response::RustArtifactList { .. }
+        | Response::GenericToolExecResult { .. }
+        | Response::Backpressure { .. }
+        | Response::ReleaseWorktreeHandlesResult { .. }
+        | Response::ExecProbeResult { .. }
+        | Response::ExecStoreAck { .. }
+        | Response::CompileProgress { .. }) => {
             return Response::Error {
                 message: format!("unexpected session start response: {other:?}"),
             };

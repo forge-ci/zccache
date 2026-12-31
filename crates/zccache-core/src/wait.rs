@@ -239,7 +239,9 @@ impl BoundedCommand for CommandSpec {
             kernal_api::BoundedProcessError::TimedOut => {
                 io::Error::new(io::ErrorKind::TimedOut, error)
             }
-            other => io::Error::other(other),
+            other @ (kernal_api::BoundedProcessError::OutputLimitExceeded { .. }
+            | kernal_api::BoundedProcessError::Spawn(_)
+            | kernal_api::BoundedProcessError::Io(_)) => io::Error::other(other),
         })
     }
 }

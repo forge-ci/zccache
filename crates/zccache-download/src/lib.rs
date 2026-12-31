@@ -1,3 +1,11 @@
+#![cfg_attr(
+    test,
+    allow(
+        clippy::wildcard_enum_match_arm,
+        clippy::match_wildcard_for_single_variants,
+        reason = "a wildcard in a test panics on an unexpected variant, so it cannot hide one"
+    )
+)]
 #![allow(clippy::missing_errors_doc)]
 
 use std::path::Path;
@@ -147,7 +155,9 @@ impl From<HttpError> for DownloadError {
     fn from(error: HttpError) -> Self {
         match error {
             HttpError::Cancelled => Self::Cancelled,
-            other => Self::Http(other.to_string()),
+            other @ (HttpError::Deadline { .. }
+            | HttpError::Transport(_)
+            | HttpError::BodyTooLarge { .. }) => Self::Http(other.to_string()),
         }
     }
 }

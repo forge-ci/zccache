@@ -94,7 +94,8 @@ fn encode_framed_bytes(frame: &DaemonFrame) -> Result<BytesMut, ProtocolError> {
         DaemonFrameError::FrameTooLarge { body_length, .. } => {
             ProtocolError::MessageTooLarge(body_length)
         }
-        other => ProtocolError::Serialization(other.to_string()),
+        other @ (DaemonFrameError::UnsupportedFrameVersion { .. }
+        | DaemonFrameError::MalformedFrame) => ProtocolError::Serialization(other.to_string()),
     })?;
     Ok(BytesMut::from(bytes.as_slice()))
 }

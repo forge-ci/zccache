@@ -374,7 +374,7 @@ pub(super) fn volume_root(path: &Path) -> Option<std::path::PathBuf> {
                 saw_anchor = true;
                 break;
             }
-            _ => break,
+            Component::CurDir | Component::ParentDir | Component::Normal(_) => break,
         }
     }
     if saw_anchor {

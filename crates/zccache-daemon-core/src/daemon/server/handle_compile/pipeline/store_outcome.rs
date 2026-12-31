@@ -330,7 +330,11 @@ pub(super) async fn store_successful_compile(req: StoreOutcomeRequest<'_>) -> Op
         DepfileStrategy::UserSpecified { path, .. } | DepfileStrategy::UserDefault { path, .. } => {
             Some(path.clone())
         }
-        _ => None,
+        DepfileStrategy::Injected { .. }
+        | DepfileStrategy::InjectedMmd { .. }
+        | DepfileStrategy::CompilerTrace
+        | DepfileStrategy::ShowIncludes
+        | DepfileStrategy::Unsupported => None,
     };
     let depfile_strategy = staged_plan
         .as_ref()

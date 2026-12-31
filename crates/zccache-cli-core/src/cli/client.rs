@@ -244,7 +244,11 @@ pub fn is_daemon_unreachable_err(err: &crate::ipc::IpcError) -> bool {
             io.kind(),
             ErrorKind::NotFound | ErrorKind::ConnectionRefused | ErrorKind::BrokenPipe
         ),
-        _ => false,
+        crate::ipc::IpcError::Protocol(_)
+        | crate::ipc::IpcError::OpaqueProtocol(_)
+        | crate::ipc::IpcError::ConnectionClosed
+        | crate::ipc::IpcError::Endpoint(_)
+        | crate::ipc::IpcError::Timeout(_) => false,
     }
 }
 

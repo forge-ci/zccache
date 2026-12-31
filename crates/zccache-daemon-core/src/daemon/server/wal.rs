@@ -269,7 +269,10 @@ async fn process_index_writer_command(
                     IndexWriterCommand::FlushForReconciliation(ack) => {
                         reconciliation_acks.push(ack)
                     }
-                    _ => {}
+                    IndexWriterCommand::Insert(..)
+                    | IndexWriterCommand::Touch(..)
+                    | IndexWriterCommand::Remove(_)
+                    | IndexWriterCommand::ClearBlocking(_) => {}
                 }
             }
             wal.clear();

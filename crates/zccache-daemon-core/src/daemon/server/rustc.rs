@@ -79,7 +79,12 @@ fn build_cc_compile_context(
         crate::compiler::CompilerFamily::Msvc => {
             crate::depgraph::msvc_args::parse_msvc_args(&compilation.original_args, cwd)
         }
-        _ => crate::depgraph::args::parse_gnu_args(&compilation.original_args, cwd),
+        crate::compiler::CompilerFamily::Gcc
+        | crate::compiler::CompilerFamily::Clang
+        | crate::compiler::CompilerFamily::Rustc
+        | crate::compiler::CompilerFamily::Rustfmt => {
+            crate::depgraph::args::parse_gnu_args(&compilation.original_args, cwd)
+        }
     };
     let dep_flags = parsed.dep_flags.clone();
     let mut ctx = CompileContext::from_parsed_args(parsed, compiler_hash);
@@ -571,7 +576,7 @@ fn rustc_aux_output_path(
             .len();
         let syntax = match HostFamily::current() {
             HostFamily::Windows => crate::compiler::RustcPathSyntax::Windows,
-            _ => crate::compiler::RustcPathSyntax::Unix,
+            HostFamily::MacOs | HostFamily::Other => crate::compiler::RustcPathSyntax::Unix,
         };
         match crate::compiler::rustc_explicit_output_plan(
             &output.to_string_lossy(),
