@@ -257,14 +257,19 @@ def test_generation_keys_forecast_instead_of_failing_closed() -> None:
 
 def test_only_the_generation_a_restore_picks_survives() -> None:
     other_lock = BUILD.replace(LOCK, OLD_LOCK)
-    plan = _plan([
-        (_generation(BUILD, 1), 100),
-        (_generation(BUILD, 2), 100),
-        # Newest by creation, but restore never reads it beside a generation.
-        (BUILD, 100),
-        # A lone bare key of another lockfile has no generation to lose to.
-        (other_lock.replace(f"-{OLD_LOCK}", f"-check-linux-arm-musl-{OLD_LOCK}"), 100),
-    ])
+    plan = _plan(
+        [
+            (_generation(BUILD, 1), 100),
+            (_generation(BUILD, 2), 100),
+            # Newest by creation, but restore never reads it beside a generation.
+            (BUILD, 100),
+            # A lone bare key of another lockfile has no generation to lose to.
+            (
+                other_lock.replace(f"-{OLD_LOCK}", f"-check-linux-arm-musl-{OLD_LOCK}"),
+                100,
+            ),
+        ]
+    )
     assert plan["ok"], plan.get("reason")
     # `_rows` gives equal timestamps, so the higher id (2) is the newer one.
     assert plan["retireFirstIds"] == [1, 3]
@@ -272,7 +277,9 @@ def test_only_the_generation_a_restore_picks_survives() -> None:
 
 
 def test_count_prune_retires_superseded_generations() -> None:
-    caches = _rows([(BUILD, 100), (_generation(BUILD, 1), 100), (_generation(BUILD, 2), 100)])
+    caches = _rows(
+        [(BUILD, 100), (_generation(BUILD, 1), 100), (_generation(BUILD, 2), 100)]
+    )
     stale = _node(
         "(p,i)=>({ids:p.planCountPrune(i).stale.map((c)=>c.id).sort()})", caches
     )
