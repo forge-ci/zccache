@@ -35,6 +35,7 @@ use std::path::Path;
 
 use kernal_api::platform::fs::{DirectoryWalkParallelism, FileTime};
 use rayon::prelude::*;
+use zccache_core::path::with_exact_join;
 use zccache_core::NormalizedPath;
 
 use super::error::{FingerprintError, Result};
@@ -133,12 +134,7 @@ pub fn snapshot(workspace: &Path, excludes: &[&Path]) -> Result<MtimeManifest> {
         .iter()
         .copied()
         .filter_map(|exclude| {
-            let candidate = if exclude.is_absolute() {
-                NormalizedPath::new(exclude)
-            } else {
-                root.join(exclude)
-            };
-            NormalizedPath::canonicalize(&candidate).ok()
+            with_exact_join(&root, exclude, |path| NormalizedPath::canonicalize(path)).ok()
         })
         .collect();
 

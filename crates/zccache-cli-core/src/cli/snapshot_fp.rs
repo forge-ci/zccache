@@ -54,6 +54,7 @@ use std::io;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
+use crate::core::path::with_exact_join;
 use crate::core::NormalizedPath;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -361,7 +362,11 @@ fn hash_d_file_sources(
     let sources = parse_d_file(&content);
     let hashed: BTreeMap<String, String> = sources
         .par_iter()
-        .filter_map(|src| hash_workspace_source(&workspace_root.join(src), workspace_root))
+        .filter_map(|src| {
+            with_exact_join(workspace_root, src, |path| {
+                hash_workspace_source(path, workspace_root)
+            })
+        })
         .collect::<io::Result<_>>()?;
     Ok((!hashed.is_empty()).then_some(hashed))
 }
@@ -437,7 +442,10 @@ fn process_run_build_script(
         };
         for p in paths {
             let Some(rel) = p.as_str() else { continue };
-            if let Some(hashed) = hash_workspace_source(&manifest_dir.join(rel), workspace_root) {
+            let hashed = with_exact_join(manifest_dir, rel, |path| {
+                hash_workspace_source(path, workspace_root)
+            });
+            if let Some(hashed) = hashed {
                 let (rel, hash) = hashed?;
                 sources.insert(rel, hash);
             }
@@ -638,9 +646,10 @@ impl ValidateStats {
 /// <output_path>: <dep1> <dep2> <dep3...>
 /// ```
 ///
-/// Spaces inside paths are backslash-escaped (`\ `).
-fn parse_d_file(content: &str) -> Vec<NormalizedPath> {
-    let mut out = std::collections::HashSet::<NormalizedPath>::new();
+/// Spaces inside paths are backslash-escaped (`\ `). Paths are returned as
+/// written: rustc meant `link/../x.rs` for the filesystem to resolve.
+fn parse_d_file(content: &str) -> Vec<String> {
+    let mut out = std::collections::HashSet::<String>::new();
     for line in content.lines() {
         let Some(idx) = line.find(": ") else { continue };
         let deps_str = &line[idx + 2..];
@@ -652,15 +661,14 @@ fn parse_d_file(content: &str) -> Vec<NormalizedPath> {
                 chars.next();
             } else if c.is_whitespace() {
                 if !buf.is_empty() {
-                    out.insert(NormalizedPath::new(&buf));
-                    buf.clear();
+                    out.insert(std::mem::take(&mut buf));
                 }
             } else {
                 buf.push(c);
             }
         }
         if !buf.is_empty() {
-            out.insert(NormalizedPath::new(&buf));
+            out.insert(buf);
         }
     }
     out.into_iter().collect()

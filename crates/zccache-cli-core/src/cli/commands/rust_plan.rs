@@ -133,8 +133,8 @@ pub(crate) async fn cmd_rust_plan(action: RustPlanCommands) -> ExitCode {
             };
             match restore_rust_plan_layered_local_async(
                 plan.clone(),
-                NormalizedPath::from(&base_cache_dir),
-                NormalizedPath::from(&delta_cache_dir),
+                NormalizedPath::from_user_path(&base_cache_dir),
+                NormalizedPath::from_user_path(&delta_cache_dir),
             )
             .await
             {
@@ -210,8 +210,8 @@ pub(crate) async fn cmd_rust_plan(action: RustPlanCommands) -> ExitCode {
             };
             match save_rust_plan_delta_local_async(
                 plan.clone(),
-                NormalizedPath::from(&base_cache_dir),
-                NormalizedPath::from(&delta_cache_dir),
+                NormalizedPath::from_user_path(&base_cache_dir),
+                NormalizedPath::from_user_path(&delta_cache_dir),
             )
             .await
             {
@@ -237,7 +237,7 @@ pub(crate) async fn cmd_rust_plan(action: RustPlanCommands) -> ExitCode {
 
 fn resolve_rust_plan_cache_dir(explicit: Option<&str>) -> NormalizedPath {
     explicit
-        .map(NormalizedPath::from)
+        .map(NormalizedPath::from_user_path)
         .unwrap_or_else(|| crate::core::config::daemon_state_dir().join("rust-artifacts"))
 }
 

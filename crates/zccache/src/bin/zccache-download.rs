@@ -1,3 +1,4 @@
+use clap::builder::{OsStringValueParser, TypedValueParser};
 use clap::{Parser, Subcommand};
 use zccache::core::NormalizedPath;
 use zccache::download::DownloadOptions;
@@ -5,6 +6,11 @@ use zccache::download_client::{
     is_terminal, ArchiveFormat, DownloadClient, DownloadSource, FetchRequest, FetchResult,
     FetchState, WaitMode,
 };
+
+/// `NormalizedPath`'s own conversion is lexical, so `link/../x` would be `x`.
+fn user_path() -> impl TypedValueParser<Value = NormalizedPath> {
+    OsStringValueParser::new().map(NormalizedPath::from_user_path)
+}
 
 #[derive(Debug, Parser)]
 #[command(name = "zccache-download", version, about)]
@@ -23,6 +29,7 @@ struct Cli {
 enum Command {
     Get {
         url: String,
+        #[arg(value_parser = user_path())]
         destination: NormalizedPath,
         #[arg(long)]
         detach: bool,
@@ -38,8 +45,9 @@ enum Command {
         url: Option<String>,
         #[arg(long = "part-url")]
         part_urls: Vec<String>,
+        #[arg(value_parser = user_path())]
         destination: NormalizedPath,
-        #[arg(long)]
+        #[arg(long, value_parser = user_path())]
         expanded: Option<NormalizedPath>,
         #[arg(long)]
         expected_sha256: Option<String>,
@@ -61,8 +69,9 @@ enum Command {
         url: Option<String>,
         #[arg(long = "part-url")]
         part_urls: Vec<String>,
+        #[arg(value_parser = user_path())]
         destination: NormalizedPath,
-        #[arg(long)]
+        #[arg(long, value_parser = user_path())]
         expanded: Option<NormalizedPath>,
         #[arg(long)]
         expected_sha256: Option<String>,
@@ -71,16 +80,19 @@ enum Command {
     },
     Wait {
         url: String,
+        #[arg(value_parser = user_path())]
         destination: NormalizedPath,
         #[arg(long)]
         timeout_ms: u64,
     },
     Status {
         url: String,
+        #[arg(value_parser = user_path())]
         destination: NormalizedPath,
     },
     Cancel {
         url: String,
+        #[arg(value_parser = user_path())]
         destination: NormalizedPath,
     },
     Daemon {

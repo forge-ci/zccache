@@ -132,8 +132,10 @@ pub(crate) fn cmd_exec(params: ExecParams) -> ExitCode {
     // them as the user typed them so the cache `outputs[].name` matches what
     // the caller asked for (the daemon does its own absolutization for the
     // disk read/write).
-    let output_file_paths: Vec<NormalizedPath> =
-        output_files.iter().map(NormalizedPath::from).collect();
+    let output_file_paths: Vec<NormalizedPath> = output_files
+        .iter()
+        .map(NormalizedPath::from_user_path)
+        .collect();
 
     let parsed_tool_hash: Option<[u8; 32]> = match tool_hash.as_deref() {
         Some(hex) => match parse_hex_32(hex) {
@@ -237,7 +239,7 @@ fn resolve_tool_path(tool: &str) -> Option<NormalizedPath> {
     let p = std::path::Path::new(tool);
     if p.is_absolute() || p.components().count() > 1 {
         if p.is_file() {
-            return Some(p.into());
+            return Some(NormalizedPath::from_user_path(p));
         }
         // Even when it has separators we still want to absolutize relative
         // paths against cwd so the daemon doesn't re-interpret them.

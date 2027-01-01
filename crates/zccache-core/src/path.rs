@@ -249,17 +249,52 @@ impl NormalizedPath {
         let path = path.as_ref();
         if path.components().any(|part| part == Component::ParentDir) {
             if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
-                let parent = if parent.as_os_str().is_empty() {
-                    Path::new(".")
-                } else {
-                    parent
-                };
-                if let Ok(parent) = std::fs::canonicalize(parent) {
+                if let Ok(parent) = std::fs::canonicalize(named_or_current(parent)) {
                     return Self::new(strip_verbatim_prefix_raw(&parent)).join(name);
                 }
             }
         }
         Self::new(path)
+    }
+
+    /// Normalizes a path a user typed, without changing which file it names.
+    ///
+    /// Each `..` is checked on disk, and the lexical spelling is kept unless
+    /// it names another directory, so ordinary paths (and keys derived from
+    /// them) are spelled exactly as [`Self::new`] spells them. Unlike
+    /// [`Self::naming_same_file`] this covers a trailing `..` and a tail that
+    /// does not exist yet, and turns `.` into the current directory rather
+    /// than the empty path. A `..` that cannot be resolved stays lexical.
+    #[must_use]
+    pub fn from_user_path(path: impl AsRef<Path>) -> Self {
+        let path = path.as_ref();
+        let mut named = PathBuf::new();
+        for component in path.components() {
+            match component {
+                Component::CurDir => {}
+                Component::ParentDir
+                    if matches!(named.components().next_back(), Some(Component::Normal(_))) =>
+                {
+                    // Let the OS resolve `..`: Windows does it lexically.
+                    let on_disk = std::fs::canonicalize(named.join(component));
+                    named.pop();
+                    if let Ok(on_disk) = on_disk {
+                        let lexical = std::fs::canonicalize(named_or_current(&named));
+                        if !lexical.is_ok_and(|lexical| lexical == on_disk) {
+                            named = strip_verbatim_prefix_raw(&on_disk);
+                        }
+                    }
+                }
+                Component::Prefix(_)
+                | Component::RootDir
+                | Component::ParentDir
+                | Component::Normal(_) => named.push(component),
+            }
+        }
+        if named.as_os_str().is_empty() && !path.as_os_str().is_empty() {
+            return Self::current_dir().unwrap_or_default();
+        }
+        Self::new(named)
     }
 
     /// Returns the underlying path.
@@ -547,6 +582,15 @@ impl<'de> Deserialize<'de> for NormalizedPath {
 #[must_use]
 pub fn normalize(path: &Path) -> NormalizedPath {
     NormalizedPath::new(path)
+}
+
+/// The empty relative path names the current directory.
+fn named_or_current(path: &Path) -> &Path {
+    if path.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        path
+    }
 }
 
 fn normalize_raw(path: &Path) -> PathBuf {

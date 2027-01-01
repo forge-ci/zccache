@@ -17,5 +17,17 @@ return a `PathBuf` (`Path::join`, `.to_path_buf()`, `DirEntry::path()`,
 - `NormalizedPath::naming_same_file` normalizes without changing which file is
   named.
 
-The lint runs on library and binary targets. Test, bench and example targets
-are not linted.
+- `NormalizedPath::from_user_path` adopts a path a user typed. Clap arguments of
+  type `NormalizedPath` need it as their `value_parser`.
+
+## Tests, benches and examples are exempt on purpose
+
+This is a maintainer decision, not a gap to close. The ban protects cache keys
+and lookups in shipped code. Some tests need raw paths such as `link/../x.h`
+through a symlink; `NormalizedPath` would clean them up before the code under
+test saw them, which hides the bug.
+
+The exemption comes from how the lint is run: `ci/lint.py` passes
+`--lib --bins`, so test, bench and example targets and `#[cfg(test)]` modules
+are never compiled for it. `should_skip` in `src/lib.rs` has no test rule; it
+skips only the allowlisted file and code expanded from another crate's macros.

@@ -130,6 +130,8 @@ mod cli_materialization_mode;
 mod cli_meson_configure_cache;
 #[path = "../cli/cli_no_spawn_guard.rs"]
 mod cli_no_spawn_guard;
+#[path = "../cli/cli_path_args.rs"]
+mod cli_path_args;
 #[path = "../cli/cli_probe_bypass_cwd.rs"]
 mod cli_probe_bypass_cwd;
 #[path = "../cli/cli_rust_plan_lifecycle.rs"]

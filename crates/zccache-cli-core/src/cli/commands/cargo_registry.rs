@@ -9,7 +9,7 @@ use super::util::{env_flag_truthy, format_bytes};
 /// env var, or the default `~/.cargo`.
 pub(crate) fn resolve_cargo_home(explicit: Option<&str>) -> Result<NormalizedPath, String> {
     if let Some(p) = explicit {
-        return Ok(NormalizedPath::from(p));
+        return Ok(NormalizedPath::from_user_path(p));
     }
     if let Ok(ch) = zccache_core::config::EnvKey::CargoHome.var() {
         if !ch.is_empty() {
