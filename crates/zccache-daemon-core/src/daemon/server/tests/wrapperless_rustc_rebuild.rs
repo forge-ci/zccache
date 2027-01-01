@@ -22,7 +22,10 @@ fn cargo_build(cargo: &std::ffi::OsStr, project: &Path) -> Output {
     Command::new(cargo)
         .args(["build", "--offline", "--quiet"])
         .current_dir(project)
-        .env_key(zccache_core::config::EnvKey::CargoTargetDir, project.join("target"))
+        .env_key(
+            zccache_core::config::EnvKey::CargoTargetDir,
+            project.join("target"),
+        )
         // The rebuild under test is the wrapper-less one: no zccache/soldr
         // wrapper may sit between Cargo and rustc.
         .env_remove_key(zccache_core::config::EnvKey::RustcWrapper)
