@@ -1,4 +1,4 @@
-//! `clippy-driver` configuration, an input rustc's dependency graph misses.
+//! Clippy's configuration, an input rustc's dependency graph misses.
 //!
 //! Clippy lists the file it loaded in dep-info, but nothing records that a
 //! lookup found none, so adding a `clippy.toml` would replay the old verdict.
@@ -11,16 +11,31 @@ use crate::depgraph::RustcParsedArgs;
 /// Clippy's own names, in its order of preference.
 const FILE_NAMES: [&str; 2] = [".clippy.toml", "clippy.toml"];
 
-/// Key material naming the configuration `clippy-driver` would load, by
-/// content only so that sibling checkouts still share entries. `None` for
-/// every other compiler.
+/// Turns Clippy on inside soldr's Dylint driver, which accepts only `1`.
+const DYLINT_CLIPPY_SWITCH: (&str, &str) = ("DYLINT_SOLDR_CLIPPY", "1");
+
+/// Whether this compile runs Clippy: `clippy-driver` always does, soldr's
+/// Dylint driver when its switch is on.
+fn runs_clippy(compiler: &Path, client_env: &[(String, String)]) -> bool {
+    let Some(name) = compiler.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    name.starts_with("clippy-driver")
+        || (crate::compiler::is_dylint_driver(name)
+            && client_env
+                .iter()
+                .any(|(key, value)| (key.as_str(), value.as_str()) == DYLINT_CLIPPY_SWITCH))
+}
+
+/// Key material naming the configuration Clippy would load, by content only
+/// so that sibling checkouts still share entries. `None` for a compile that
+/// does not run Clippy.
 pub(in crate::daemon::server) fn clippy_conf_identity(
     compiler: &Path,
     cwd: &Path,
     client_env: &[(String, String)],
 ) -> Option<String> {
-    let name = compiler.file_name()?.to_str()?;
-    if !name.starts_with("clippy-driver") {
+    if !runs_clippy(compiler, client_env) {
         return None;
     }
     // Mirrors `clippy_config::lookup_conf_file`: the first directory holding
