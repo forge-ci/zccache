@@ -38,8 +38,10 @@ try:
     import yaml
 except ImportError:  # pragma: no cover - exercised only without `uv --with`
     sys.stderr.write(
-        "ERROR: PyYAML is not available. Invoke this script via:\n"
-        "  uv run --with pyyaml python ci/render_feature_matrix.py\n"
+        (
+            "ERROR: PyYAML is not available. Invoke this script via:\n"
+            "  uv run --with pyyaml python ci/render_feature_matrix.py\n"
+        )
     )
     sys.exit(2)
 
@@ -76,6 +78,7 @@ def _coerce_support(value: object) -> object:
     if isinstance(value, bool):
         return _BOOL_COERCE[value]
     return value
+
 
 # Category order in the rendered tables. Extra categories that appear in the
 # YAML but not in this list are appended in YAML order at the end.
@@ -123,7 +126,9 @@ def load_rows(path: Path) -> list[Row]:
     for index, entry in enumerate(raw):
         _require(isinstance(entry, dict), f"row {index}: must be a mapping")
         row_id = entry.get("id")
-        _require(isinstance(row_id, str) and bool(row_id), f"row {index}: missing/empty 'id'")
+        _require(
+            isinstance(row_id, str) and bool(row_id), f"row {index}: missing/empty 'id'"
+        )
         _require(row_id not in seen_ids, f"row {index}: duplicate id '{row_id}'")
         seen_ids.add(row_id)
 
@@ -132,8 +137,14 @@ def load_rows(path: Path) -> list[Row]:
         zccache = _coerce_support(entry.get("zccache"))
         sccache = _coerce_support(entry.get("sccache"))
 
-        _require(isinstance(category, str) and bool(category), f"row '{row_id}': missing 'category'")
-        _require(isinstance(feature, str) and bool(feature), f"row '{row_id}': missing 'feature'")
+        _require(
+            isinstance(category, str) and bool(category),
+            f"row '{row_id}': missing 'category'",
+        )
+        _require(
+            isinstance(feature, str) and bool(feature),
+            f"row '{row_id}': missing 'feature'",
+        )
         _require(
             isinstance(zccache, str) and zccache in VALID_VALUES,
             f"row '{row_id}': 'zccache' must be one of {sorted(VALID_VALUES)}, got {zccache!r}",
@@ -149,7 +160,9 @@ def load_rows(path: Path) -> list[Row]:
         notes = entry.get("notes", "") or ""
         evidence = entry.get("evidence", "") or ""
         _require(isinstance(notes, str), f"row '{row_id}': 'notes' must be a string")
-        _require(isinstance(evidence, str), f"row '{row_id}': 'evidence' must be a string")
+        _require(
+            isinstance(evidence, str), f"row '{row_id}': 'evidence' must be a string"
+        )
 
         rows.append(
             Row(
@@ -274,14 +287,18 @@ def render_feature_matrix_md(rows: list[Row]) -> str:
         "",
         GENERATED_BANNER,
         "",
-        "This document is generated from `docs/feature-matrix.yaml` by "
-        "`ci/render_feature_matrix.py`. To change a row, edit the YAML and "
-        "re-run the renderer (`uv run --with pyyaml python "
-        "ci/render_feature_matrix.py`). CI fails if this file is stale.",
+        (
+            "This document is generated from `docs/feature-matrix.yaml` by "
+            "`ci/render_feature_matrix.py`. To change a row, edit the YAML and "
+            "re-run the renderer (`uv run --with pyyaml python "
+            "ci/render_feature_matrix.py`). CI fails if this file is stale."
+        ),
         "",
-        "sccache claims are best-effort and sourced from the upstream README "
-        "and docs at <https://github.com/mozilla/sccache>. When uncertain, a "
-        "row is marked `partial` with a note rather than `no`.",
+        (
+            "sccache claims are best-effort and sourced from the upstream README "
+            "and docs at <https://github.com/mozilla/sccache>. When uncertain, a "
+            "row is marked `partial` with a note rather than `no`."
+        ),
         "",
     ]
     out = list(header)
@@ -324,8 +341,10 @@ def _replace_between_markers(text: str, begin: str, end: str, body: str) -> str:
     )
     if not pattern.search(text):
         raise SystemExit(
-            f"README markers not found: {begin} / {end}. "
-            "Add the marker pair to README.md before running the renderer."
+            (
+                f"README markers not found: {begin} / {end}. "
+                "Add the marker pair to README.md before running the renderer."
+            )
         )
     replacement = begin + "\n" + body.rstrip() + "\n" + end
     return pattern.sub(lambda _: replacement, text, count=1)
@@ -334,7 +353,9 @@ def _replace_between_markers(text: str, begin: str, end: str, body: str) -> str:
 def render_readme(existing_readme: str, rows: list[Row]) -> str:
     headline_body = render_headline_table(rows)
     full_body = render_full_readme_table(rows)
-    updated = _replace_between_markers(existing_readme, HEADLINE_BEGIN, HEADLINE_END, headline_body)
+    updated = _replace_between_markers(
+        existing_readme, HEADLINE_BEGIN, HEADLINE_END, headline_body
+    )
     updated = _replace_between_markers(updated, FULL_BEGIN, FULL_END, full_body)
     return updated
 
@@ -390,9 +411,11 @@ def main(argv: list[str] | None = None) -> int:
             for path in stale:
                 sys.stderr.write(f"  - {path.relative_to(REPO_ROOT)}\n")
             sys.stderr.write(
-                "\nRun:\n"
-                "  uv run --with pyyaml python ci/render_feature_matrix.py\n"
-                "and commit the result.\n"
+                (
+                    "\nRun:\n"
+                    "  uv run --with pyyaml python ci/render_feature_matrix.py\n"
+                    "and commit the result.\n"
+                )
             )
             return 1
         print("feature-matrix: up to date")

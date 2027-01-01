@@ -33,7 +33,7 @@ LL |     !value.is_empty() && value != "0"
 error: hand-rolled environment boolean parsing; register the switch in zccache_core::config::env_policy and use its typed accessor
   --> $DIR/disallowed.rs:26:58
    |
-LL |     std::env::var("ANY_FLAG").is_ok_and(|value| value == "1")
+LL |     std::env::var("ANY_FLAG").is_ok_and(|value| value == "1") // ci-lint: allow GEN-035 lint fixture
    |                                                          ^^^
 
 error: aborting due to 6 previous errors

@@ -11,6 +11,7 @@ import io
 import json
 import os
 import platform as platform_module
+import shlex
 import shutil
 import stat
 import subprocess
@@ -21,11 +22,12 @@ import tomllib
 import urllib.error
 import urllib.request
 import zipfile
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ci.env import clean_env
 from ci import typed_env as _env
+from ci.env import clean_env
 from ci.env_keys import EnvKey
 from ci.publish_amalgamate import prepare_zccache_crate_for_publish
 from ci.release_checks import (
@@ -107,12 +109,30 @@ def log(message: str) -> None:
 
 
 def run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[Any]:
-    log(f"  $ {' '.join(cmd)}")
+    log(f"  $ {shlex.join(cmd)}")
     kwargs.setdefault("env", clean_env())
     return subprocess.run(cmd, check=True, **kwargs)
 
 
-def read_project_meta() -> tuple[str, str, str, str, str]:
+@dataclass(frozen=True, slots=True)
+class ProjectMeta:
+    name: str
+    version: str
+    summary: str
+    requires_python: str
+    readme: str
+
+
+@dataclass(frozen=True, slots=True)
+class RecordRow:
+    """One file entry of a wheel's `RECORD`."""
+
+    path: str
+    digest: str
+    size: int
+
+
+def read_project_meta() -> ProjectMeta:
     with open(ROOT / "pyproject.toml", "rb") as f:
         data = tomllib.load(f)
     project = data["project"]
@@ -126,12 +146,12 @@ def read_project_meta() -> tuple[str, str, str, str, str]:
         )
         if readme_path.exists():
             readme = readme_path.read_text(encoding="utf-8")
-    return (
-        project["name"],
-        read_workspace_version(),
-        project.get("description", ""),
-        project.get("requires-python", ">=3.9"),
-        readme,
+    return ProjectMeta(
+        name=project["name"],
+        version=read_workspace_version(),
+        summary=project.get("description", ""),
+        requires_python=project.get("requires-python", ">=3.9"),
+        readme=readme,
     )
 
 
@@ -164,7 +184,9 @@ def expected_pypi_wheel_filenames(name: str, version: str) -> set[str]:
 
 
 def expected_pypi_filenames(name: str, version: str) -> set[str]:
-    return expected_pypi_wheel_filenames(name, version) | {f"{name.replace('-', '_')}-{version}.tar.gz"}
+    return expected_pypi_wheel_filenames(name, version) | {
+        f"{name.replace('-', '_')}-{version}.tar.gz"
+    }
 
 
 def check_pypi_version(name: str, version: str) -> set[str]:
@@ -180,16 +202,22 @@ def check_pypi_version(name: str, version: str) -> set[str]:
             expected_files = expected_pypi_filenames(name, version)
             if latest_version == version and expected_files.issubset(release_files):
                 log(
-                    f"  {version} is already the latest PyPI release and all "
-                    "expected wheels and sdist are present; PyPI publish will be skipped."
+                    (
+                        f"  {version} is already the latest PyPI release and all "
+                        "expected wheels and sdist are present; PyPI publish will be skipped."
+                    )
                 )
                 return release_files
             log(
-                f"  {name} {version} already exists on PyPI with {len(release_files)} "
-                "file(s); missing files may still be published."
+                (
+                    f"  {name} {version} already exists on PyPI with {len(release_files)} "
+                    "file(s); missing files may still be published."
+                )
             )
             return release_files
-        log(f"  {name} {version} is available (existing: {', '.join(sorted(existing)) or 'none'})")
+        log(
+            f"  {name} {version} is available (existing: {', '.join(sorted(existing)) or 'none'})"
+        )
         return set()
     except urllib.error.HTTPError as e:
         if e.code == 404:
@@ -229,10 +257,14 @@ def check_crates_versions(version: str) -> set[str]:
 
     all_crates_exist = len(existing) == len(RUST_PUBLISH_ORDER)
     if all_crates_exist:
-        log("  All publishable crates already exist on crates.io; crates publish will be skipped.")
+        log(
+            "  All publishable crates already exist on crates.io; crates publish will be skipped."
+        )
 
     if existing and not all_crates_exist:
-        log("  Resuming partial crates.io release; already-published crates will be skipped.")
+        log(
+            "  Resuming partial crates.io release; already-published crates will be skipped."
+        )
 
     return set(existing)
 
@@ -295,11 +327,7 @@ def organize_downloaded_artifacts(artifacts_root: Path) -> None:
 
 
 def build_wheel(
-    name: str,
-    version: str,
-    summary: str,
-    requires_python: str,
-    readme: str,
+    meta: ProjectMeta,
     platform_subdir: str,
     plat_tags: list[str],
 ) -> Path | None:
@@ -312,7 +340,8 @@ def build_wheel(
     if not binaries:
         return None
 
-    name_norm = name.replace("-", "_")
+    version = meta.version
+    name_norm = meta.name.replace("-", "_")
     tag_plat = ".".join(plat_tags)
     wheel_filename = f"{name_norm}-{version}-py3-none-{tag_plat}.whl"
     data_dir = f"{name_norm}-{version}.data"
@@ -320,13 +349,13 @@ def build_wheel(
 
     metadata = (
         "Metadata-Version: 2.1\n"
-        f"Name: {name}\n"
+        f"Name: {meta.name}\n"
         f"Version: {version}\n"
-        f"Summary: {summary}\n"
-        f"Requires-Python: {requires_python}\n"
+        f"Summary: {meta.summary}\n"
+        f"Requires-Python: {meta.requires_python}\n"
     )
-    if readme:
-        metadata += f"Description-Content-Type: text/markdown\n\n{readme}\n"
+    if meta.readme:
+        metadata += f"Description-Content-Type: text/markdown\n\n{meta.readme}\n"
 
     wheel_meta = "Wheel-Version: 1.0\nGenerator: zccache-release-workflow\nRoot-Is-Purelib: false\n"
     for plat_tag in plat_tags:
@@ -345,7 +374,7 @@ def build_wheel(
 
     WHEEL_DIR.mkdir(parents=True, exist_ok=True)
     wheel_path = WHEEL_DIR / wheel_filename
-    record_rows: list[tuple[str, str, int]] = []
+    record_rows: list[RecordRow] = []
 
     with zipfile.ZipFile(wheel_path, "w", zipfile.ZIP_DEFLATED) as whl:
         for binary in binaries:
@@ -356,16 +385,18 @@ def build_wheel(
             info.external_attr = exec_perms << 16
             info.compress_type = zipfile.ZIP_DEFLATED
             whl.writestr(info, data)
-            record_rows.append((arcname, record_hash(data), len(data)))
+            record_rows.append(RecordRow(arcname, record_hash(data), len(data)))
 
         source_root = ROOT / "python"
-        for source in sorted(source_root.rglob("*")):
-            if not source.is_file():
+        # Only the package: a sibling such as `python/tests` would install as
+        # a top-level package of its own (#2579).
+        for source in sorted((source_root / "zccache").rglob("*")):
+            if not source.is_file() or "__pycache__" in source.parts:
                 continue
             rel = source.relative_to(source_root).as_posix()
             data = source.read_bytes()
             whl.writestr(rel, data)
-            record_rows.append((rel, record_hash(data), len(data)))
+            record_rows.append(RecordRow(rel, record_hash(data), len(data)))
 
         if native_root.exists():
             for native in sorted(native_root.rglob("*")):
@@ -374,22 +405,28 @@ def build_wheel(
                 rel = native.relative_to(native_root).as_posix()
                 data = native.read_bytes()
                 whl.writestr(rel, data)
-                record_rows.append((rel, record_hash(data), len(data)))
+                record_rows.append(RecordRow(rel, record_hash(data), len(data)))
 
         metadata_bytes = metadata.encode()
         whl.writestr(f"{dist_info}/METADATA", metadata_bytes)
         record_rows.append(
-            (f"{dist_info}/METADATA", record_hash(metadata_bytes), len(metadata_bytes))
+            RecordRow(
+                f"{dist_info}/METADATA",
+                record_hash(metadata_bytes),
+                len(metadata_bytes),
+            )
         )
 
         wheel_bytes = wheel_meta.encode()
         whl.writestr(f"{dist_info}/WHEEL", wheel_bytes)
-        record_rows.append((f"{dist_info}/WHEEL", record_hash(wheel_bytes), len(wheel_bytes)))
+        record_rows.append(
+            RecordRow(f"{dist_info}/WHEEL", record_hash(wheel_bytes), len(wheel_bytes))
+        )
 
         buf = io.StringIO()
         writer = csv.writer(buf, lineterminator="\n")
         for row in record_rows:
-            writer.writerow(row)
+            writer.writerow((row.path, row.digest, row.size))
         writer.writerow((f"{dist_info}/RECORD", "", ""))
         whl.writestr(f"{dist_info}/RECORD", buf.getvalue().encode())
 
@@ -415,16 +452,16 @@ def assert_wheel_script_metadata(wheel_path: Path) -> None:
             is_regular_file = stat.S_ISREG(mode)
             if info.create_system != 3 or not is_regular_file or not has_exec_bit:
                 raise SystemExit(
-                    "ERROR: invalid wheel script metadata for "
-                    f"{wheel_path.name}:{info.filename} "
-                    f"(create_system={info.create_system}, mode={oct(mode)}, "
-                    f"is_regular_file={is_regular_file}, has_exec_bit={has_exec_bit})"
+                    (
+                        "ERROR: invalid wheel script metadata for "
+                        f"{wheel_path.name}:{info.filename} "
+                        f"(create_system={info.create_system}, mode={oct(mode)}, "
+                        f"is_regular_file={is_regular_file}, has_exec_bit={has_exec_bit})"
+                    )
                 )
 
     if not script_entries:
-        raise SystemExit(
-            f"ERROR: no wheel script entries found in {wheel_path.name}"
-        )
+        raise SystemExit(f"ERROR: no wheel script entries found in {wheel_path.name}")
 
 
 def _wheel_target_install_command(target: Path, wheel_path: Path) -> list[str]:
@@ -476,9 +513,7 @@ def assert_installed_wheel_scripts_executable(wheel_path: Path) -> None:
             script_names.append(Path(info.filename).name)
 
     if not script_names:
-        raise SystemExit(
-            f"ERROR: no wheel script entries found in {wheel_path.name}"
-        )
+        raise SystemExit(f"ERROR: no wheel script entries found in {wheel_path.name}")
 
     with tempfile.TemporaryDirectory(prefix="zccache-wheel-install-") as tmp:
         target = Path(tmp) / "target"
@@ -489,15 +524,19 @@ def assert_installed_wheel_scripts_executable(wheel_path: Path) -> None:
             installed = scripts_dir / script_name
             if not installed.is_file():
                 raise SystemExit(
-                    "ERROR: installed wheel script missing for "
-                    f"{wheel_path.name}:{script_name} at {installed}"
+                    (
+                        "ERROR: installed wheel script missing for "
+                        f"{wheel_path.name}:{script_name} at {installed}"
+                    )
                 )
             mode = installed.stat().st_mode
             if not stat.S_ISREG(mode) or not mode & exec_mask:
                 raise SystemExit(
-                    "ERROR: installed wheel script is not executable for "
-                    f"{wheel_path.name}:{script_name} "
-                    f"(path={installed}, mode={oct(mode)})"
+                    (
+                        "ERROR: installed wheel script is not executable for "
+                        f"{wheel_path.name}:{script_name} "
+                        f"(path={installed}, mode={oct(mode)})"
+                    )
                 )
 
 
@@ -546,20 +585,14 @@ def _normalized_host_arch() -> str:
     }.get(machine, machine)
 
 
-def build_all_wheels(
-    name: str,
-    version: str,
-    summary: str,
-    requires_python: str,
-    readme: str,
-) -> list[Path]:
+def build_all_wheels(meta: ProjectMeta) -> list[Path]:
     if WHEEL_DIR.exists():
         shutil.rmtree(WHEEL_DIR)
 
     wheels: list[Path] = []
     missing_platforms: list[str] = []
     for subdir, plat_tags in PLATFORMS.items():
-        wheel = build_wheel(name, version, summary, requires_python, readme, subdir, plat_tags)
+        wheel = build_wheel(meta, subdir, plat_tags)
         if wheel is None:
             missing_platforms.append(subdir)
         else:
@@ -567,7 +600,8 @@ def build_all_wheels(
 
     if missing_platforms:
         raise SystemExit(
-            "ERROR: missing wheels for platform(s): " + ", ".join(sorted(missing_platforms))
+            "ERROR: missing wheels for platform(s): "
+            + ", ".join(sorted(missing_platforms))
         )
     if not wheels:
         raise SystemExit("ERROR: no wheels were built")
@@ -625,11 +659,11 @@ def publish_rust_crates(version: str, existing_crates: set[str] | None = None) -
         verify_crate_visible(crate, version)
 
 
-def command_check_registries(_: argparse.Namespace) -> None:
-    name, version, *_ = read_project_meta()
-    pypi_files = check_pypi_version(name, version)
-    expected_pypi_files = expected_pypi_filenames(name, version)
-    existing_crates = check_crates_versions(version)
+def command_check_registries(_args: argparse.Namespace | None = None) -> None:
+    meta = read_project_meta()
+    pypi_files = check_pypi_version(meta.name, meta.version)
+    expected_pypi_files = expected_pypi_filenames(meta.name, meta.version)
+    existing_crates = check_crates_versions(meta.version)
     pypi_complete = expected_pypi_files.issubset(pypi_files)
     crates_complete = len(existing_crates) == len(RUST_PUBLISH_ORDER)
     write_github_output(
@@ -639,9 +673,11 @@ def command_check_registries(_: argparse.Namespace) -> None:
         }
     )
     log(
-        "\n=== Registry publish plan ===\n"
-        f"  PyPI: {'skip' if pypi_complete else 'publish missing files'}\n"
-        f"  crates.io: {'skip' if crates_complete else 'publish missing crates'}"
+        (
+            "\n=== Registry publish plan ===\n"
+            f"  PyPI: {'skip' if pypi_complete else 'publish missing files'}\n"
+            f"  crates.io: {'skip' if crates_complete else 'publish missing crates'}"
+        )
     )
 
 
@@ -650,14 +686,16 @@ def command_build_wheels(args: argparse.Namespace) -> None:
     if not artifacts_root.is_dir():
         raise SystemExit(f"ERROR: artifact directory does not exist: {artifacts_root}")
 
-    name, version, summary, requires_python, readme = read_project_meta()
+    meta = read_project_meta()
     organize_downloaded_artifacts(artifacts_root)
-    build_all_wheels(name, version, summary, requires_python, readme)
+    build_all_wheels(meta)
 
 
 def command_publish_crates(_: argparse.Namespace) -> None:
     if not _env.get(EnvKey.CARGO_REGISTRY_TOKEN):
-        raise SystemExit("ERROR: CARGO_REGISTRY_TOKEN is required for crates.io publish")
+        raise SystemExit(
+            "ERROR: CARGO_REGISTRY_TOKEN is required for crates.io publish"
+        )
     version = read_workspace_version()
     existing_crates = check_crates_versions(version)
     publish_rust_crates(version, existing_crates)
@@ -686,10 +724,12 @@ def fetch_pypi_release_filenames(
     `urllib.request.urlopen` wrapper.
     """
     if fetch is None:
+
         def _default_fetch(url: str) -> bytes:
             req = urllib.request.Request(url, headers={"Accept": "application/json"})
             with urllib.request.urlopen(req, timeout=30) as resp:
                 return resp.read()
+
         fetch = _default_fetch
 
     url = PYPI_JSON_URL_TEMPLATE.format(project=project, version=version)
@@ -747,8 +787,10 @@ def verify_pypi_publish(
         missing = expected - seen
         if not missing:
             log(
-                f"verify-pypi: all {len(expected)} wheels visible for "
-                f"{project}=={version} (attempt {attempt})"
+                (
+                    f"verify-pypi: all {len(expected)} wheels visible for "
+                    f"{project}=={version} (attempt {attempt})"
+                )
             )
             return
         # One-line progress: count of missing, plus the first few names
@@ -757,15 +799,19 @@ def verify_pypi_publish(
         if len(missing) > 3:
             preview += f", … ({len(missing) - 3} more)"
         log(
-            f"verify-pypi: attempt {attempt} — {len(seen)}/{len(expected)} "
-            f"wheels visible, waiting for: {preview}"
+            (
+                f"verify-pypi: attempt {attempt} — {len(seen)}/{len(expected)} "
+                f"wheels visible, waiting for: {preview}"
+            )
         )
         if clock() >= deadline:
             raise RuntimeError(
-                f"verify-pypi: timed out after {timeout_s:.0f}s waiting for "
-                f"{project}=={version} on PyPI. "
-                f"Seen {len(last_seen)}/{len(expected)} wheels. "
-                f"Missing: {sorted(expected - last_seen)}"
+                (
+                    f"verify-pypi: timed out after {timeout_s:.0f}s waiting for "
+                    f"{project}=={version} on PyPI. "
+                    f"Seen {len(last_seen)}/{len(expected)} wheels. "
+                    f"Missing: {sorted(expected - last_seen)}"
+                )
             )
         sleep(poll_interval_s)
 
@@ -774,12 +820,16 @@ def command_verify_pypi(args: argparse.Namespace) -> None:
     wheels_dir = Path(args.wheels_dir).expanduser().resolve()
     if not wheels_dir.is_dir():
         raise SystemExit(f"ERROR: wheels directory does not exist: {wheels_dir}")
-    expected = sorted(p.name for pattern in ("*.whl", "*.tar.gz") for p in wheels_dir.glob(pattern))
+    expected = sorted(
+        p.name for pattern in ("*.whl", "*.tar.gz") for p in wheels_dir.glob(pattern)
+    )
     if not expected:
         raise SystemExit(f"ERROR: no *.whl files found in {wheels_dir}")
     log(
-        f"verify-pypi: checking PyPI for {len(expected)} wheel(s) of "
-        f"{args.project}=={args.version}"
+        (
+            f"verify-pypi: checking PyPI for {len(expected)} wheel(s) of "
+            f"{args.project}=={args.version}"
+        )
     )
     verify_pypi_publish(
         args.project,
@@ -808,10 +858,11 @@ def command_resolve_release(_args: argparse.Namespace) -> None:
     elif not tag and _env.get(EnvKey.GITHUB_EVENT_NAME) == "workflow_dispatch":
         tag = version
     else:
-        for candidate in ([tag] if tag else [version, f"v{version}"]):
+        for candidate in [tag] if tag else [version, f"v{version}"]:
             result = subprocess.run(
                 ["git", "rev-parse", "-q", "--verify", f"refs/tags/{candidate}"],
-                capture_output=True, check=False,
+                capture_output=True,
+                check=False,
             )
             if result.returncode == 0:
                 tag = checkout_ref = candidate
@@ -820,8 +871,16 @@ def command_resolve_release(_args: argparse.Namespace) -> None:
     exists = False
     for candidate in dict.fromkeys([tag, normalized, f"v{normalized}"]):
         result = subprocess.run(
-            ["gh", "api", f"repos/{_env.require(EnvKey.GITHUB_REPOSITORY)}/releases/tags/{candidate}"],
-            capture_output=True, text=True, check=False,
+            [
+                "gh",
+                "api",
+                f"repos/{_env.require(EnvKey.GITHUB_REPOSITORY)}/releases/tags/{candidate}",
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
         )
         if result.returncode != 0:
             continue
@@ -831,14 +890,18 @@ def command_resolve_release(_args: argparse.Namespace) -> None:
             continue
         if isinstance(data, dict) and data.get("published_at"):
             exists = True
-            log(f"Release {candidate} is already published at {data['published_at']}; release job will update it")
+            log(
+                f"Release {candidate} is already published at {data['published_at']}; release job will update it"
+            )
             break
-    write_github_output({
-        "checkout_ref": checkout_ref,
-        "release_tag": tag,
-        "version": version,
-        "github_release_exists": str(exists).lower(),
-    })
+    write_github_output(
+        {
+            "checkout_ref": checkout_ref,
+            "release_tag": tag,
+            "version": version,
+            "github_release_exists": str(exists).lower(),
+        }
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -847,7 +910,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    resolve_parser = subparsers.add_parser("resolve-release", help="Resolve release metadata.")
+    resolve_parser = subparsers.add_parser(
+        "resolve-release", help="Resolve release metadata."
+    )
     resolve_parser.set_defaults(func=command_resolve_release)
 
     check_parser = subparsers.add_parser(
@@ -882,7 +947,9 @@ def build_parser() -> argparse.ArgumentParser:
             "cache a partial wheel set (issue #483)."
         ),
     )
-    verify_parser.add_argument("--project", required=True, help="PyPI project name, e.g. zccache.")
+    verify_parser.add_argument(
+        "--project", required=True, help="PyPI project name, e.g. zccache."
+    )
     verify_parser.add_argument(
         "--version",
         required=True,

@@ -4,6 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::{fs, io, path::Path};
+use zccache_core::NormalizedPath;
 
 use crate::{ArtifactStore, StagedReadGuard};
 
@@ -64,6 +65,7 @@ pub fn export_store_snapshot(
 ) -> io::Result<SnapshotReceipt> {
     validate_compatibility(compatibility)?;
     let _writer = zccache_core::cache_root_lock::CacheRootWriterLock::acquire(cache_root)?;
+    let cache_root = NormalizedPath::new(cache_root);
     let index = cache_root.join("index.bin");
     let store = ArtifactStore::open_export_source(&index)?;
     export_snapshot(
@@ -103,9 +105,10 @@ fn publish_snapshot(
     let pending = tempfile::Builder::new()
         .prefix(".compiler-snapshot-")
         .tempdir_in(parent)?;
+    let pending_dir = NormalizedPath::new(pending.path());
     let rows = store.load_all();
-    let copied = ArtifactStore::open_empty(&pending.path().join("index.bin"));
-    let target = pending.path().join("artifacts");
+    let copied = ArtifactStore::open_empty(&pending_dir.join("index.bin"));
+    let target = pending_dir.join("artifacts");
     fs::create_dir_all(&target)?;
     let mut outputs = 0;
     for (key, meta) in &rows {
@@ -125,13 +128,13 @@ fn publish_snapshot(
         outputs += meta.output_sizes.len();
     }
     copied.flush()?;
-    let index = pending.path().join("index.bin");
+    let index = pending_dir.join("index.bin");
     let manifest = SnapshotManifest {
         schema: 1,
         compatibility: compatibility.into(),
         index_digest: index_digest(&index)?,
     };
-    let manifest_path = pending.path().join("snapshot.json");
+    let manifest_path = pending_dir.join("snapshot.json");
     let mut manifest_file = fs::File::create(&manifest_path)?;
     std::io::Write::write_all(
         &mut manifest_file,
@@ -169,6 +172,7 @@ pub fn import_snapshot(
     destination: &Path,
 ) -> io::Result<SnapshotReceipt> {
     validate_compatibility(compatibility)?;
+    let source = NormalizedPath::new(source);
     let manifest: SnapshotManifest =
         serde_json::from_slice(&fs::read(source.join("snapshot.json"))?).map_err(invalid)?;
     if manifest.schema != 1 || manifest.compatibility != compatibility {

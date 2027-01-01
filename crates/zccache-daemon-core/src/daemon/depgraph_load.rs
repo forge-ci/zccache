@@ -139,16 +139,21 @@ pub(crate) fn load_for_startup_with_kv(
             // today" incidents were unattributable after the fact.
             emit_reset_event(
                 crate::daemon::lifecycle::EVENT_VERSION_MISMATCH,
-                serde_json::json!({
-                    "subsystem": "depgraph",
-                    "file_version": file_version,
-                    "expected_version": expected_version,
-                    "path": path.display().to_string(),
-                    "bytes": bytes,
-                }),
+                DepgraphResetEvent::VersionMismatch {
+                    subsystem: "depgraph",
+                    file_version,
+                    expected_version,
+                    path: path.display().to_string(),
+                    bytes,
+                    consequence: reset_consequence(recovered.as_ref()),
+                    quarantined_to: quarantined
+                        .as_ref()
+                        .map(|p| p.as_path().display().to_string()),
+                    recovered_from: recovered
+                        .as_ref()
+                        .map(|(_, from)| from.as_path().display().to_string()),
+                },
                 path,
-                quarantined.as_ref(),
-                recovered.as_ref().map(|(_, from)| from),
             );
             finish(recovered, warning)
         }
@@ -170,15 +175,20 @@ pub(crate) fn load_for_startup_with_kv(
             // post-incident log search missed.
             emit_reset_event(
                 crate::core::lifecycle::EVENT_STATE_CORRUPT,
-                serde_json::json!({
-                    "subsystem": "depgraph",
-                    "message": message,
-                    "path": path.display().to_string(),
-                    "bytes": bytes,
-                }),
+                DepgraphResetEvent::Corrupt {
+                    subsystem: "depgraph",
+                    message,
+                    path: path.display().to_string(),
+                    bytes,
+                    consequence: reset_consequence(recovered.as_ref()),
+                    quarantined_to: quarantined
+                        .as_ref()
+                        .map(|p| p.as_path().display().to_string()),
+                    recovered_from: recovered
+                        .as_ref()
+                        .map(|(_, from)| from.as_path().display().to_string()),
+                },
                 path,
-                quarantined.as_ref(),
-                recovered.as_ref().map(|(_, from)| from),
             );
             finish(recovered, warning)
         }
@@ -213,40 +223,48 @@ fn finish(
     }
 }
 
-/// Write the durable drop-path event, adding the disposition fields shared by
-/// both degraded arms.
-fn emit_reset_event(
-    event: &'static str,
-    mut payload: serde_json::Value,
-    primary: &Path,
-    quarantined_to: Option<&zccache_core::NormalizedPath>,
-    recovered_from: Option<&zccache_core::NormalizedPath>,
-) {
-    if let Some(map) = payload.as_object_mut() {
-        map.insert(
-            "consequence".to_string(),
-            serde_json::Value::from(if recovered_from.is_some() {
-                "recovered_from_quarantine"
-            } else {
-                "empty_graph"
-            }),
-        );
-        map.insert(
-            "quarantined_to".to_string(),
-            match quarantined_to {
-                Some(path) => serde_json::Value::from(path.as_path().display().to_string()),
-                None => serde_json::Value::Null,
-            },
-        );
-        map.insert(
-            "recovered_from".to_string(),
-            match recovered_from {
-                Some(path) => serde_json::Value::from(path.as_path().display().to_string()),
-                None => serde_json::Value::Null,
-            },
-        );
+#[derive(serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+enum ResetConsequence {
+    RecoveredFromQuarantine,
+    EmptyGraph,
+}
+
+fn reset_consequence<T>(recovered: Option<&T>) -> ResetConsequence {
+    if recovered.is_some() {
+        ResetConsequence::RecoveredFromQuarantine
+    } else {
+        ResetConsequence::EmptyGraph
     }
-    crate::daemon::lifecycle::write_event(event, payload);
+}
+
+#[derive(serde::Serialize)]
+#[serde(untagged)]
+enum DepgraphResetEvent<'a> {
+    VersionMismatch {
+        subsystem: &'static str,
+        file_version: u32,
+        expected_version: u32,
+        path: String,
+        bytes: Option<u64>,
+        consequence: ResetConsequence,
+        quarantined_to: Option<String>,
+        recovered_from: Option<String>,
+    },
+    Corrupt {
+        subsystem: &'static str,
+        message: &'a str,
+        path: String,
+        bytes: Option<u64>,
+        consequence: ResetConsequence,
+        quarantined_to: Option<String>,
+        recovered_from: Option<String>,
+    },
+}
+
+/// Write the durable drop-path event and prune aged quarantine sidecars.
+fn emit_reset_event(event: &'static str, payload: DepgraphResetEvent<'_>, primary: &Path) {
+    crate::core::lifecycle::write_typed_event(event, &payload);
     quarantine::prune(primary);
 }
 

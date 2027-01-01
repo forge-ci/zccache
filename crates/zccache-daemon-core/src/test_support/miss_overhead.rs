@@ -121,8 +121,9 @@ impl MissOverheadFixture {
     pub async fn start(source: DependencySource) -> Option<Self> {
         let compiler = super::find_clang()?;
         let work = super::temp_cache_dir().expect("work tempdir");
+        let work_root = NormalizedPath::new(work.path());
         let cache = super::temp_cache_dir().expect("cache tempdir");
-        write_header_tree(&work.path().join("include"));
+        write_header_tree(&work_root.join("include"));
 
         let endpoint = crate::ipc::unique_test_endpoint();
         let mut server = DaemonServer::bind_with_cache_dir(&endpoint, &cache.path().into())
@@ -136,8 +137,8 @@ impl MissOverheadFixture {
         client
             .send(&Request::SessionStart {
                 client_pid: std::process::id(),
-                working_dir: work.path().into(),
-                log_file: Some(work.path().join(SESSION_LOG).into()),
+                working_dir: work_root.clone(),
+                log_file: Some(work_root.join(SESSION_LOG)),
                 track_stats: true,
                 journal_path: None,
                 profile: false,
@@ -180,9 +181,10 @@ impl MissOverheadFixture {
                 self.next_unit
             })
             .collect();
+        let work_root = NormalizedPath::new(self.work.path());
         for unit in &units {
             std::fs::write(
-                self.work.path().join(format!("unit_{unit}.cpp")),
+                work_root.join(format!("unit_{unit}.cpp")),
                 format!("#include \"h_0.h\"\nint unit_{unit}(void) {{ return {unit}; }}\n"),
             )
             .expect("write source");
@@ -206,7 +208,8 @@ impl MissOverheadFixture {
         let wall = start.elapsed();
         let profile = self.profile.snapshot();
         if profile.miss_count != compiles {
-            let log = std::fs::read_to_string(self.work.path().join(SESSION_LOG));
+            let log =
+                std::fs::read_to_string(NormalizedPath::new(self.work.path()).join(SESSION_LOG));
             panic!(
                 "every compile must miss: {} of {compiles} recorded\n{}",
                 profile.miss_count,
@@ -290,7 +293,8 @@ impl MissOverheadFixture {
 
 /// Write `h_0.h` .. `h_{HEADER_COUNT-1}.h`; `h_0.h` reaches all of them.
 fn write_header_tree(dir: &Path) {
-    std::fs::create_dir_all(dir).expect("create include dir");
+    let dir = NormalizedPath::new(dir);
+    std::fs::create_dir_all(&dir).expect("create include dir");
     for id in 0..HEADER_COUNT {
         let mut body = format!(
             "/* Header {id}.\n * Generated miss-overhead fixture.\n */\n#ifndef H_{id}\n#define H_{id}\n"

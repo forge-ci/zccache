@@ -62,7 +62,7 @@ mod long_path {
     /// first.
     pub(super) fn ensure_long_path(dir: &Path) -> std::io::Result<NormalizedPath> {
         if kernal_api::platform::host::target_is_windows() {
-            kernal_api::platform::fs::native_call_path(dir).map(NormalizedPath::new)
+            NormalizedPath::native_call_path(dir)
         } else {
             Ok(NormalizedPath::new(dir))
         }
@@ -599,7 +599,7 @@ impl KvStore {
             let Ok(key) = Key::from_hex(hex) else {
                 continue;
             };
-            out.push((key, NormalizedPath::new(entry.path())));
+            out.push((key, NormalizedPath::from_dir_entry(&entry)));
         }
         Ok(out)
     }

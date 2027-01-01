@@ -191,3 +191,28 @@ fn rebase_refuses_an_env_dep_cargo_could_not_parse() {
         original
     );
 }
+
+#[test]
+fn out_dir_rebase_matches_the_recorded_spelling() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let depfile = temp.path().join("demo.d");
+    let separator = std::path::MAIN_SEPARATOR;
+    let old = format!("{}{separator}.{separator}a", temp.path().display());
+    let new = temp.path().join("b");
+    let old_generated = quote_make_depfile_path(format!("{old}{separator}gen.rs").as_bytes());
+    std::fs::write(
+        &depfile,
+        format!(
+            "demo.d: {gen}\n# env-dep:OUT_DIR={out}\n",
+            gen = String::from_utf8_lossy(&old_generated),
+            out = rustc_escape(&old),
+        ),
+    )
+    .expect("dep-info fixture");
+
+    rehydrate_rustc_out_dir_depfile(&depfile, &new, Some("gen.rs")).expect("rebase dep-info");
+
+    let text = std::fs::read_to_string(&depfile).expect("rebased dep-info");
+    let new_generated = quote_make_depfile_path(new.join("gen.rs").to_string_lossy().as_bytes());
+    assert!(text.contains(String::from_utf8_lossy(&new_generated).as_ref()));
+}

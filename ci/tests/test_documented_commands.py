@@ -40,7 +40,13 @@ def _workspace_members() -> set[str]:
 
 def _tracked_markdown() -> list[Path]:
     listed = subprocess.run(
-        ["git", "ls-files", "*.md"], cwd=ROOT, capture_output=True, text=True, check=True
+        ["git", "ls-files", "*.md"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=True,
     )
     return [
         ROOT / rel
@@ -65,11 +71,15 @@ def test_documented_package_flags_name_real_crates() -> None:
     members = _workspace_members()
     bad: list[str] = []
     for doc in _tracked_markdown():
-        for crate in PACKAGE_FLAG.findall(doc.read_text(encoding="utf-8", errors="replace")):
+        for crate in PACKAGE_FLAG.findall(
+            doc.read_text(encoding="utf-8", errors="replace")
+        ):
             if crate not in members:
                 bad.append(f"{doc.relative_to(ROOT).as_posix()} -> -p {crate}")
 
-    assert not bad, "docs reference crates that do not exist:\n  " + "\n  ".join(sorted(set(bad)))
+    assert not bad, "docs reference crates that do not exist:\n  " + "\n  ".join(
+        sorted(set(bad))
+    )
 
 
 def test_documented_bench_commands_target_a_crate_that_has_benches() -> None:
@@ -78,9 +88,13 @@ def test_documented_bench_commands_target_a_crate_that_has_benches() -> None:
     benched = _crates_with_bench_targets()
     bad: list[str] = []
     for doc in _tracked_markdown():
-        for crate in BENCH_COMMAND.findall(doc.read_text(encoding="utf-8", errors="replace")):
+        for crate in BENCH_COMMAND.findall(
+            doc.read_text(encoding="utf-8", errors="replace")
+        ):
             if crate not in benched:
-                bad.append(f"{doc.relative_to(ROOT).as_posix()} -> cargo bench -p {crate}")
+                bad.append(
+                    f"{doc.relative_to(ROOT).as_posix()} -> cargo bench -p {crate}"
+                )
 
     assert not bad, (
         "docs bench crates with no bench targets (would exit 0 and measure nothing):\n  "

@@ -7,16 +7,16 @@
 # single `ci.yml:lint` job (`soldr lint`) on warm Dell runners.
 #
 # `jobs` maps the single skippable remote lint job (`ci.yml:lint`) to the
-# gates it runs. Product test suites always run in CI (GATE-019).
-# Pushes to main always run every job, and releases always ignore attestations.
+# gates it runs. A verified PR defers Linux and Python tests to the queue.
+# Main retains native builds. Releases always ignore attestations.
 version: 1
 lanes:
   lint:
     stage: lint
-    run: [uv, run, --no-project, --python, "3.13", python, ci/push_gate.py]
+    run: [bash, ./lint, --attest]
   py-static:
     stage: lint
-    run: [uv, run, --no-project, --python, "3.13", python, ci/local_gate.py, --lane, py-static]
+    run: [soldr, lint, python, --check]
 gates:
   rust/all/lint: {lane: lint}
   rust/all/fmt: {lane: lint}
@@ -38,7 +38,7 @@ gates:
   rust/aarch64-apple-darwin/dylint: {lane: lint}
   rust/all/wire-stability: {lane: lint}
   general/all/feature-matrix: {lane: lint}
-  python/all/basedpyright: {lane: py-static}
+  python/all/pyrighter: {lane: py-static}
   python/all/ruff-check: {lane: py-static}
   python/all/ruff-format: {lane: py-static}
 jobs:
@@ -63,6 +63,6 @@ jobs:
     - rust/aarch64-apple-darwin/dylint
     - rust/all/wire-stability
     - general/all/feature-matrix
-    - python/all/basedpyright
+    - python/all/pyrighter
     - python/all/ruff-check
     - python/all/ruff-format

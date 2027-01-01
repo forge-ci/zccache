@@ -594,7 +594,7 @@ fn apply_required(
             relative_path,
             check,
         } => {
-            let path = root.join(relative_path);
+            let path = NormalizedPath::new(root).join(relative_path);
             let exists = path.is_dir();
             let passed = match check {
                 DirectoryCheck::Exists => exists,
@@ -736,7 +736,7 @@ fn json_scalar(row: &Value, key: &str) -> Option<String> {
         Value::String(value) => Some(value.clone()),
         Value::Bool(value) => Some(value.to_string()),
         Value::Number(value) => Some(value.to_string()),
-        _ => None,
+        Value::Null | Value::Array(_) | Value::Object(_) => None,
     }
 }
 
@@ -802,7 +802,7 @@ fn parse_sources(root: &Path) -> Result<ParsedSources, AuditError> {
 fn collect_files(directory: &Path, output: &mut Vec<NormalizedPath>) -> Result<(), AuditError> {
     for entry in fs::read_dir(directory)? {
         let entry = entry?;
-        let path: NormalizedPath = entry.path().into();
+        let path = NormalizedPath::from_dir_entry(&entry);
         let kind = entry.file_type()?;
         if kind.is_symlink() {
             continue;

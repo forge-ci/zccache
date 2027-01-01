@@ -523,8 +523,9 @@ impl MaintenanceSchedule {
         let runtime_handle = self.runtime_handle.clone();
         self.spawn(async move {
             let cleaned = launch_maintenance_blocking(runtime_handle.as_ref(), move || {
+                let temp_dir = NormalizedPath::from_call(std::env::temp_dir);
                 crate::core::config::cleanup_legacy_temp_root_state(
-                    &std::env::temp_dir(),
+                    temp_dir.as_path(),
                     cache_dir.as_path(),
                     crate::ipc::is_process_alive,
                 )

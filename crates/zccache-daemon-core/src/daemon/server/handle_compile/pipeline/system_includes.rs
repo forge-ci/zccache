@@ -118,6 +118,7 @@ pub(super) async fn discover_system_includes(
                         } else if discovery_result_is_cacheable(
                             discovered.as_ref().and_then(|result| result.as_deref()),
                         ) {
+                            #[expect(clippy::expect_used, reason = "discovery_result_is_cacheable accepts complete results only")]
                             let discovered = discovered
                                 .flatten()
                                 .expect("checked complete discovery result");

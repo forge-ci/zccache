@@ -31,13 +31,15 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from zccache.cpp_lint._types import AstQuery
+from zccache.cpp_lint._types import AstQuery, LintErrorKind
 
 _HIT_RE = re.compile(
     # `.+?` is non-greedy so the path absorbs Windows drive letters
     # (e.g. `C:\foo\bar.cpp`) without stopping at the first colon.
-    r"^(?P<path>.+?):(?P<line>\d+):(?P<col>\d+):\s+note:\s+"
-    r'"(?P<bind>[A-Za-z_][A-Za-z0-9_]*)" binds here',
+    (
+        r"^(?P<path>.+?):(?P<line>\d+):(?P<col>\d+):\s+note:\s+"
+        r'"(?P<bind>[A-Za-z_][A-Za-z0-9_]*)" binds here'
+    ),
 )
 
 
@@ -49,7 +51,7 @@ class ClangQueryRawHit:
     line: int
     column: int
     bind_name: str  # corresponds to AstQuery.name
-    message: str    # the surrounding text (best-effort)
+    message: str  # the surrounding text (best-effort)
 
 
 @dataclass(frozen=True)
@@ -57,7 +59,7 @@ class ClangQueryRun:
     """Result of running clang-query against one TU."""
 
     hits: tuple[ClangQueryRawHit, ...]
-    error_kind: str | None  # None on success
+    error_kind: LintErrorKind | None  # None on success
     error_message: str
     exit_code: int
 
@@ -112,7 +114,9 @@ def run_clang_query(
     cmd = [
         str(clang_query_path),
         "-p",
-        str(compile_commands.parent if compile_commands.is_file() else compile_commands),
+        str(
+            compile_commands.parent if compile_commands.is_file() else compile_commands
+        ),
         *extra_args,
         str(tu),
     ]
@@ -122,20 +126,22 @@ def run_clang_query(
             input=script,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=timeout_seconds,
             check=False,
         )
     except subprocess.TimeoutExpired:
         return ClangQueryRun(
             hits=(),
-            error_kind="TIMEOUT",
+            error_kind=LintErrorKind.TIMEOUT,
             error_message=f"clang-query timed out after {timeout_seconds:.0f}s",
             exit_code=-1,
         )
     except OSError as exc:
         return ClangQueryRun(
             hits=(),
-            error_kind="INTERNAL",
+            error_kind=LintErrorKind.INTERNAL,
             error_message=f"clang-query spawn failed: {exc}",
             exit_code=-1,
         )
@@ -144,7 +150,9 @@ def run_clang_query(
         return ClangQueryRun(
             hits=(),
             error_kind=_classify_clang_query_error(proc.stderr),
-            error_message=proc.stderr.strip().splitlines()[-1] if proc.stderr.strip() else "",
+            error_message=proc.stderr.strip().splitlines()[-1]
+            if proc.stderr.strip()
+            else "",
             exit_code=proc.returncode,
         )
 
@@ -157,15 +165,17 @@ def run_clang_query(
     )
 
 
-def _classify_clang_query_error(stderr: str) -> str:
+def _classify_clang_query_error(stderr: str) -> LintErrorKind:
     text = stderr.lower()
     if "no matcher named" in text or "expected matcher name" in text:
-        return "MATCHER_SYNTAX"
-    if "error: " in text and (".cpp" in text or ".cxx" in text or ".cc" in text or ".h" in text):
-        return "PARSE_ERROR"
+        return LintErrorKind.MATCHER_SYNTAX
+    if "error: " in text and (
+        ".cpp" in text or ".cxx" in text or ".cc" in text or ".h" in text
+    ):
+        return LintErrorKind.PARSE_ERROR
     if "matcher" in text and "error" in text:
-        return "MATCHER_SYNTAX"
-    return "INTERNAL"
+        return LintErrorKind.MATCHER_SYNTAX
+    return LintErrorKind.INTERNAL
 
 
 def _parse_hits(stdout: str) -> tuple[ClangQueryRawHit, ...]:

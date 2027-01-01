@@ -21,7 +21,11 @@ pub(super) fn recv_failure_phase(error: &crate::ipc::IpcError) -> FailurePhase {
         {
             FailurePhase::ClosedAfterDispatch
         }
-        _ => FailurePhase::DeliveryUnknown,
+        crate::ipc::IpcError::Io(_)
+        | crate::ipc::IpcError::Protocol(_)
+        | crate::ipc::IpcError::OpaqueProtocol(_)
+        | crate::ipc::IpcError::Endpoint(_)
+        | crate::ipc::IpcError::Timeout(_) => FailurePhase::DeliveryUnknown,
     }
 }
 
@@ -50,7 +54,7 @@ impl RelayOutcome {
                 cause: RelayFailureCause::ClosedConnection,
                 ..
             }) => Some(LostRequest::ClosedConnection),
-            _ => None,
+            Self::Verdict(_) | Self::NoVerdict(_) => None,
         }
     }
 }

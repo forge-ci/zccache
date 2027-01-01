@@ -26,7 +26,13 @@ EXEMPT = {".cargo"}
 
 def _directories_with_tracked_files() -> set[str]:
     listed = subprocess.run(
-        ["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True
+        ["git", "ls-files"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=True,
     )
     directories = set()
     for rel in listed.stdout.splitlines():
@@ -50,7 +56,13 @@ def test_the_exemption_list_is_still_justified() -> None:
     """An exemption that stops being true is a hole nobody notices. `.cargo`
     earns its place only while `config.toml` is the sole tracked file in it."""
     listed = subprocess.run(
-        ["git", "ls-files", ".cargo"], cwd=ROOT, capture_output=True, text=True, check=True
+        ["git", "ls-files", ".cargo"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=True,
     )
     tracked = [line for line in listed.stdout.splitlines() if line]
 

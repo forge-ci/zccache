@@ -170,6 +170,8 @@ pub(super) struct SharedState {
     pub(super) system_includes_cache_path: NormalizedPath,
     /// Temporary directory for injected depfiles.
     pub(super) depfile_tmpdir: NormalizedPath,
+    /// Keeps the stale-directory sweep away from `depfile_tmpdir` (#2510).
+    pub(super) _depfile_claim: Option<crate::core::config::DepfileDirClaim>,
     /// Ultra-fast hit cache: context_key → (clock, artifact_key_hex, timestamp).
     /// When the journal clock hasn't advanced since the last verified hit,
     /// we skip all stat/hash/depgraph work and jump straight to artifact lookup.

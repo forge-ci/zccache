@@ -7,6 +7,7 @@ whatever lint.py read and cargo-dylint's validation of what it was given.
 
 import os
 import subprocess
+import threading
 from pathlib import Path
 
 import pytest
@@ -34,19 +35,27 @@ def soldr_repoints_the_store(monkeypatch, tmp_path):
     link.symlink_to(before, target_is_directory=True)
     monkeypatch.setenv("CARGO_TARGET_DIR", str(tmp_path / "target"))
     commands: list[list[str]] = []
+    store_lock = threading.Lock()
 
     def fake_soldr(command, **kwargs):
-        commands.append(command)
-        staged = link.with_name("libraries.staged")
-        staged.unlink(missing_ok=True)
-        staged.symlink_to(after, target_is_directory=True)
-        staged.replace(link)
-        for entry in filter(None, kwargs["env"].get("DYLINT_LIBRARY_PATH", "").split(os.pathsep)):
+        with store_lock:
+            commands.append(command)
+            staged = link.with_name("libraries.staged")
+            staged.unlink(missing_ok=True)
+            staged.symlink_to(after, target_is_directory=True)
+            staged.replace(link)
+        for entry in filter(
+            None, kwargs["env"].get("DYLINT_LIBRARY_PATH", "").split(os.pathsep)
+        ):
             if not Path(entry).is_dir():
-                error = f"DYLINT_LIBRARY_PATH contains `{entry}`, which is not a directory"
+                error = (
+                    f"DYLINT_LIBRARY_PATH contains `{entry}`, which is not a directory"
+                )
                 return subprocess.CompletedProcess(command, 1, stdout=error)
         if "violate" in command:
-            return subprocess.CompletedProcess(command, 101, stdout=lint.DYLINT_FIXTURE_FINDING)
+            return subprocess.CompletedProcess(
+                command, 101, stdout=lint.DYLINT_FIXTURE_FINDING
+            )
         return subprocess.CompletedProcess(command, 0, stdout="")
 
     monkeypatch.setattr(lint.subprocess, "run", fake_soldr)
@@ -64,7 +73,9 @@ def _assert_loads_every_declared_library_itself(commands: list[list[str]]) -> No
         assert "--no-metadata" not in head
 
 
-def test_product_pass_survives_a_store_repoint(soldr_repoints_the_store, monkeypatch, tmp_path):
+def test_product_pass_survives_a_store_repoint(
+    soldr_repoints_the_store, monkeypatch, tmp_path
+):
     baseline = tmp_path / "baseline.txt"
     baseline.write_text("", encoding="utf-8")
     monkeypatch.setattr(lint, "DYLINT_FEATURE_BASELINE", baseline)

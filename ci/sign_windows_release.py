@@ -42,13 +42,11 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
-
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from ci import typed_env as _env
 from ci.env_keys import EnvKey
-
 
 JSIGN_VERSION = "7.6"
 JSIGN_URL = f"https://github.com/ebourg/jsign/releases/download/{JSIGN_VERSION}/jsign-{JSIGN_VERSION}.jar"
@@ -162,6 +160,8 @@ def access_token() -> str:
         ],
         stdout=subprocess.PIPE,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=True,
     )
     token = completed.stdout.strip()
@@ -284,7 +284,7 @@ def authenticode_status(binary: Path) -> str:
     literal = str(binary.resolve()).replace("'", "''")
     # A pwsh 7 step exports its own PSModulePath; Windows PowerShell 5.1 then
     # cannot autoload Microsoft.PowerShell.Security. Let 5.1 use its default.
-    env = {k: v for k, v in _env.snapshot().items() if k.upper() != "PSMODULEPATH"}
+    env = _env.child_env(remove_case_insensitive=(EnvKey.PSModulePath,))
     completed = subprocess.run(
         [
             "powershell",
@@ -295,8 +295,10 @@ def authenticode_status(binary: Path) -> str:
         ],
         stdout=subprocess.PIPE,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=True,
-        env=_env.child_env(env),
+        env=env,
     )
     return completed.stdout.strip()
 
@@ -317,7 +319,7 @@ def check_installed() -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("mode", choices=("sign", "verify", "check-installed"))
     parser.add_argument("--staging-dir", type=Path)
     parser.add_argument("--jsign-dir", type=Path, default=DEFAULT_JSIGN_DIR)

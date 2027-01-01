@@ -1,16 +1,262 @@
 error: use zccache_core::path::NormalizedPath instead of std::path::PathBuf
-  --> $DIR/disallowed.rs:4:26
+  --> $DIR/disallowed.rs:7:23
    |
-LL |     let _path: PathBuf = PathBuf::from("src/foo.c");
-   |                          ^^^^^^^
+LL |     pub type MyPath = std::path::PathBuf;
+   |                       ^^^^^^^^^^^^^^^^^^
    |
    = note: `#[deny(ban_std_pathbuf)]` on by default
 
 error: use zccache_core::path::NormalizedPath instead of std::path::PathBuf
-  --> $DIR/disallowed.rs:4:16
+  --> $DIR/disallowed.rs:11:8
+   |
+LL |     a: PathBuf,
+   |        ^^^^^^^
+
+error: use zccache_core::path::NormalizedPath instead of std::path::PathBuf
+  --> $DIR/disallowed.rs:12:12
+   |
+LL |     b: Vec<PathBuf>,
+   |            ^^^^^^^
+
+error: use zccache_core::path::NormalizedPath instead of std::path::PathBuf
+  --> $DIR/disallowed.rs:13:15
+   |
+LL |     c: Option<PathBuf>,
+   |               ^^^^^^^
+
+error: use zccache_core::path::NormalizedPath instead of std::path::PathBuf
+  --> $DIR/disallowed.rs:14:16
+   |
+LL |     d: HashMap<PathBuf, ()>,
+   |                ^^^^^^^
+
+error: use zccache_core::path::NormalizedPath instead of std::path::PathBuf
+  --> $DIR/disallowed.rs:15:8
+   |
+LL |     e: alias_mod::MyPath,
+   |        ^^^^^^^^^^^^^^^^^
+
+error: use zccache_core::path::NormalizedPath instead of std::path::PathBuf
+  --> $DIR/disallowed.rs:16:8
+   |
+LL |     f: <Path as ToOwned>::Owned,
+   |        ^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: use zccache_core::path::NormalizedPath instead of std::path::PathBuf
+  --> $DIR/disallowed.rs:19:54
+   |
+LL | fn explicit_sig(p: PathBuf, a: alias_mod::MyPath) -> <Path as ToOwned>::Owned {
+   |                                                      ^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: use zccache_core::path::NormalizedPath instead of std::path::PathBuf
+  --> $DIR/disallowed.rs:19:20
+   |
+LL | fn explicit_sig(p: PathBuf, a: alias_mod::MyPath) -> <Path as ToOwned>::Owned {
+   |                    ^^^^^^^
+
+error: use zccache_core::path::NormalizedPath instead of std::path::PathBuf
+  --> $DIR/disallowed.rs:19:32
+   |
+LL | fn explicit_sig(p: PathBuf, a: alias_mod::MyPath) -> <Path as ToOwned>::Owned {
+   |                                ^^^^^^^^^^^^^^^^^
+
+error: use zccache_core::path::NormalizedPath instead of std::path::PathBuf
+  --> $DIR/disallowed.rs:21:5
+   |
+LL |     PathBuf::from("sig")
+   |     ^^^^^^^
+
+error: use zccache_core::path::NormalizedPath instead of std::path::PathBuf
+  --> $DIR/disallowed.rs:25:19
+   |
+LL |     let _to_buf = p.to_path_buf();
+   |                   ^^^^^^^^^^^^^^^
+
+error: use zccache_core::path::NormalizedPath instead of std::path::PathBuf
+  --> $DIR/disallowed.rs:25:9
+   |
+LL |     let _to_buf = p.to_path_buf();
+   |         ^^^^^^^
+
+error: use zccache_core::path::NormalizedPath instead of std::path::PathBuf
+  --> $DIR/disallowed.rs:26:19
+   |
+LL |     let _joined = p.join("child");
+   |                   ^^^^^^^^^^^^^^^
+
+error: use zccache_core::path::NormalizedPath instead of std::path::PathBuf
+  --> $DIR/disallowed.rs:26:9
+   |
+LL |     let _joined = p.join("child");
+   |         ^^^^^^^
+
+error: use zccache_core::path::NormalizedPath instead of std::path::PathBuf
+  --> $DIR/disallowed.rs:27:16
+   |
+LL |     let _ext = p.with_extension("o");
+   |                ^^^^^^^^^^^^^^^^^^^^^
+
+error: use zccache_core::path::NormalizedPath instead of std::path::PathBuf
+  --> $DIR/disallowed.rs:27:9
+   |
+LL |     let _ext = p.with_extension("o");
+   |         ^^^^
+
+error: use zccache_core::path::NormalizedPath instead of std::path::PathBuf
+  --> $DIR/disallowed.rs:28:17
+   |
+LL |     let _name = p.with_file_name("other.o");
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: use zccache_core::path::NormalizedPath instead of std::path::PathBuf
+  --> $DIR/disallowed.rs:28:9
+   |
+LL |     let _name = p.with_file_name("other.o");
+   |         ^^^^^
+
+error: use zccache_core::path::NormalizedPath instead of std::path::PathBuf
+  --> $DIR/disallowed.rs:29:18
+   |
+LL |     let _owned = p.to_owned();
+   |                  ^^^^^^^^^^^^
+
+error: use zccache_core::path::NormalizedPath instead of std::path::PathBuf
+  --> $DIR/disallowed.rs:29:9
+   |
+LL |     let _owned = p.to_owned();
+   |         ^^^^^^
+
+error: use zccache_core::path::NormalizedPath instead of std::path::PathBuf
+  --> $DIR/disallowed.rs:30:16
+   |
+LL |     let _cwd = std::env::current_dir();
+   |                ^^^^^^^^^^^^^^^^^^^^^^^
+
+error: use zccache_core::path::NormalizedPath instead of std::path::PathBuf
+  --> $DIR/disallowed.rs:30:9
+   |
+LL |     let _cwd = std::env::current_dir();
+   |         ^^^^
+
+error: use zccache_core::path::NormalizedPath instead of std::path::PathBuf
+  --> $DIR/disallowed.rs:31:16
+   |
+LL |     let _exe = std::env::current_exe();
+   |                ^^^^^^^^^^^^^^^^^^^^^^^
+
+error: use zccache_core::path::NormalizedPath instead of std::path::PathBuf
+  --> $DIR/disallowed.rs:31:9
+   |
+LL |     let _exe = std::env::current_exe();
+   |         ^^^^
+
+error: use zccache_core::path::NormalizedPath instead of std::path::PathBuf
+  --> $DIR/disallowed.rs:32:16
+   |
+LL |     let _tmp = std::env::temp_dir();
+   |                ^^^^^^^^^^^^^^^^^^^^
+
+error: use zccache_core::path::NormalizedPath instead of std::path::PathBuf
+  --> $DIR/disallowed.rs:32:9
+   |
+LL |     let _tmp = std::env::temp_dir();
+   |         ^^^^
+
+error: use zccache_core::path::NormalizedPath instead of std::path::PathBuf
+  --> $DIR/disallowed.rs:33:18
+   |
+LL |     let _canon = std::fs::canonicalize(p);
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: use zccache_core::path::NormalizedPath instead of std::path::PathBuf
+  --> $DIR/disallowed.rs:33:9
+   |
+LL |     let _canon = std::fs::canonicalize(p);
+   |         ^^^^^^
+
+error: use zccache_core::path::NormalizedPath instead of std::path::PathBuf
+  --> $DIR/disallowed.rs:34:17
+   |
+LL |     let _link = std::fs::read_link(p);
+   |                 ^^^^^^^^^^^^^^^^^^^^^
+
+error: use zccache_core::path::NormalizedPath instead of std::path::PathBuf
+  --> $DIR/disallowed.rs:34:9
+   |
+LL |     let _link = std::fs::read_link(p);
+   |         ^^^^^
+
+error: use zccache_core::path::NormalizedPath instead of std::path::PathBuf
+  --> $DIR/disallowed.rs:35:23
+   |
+LL |     let _entry_path = entry.path();
+   |                       ^^^^^^^^^^^^
+
+error: use zccache_core::path::NormalizedPath instead of std::path::PathBuf
+  --> $DIR/disallowed.rs:35:9
+   |
+LL |     let _entry_path = entry.path();
+   |         ^^^^^^^^^^^
+
+error: use zccache_core::path::NormalizedPath instead of std::path::PathBuf
+  --> $DIR/disallowed.rs:36:20
+   |
+LL |     let _into_buf: Option<_> = Some(p.to_path_buf());
+   |                    ^^^^^^^^^
+
+error: use zccache_core::path::NormalizedPath instead of std::path::PathBuf
+  --> $DIR/disallowed.rs:36:37
+   |
+LL |     let _into_buf: Option<_> = Some(p.to_path_buf());
+   |                                     ^^^^^^^^^^^^^^^
+
+error: use zccache_core::path::NormalizedPath instead of std::path::PathBuf
+  --> $DIR/disallowed.rs:39:35
+   |
+LL | fn closure_and_if_let(opt: Option<alias_mod::MyPath>) {
+   |                                   ^^^^^^^^^^^^^^^^^
+
+error: use zccache_core::path::NormalizedPath instead of std::path::PathBuf
+  --> $DIR/disallowed.rs:40:17
+   |
+LL |     if let Some(inner) = opt {
+   |                 ^^^^^
+
+error: use zccache_core::path::NormalizedPath instead of std::path::PathBuf
+  --> $DIR/disallowed.rs:43:13
+   |
+LL |     let _ = std::env::current_dir().map(|dir| dir);
+   |             ^^^^^^^^^^^^^^^^^^^^^^^
+
+error: use zccache_core::path::NormalizedPath instead of std::path::PathBuf
+  --> $DIR/disallowed.rs:43:42
+   |
+LL |     let _ = std::env::current_dir().map(|dir| dir);
+   |                                          ^^^
+
+error: use zccache_core::path::NormalizedPath instead of std::path::PathBuf
+  --> $DIR/disallowed.rs:47:5
+   |
+LL |     holder.a.as_os_str().is_empty() || holder.c.is_some()
+   |     ^^^^^^^^
+
+error: use zccache_core::path::NormalizedPath instead of std::path::PathBuf
+  --> $DIR/disallowed.rs:47:40
+   |
+LL |     holder.a.as_os_str().is_empty() || holder.c.is_some()
+   |                                        ^^^^^^^^
+
+error: use zccache_core::path::NormalizedPath instead of std::path::PathBuf
+  --> $DIR/disallowed.rs:51:26
+   |
+LL |     let _path: PathBuf = PathBuf::from("src/foo.c");
+   |                          ^^^^^^^
+
+error: use zccache_core::path::NormalizedPath instead of std::path::PathBuf
+  --> $DIR/disallowed.rs:51:16
    |
 LL |     let _path: PathBuf = PathBuf::from("src/foo.c");
    |                ^^^^^^^
 
-error: aborting due to 2 previous errors
+error: aborting due to 43 previous errors
 

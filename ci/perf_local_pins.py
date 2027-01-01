@@ -15,14 +15,15 @@ Only exact (`=`) pins on both sides are touched.
 from __future__ import annotations
 
 import re
-from pathlib import Path
-
 import tomllib
+from pathlib import Path
 
 # `name = "=1.2.3"` or `name = { version = "=1.2.3", ... }`, exact pins only.
 _EXACT_REQUIREMENT = re.compile(
-    r'^(?P<prefix>\s*(?P<name>[A-Za-z0-9_-]+)\s*=\s*(?:\{[^}\n]*?\bversion\s*=\s*)?")'
-    r'=(?P<version>[^"]*)(?P<suffix>")',
+    (
+        r'^(?P<prefix>\s*(?P<name>[A-Za-z0-9_-]+)\s*=\s*(?:\{[^}\n]*?\bversion\s*=\s*)?")'
+        r'=(?P<version>[^"]*)(?P<suffix>")'
+    ),
     re.MULTILINE,
 )
 

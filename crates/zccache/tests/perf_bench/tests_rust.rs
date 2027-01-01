@@ -10,7 +10,6 @@
 
 use std::time::Duration;
 use zccache::protocol::{Request, Response};
-use zccache_core::config::CommandEnvExt as _;
 
 use super::common::{
     dir_size_bytes, find_sccache, fmt_bytes, fmt_dur, fmt_ratio, median, print_trials,
@@ -68,33 +67,16 @@ async fn perf_rustc_zccache_vs_sccache() {
     let mut build_sccache_cache_bytes = None;
     let mut build_cold_evidence = SccacheEvidence::unavailable();
     let mut build_warm_evidence = SccacheEvidence::unavailable();
-    if let Some(ref scc_bin) = find_sccache() {
+    if let Some(binary) = find_sccache() {
+        let scc_bin = &crate::sccache::Sccache::start(&binary).unwrap();
         let sd = zccache::test_support::temp_cache_dir().unwrap();
         generate_rust_project(sd.path());
-        let scd = zccache::test_support::temp_cache_dir().unwrap();
-        let scd_s = scd.path().to_string_lossy().into_owned();
-        zccache_core::config::EnvKey::SccacheDir.set_var(&scd_s);
         eprintln!("  [2/3] sccache");
-        let _ = std::process::Command::new(scc_bin)
-            .arg("--stop-server")
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
-        if scd.path().exists() {
-            let _ = std::fs::remove_dir_all(scd.path());
-            let _ = std::fs::create_dir_all(scd.path());
-        }
-        let _ = std::process::Command::new(scc_bin)
-            .arg("--start-server")
-            .env_key(zccache_core::config::EnvKey::SccacheDir, &scd_s)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
         warmup_rustc(&rc, sd.path());
         let c = run_sccache_rustc_batch(scc_bin, &rc, sd.path(), &srcs, rustc_args_for);
         eprintln!("        cold:  {}", fmt_dur(c));
         build_sc_cold = Some(c);
-        build_sccache_cold_cache_bytes = Some(dir_size_bytes(scd.path()));
+        build_sccache_cold_cache_bytes = Some(dir_size_bytes(scc_bin.cache_dir()));
         let cold_stats = sccache_stats(scc_bin);
         build_cold_evidence = cold_stats
             .as_ref()
@@ -112,18 +94,12 @@ async fn perf_rustc_zccache_vs_sccache() {
         }
         print_trials("warm:", &t);
         build_sc_warm = Some(t);
-        build_sccache_cache_bytes = Some(dir_size_bytes(scd.path()));
+        build_sccache_cache_bytes = Some(dir_size_bytes(scc_bin.cache_dir()));
         build_warm_evidence = sccache_stats(scc_bin)
             .and_then(|stats| cold_stats.as_ref().map(|cold| stats.delta(cold)))
             .as_ref()
             .map(|stats| SccacheEvidence::from_stats(stats, "warm"))
             .unwrap_or_else(SccacheEvidence::unverified);
-        let _ = std::process::Command::new(scc_bin)
-            .arg("--stop-server")
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
-        zccache_core::config::EnvKey::SccacheDir.remove_var();
         eprintln!();
     } else {
         eprintln!("  [2/3] sccache: not found, skipping\n");
@@ -187,33 +163,16 @@ async fn perf_rustc_zccache_vs_sccache() {
     let mut check_sccache_cache_bytes = None;
     let mut check_cold_evidence = SccacheEvidence::unavailable();
     let mut check_warm_evidence = SccacheEvidence::unavailable();
-    if let Some(ref scc_bin) = find_sccache() {
+    if let Some(binary) = find_sccache() {
+        let scc_bin = &crate::sccache::Sccache::start(&binary).unwrap();
         let sd = zccache::test_support::temp_cache_dir().unwrap();
         generate_rust_project(sd.path());
-        let scd = zccache::test_support::temp_cache_dir().unwrap();
-        let scd_s = scd.path().to_string_lossy().into_owned();
-        zccache_core::config::EnvKey::SccacheDir.set_var(&scd_s);
         eprintln!("  [2/3] sccache");
-        let _ = std::process::Command::new(scc_bin)
-            .arg("--stop-server")
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
-        if scd.path().exists() {
-            let _ = std::fs::remove_dir_all(scd.path());
-            let _ = std::fs::create_dir_all(scd.path());
-        }
-        let _ = std::process::Command::new(scc_bin)
-            .arg("--start-server")
-            .env_key(zccache_core::config::EnvKey::SccacheDir, &scd_s)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
         warmup_rustc(&rc, sd.path());
         let c = run_sccache_rustc_batch(scc_bin, &rc, sd.path(), &srcs, rustc_check_args_for);
         eprintln!("        cold:  {}", fmt_dur(c));
         check_sc_cold = Some(c);
-        check_sccache_cold_cache_bytes = Some(dir_size_bytes(scd.path()));
+        check_sccache_cold_cache_bytes = Some(dir_size_bytes(scc_bin.cache_dir()));
         let cold_stats = sccache_stats(scc_bin);
         check_cold_evidence = cold_stats
             .as_ref()
@@ -231,18 +190,12 @@ async fn perf_rustc_zccache_vs_sccache() {
         }
         print_trials("warm:", &t);
         check_sc_warm = Some(t);
-        check_sccache_cache_bytes = Some(dir_size_bytes(scd.path()));
+        check_sccache_cache_bytes = Some(dir_size_bytes(scc_bin.cache_dir()));
         check_warm_evidence = sccache_stats(scc_bin)
             .and_then(|stats| cold_stats.as_ref().map(|cold| stats.delta(cold)))
             .as_ref()
             .map(|stats| SccacheEvidence::from_stats(stats, "warm"))
             .unwrap_or_else(SccacheEvidence::unverified);
-        let _ = std::process::Command::new(scc_bin)
-            .arg("--stop-server")
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
-        zccache_core::config::EnvKey::SccacheDir.remove_var();
         eprintln!();
     } else {
         eprintln!("  [2/3] sccache: not found, skipping\n");

@@ -144,6 +144,70 @@ pub struct RustPlanInputs {
     pub manifest_hashes: Vec<String>,
 }
 
+/// Cache pruning profile selected by soldr.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RustPlanCacheProfile {
+    ThinV1,
+    ThinV2,
+    ThinV3,
+    Full,
+}
+
+impl RustPlanCacheProfile {
+    /// Wire representation used in JSON plans and protobuf fields.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ThinV1 => "thin-v1",
+            Self::ThinV2 => "thin-v2",
+            Self::ThinV3 => "thin-v3",
+            Self::Full => "full",
+        }
+    }
+
+    /// Parse from the wire string representation.
+    pub fn from_wire(value: &str) -> Result<Self, RustPlanError> {
+        match value {
+            "thin-v1" => Ok(Self::ThinV1),
+            "thin-v2" => Ok(Self::ThinV2),
+            "thin-v3" => Ok(Self::ThinV3),
+            "full" => Ok(Self::Full),
+            other => Err(RustPlanError::InvalidPlan(format!(
+                "unsupported cache_profile: {other}"
+            ))),
+        }
+    }
+}
+
+/// Ownership policy identifier for thin-v3 durable exports.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RustPlanOwnershipPolicy {
+    #[serde(rename = "thin-v3-lifetime-partition-v1")]
+    ThinV3LifetimePartitionV1,
+}
+
+impl RustPlanOwnershipPolicy {
+    /// Wire representation used in JSON plans and protobuf fields.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ThinV3LifetimePartitionV1 => THIN_V3_OWNERSHIP_POLICY_ID,
+        }
+    }
+
+    /// Parse from the wire string representation.
+    pub fn from_wire(value: &str) -> Result<Self, RustPlanError> {
+        if value == THIN_V3_OWNERSHIP_POLICY_ID {
+            Ok(Self::ThinV3LifetimePartitionV1)
+        } else {
+            Err(RustPlanError::InvalidPlan(
+                "unsupported thin-v3 ownership policy".to_string(),
+            ))
+        }
+    }
+}
+
 /// Package IDs selected or excluded by the planner.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -157,7 +221,7 @@ pub struct RustPlanPackages {
     /// Policy selected by the producer for ownership-aware durable exports.
     /// Absent for legacy thin-v1/v2 plans.
     #[serde(default)]
-    pub ownership_policy: Option<String>,
+    pub ownership_policy: Option<RustPlanOwnershipPolicy>,
     /// Durable ownership mode. `None` preserves the legacy selection rules.
     #[serde(default)]
     pub ownership_mode: Option<RustPlanOwnershipMode>,
@@ -225,10 +289,10 @@ pub struct RustArtifactPlanV1 {
     #[serde(default)]
     pub journal_log_path: Option<NormalizedPath>,
     /// Thin-slice pruning profile selected by soldr. `None` for legacy plans
-    /// (thin-v1 / full) that predate soldr#461; `Some("thin-v2")` opts in to
-    /// the fingerprint-aware prune.
+    /// (thin-v1 / full) that predate soldr#461; `Some(RustPlanCacheProfile::ThinV2)`
+    /// opts in to the fingerprint-aware prune.
     #[serde(default)]
-    pub cache_profile: Option<String>,
+    pub cache_profile: Option<RustPlanCacheProfile>,
     /// Artifact classes soldr explicitly wants dropped from the saved bundle.
     /// Honored regardless of what `allowed_artifact_classes` says â€” a file
     /// whose class appears here is skipped even if its class is also in the
@@ -319,24 +383,20 @@ impl RustArtifactPlanV1 {
         if self.target_dir.as_os_str().is_empty() {
             errors.push("target_dir must not be empty");
         }
-        match (
-            &self.packages.ownership_policy,
-            self.packages.ownership_mode,
-        ) {
+        match (self.packages.ownership_policy, self.packages.ownership_mode) {
             (None, None) => {}
-            (Some(policy), Some(RustPlanOwnershipMode::CookPartitionedV1)) => {
-                if policy != THIN_V3_OWNERSHIP_POLICY_ID {
-                    errors.push("unsupported thin-v3 ownership policy");
-                }
+            (
+                Some(RustPlanOwnershipPolicy::ThinV3LifetimePartitionV1),
+                Some(RustPlanOwnershipMode::CookPartitionedV1),
+            ) => {
                 if !self.packages.ownership_complete {
                     errors.push("cook-partitioned ownership must be complete");
                 }
             }
-            (Some(policy), Some(RustPlanOwnershipMode::ZccacheAllV1)) => {
-                if policy != THIN_V3_OWNERSHIP_POLICY_ID {
-                    errors.push("unsupported thin-v3 ownership policy");
-                }
-            }
+            (
+                Some(RustPlanOwnershipPolicy::ThinV3LifetimePartitionV1),
+                Some(RustPlanOwnershipMode::ZccacheAllV1),
+            ) => {}
             _ => errors.push("ownership policy and mode must be supplied together"),
         }
         if errors.is_empty() {

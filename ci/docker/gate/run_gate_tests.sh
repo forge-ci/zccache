@@ -35,11 +35,11 @@ soldr cargo build -p zccache --features ci-bin --bin zccache-ci
 
 # The Actions replay installs clang 21 for these focused regressions.
 step "strict PCH regressions"
-soldr cargo nextest run --workspace --features "$FEATURES" --no-fail-fast -E 'test(/daemon_pch_strict_replay_test|pch_inputs::|pch_provenance::/)'
+soldr cargo nextest run --workspace --profile ci --features "$FEATURES" --no-fail-fast -E 'test(/daemon_pch_strict_replay_test|pch_inputs::|pch_provenance::/)'
 
 # integration.yml "Test (full workspace)": nextest, then the doctests.
 step "test (full workspace, nextest)"
-soldr cargo nextest run --workspace --features "$FEATURES" --no-fail-fast
+soldr cargo nextest run --workspace --profile ci --features "$FEATURES" --no-fail-fast
 step "doctests"
 soldr cargo test --workspace --features "$FEATURES" --no-fail-fast --doc
 
@@ -49,26 +49,26 @@ python3 ci/check_nextest_termination.py --features "$FEATURES"
 
 # integration.yml "Wrapper daemon-unavailable contract (exit 125)".
 step "wrapper daemon-unavailable contract"
-soldr cargo test -p zccache --features "$FEATURES" --test cli -- cli_wrapper_failure_boundaries:: cli_daemon_start::stop_ --ignored --test-threads=1
+soldr cargo test -p zccache --features "$FEATURES" --test integration -- cli_wrapper_failure_boundaries:: cli_daemon_start::stop_ --ignored
 
 # integration.yml "Strict artifact-layout validation".
 step "strict artifact-layout validation"
-ZCCACHE_DISABLE=1 soldr cargo test -p zccache-daemon-core --test legacy_path_validation -- --ignored --test-threads=1
+soldr cargo test -p zccache-daemon-core --test legacy_path_validation -- --ignored
 
 # ci.yml msrv "Verify nested Dylint cache contract".
 step "nested Dylint cache contract"
-soldr cargo test -p zccache --test cache_rust daemon_dylint_cache_test:: -- --ignored
+soldr cargo test -p zccache --test integration daemon_dylint_cache_test:: -- --ignored
 
 # ci.yml msrv "Verify ignored Cargo cache regressions (#2002/#2117)".
 step "ignored Cargo cache regressions"
-soldr cargo test -p zccache --features zccache-bin --test cache_rust -- false_green_check:: check_from_build:: cow_readonly_cargo:: native_archive:: out_dir_external_target:: uncached_passthrough_remap:: --ignored --test-threads=1
+soldr cargo test -p zccache --features zccache-bin --test integration -- false_green_check:: check_from_build:: cow_readonly_cargo:: native_archive:: out_dir_external_target:: uncached_passthrough_remap:: --ignored
 
 # #2202: ordinary regressions moved from Dylint into MSRV.
 step "Rust argfile execution regressions"
 native_compiler_dir="$(dirname "$(soldr rustup which rustc)")"
 export PATH="${native_compiler_dir}:${PATH}"
 test -x "${native_compiler_dir}/rustc"
-soldr cargo test -p zccache --features test-support --test cache_rust daemon_rustc_response_file_test:: -- --ignored --test-threads=1
+soldr cargo test -p zccache --features test-support --test integration daemon_rustc_response_file_test:: -- --ignored
 step "Fetch-lock expiry regression"
 soldr cargo test -p zccache-cli-core --features download-client --lib -- download_client::artifact::lock::
 

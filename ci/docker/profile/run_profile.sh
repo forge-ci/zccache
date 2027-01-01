@@ -46,7 +46,7 @@ export RUSTFLAGS="-C force-frame-pointers=yes -C debuginfo=2"
 log "==> compiling perf_bench_test (debug + frame-pointers) ..."
 # Use --no-run so we only get the test executable; we'll invoke it ourselves.
 # Pin worker threads low so the on-CPU profile isn't drowned by build noise.
-cargo test --no-run -p zccache --test perf_bench_test 2>&1 \
+soldr cargo test --no-run -p zccache --test perf_bench_test 2>&1 \
     | tee -a "${OUT_DIR}/workload.log" | tail -5
 TEST_BIN=$(find /tmp/zccache-target/debug -type f -name 'perf_bench_test-*' \
     -perm /111 -printf '%T@ %p\n' | sort -nr | head -n 1 | cut -d' ' -f2-)
@@ -54,7 +54,7 @@ log "test binary  : ${TEST_BIN}"
 
 # Locate rustc on PATH for the bench (it auto-discovers).
 RUSTC=$(command -v rustc)
-log "rustc        : ${RUSTC} ($("${RUSTC}" --version))"
+log "rustc        : ${RUSTC} ($(soldr rustc --version))"
 
 # Find an available archiver (the C-archive bench tolerates ar.exe missing).
 log "archiver     : $(command -v ar 2>&1 || echo 'not found')"
@@ -72,6 +72,7 @@ log "==> launching workload (under perf record on-CPU sampler)"
 # on the WSL2 kernel; perf-sched is the primary off-CPU source below.
 OFFCPU_BT="/tmp/offcpu.bt"
 log "==> starting off-CPU sampler (bpftrace, best-effort)"
+# shellcheck disable=SC2016
 bpftrace -B none -o "${OFFCPU_BT}" -e '
 tracepoint:sched:sched_switch
 {
@@ -184,4 +185,5 @@ else
 fi
 
 log "==> done"
+# shellcheck disable=SC2012
 ls -la "${OUT_DIR}" | tee -a "${OUT_DIR}/workload.log"

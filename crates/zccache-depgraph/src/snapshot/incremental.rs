@@ -50,7 +50,7 @@ fn replay(
 impl DepGraph {
     fn journal(&self, path: &Path) -> Journal<'_> {
         Journal::new(
-            &path.with_extension("entries"),
+            &zccache_core::NormalizedPath::new(path).with_extension("entries"),
             &namespace(),
             &self.journal_state,
         )
@@ -166,11 +166,12 @@ pub(super) fn load_committed(
     path: &Path,
     opts: &LoadOptions,
 ) -> Result<Option<DepGraph>, SnapshotError> {
-    if !path.with_extension("entries").exists() {
+    let entries_path = zccache_core::NormalizedPath::new(path).with_extension("entries");
+    if !entries_path.exists() {
         return Ok(None);
     }
     let state = JournalState::default();
-    let journal = Journal::new(&path.with_extension("entries"), &namespace(), &state);
+    let journal = Journal::new(&entries_path, &namespace(), &state);
     let view = journal.read().map_err(io_error)?;
     let migrated = view.checkpoint.is_some();
     if !migrated && view.records.is_empty() {

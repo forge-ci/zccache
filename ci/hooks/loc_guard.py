@@ -21,9 +21,37 @@ from pathlib import Path
 WARN_THRESHOLD = 1000
 ERROR_THRESHOLD = 1500
 
-SOURCE_EXTS = {".rs", ".py", ".ts", ".tsx", ".js", ".jsx", ".go", ".java", ".kt", ".swift", ".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp"}
+SOURCE_EXTS = {
+    ".rs",
+    ".py",
+    ".ts",
+    ".tsx",
+    ".js",
+    ".jsx",
+    ".go",
+    ".java",
+    ".kt",
+    ".swift",
+    ".c",
+    ".cc",
+    ".cpp",
+    ".cxx",
+    ".h",
+    ".hh",
+    ".hpp",
+}
 
-EXCLUDED_DIRS = {".git", "target", ".cargo", ".rustup", ".venv", "node_modules", "__pycache__", "dist", ".claude"}
+EXCLUDED_DIRS = {
+    ".git",
+    "target",
+    ".cargo",
+    ".rustup",
+    ".venv",
+    "node_modules",
+    "__pycache__",
+    "dist",
+    ".claude",
+}
 
 
 def main():
@@ -56,24 +84,28 @@ def main():
 
     if loc > ERROR_THRESHOLD:
         print(
-            f"LOC guard: {file_path} is {loc} lines (>{ERROR_THRESHOLD}). "
-            f"Split it into focused submodules before continuing. "
-            f"Refactor target: < {WARN_THRESHOLD} lines so the file has "
-            f"headroom and future edits don't re-trip this guard or the warn "
-            f"threshold. Convention: `foo.rs` → `foo/mod.rs` + per-domain "
-            f"submodules, with `pub use` re-exports in `mod.rs` so the public "
-            f"path is unchanged.",
+            (
+                f"LOC guard: {file_path} is {loc} lines (>{ERROR_THRESHOLD}). "
+                f"Split it into focused submodules before continuing. "
+                f"Refactor target: < {WARN_THRESHOLD} lines so the file has "
+                f"headroom and future edits don't re-trip this guard or the warn "
+                f"threshold. Convention: `foo.rs` → `foo/mod.rs` + per-domain "
+                f"submodules, with `pub use` re-exports in `mod.rs` so the public "
+                f"path is unchanged."
+            ),
             file=sys.stderr,
         )
         return 2
 
     if loc > WARN_THRESHOLD:
         print(
-            f"LOC guard warning: {file_path} is {loc} lines (>{WARN_THRESHOLD}). "
-            f"Refactor down to < {WARN_THRESHOLD} so future edits can land "
-            f"without nudging the file past {ERROR_THRESHOLD} and hard-blocking. "
-            f"Convention: `foo.rs` → `foo/mod.rs` + per-domain submodules, with "
-            f"`pub use` re-exports in `mod.rs` so the public path is unchanged.",
+            (
+                f"LOC guard warning: {file_path} is {loc} lines (>{WARN_THRESHOLD}). "
+                f"Refactor down to < {WARN_THRESHOLD} so future edits can land "
+                f"without nudging the file past {ERROR_THRESHOLD} and hard-blocking. "
+                f"Convention: `foo.rs` → `foo/mod.rs` + per-domain submodules, with "
+                f"`pub use` re-exports in `mod.rs` so the public path is unchanged."
+            ),
             file=sys.stderr,
         )
 

@@ -21,10 +21,11 @@ import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parents[1]
 EDIT_SURFACES = {
-    "compile": Path("crates/zccache-daemon-core/src/daemon/server/handle_compile/pipeline/mod.rs"),
+    "compile": Path(
+        "crates/zccache-daemon-core/src/daemon/server/handle_compile/pipeline/mod.rs"
+    ),
     "link": Path("crates/zccache-daemon-core/src/daemon/server/handle_link.rs"),
     "exec": Path("crates/zccache-daemon-core/src/daemon/server/handle_exec.rs"),
     "connection": Path("crates/zccache-daemon-core/src/daemon/server/connection.rs"),
@@ -40,6 +41,65 @@ class BuildSample:
     peak_rss_bytes: int | None
     rebuilt_packages: list[str]
     touched_path: str
+
+
+@dataclass(frozen=True, slots=True)
+class SurfaceSummary:
+    samples: int
+    min_ns: int
+    median_ns: int
+    max_ns: int
+    mad_ns: int
+    peak_rss_bytes: int | None
+    rebuilt_packages: list[str]
+
+
+@dataclass(frozen=True, slots=True)
+class SurfaceResult:
+    """Every timed rebuild of one edit surface."""
+
+    surface: str
+    samples: list[BuildSample]
+
+
+@dataclass(frozen=True, slots=True)
+class Measurement:
+    commit: str
+    dirty: bool
+    platform: str
+    profile: str
+    package: str
+    command: list[str]
+    results: list[SurfaceResult]
+
+    def to_json(self) -> str:
+        document = {
+            "schema_version": 1,
+            "commit": self.commit,
+            "dirty": self.dirty,
+            "platform": self.platform,
+            "profile": self.profile,
+            "package": self.package,
+            "command": self.command,
+            "samples": {result.surface: result.samples for result in self.results},
+            "summary": {
+                result.surface: summarize(result.samples) for result in self.results
+            },
+        }
+        return json.dumps(document, default=asdict, indent=2, sort_keys=True) + "\n"
+
+
+@dataclass(frozen=True, slots=True)
+class ProcessRss:
+    parent_pid: int
+    rss_bytes: int
+
+
+@dataclass(frozen=True, slots=True)
+class BuildRun:
+    elapsed_ns: int
+    peak_rss_bytes: int | None
+    stdout: str
 
 
 def package_name(package_id: str, manifest_path: str | None = None) -> str:
@@ -74,22 +134,26 @@ def parse_rebuilt_packages(output: str) -> list[str]:
     return sorted(rebuilt)
 
 
-def summarize(samples: list[BuildSample]) -> dict[str, object]:
+def summarize(samples: list[BuildSample]) -> SurfaceSummary:
     elapsed = [sample.elapsed_ns for sample in samples]
-    rss = [sample.peak_rss_bytes for sample in samples if sample.peak_rss_bytes is not None]
+    rss = [
+        sample.peak_rss_bytes for sample in samples if sample.peak_rss_bytes is not None
+    ]
     median = int(statistics.median(elapsed))
-    return {
-        "samples": len(samples),
-        "min_ns": min(elapsed),
-        "median_ns": median,
-        "max_ns": max(elapsed),
-        "mad_ns": int(statistics.median(abs(value - median) for value in elapsed)),
-        "peak_rss_bytes": max(rss) if rss else None,
-        "rebuilt_packages": sorted({pkg for sample in samples for pkg in sample.rebuilt_packages}),
-    }
+    return SurfaceSummary(
+        samples=len(samples),
+        min_ns=min(elapsed),
+        median_ns=median,
+        max_ns=max(elapsed),
+        mad_ns=int(statistics.median(abs(value - median) for value in elapsed)),
+        peak_rss_bytes=max(rss) if rss else None,
+        rebuilt_packages=sorted(
+            {pkg for sample in samples for pkg in sample.rebuilt_packages}
+        ),
+    )
 
 
-def _windows_process_rss() -> dict[int, tuple[int, int]]:
+def _windows_process_rss() -> dict[int, ProcessRss]:
     from ctypes import wintypes
 
     th32cs_snapp_process = 0x00000002
@@ -152,41 +216,47 @@ def _windows_process_rss() -> dict[int, tuple[int, int]]:
     snapshot = kernel32.CreateToolhelp32Snapshot(th32cs_snapp_process, 0)
     if snapshot == invalid_handle_value:
         return {}
-    rows: dict[int, tuple[int, int]] = {}
+    rows: dict[int, ProcessRss] = {}
     try:
         entry = ProcessEntry32W()
         entry.dwSize = ctypes.sizeof(entry)
         ok = kernel32.Process32FirstW(snapshot, ctypes.byref(entry))
         while ok:
             pid = int(entry.th32ProcessID)
-            handle = kernel32.OpenProcess(process_query_limited_information | process_vm_read, False, pid)
+            handle = kernel32.OpenProcess(
+                process_query_limited_information | process_vm_read, False, pid
+            )
             rss = 0
             if handle:
                 counters = ProcessMemoryCounters()
                 counters.cb = ctypes.sizeof(counters)
-                if psapi.GetProcessMemoryInfo(handle, ctypes.byref(counters), counters.cb):
+                if psapi.GetProcessMemoryInfo(
+                    handle, ctypes.byref(counters), counters.cb
+                ):
                     rss = int(counters.WorkingSetSize)
                 kernel32.CloseHandle(handle)
-            rows[pid] = (int(entry.th32ParentProcessID), rss)
+            rows[pid] = ProcessRss(int(entry.th32ParentProcessID), rss)
             ok = kernel32.Process32NextW(snapshot, ctypes.byref(entry))
     finally:
         kernel32.CloseHandle(snapshot)
     return rows
 
 
-def _unix_process_rss() -> dict[int, tuple[int, int]]:
+def _unix_process_rss() -> dict[int, ProcessRss]:
     result = subprocess.run(
         ["ps", "-axo", "pid=,ppid=,rss="],
         check=False,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
-    rows: dict[int, tuple[int, int]] = {}
+    rows: dict[int, ProcessRss] = {}
     for line in result.stdout.splitlines():
         parts = line.split()
         if len(parts) == 3 and all(part.isdigit() for part in parts):
             pid, ppid, rss_kib = map(int, parts)
-            rows[pid] = (ppid, rss_kib * 1024)
+            rows[pid] = ProcessRss(ppid, rss_kib * 1024)
     return rows
 
 
@@ -196,11 +266,11 @@ def process_tree_rss(root_pid: int) -> int:
     changed = True
     while changed:
         changed = False
-        for pid, (ppid, _) in rows.items():
-            if ppid in descendants and pid not in descendants:
+        for pid, row in rows.items():
+            if row.parent_pid in descendants and pid not in descendants:
                 descendants.add(pid)
                 changed = True
-    return sum(rows.get(pid, (0, 0))[1] for pid in descendants)
+    return sum(rows[pid].rss_bytes for pid in descendants if pid in rows)
 
 
 def _monitor_rss(process: subprocess.Popen[str], result: list[int]) -> None:
@@ -212,8 +282,11 @@ def _monitor_rss(process: subprocess.Popen[str], result: list[int]) -> None:
     result.append(peak)
 
 
-def run_build(command: list[str], root: Path) -> tuple[int, int | None, str, str]:
-    with tempfile.TemporaryFile(mode="w+", encoding="utf-8") as stdout_file, tempfile.TemporaryFile(mode="w+", encoding="utf-8") as stderr_file:
+def run_build(command: list[str], root: Path) -> BuildRun:
+    with (
+        tempfile.TemporaryFile(mode="w+", encoding="utf-8") as stdout_file,
+        tempfile.TemporaryFile(mode="w+", encoding="utf-8") as stderr_file,
+    ):
         started = time.perf_counter_ns()
         process = subprocess.Popen(
             command,
@@ -221,9 +294,13 @@ def run_build(command: list[str], root: Path) -> tuple[int, int | None, str, str
             stdout=stdout_file,
             stderr=stderr_file,
             text=True,
+            encoding="utf-8",
+            errors="replace",
         )
         rss_result: list[int] = []
-        monitor = threading.Thread(target=_monitor_rss, args=(process, rss_result), daemon=True)
+        monitor = threading.Thread(
+            target=_monitor_rss, args=(process, rss_result), daemon=True
+        )
         monitor.start()
         return_code = process.wait()
         monitor.join()
@@ -234,7 +311,7 @@ def run_build(command: list[str], root: Path) -> tuple[int, int | None, str, str
         stderr = stderr_file.read()
     if return_code != 0:
         raise RuntimeError(f"build failed ({return_code})\n{stderr}")
-    return elapsed_ns, (rss_result[0] if rss_result else None), stdout, stderr
+    return BuildRun(elapsed_ns, rss_result[0] if rss_result else None, stdout)
 
 
 def build_command(package: str, profile: str, jobs: int | None) -> list[str]:
@@ -255,14 +332,22 @@ def build_command(package: str, profile: str, jobs: int | None) -> list[str]:
 
 
 def git_output(root: Path, *args: str) -> str:
-    return subprocess.run(["git", *args], cwd=root, check=True, capture_output=True, text=True).stdout.strip()
+    return subprocess.run(
+        ["git", *args],
+        cwd=root,
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    ).stdout.strip()
 
 
-def measure(args: argparse.Namespace) -> dict[str, object]:
+def measure(args: argparse.Namespace) -> Measurement:
     command = build_command(args.package, args.profile, args.jobs)
     run_build(command, args.root)
     selected = list(EDIT_SURFACES) if args.surface == "all" else [args.surface]
-    all_samples: dict[str, list[BuildSample]] = {}
+    results: list[SurfaceResult] = []
     for surface in selected:
         relative = EDIT_SURFACES[surface]
         path = args.root / relative
@@ -272,31 +357,29 @@ def measure(args: argparse.Namespace) -> dict[str, object]:
             for sample_number in range(1, args.samples + 1):
                 time.sleep(args.touch_delay)
                 os.utime(path, None)
-                elapsed_ns, peak_rss, stdout, _ = run_build(command, args.root)
+                run = run_build(command, args.root)
                 samples.append(
                     BuildSample(
                         surface=surface,
                         sample=sample_number,
-                        elapsed_ns=elapsed_ns,
-                        peak_rss_bytes=peak_rss,
-                        rebuilt_packages=parse_rebuilt_packages(stdout),
+                        elapsed_ns=run.elapsed_ns,
+                        peak_rss_bytes=run.peak_rss_bytes,
+                        rebuilt_packages=parse_rebuilt_packages(run.stdout),
                         touched_path=relative.as_posix(),
                     )
                 )
         finally:
             os.utime(path, ns=(original.st_atime_ns, original.st_mtime_ns))
-        all_samples[surface] = samples
-    return {
-        "schema_version": 1,
-        "commit": git_output(args.root, "rev-parse", "HEAD"),
-        "dirty": bool(git_output(args.root, "status", "--porcelain")),
-        "platform": platform.platform(),
-        "profile": args.profile,
-        "package": args.package,
-        "command": command,
-        "samples": {name: [asdict(sample) for sample in values] for name, values in all_samples.items()},
-        "summary": {name: summarize(values) for name, values in all_samples.items()},
-    }
+        results.append(SurfaceResult(surface, samples))
+    return Measurement(
+        commit=git_output(args.root, "rev-parse", "HEAD"),
+        dirty=bool(git_output(args.root, "status", "--porcelain")),
+        platform=platform.platform(),
+        profile=args.profile,
+        package=args.package,
+        command=command,
+        results=results,
+    )
 
 
 def parse_args() -> argparse.Namespace:
@@ -317,8 +400,7 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> int:
     args = parse_args()
-    result = measure(args)
-    encoded = json.dumps(result, indent=2, sort_keys=True) + "\n"
+    encoded = measure(args).to_json()
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(encoded, encoding="utf-8")

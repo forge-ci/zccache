@@ -29,14 +29,20 @@ def test_cache_cleanup_runs_daily_on_main_before_budget_check() -> None:
     assert cleanup_hour * 60 + cleanup_minute < budget_hour * 60 + budget_minute
     assert "workflow_dispatch" in triggers
     assert triggers["workflow_run"] == {
-        "workflows": ["Integration"],
+        "workflows": ["CI"],
+        "branches": ["main"],
         "types": ["completed"],
     }
     assert not {"push", "pull_request", "pull_request_target"} & set(triggers)
+    wait_job = workflow["jobs"]["wait-for-main-settled"]
+    assert "fromJSON(needs.plan.outputs.plan || '{}').run_cleanup" in wait_job["if"]
     job = workflow["jobs"]["prune-per-commit-caches"]
-    assert "github.ref == 'refs/heads/main'" in job["if"]
-    assert "github.event.workflow_run.head_branch == 'main'" in job["if"]
-    assert "github.event.workflow_run.event == 'push'" in job["if"]
+    assert "needs.wait-for-main-settled.outputs.ready == 'true'" in job["if"]
+    planner = (ROOT / ".github/scripts/cache_cleanup_plan.py").read_text(
+        encoding="utf-8"
+    )
+    assert 'MAIN_REF = "refs/heads/main"' in planner
+    assert 'MAIN_BRANCH = "main"' in planner
 
 
 def test_producer_completion_cleanup_follows_trailing_main_head_and_waits_for_quiescence() -> (
@@ -122,7 +128,10 @@ def test_manual_cleanup_defaults_to_dry_run_and_lists_exact_targets() -> None:
         == "${{ needs.wait-for-main-settled.outputs.expected-main-sha }}"
     )
     for step in (count_prune, hard_cap):
-        assert step["env"]["DRY_RUN"] == "${{ inputs['dry-run'] }}"
+        assert (
+            step["env"]["DRY_RUN"]
+            == "${{ fromJSON(needs.plan.outputs.plan || '{}').dry_run }}"
+        )
         assert "deleteActionsCacheById" in step["with"]["script"]
     assert "Would delete ${c.key} (id ${c.id}," in count_prune["with"]["script"]
     assert "Would hard-cap delete ${c.key} (id ${c.id}," in hard_cap["with"]["script"]
@@ -153,6 +162,8 @@ def test_cleanup_allowlist_preserves_foundation_cache_families() -> None:
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     assert "cook-base-v2-" not in json.loads(result.stdout)
     assert '"solo-toolchain-v3-' in planner
@@ -173,6 +184,8 @@ def test_perf_guard_build_cache_profile_is_not_retired() -> None:
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     assert result.stdout == "false"
 
@@ -193,6 +206,8 @@ def test_retired_cache_families_are_main_only_and_exactly_scoped() -> None:
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     plan = json.loads(result.stdout)
     assert {30, 31} <= set(plan["stale"])
@@ -300,6 +315,8 @@ def test_measured_retired_cache_shapes_are_exact_and_main_only() -> None:
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     plan = json.loads(result.stdout)
     # Linux x64 f9e7 remains the native-Python release cook profile; only the
@@ -370,6 +387,8 @@ def test_old_buildcache_fallback_is_pruned_only_after_exact_same_shape_replaceme
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     plan = json.loads(result.stdout)
     assert plan["stale"] == [1]
@@ -397,6 +416,8 @@ def test_cleanup_keeps_one_current_cache_per_target_shape() -> None:
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     plan = json.loads(result.stdout)
     # Keep the newest generation for each (ref, target shape); main and PR
@@ -436,6 +457,8 @@ def test_cargo_registry_lock_generations_require_exact_same_profile_replacement(
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     plan = json.loads(result.stdout)
     stale = set(plan["stale"])
@@ -457,6 +480,8 @@ def test_cargo_lock_hash_helper_covers_lf_and_crlf_checkouts() -> None:
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     assert json.loads(result.stdout) == {
         "lf": "2eb705d50759188a",
@@ -482,6 +507,8 @@ def test_hard_cap_fails_when_only_unique_protected_shapes_remain() -> None:
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     plan = json.loads(result.stdout)
     assert set(plan["keep"]) >= {16, 17, 18}
@@ -507,5 +534,7 @@ def test_effective_usage_uses_whichever_inventory_view_is_larger() -> None:
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     assert json.loads(result.stdout) == [200, 300]

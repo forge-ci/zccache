@@ -215,7 +215,7 @@ pub(crate) fn sweep_staged_trash_for(
             enumeration_deferred = true;
             break;
         }
-        detached.paths.push(entry?.path().into());
+        detached.paths.push(NormalizedPath::from_dir_entry(&entry?));
     }
     let mut report = detached.sweep_until(deadline)?;
     report.deferred |= enumeration_deferred;
@@ -298,7 +298,7 @@ fn remove_tree(path: &Path, deadline: Instant, report: &mut StagedSweepReport) {
         };
         for entry in entries {
             match entry {
-                Ok(entry) => remove_tree(&entry.path(), deadline, report),
+                Ok(entry) => remove_tree(&NormalizedPath::from_dir_entry(&entry), deadline, report),
                 Err(error) => failed(path, error, report),
             }
             if report.deferred {

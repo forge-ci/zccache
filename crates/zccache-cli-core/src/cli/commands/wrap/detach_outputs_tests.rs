@@ -1,7 +1,8 @@
 //! Tests for [`super::detach_outputs`] (#1791).
 
 use super::detach_outputs::*;
-use std::path::{Path, PathBuf};
+use crate::core::NormalizedPath;
+use std::path::Path;
 
 fn args(list: &[&str]) -> Vec<String> {
     list.iter().map(|arg| (*arg).to_owned()).collect()
@@ -26,13 +27,13 @@ fn parses_cargo_style_invocation() {
         "-o",
         "x.o",
     ]));
-    assert_eq!(parsed.out_dir, Some(PathBuf::from("/t/deps")));
+    assert_eq!(parsed.out_dir, Some(NormalizedPath::new("/t/deps")));
     assert_eq!(parsed.crate_name.as_deref(), Some("probe"));
     assert_eq!(parsed.extra_filename.as_deref(), Some("-abc"));
-    assert_eq!(parsed.output_file, Some(PathBuf::from("x.o")));
+    assert_eq!(parsed.output_file, Some(NormalizedPath::new("x.o")));
     let glued = parse(&args(&["-Cextra-filename=-z", "--out-dir", "d"]));
     assert_eq!(glued.extra_filename.as_deref(), Some("-z"));
-    assert_eq!(glued.out_dir, Some(PathBuf::from("d")));
+    assert_eq!(glued.out_dir, Some(NormalizedPath::new("d")));
 }
 
 #[test]

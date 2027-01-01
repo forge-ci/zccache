@@ -4,6 +4,14 @@
 //! and the daemon, using Unix domain sockets on Unix and named
 //! pipes on Windows.
 
+#![cfg_attr(
+    test,
+    allow(
+        clippy::wildcard_enum_match_arm,
+        clippy::match_wildcard_for_single_variants,
+        reason = "a wildcard in a test panics on an unexpected variant, so it cannot hide one"
+    )
+)]
 #![allow(clippy::missing_errors_doc)]
 
 pub(crate) mod platform;
@@ -84,13 +92,11 @@ impl DaemonControlRequest {
 /// path. Invalid `ZCCACHE_DAEMON_WIRE` values are rejected.
 pub async fn daemon_release_worktree_handles_roundtrip(
     endpoint: &str,
-    path: std::path::PathBuf,
+    path: NormalizedPath,
     recv_timeout: std::time::Duration,
 ) -> Result<Option<Response>, IpcError> {
     let selection = wire_prost::client_wire_selection_from_env().map_err(IpcError::Endpoint)?;
-    let request = protocol::Request::ReleaseWorktreeHandles {
-        path: zccache_core::NormalizedPath::new(path),
-    };
+    let request = protocol::Request::ReleaseWorktreeHandles { path };
 
     if broker::broker_lane_active() {
         let (mut conn, route) = connect_control_client_with_route(endpoint).await?;
@@ -285,7 +291,7 @@ pub fn default_endpoint() -> String {
 }
 
 pub fn endpoint_for_cache_dir(cache_dir: &std::path::Path, namespace: Option<&str>) -> String {
-    let direct = cache_dir.join(daemon_socket_name(namespace));
+    let direct = NormalizedPath::new(cache_dir).join(daemon_socket_name(namespace));
     let direct = direct.to_string_lossy();
     let file_path = if crate::platform::ipc::Endpoint::file_path_is_portable(&direct) {
         direct.into_owned()
@@ -358,7 +364,7 @@ pub fn lock_file_path_for(endpoint: &str) -> NormalizedPath {
         let dir = std::path::Path::new(endpoint)
             .parent()
             .unwrap_or_else(|| std::path::Path::new("/tmp"));
-        dir.join(&name)
+        NormalizedPath::new(dir).join(&name)
     };
     let windows_lock = { zccache_core::config::default_cache_dir().join(&name) };
     crate::platform::ipc::select_host_text(
@@ -432,7 +438,9 @@ fn endpoint_scope_tag(endpoint: &str) -> String {
     )
 }
 
-fn lock_file_name_for(namespace: Option<&str>, endpoint: &str) -> String {
+/// Ownership filename for an explicit, normalized daemon namespace and endpoint.
+#[must_use]
+pub fn lock_file_name_for(namespace: Option<&str>, endpoint: &str) -> String {
     let v = version_tag();
     let scope = endpoint_scope_tag(endpoint);
     match namespace {

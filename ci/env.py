@@ -20,12 +20,14 @@ def rustc_host() -> str | None:
     soldr = shutil.which("soldr")
     if soldr is None:
         raise FileNotFoundError(
-            "Cannot find soldr on PATH. Install the global soldr tool before "
-            "running Rust development commands."
+            (
+                "Cannot find soldr on PATH. Install the global soldr tool before "
+                "running Rust development commands."
+            )
         )
 
     result = subprocess.run(
-        [soldr, "--no-cache", "rustc", "-vV"],
+        [soldr, "rustc", "-vV"],
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -50,7 +52,9 @@ def ensure_windows_msvc() -> None:
         raise RuntimeError("Failed to resolve rustc host via soldr.")
     if not host.endswith(WINDOWS_MSVC_SUFFIX):
         raise RuntimeError(
-            "Windows Rust toolchain resolved to "
-            f"{host}, expected an MSVC host ending in {WINDOWS_MSVC_SUFFIX}. "
-            "Ensure rustup's cargo bin is used instead of Chocolatey or GNU shims."
+            (
+                "Windows Rust toolchain resolved to "
+                f"{host}, expected an MSVC host ending in {WINDOWS_MSVC_SUFFIX}. "
+                "Ensure rustup's cargo bin is used instead of Chocolatey or GNU shims."
+            )
         )

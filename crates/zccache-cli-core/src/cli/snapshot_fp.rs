@@ -51,9 +51,10 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fs::FileTimes;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, SystemTime};
 
+use crate::core::NormalizedPath;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -106,6 +107,7 @@ pub fn record(
     manifest_path: &Path,
     profile: &str,
 ) -> io::Result<RecordStats> {
+    let target_dir = NormalizedPath::new(target_dir);
     let fp_root = target_dir.join(profile).join(".fingerprint");
     if !fp_root.is_dir() {
         return Err(io::Error::new(
@@ -115,9 +117,8 @@ pub fn record(
     }
     let deps_root = target_dir.join(profile).join("deps");
     let build_root = target_dir.join(profile).join("build");
-    let workspace_root = workspace_root
-        .canonicalize()
-        .unwrap_or_else(|_| workspace_root.to_path_buf());
+    let workspace_root = NormalizedPath::canonicalize(workspace_root)
+        .unwrap_or_else(|_| NormalizedPath::new(workspace_root));
 
     // For RerunIfChanged we need to resolve `paths` (relative to the
     // crate's manifest directory) against the workspace. Discover the
@@ -125,7 +126,7 @@ pub fn record(
     let manifest_dirs = discover_workspace_crates(&workspace_root)?;
 
     // Phase 1: scan each `<fp_dir>/` for processable units.
-    let fp_dirs: Vec<PathBuf> = read_dir_paths(&fp_root)?
+    let fp_dirs: Vec<NormalizedPath> = read_dir_paths(&fp_root)?
         .into_iter()
         .filter(|p| p.is_dir())
         .collect();
@@ -212,11 +213,11 @@ fn rustc_dep_info_name(dep_file: &str, dir_name: &str) -> Option<String> {
 /// Inspect a single `<fp_root>/<fp_dir>` for manifest entries and unresolved units.
 fn process_fingerprint_dir(
     fp_dir: &Path,
-    fp_root: &Path,
-    deps_root: &Path,
-    build_root: &Path,
-    workspace_root: &Path,
-    manifest_dirs: &HashMap<String, PathBuf>,
+    fp_root: &NormalizedPath,
+    deps_root: &NormalizedPath,
+    build_root: &NormalizedPath,
+    workspace_root: &NormalizedPath,
+    manifest_dirs: &HashMap<String, NormalizedPath>,
     profile: &str,
 ) -> io::Result<FingerprintScan> {
     let Some(dir_name) = fp_dir.file_name().and_then(|n| n.to_str()) else {
@@ -226,7 +227,7 @@ fn process_fingerprint_dir(
     let mut unresolved_dep_info = Vec::new();
 
     // List of (dep_file_basename, .d_path) for CheckDepInfo-style units.
-    let mut depinfo_units: Vec<(String, PathBuf)> = Vec::new();
+    let mut depinfo_units: Vec<(String, NormalizedPath)> = Vec::new();
     let mut has_run_build_script = false;
 
     for path in read_dir_paths(fp_dir)? {
@@ -298,11 +299,11 @@ fn with_path(path: &Path, error: io::Error) -> io::Error {
 }
 
 /// Every entry of `dir`, failing on anything short of the complete listing.
-fn read_dir_paths(dir: &Path) -> io::Result<Vec<PathBuf>> {
+fn read_dir_paths(dir: &Path) -> io::Result<Vec<NormalizedPath>> {
     std::fs::read_dir(dir)
         .and_then(|entries| {
             entries
-                .map(|entry| entry.map(|entry| entry.path()))
+                .map(|entry| entry.map(|entry| NormalizedPath::from_dir_entry(&entry)))
                 .collect()
         })
         .map_err(|error| with_path(dir, error))
@@ -317,11 +318,10 @@ fn target_dir_from_fp_root<'a>(fp_root: &'a Path, _profile: &str) -> &'a Path {
 /// Resolve an absolute path under target/ to a target-relative
 /// forward-slash string.
 fn relativize_to_target(abs: &Path, target_dir: &Path) -> String {
-    let abs = abs.canonicalize().unwrap_or_else(|_| abs.to_path_buf());
-    let target = target_dir
-        .canonicalize()
-        .unwrap_or_else(|_| target_dir.to_path_buf());
-    match abs.strip_prefix(&target) {
+    let abs = NormalizedPath::canonicalize(abs).unwrap_or_else(|_| NormalizedPath::new(abs));
+    let target = NormalizedPath::canonicalize(target_dir)
+        .unwrap_or_else(|_| NormalizedPath::new(target_dir));
+    match abs.as_path().strip_prefix(target.as_path()) {
         Ok(rel) => path_to_unix(rel),
         Err(_) => path_to_unix(abs.as_path()),
     }
@@ -331,7 +331,10 @@ fn relativize_to_target(abs: &Path, target_dir: &Path) -> String {
 /// `<build_root>/<dir_name>/`. Cargo emits `build_script_<scriptname>-<hash>.d`
 /// — we don't care about the exact name, only that it lists the script's
 /// source inputs.
-fn first_buildscript_d_file(build_root: &Path, dir_name: &str) -> io::Result<Option<PathBuf>> {
+fn first_buildscript_d_file(
+    build_root: &NormalizedPath,
+    dir_name: &str,
+) -> io::Result<Option<NormalizedPath>> {
     let listing =
         zccache_core::scan_entry::entry_if_present(read_dir_paths(&build_root.join(dir_name)))?;
     Ok(listing.and_then(|paths| {
@@ -352,7 +355,7 @@ fn first_buildscript_d_file(build_root: &Path, dir_name: &str) -> io::Result<Opt
 /// exists but cannot be read fails the whole record, naming the path.
 fn hash_d_file_sources(
     d_file: &Path,
-    workspace_root: &Path,
+    workspace_root: &NormalizedPath,
 ) -> io::Result<Option<BTreeMap<String, String>>> {
     let content = std::fs::read_to_string(d_file).map_err(|e| with_path(d_file, e))?;
     let sources = parse_d_file(&content);
@@ -369,12 +372,13 @@ fn hash_workspace_source(
     workspace_root: &Path,
 ) -> Option<io::Result<(String, String)>> {
     let hash = || -> io::Result<Option<(String, String)>> {
-        let Some(canon) = zccache_core::scan_entry::entry_if_present(path.canonicalize())
-            .map_err(|e| with_path(path, e))?
+        let Some(canon) =
+            zccache_core::scan_entry::entry_if_present(NormalizedPath::canonicalize(path))
+                .map_err(|e| with_path(path, e))?
         else {
             return Ok(None);
         };
-        let Ok(rel) = canon.strip_prefix(workspace_root) else {
+        let Ok(rel) = canon.as_path().strip_prefix(workspace_root) else {
             return Ok(None);
         };
         if is_vendored_dep(rel) {
@@ -397,9 +401,9 @@ fn process_run_build_script(
     fp_dir: &Path,
     dir_name: &str,
     workspace_root: &Path,
-    manifest_dirs: &HashMap<String, PathBuf>,
+    manifest_dirs: &HashMap<String, NormalizedPath>,
 ) -> io::Result<Option<CrateEntry>> {
-    let json_path = fp_dir.join("run-build-script-build-script-build.json");
+    let json_path = NormalizedPath::new(fp_dir).join("run-build-script-build-script-build.json");
     let content = std::fs::read_to_string(&json_path).map_err(|e| with_path(&json_path, e))?;
     let Ok(value) = serde_json::from_str::<serde_json::Value>(&content) else {
         return Ok(None);
@@ -469,13 +473,13 @@ fn strip_hash_suffix(s: &str) -> Option<&str> {
 ///
 /// Fails on any walk error rather than return a partial map. A dedicated pool
 /// keeps load on the shared one from ending this one-shot walk early.
-fn discover_workspace_crates(workspace_root: &Path) -> io::Result<HashMap<String, PathBuf>> {
-    let mut map: HashMap<String, PathBuf> = HashMap::new();
+fn discover_workspace_crates(workspace_root: &Path) -> io::Result<HashMap<String, NormalizedPath>> {
+    let mut map: HashMap<String, NormalizedPath> = HashMap::new();
     // The facade prunes directories rather than filtering every child, so a
     // *file* with one of these names is no longer dropped here. That changes
     // nothing: the loop below keeps only `Cargo.toml`, so such a file was
     // discarded either way.
-    let walker = kernal_api::platform::fs::DirectoryWalk::new(workspace_root.to_path_buf())
+    let walker = NormalizedPath::directory_walk(workspace_root)
         .include_hidden_entries(true)
         .parallelism(
             kernal_api::platform::fs::DirectoryWalkParallelism::DedicatedPool { threads: 0 },
@@ -493,15 +497,17 @@ fn discover_workspace_crates(workspace_root: &Path) -> io::Result<HashMap<String
         });
     for entry in zccache_core::scan_entry::walk_reporting_unreadable(walker) {
         let entry = entry?;
-        let path = entry.path().to_path_buf();
+        let path = NormalizedPath::new(entry.path());
         if path.file_name() != Some(std::ffi::OsStr::new("Cargo.toml")) {
             continue;
         }
         let Some(pkg_name) = parse_package_name(&path) else {
             continue;
         };
-        let Some(dir) = path.parent() else { continue };
-        map.insert(pkg_name, dir.to_path_buf());
+        let Some(dir) = path.parent_normalized() else {
+            continue;
+        };
+        map.insert(pkg_name, dir);
     }
     Ok(map)
 }
@@ -576,12 +582,10 @@ pub fn validate(
         return Ok(ValidateStats::default());
     }
 
-    let workspace_root = workspace_root
-        .canonicalize()
-        .unwrap_or_else(|_| workspace_root.to_path_buf());
-    let target_dir = target_dir
-        .canonicalize()
-        .unwrap_or_else(|_| target_dir.to_path_buf());
+    let workspace_root = NormalizedPath::canonicalize(workspace_root)
+        .unwrap_or_else(|_| NormalizedPath::new(workspace_root));
+    let target_dir = NormalizedPath::canonicalize(target_dir)
+        .unwrap_or_else(|_| NormalizedPath::new(target_dir));
     let stamp_time = SystemTime::now() + Duration::from_secs(stamp_seconds_ahead);
     let file_times = FileTimes::new()
         .set_modified(stamp_time)
@@ -635,8 +639,8 @@ impl ValidateStats {
 /// ```
 ///
 /// Spaces inside paths are backslash-escaped (`\ `).
-fn parse_d_file(content: &str) -> Vec<PathBuf> {
-    let mut out = std::collections::HashSet::<PathBuf>::new();
+fn parse_d_file(content: &str) -> Vec<NormalizedPath> {
+    let mut out = std::collections::HashSet::<NormalizedPath>::new();
     for line in content.lines() {
         let Some(idx) = line.find(": ") else { continue };
         let deps_str = &line[idx + 2..];
@@ -648,7 +652,7 @@ fn parse_d_file(content: &str) -> Vec<PathBuf> {
                 chars.next();
             } else if c.is_whitespace() {
                 if !buf.is_empty() {
-                    out.insert(PathBuf::from(&buf));
+                    out.insert(NormalizedPath::new(&buf));
                     buf.clear();
                 }
             } else {
@@ -656,7 +660,7 @@ fn parse_d_file(content: &str) -> Vec<PathBuf> {
             }
         }
         if !buf.is_empty() {
-            out.insert(PathBuf::from(&buf));
+            out.insert(NormalizedPath::new(&buf));
         }
     }
     out.into_iter().collect()

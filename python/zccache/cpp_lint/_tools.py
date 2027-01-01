@@ -34,7 +34,9 @@ class ToolResolution:
     fetched: tuple[str, ...]
 
 
-def resolve_tools(lint_input: LintInput, *, search_path: str | None = None) -> ToolResolution:
+def resolve_tools(
+    lint_input: LintInput, *, search_path: str | None = None
+) -> ToolResolution:
     """Resolve the tool paths needed for this LintInput.
 
     Only resolves tools the input actually uses — clang-query iff
@@ -118,9 +120,11 @@ def _fetch_missing(tool_names: list[str]) -> dict[str, str]:
         import clang_tool_chain_bins as ctcb  # type: ignore[import-not-found]
     except ImportError as exc:  # pragma: no cover - guarded at runtime
         raise RuntimeError(
-            "cpp_lint: allow_missing_clang=FETCH requires the "
-            "clang-tool-chain-bins package. Install with `uv pip install "
-            "clang-tool-chain-bins` (or pip install clang-tool-chain-bins)."
+            (
+                "cpp_lint: allow_missing_clang=FETCH requires the "
+                "clang-tool-chain-bins package. Install with `uv pip install "
+                "clang-tool-chain-bins` (or pip install clang-tool-chain-bins)."
+            )
         ) from exc
 
     out: dict[str, str] = {}
@@ -135,4 +139,10 @@ def _fetch_missing(tool_names: list[str]) -> dict[str, str]:
     return out
 
 
-__all__ = ["TOOL_CLANG_QUERY", "TOOL_IWYU", "TOOL_FIX_INCLUDES", "ToolResolution", "resolve_tools"]
+__all__ = [
+    "TOOL_CLANG_QUERY",
+    "TOOL_IWYU",
+    "TOOL_FIX_INCLUDES",
+    "ToolResolution",
+    "resolve_tools",
+]

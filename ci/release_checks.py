@@ -6,8 +6,9 @@ import json
 import re
 import subprocess
 import tomllib
+from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
-from typing import Any
 
 from ci.soldr import cargo_command
 
@@ -45,38 +46,105 @@ class ReleaseCheckError(RuntimeError):
     """Raised when release metadata is inconsistent."""
 
 
-def _read_toml(path: Path) -> dict[str, Any]:
-    with open(path, "rb") as f:
-        return tomllib.load(f)
+@dataclass(frozen=True, slots=True)
+class InternalDependency:
+    """A `[workspace.dependencies]` path entry for a published crate."""
+
+    name: str
+    version: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class WorkspaceManifest:
+    version: str
+    internal_dependencies: tuple[InternalDependency, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectVersion:
+    """How a `pyproject.toml` declares its version."""
+
+    version: str | None
+    dynamic: bool
+
+
+class DependencyKind(Enum):
+    """`kind` in `cargo metadata`, which reports a normal dependency as null."""
+
+    NORMAL = "normal"
+    BUILD = "build"
+    DEV = "dev"
+
+
+@dataclass(frozen=True, slots=True)
+class PackageDependency:
+    name: str
+    has_path: bool
+    kind: DependencyKind
+
+
+@dataclass(frozen=True, slots=True)
+class WorkspacePackage:
+    name: str
+    publishable: bool
+    dependencies: tuple[PackageDependency, ...]
+
+
+def parse_workspace_manifest(path: Path) -> WorkspaceManifest:
+    workspace = tomllib.loads(path.read_text(encoding="utf-8"))["workspace"]
+    return WorkspaceManifest(
+        version=workspace["package"]["version"],
+        internal_dependencies=tuple(
+            InternalDependency(name, spec.get("version"))
+            for name, spec in workspace.get("dependencies", {}).items()
+            if name in INTERNAL_CRATE_NAMES
+            and isinstance(spec, dict)
+            and "path" in spec
+        ),
+    )
+
+
+def parse_project_version(path: Path) -> ProjectVersion:
+    project = tomllib.loads(path.read_text(encoding="utf-8"))["project"]
+    return ProjectVersion(
+        project.get("version"), "version" in project.get("dynamic", [])
+    )
+
+
+def parse_workspace_packages(metadata: str) -> list[WorkspacePackage]:
+    """Parse `cargo metadata` JSON."""
+    return [
+        WorkspacePackage(
+            name=package["name"],
+            publishable=package.get("publish") != [],
+            dependencies=tuple(
+                PackageDependency(
+                    name=dependency["name"],
+                    has_path=bool(dependency.get("path")),
+                    kind=DependencyKind(dependency.get("kind") or "normal"),
+                )
+                for dependency in package.get("dependencies", [])
+            ),
+        )
+        for package in json.loads(metadata).get("packages", [])
+    ]
 
 
 def read_workspace_version() -> str:
-    data = _read_toml(ROOT / "Cargo.toml")
-    return data["workspace"]["package"]["version"]
+    return parse_workspace_manifest(ROOT / "Cargo.toml").version
 
 
-def read_workspace_metadata() -> dict[str, Any]:
+def read_workspace_metadata() -> list[WorkspacePackage]:
     result = subprocess.run(
         cargo_command("metadata", "--no-deps", "--format-version", "1"),
         cwd=ROOT,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=True,
     )
-    return json.loads(result.stdout)
-
-
-def _internal_workspace_dependencies(
-    workspace_data: dict[str, Any],
-) -> dict[str, dict[str, Any]]:
-    workspace_deps = workspace_data["workspace"].get("dependencies", {})
-    return {
-        name: spec
-        for name, spec in workspace_deps.items()
-        if name in INTERNAL_CRATE_NAMES
-        and isinstance(spec, dict)
-        and "path" in spec
-    }
+    return parse_workspace_packages(result.stdout)
 
 
 def stamp_internal_dependency_versions(manifest_path: Path | None = None) -> list[str]:
@@ -88,10 +156,9 @@ def stamp_internal_dependency_versions(manifest_path: Path | None = None) -> lis
     """
 
     manifest_path = manifest_path or ROOT / "Cargo.toml"
-    workspace_data = _read_toml(manifest_path)
-    version = workspace_data["workspace"]["package"]["version"]
-    expected_dependency_version = f"={version}"
-    internal_deps = _internal_workspace_dependencies(workspace_data)
+    manifest = parse_workspace_manifest(manifest_path)
+    expected_dependency_version = f"={manifest.version}"
+    internal_deps = {dep.name for dep in manifest.internal_dependencies}
     pending = set(internal_deps)
 
     def stamp_line(match: re.Match[str]) -> str:
@@ -121,49 +188,49 @@ def stamp_internal_dependency_versions(manifest_path: Path | None = None) -> lis
 
     manifest_path.write_text(text, encoding="utf-8")
 
-    stamped_data = _read_toml(manifest_path)
     errors = []
-    for name, spec in _internal_workspace_dependencies(stamped_data).items():
-        actual = spec.get("version")
-        if actual != expected_dependency_version:
+    for dep in parse_workspace_manifest(manifest_path).internal_dependencies:
+        if dep.version != expected_dependency_version:
             errors.append(
-                f"workspace dependency {name} has version {actual}, "
-                f"expected {expected_dependency_version}"
+                (
+                    f"workspace dependency {dep.name} has version {dep.version}, "
+                    f"expected {expected_dependency_version}"
+                )
             )
 
     if errors:
         raise ReleaseCheckError(
-            "Stamped dependency version checks failed:\n  - "
-            + "\n  - ".join(errors)
+            "Stamped dependency version checks failed:\n  - " + "\n  - ".join(errors)
         )
     return sorted(internal_deps)
 
 
 def validate_release_versions() -> None:
-    workspace_data = _read_toml(ROOT / "Cargo.toml")
-    workspace_version = workspace_data["workspace"]["package"]["version"]
+    manifest = parse_workspace_manifest(ROOT / "Cargo.toml")
     errors: list[str] = []
 
     for path in DYNAMIC_VERSION_PYPROJECTS:
-        project = _read_toml(path)["project"]
-        if "version" in project:
+        project = parse_project_version(path)
+        if project.version is not None:
             # Hardcoded version — must match workspace
-            if project["version"] != workspace_version:
+            if project.version != manifest.version:
                 rel_path = path.relative_to(ROOT)
                 errors.append(
-                    f"{rel_path} has version {project['version']}, expected {workspace_version}"
+                    f"{rel_path} has version {project.version}, expected {manifest.version}"
                 )
-        elif "version" not in project.get("dynamic", []):
+        elif not project.dynamic:
             rel_path = path.relative_to(ROOT)
             errors.append(
                 f"{rel_path} has no version and does not declare it as dynamic"
             )
 
-    for name, spec in _internal_workspace_dependencies(workspace_data).items():
-        if "version" in spec:
+    for dep in manifest.internal_dependencies:
+        if dep.version is not None:
             errors.append(
-                f"workspace dependency {name} duplicates version {spec['version']}; "
-                "omit it and let the release publish flow stamp exact pins"
+                (
+                    f"workspace dependency {dep.name} duplicates version {dep.version}; "
+                    "omit it and let the release publish flow stamp exact pins"
+                )
             )
 
     if errors:
@@ -173,14 +240,9 @@ def validate_release_versions() -> None:
 
 
 def validate_rust_publish_order() -> None:
-    metadata = read_workspace_metadata()
-    packages = metadata.get("packages", [])
-    package_by_name = {pkg["name"]: pkg for pkg in packages}
-    publishable = {
-        pkg["name"]
-        for pkg in packages
-        if pkg.get("publish") != []
-    }
+    packages = read_workspace_metadata()
+    package_by_name = {pkg.name: pkg for pkg in packages}
+    publishable = {pkg.name for pkg in packages if pkg.publishable}
     configured = set(RUST_PUBLISH_ORDER)
 
     missing = sorted(publishable - configured)
@@ -198,36 +260,30 @@ def validate_rust_publish_order() -> None:
     if not errors:
         order_index = {crate: i for i, crate in enumerate(RUST_PUBLISH_ORDER)}
         # Build a set of mutual (circular) dependency pairs to allow them
-        mutual_deps: set[tuple[str, str]] = set()
+        mutual_deps: set[frozenset[str]] = set()
         for crate in RUST_PUBLISH_ORDER:
-            pkg = package_by_name[crate]
-            for dep in pkg.get("dependencies", []):
-                dep_name = dep["name"]
-                if dep_name not in publishable or not dep.get("path"):
+            for dep in package_by_name[crate].dependencies:
+                if dep.name not in publishable or not dep.has_path:
                     continue
-                dep_pkg = package_by_name.get(dep_name)
+                dep_pkg = package_by_name.get(dep.name)
                 if dep_pkg and any(
-                    d["name"] == crate and d.get("path")
-                    for d in dep_pkg.get("dependencies", [])
+                    d.name == crate and d.has_path for d in dep_pkg.dependencies
                 ):
-                    mutual_deps.add((min(crate, dep_name), max(crate, dep_name)))
+                    mutual_deps.add(frozenset({crate, dep.name}))
 
         for crate in RUST_PUBLISH_ORDER:
-            pkg = package_by_name[crate]
-            for dep in pkg.get("dependencies", []):
-                dep_name = dep["name"]
-                if dep_name not in publishable:
+            for dep in package_by_name[crate].dependencies:
+                if dep.name not in publishable:
                     continue
-                if not dep.get("path"):
+                if not dep.has_path:
                     continue
-                if dep.get("kind") not in (None, "build"):
+                if dep.kind is DependencyKind.DEV:
                     continue
-                pair = (min(crate, dep_name), max(crate, dep_name))
-                if pair in mutual_deps:
+                if frozenset({crate, dep.name}) in mutual_deps:
                     continue  # circular deps are OK (prior version on crates.io)
-                if order_index[dep_name] >= order_index[crate]:
+                if order_index[dep.name] >= order_index[crate]:
                     errors.append(
-                        f"RUST_PUBLISH_ORDER schedules {crate} before its dependency {dep_name}"
+                        f"RUST_PUBLISH_ORDER schedules {crate} before its dependency {dep.name}"
                     )
 
     if errors:

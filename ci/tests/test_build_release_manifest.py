@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
-import json
 from pathlib import Path
 
 
@@ -20,7 +19,9 @@ build_release_manifest = _load_build_release_manifest()
 
 
 def _repo_text(*parts: str) -> str:
-    return (Path(__file__).resolve().parents[2] / Path(*parts)).read_text(encoding="utf-8")
+    return (Path(__file__).resolve().parents[2] / Path(*parts)).read_text(
+        encoding="utf-8"
+    )
 
 
 # The six targets that produce release assets (upload_release: "true").
@@ -73,7 +74,9 @@ def test_manifest_excludes_debug_installers_and_checksums(tmp_path: Path) -> Non
 
     assets_named = [b["asset"] for b in manifest["binaries"]]
     assert not any("-debug" in name for name in assets_named)
-    assert not any(name in ("install.sh", "install.ps1", "SHA256SUMS") for name in assets_named)
+    assert not any(
+        name in ("install.sh", "install.ps1", "SHA256SUMS") for name in assets_named
+    )
     assert len(manifest["binaries"]) == len(RELEASE_TARGETS)
 
 
@@ -87,7 +90,9 @@ def test_manifest_url_uses_actual_tag_and_correct_sha256(tmp_path: Path) -> None
         assets, version="1.12.15", tag="1.12.15", repo="zackees/zccache"
     )
 
-    entry = next(b for b in manifest["binaries"] if b["target"] == "x86_64-apple-darwin")
+    entry = next(
+        b for b in manifest["binaries"] if b["target"] == "x86_64-apple-darwin"
+    )
     asset = "zccache-v1.12.15-x86_64-apple-darwin.tar.gz"
     assert entry["asset"] == asset
     assert entry["url"] == (
@@ -116,7 +121,9 @@ def test_manifest_targets_match_workflow_upload_release_true() -> None:
     releasing = set()
     for block in blocks[1:]:
         target = block.splitlines()[0].strip()
-        head = block[: block.find("- target: ") if "- target: " in block else len(block)]
+        head = block[
+            : block.find("- target: ") if "- target: " in block else len(block)
+        ]
         if 'upload_release: "true"' in head:
             releasing.add(target)
     assert releasing == set(RELEASE_TARGETS)

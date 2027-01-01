@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import subprocess
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -14,20 +15,50 @@ ROOT = Path(__file__).resolve().parents[2]
 OLD_LOCK = "ec2a428e3983361d"
 NEW_LOCK = "01fdce755221f8f4"
 LIVE_1850_INVENTORY: list[tuple[str, int]] = [
-    ("cook-base-v2-linux-arm64-glibc-rustc1.95.0-f6cafa616-lec2a428e3983361d-soldr0.9.25", 276_840_157),
-    ("cook-base-v2-linux-arm64-glibc-rustc1.95.0-fnone-lec2a428e3983361d-soldrv0.9.25", 422_935_409),
-    ("cook-base-v2-linux-arm64-glibc-rustc1.95.0-fnone-lec2a428e3983361d-soldrv0.9.26", 422_986_355),
-    ("cook-base-v2-linux-x64-glibc-rustc1.95.0-f6cafa616-lec2a428e3983361d-soldr0.9.25", 279_507_264),
-    ("cook-base-v2-linux-x64-glibc-rustc1.95.0-f9e7e4902-lec2a428e3983361d-soldrv0.9.25", 645_526_116),
-    ("cook-base-v2-linux-x64-glibc-rustc1.95.0-f9e7e4902-lec2a428e3983361d-soldrv0.9.26", 831_800_389),
-    ("cook-base-v2-linux-x64-glibc-rustc1.95.0-fnone-lec2a428e3983361d-soldrv0.9.25", 261_662_028),
-    ("cook-base-v2-linux-x64-glibc-rustc1.95.0-fnone-lec2a428e3983361d-soldrv0.9.26", 679_752_798),
+    (
+        "cook-base-v2-linux-arm64-glibc-rustc1.95.0-f6cafa616-lec2a428e3983361d-soldr0.9.25",
+        276_840_157,
+    ),
+    (
+        "cook-base-v2-linux-arm64-glibc-rustc1.95.0-fnone-lec2a428e3983361d-soldrv0.9.25",
+        422_935_409,
+    ),
+    (
+        "cook-base-v2-linux-arm64-glibc-rustc1.95.0-fnone-lec2a428e3983361d-soldrv0.9.26",
+        422_986_355,
+    ),
+    (
+        "cook-base-v2-linux-x64-glibc-rustc1.95.0-f6cafa616-lec2a428e3983361d-soldr0.9.25",
+        279_507_264,
+    ),
+    (
+        "cook-base-v2-linux-x64-glibc-rustc1.95.0-f9e7e4902-lec2a428e3983361d-soldrv0.9.25",
+        645_526_116,
+    ),
+    (
+        "cook-base-v2-linux-x64-glibc-rustc1.95.0-f9e7e4902-lec2a428e3983361d-soldrv0.9.26",
+        831_800_389,
+    ),
+    (
+        "cook-base-v2-linux-x64-glibc-rustc1.95.0-fnone-lec2a428e3983361d-soldrv0.9.25",
+        261_662_028,
+    ),
+    (
+        "cook-base-v2-linux-x64-glibc-rustc1.95.0-fnone-lec2a428e3983361d-soldrv0.9.26",
+        679_752_798,
+    ),
     ("S:buildcache-v2-linux-arm64-85229e05b0612895-ec2a428e3983361d", 19_980_156),
     ("S:buildcache-v2-linux-x64-223016ae85f4db41-dylint-ec2a428e3983361d", 546_146_899),
-    ("S:buildcache-v2-linux-x64-27deaf711481c4fc-check-linux-arm-musl-ec2a428e3983361d", 214_747_857),
+    (
+        "S:buildcache-v2-linux-x64-27deaf711481c4fc-check-linux-arm-musl-ec2a428e3983361d",
+        214_747_857,
+    ),
     ("S:buildcache-v2-linux-x64-6fef49df0527cdf1-ec2a428e3983361d", 226_727_779),
     ("S:buildcache-v2-linux-x64-85229e05b0612895-ec2a428e3983361d", 6_075_299),
-    ("S:buildcache-v2-linux-x64-f87c9084b4c91b6a-check-linux-x86-musl-ec2a428e3983361d", 214_713_894),
+    (
+        "S:buildcache-v2-linux-x64-f87c9084b4c91b6a-check-linux-x86-musl-ec2a428e3983361d",
+        214_713_894,
+    ),
     ("S:buildcache-v2-windows-arm64-4962042243664ed1-d2ef11473c3c1d13", 251),
     ("S:buildcache-v2-windows-x64-4962042243664ed1-d2ef11473c3c1d13", 243),
     ("S:buildcache-v2-windows-x64-9de1f1526ac8e278-d2ef11473c3c1d13", 418_706_703),
@@ -48,17 +79,32 @@ LIVE_1850_INVENTORY: list[tuple[str, int]] = [
     ("S:cargoregistry-v1-windows-x64-d2ef11473c3c1d13-697e5b4122d90f00", 159_224_202),
     ("S:cargoregistry-v1-windows-x64-d2ef11473c3c1d13-9de1f1526ac8e278", 159_302_901),
     ("S:dylint-output-v2-linux-x64-0b91abf489b62909-ec2a428e3983361d", 862_402_320),
-    ("S:dylint-v2-linux-x64-x86_64-unknown-linux-gnu-d153183e2b438407-dylint", 549_203_070),
-    ("S:prepare-v3-linux-x64-aarch64-unknown-linux-musl-re162f3a368305035-s129892c5510eebd1-xcheck-linux-arm-musl", 93_165_348),
-    ("S:prepare-v3-linux-x64-aarch64-unknown-linux-musl-re162f3a368305035-s3361bb806daddd47-xcheck-linux-arm-musl", 93_161_476),
-    ("S:prepare-v3-linux-x64-x86_64-unknown-linux-musl-re162f3a368305035-s129892c5510eebd1-xcheck-linux-x86-musl", 99_859_555),
-    ("S:prepare-v3-linux-x64-x86_64-unknown-linux-musl-re162f3a368305035-s3361bb806daddd47-xcheck-linux-x86-musl", 99_895_669),
+    (
+        "S:dylint-v2-linux-x64-x86_64-unknown-linux-gnu-d153183e2b438407-dylint",
+        549_203_070,
+    ),
+    (
+        "S:prepare-v3-linux-x64-aarch64-unknown-linux-musl-re162f3a368305035-s129892c5510eebd1-xcheck-linux-arm-musl",
+        93_165_348,
+    ),
+    (
+        "S:prepare-v3-linux-x64-aarch64-unknown-linux-musl-re162f3a368305035-s3361bb806daddd47-xcheck-linux-arm-musl",
+        93_161_476,
+    ),
+    (
+        "S:prepare-v3-linux-x64-x86_64-unknown-linux-musl-re162f3a368305035-s129892c5510eebd1-xcheck-linux-x86-musl",
+        99_859_555,
+    ),
+    (
+        "S:prepare-v3-linux-x64-x86_64-unknown-linux-musl-re162f3a368305035-s3361bb806daddd47-xcheck-linux-x86-musl",
+        99_895_669,
+    ),
 ]
 LIVE_1850_EXTRA_BYTES = 280_000_000  # soldr-mini, sccache, setup-uv leftovers
 TARGET = 9_200_000_000
 
 
-def _live_1850_caches() -> list[dict[str, object]]:
+def _live_1850_caches() -> list[dict[str, Any]]:
     return [
         {
             "id": index + 1,
@@ -71,7 +117,7 @@ def _live_1850_caches() -> list[dict[str, object]]:
     ]
 
 
-def _run_transition(caches: list[dict[str, object]], extra: int = 0) -> dict:
+def _run_transition(caches: list[dict[str, Any]], extra: int = 0) -> dict[str, Any]:
     total = sum(int(c["size_in_bytes"]) for c in caches) + extra
     script = (
         "const fs=require('node:fs');"
@@ -86,6 +132,8 @@ def _run_transition(caches: list[dict[str, object]], extra: int = 0) -> dict:
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     return json.loads(result.stdout)
 
@@ -103,15 +151,20 @@ def test_live_1850_inventory_retires_old_lock_caches_instead_of_freezing() -> No
     assert plan["projectedPeakBytes"] > TARGET
     assert plan["deleteIds"] == []  # forecast-dependent deletes still wait
     over = set(plan["overTargetRetireIds"])
-    assert over and plan["projectedPeakAfterRetireBytes"] <= TARGET  # ... after retiring, it does
+    assert (
+        over and plan["projectedPeakAfterRetireBytes"] <= TARGET
+    )  # ... after retiring, it does
     by_id = {c["id"]: c["key"] for c in caches}
     assert over <= set(plan["retireFirstIds"])
     assert all(OLD_LOCK in by_id[i] for i in over)
-    assert all(by_id[i].startswith(("cook-base-", "setup-soldr-buildcache-")) for i in over)
+    assert all(
+        by_id[i].startswith(("cook-base-", "setup-soldr-buildcache-")) for i in over
+    )
     # Oldest first: nothing kept is older than something retired.
     created = {c["id"]: c["created_at"] for c in caches}
     candidates = [
-        c for c in caches
+        c
+        for c in caches
         if c["id"] not in set(plan["retireFirstIds"]) - over
         and c["key"].startswith(("cook-base-", "setup-soldr-buildcache-"))
         and OLD_LOCK in c["key"]
@@ -122,12 +175,17 @@ def test_live_1850_inventory_retires_old_lock_caches_instead_of_freezing() -> No
     # the base retire-first set, independent of the over-target escalation.
     base = set(plan["retireFirstIds"]) - over
     cooks = sorted(
-        by_id[i] for i in base
+        by_id[i]
+        for i in base
         if by_id[i].startswith("cook-base") and "f6cafa616" not in by_id[i]
     )
     assert cooks == [
-        "cook-base-v2-linux-arm64-glibc-rustc1.95.0-fnone-l" + OLD_LOCK + "-soldrv0.9.25",
-        "cook-base-v2-linux-x64-glibc-rustc1.95.0-f9e7e4902-l" + OLD_LOCK + "-soldrv0.9.25",
+        "cook-base-v2-linux-arm64-glibc-rustc1.95.0-fnone-l"
+        + OLD_LOCK
+        + "-soldrv0.9.25",
+        "cook-base-v2-linux-x64-glibc-rustc1.95.0-f9e7e4902-l"
+        + OLD_LOCK
+        + "-soldrv0.9.25",
         "cook-base-v2-linux-x64-glibc-rustc1.95.0-fnone-l" + OLD_LOCK + "-soldrv0.9.25",
     ]
     assert not any("f6cafa616" in by_id[i] and "linux-x64" in by_id[i] for i in base)
@@ -146,23 +204,59 @@ def test_live_1850_reforecast_after_retire_first_deletes_passes() -> None:
     assert second["ok"] is True
     assert second["retireFirstIds"] == []
     assert second["currentBytes"] == first["currentBytes"] - freed
-    assert second["projectedPeakBytes"] == first["projectedPeakAfterRetireBytes"] <= TARGET
+    assert (
+        second["projectedPeakBytes"] == first["projectedPeakAfterRetireBytes"] <= TARGET
+    )
 
 
-def test_build_cache_fallbacks_are_digest_agnostic_and_keep_musl_check_profiles() -> None:
+def test_build_cache_fallbacks_are_digest_agnostic_and_keep_musl_check_profiles() -> (
+    None
+):
     caches = [
-        {"id": 1, "key": f"setup-soldr-buildcache-v2-linux-x64-6fef49df0527cdf1-{OLD_LOCK}", "ref": "refs/heads/main", "size_in_bytes": 227, "created_at": "2026-09-30T00:00:00Z"},
-        {"id": 2, "key": f"setup-soldr-buildcache-v2-windows-x64-9de1f1526ac8e278-{OLD_LOCK}", "ref": "refs/heads/main", "size_in_bytes": 419, "created_at": "2026-09-30T00:00:00Z"},
-        {"id": 3, "key": f"setup-soldr-buildcache-v2-linux-x64-223016ae85f4db41-dylint-{OLD_LOCK}", "ref": "refs/heads/main", "size_in_bytes": 546, "created_at": "2026-09-30T00:00:00Z"},
-        {"id": 4, "key": f"setup-soldr-buildcache-v2-linux-x64-f87c9084b4c91b6a-check-linux-x86-musl-{OLD_LOCK}", "ref": "refs/heads/main", "size_in_bytes": 215, "created_at": "2026-09-30T00:00:00Z"},
-        {"id": 5, "key": f"setup-soldr-buildcache-v2-linux-x64-27deaf711481c4fc-check-linux-arm-musl-{OLD_LOCK}", "ref": "refs/heads/main", "size_in_bytes": 215, "created_at": "2026-09-30T00:00:00Z"},
+        {
+            "id": 1,
+            "key": f"setup-soldr-buildcache-v2-linux-x64-6fef49df0527cdf1-{OLD_LOCK}",
+            "ref": "refs/heads/main",
+            "size_in_bytes": 227,
+            "created_at": "2026-09-30T00:00:00Z",
+        },
+        {
+            "id": 2,
+            "key": f"setup-soldr-buildcache-v2-windows-x64-9de1f1526ac8e278-{OLD_LOCK}",
+            "ref": "refs/heads/main",
+            "size_in_bytes": 419,
+            "created_at": "2026-09-30T00:00:00Z",
+        },
+        {
+            "id": 3,
+            "key": f"setup-soldr-buildcache-v2-linux-x64-223016ae85f4db41-dylint-{OLD_LOCK}",
+            "ref": "refs/heads/main",
+            "size_in_bytes": 546,
+            "created_at": "2026-09-30T00:00:00Z",
+        },
+        {
+            "id": 4,
+            "key": f"setup-soldr-buildcache-v2-linux-x64-f87c9084b4c91b6a-check-linux-x86-musl-{OLD_LOCK}",
+            "ref": "refs/heads/main",
+            "size_in_bytes": 215,
+            "created_at": "2026-09-30T00:00:00Z",
+        },
+        {
+            "id": 5,
+            "key": f"setup-soldr-buildcache-v2-linux-x64-27deaf711481c4fc-check-linux-arm-musl-{OLD_LOCK}",
+            "ref": "refs/heads/main",
+            "size_in_bytes": 215,
+            "created_at": "2026-09-30T00:00:00Z",
+        },
     ]
     plan = _run_transition(caches)
     assert plan["ok"] is True
     assert plan["selectedBuildCacheIds"] == [1, 2, 3]
 
 
-def test_genuinely_over_budget_generation_still_fails_closed_after_retire_first() -> None:
+def test_genuinely_over_budget_generation_still_fails_closed_after_retire_first() -> (
+    None
+):
     """Retire-first must not turn the forecast into a rubber stamp: when even
     retiring every superseded old-lock cache leaves the peak above target, the
     plan stays a failure, says so (CACHE-026), and withholds the
@@ -203,7 +297,13 @@ def test_superseded_soldr_cook_bases_retire_first_even_on_the_current_lock() -> 
     # generation too. Every workflow resolves one soldr version
     # (check_cache_footprint.py), so no producer restores or re-seeds it, and
     # keeping it is what deadlocked the 0.9.25 -> 0.9.27 transition.
-    plan = _run_transition([cook(1, NEW_LOCK, "0.9.25"), cook(2, NEW_LOCK, "0.9.26"), cook(3, OLD_LOCK, "0.9.25")])
+    plan = _run_transition(
+        [
+            cook(1, NEW_LOCK, "0.9.25"),
+            cook(2, NEW_LOCK, "0.9.26"),
+            cook(3, OLD_LOCK, "0.9.25"),
+        ]
+    )
     assert plan["ok"] is True
     assert plan["retireFirstIds"] == [1, 3]
     assert 2 not in plan["deleteIds"]
@@ -217,10 +317,15 @@ def test_superseded_soldr_cook_bases_retire_first_even_on_the_current_lock() -> 
 LIVE_1996_CACHES = ROOT / "ci/tests/data/zccache_caches_2026-10-26.json"
 LIVE_1996_LOCK_LF = "24e5a458d8ed8ce7"
 LIVE_1996_LOCK_CRLF = "b7d60dd91261700d"
-LIVE_1996_OLD_LOCKS = ("f0b451a55dc2de6d", "2b403828b00c09ec", "47f8cd0149dac684", "8a3283ede99dde73")
+LIVE_1996_OLD_LOCKS = (
+    "f0b451a55dc2de6d",
+    "2b403828b00c09ec",
+    "47f8cd0149dac684",
+    "8a3283ede99dde73",
+)
 
 
-def _plan_1996(caches: list[dict[str, object]]) -> dict:
+def _plan_1996(caches: list[dict[str, Any]]) -> dict[str, Any]:
     total = sum(int(c["size_in_bytes"]) for c in caches)
     script = (
         "const fs=require('node:fs');"
@@ -235,11 +340,15 @@ def _plan_1996(caches: list[dict[str, object]]) -> dict:
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     return json.loads(result.stdout)
 
 
-def test_live_1996_frozen_inventory_retires_superseded_and_projects_under_target() -> None:
+def test_live_1996_frozen_inventory_retires_superseded_and_projects_under_target() -> (
+    None
+):
     caches = json.loads(LIVE_1996_CACHES.read_text(encoding="utf-8"))
     assert len(caches) == 51
     plan = _plan_1996(caches)
@@ -266,14 +375,18 @@ def test_live_1996_frozen_inventory_retires_superseded_and_projects_under_target
     assert second["projectedPeakBytes"] <= TARGET
     # The current Integration build cache (newest, largest) is not among the
     # superseded entries retired first.
-    integration = next(c["id"] for c in caches if c["key"].endswith("-integration-f0b451a55dc2de6d"))
+    integration = next(
+        c["id"] for c in caches if c["key"].endswith("-integration-f0b451a55dc2de6d")
+    )
     assert integration not in over
 
 
 def test_retire_never_touches_a_current_lock_entry() -> None:
     caches = json.loads(LIVE_1996_CACHES.read_text(encoding="utf-8"))
     current = {
-        "id": 1, "ref": "refs/heads/main", "size_in_bytes": 970_114_689,
+        "id": 1,
+        "ref": "refs/heads/main",
+        "size_in_bytes": 970_114_689,
         "key": f"setup-soldr-buildcache-v2-linux-x64-3081971d3321c28a-integration-{LIVE_1996_LOCK_LF}",
         "created_at": "2026-01-01T00:00:00Z",  # oldest of all, still never a candidate
     }

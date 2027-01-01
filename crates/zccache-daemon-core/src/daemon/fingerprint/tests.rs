@@ -127,6 +127,22 @@ fn on_batch_does_not_open_a_path_with_no_watches() {
 
 #[cfg(unix)]
 #[test]
+fn on_batch_does_not_open_excluded_files_under_root() {
+    let src = TempDir::new().unwrap();
+    let mgr = std::sync::Arc::new(FingerprintManager::new());
+    mgr.check(
+        &src.path().join("fp"),
+        "hash",
+        src.path(),
+        &["rs".into()],
+        &[],
+        &[],
+    );
+    assert!(on_batch_returns_for_fifo(mgr, &src.path().join("lib.a")));
+}
+
+#[cfg(unix)]
+#[test]
 fn on_batch_does_not_open_a_path_outside_every_watch() {
     let src = TempDir::new().unwrap();
     let build = TempDir::new().unwrap();
@@ -648,6 +664,7 @@ fn verify_does_not_hold_the_write_shard_while_hashing() {
     let src = TempDir::new().unwrap();
     let cache_dir = TempDir::new().unwrap();
     create_file(src.path(), "src.cpp", "original");
+    create_file(src.path(), "batch.cpp", "original");
 
     let cache_file = cache_dir.path().join("fp.json");
     let other_cache_file = cache_dir.path().join("other.json");
@@ -679,7 +696,7 @@ fn verify_does_not_hold_the_write_shard_while_hashing() {
     std::thread::scope(|scope| {
         // Borrowed, not moved: the main thread below drives `mgr.mark_success`,
         // which is the whole point of the assertion.
-        scope.spawn(|| {
+        let checking = scope.spawn(|| {
             // Arm on this thread so no other test's collect pass can consume
             // the hook.
             verify::arm_collect_hook();
@@ -695,10 +712,15 @@ fn verify_does_not_hold_the_write_shard_while_hashing() {
         let t0 = Instant::now();
         mgr.mark_success(&other_cache_file);
         elapsed = Some(t0.elapsed());
+        create_file(src.path(), "batch.cpp", "concurrent edit");
+        mgr.on_batch(&[src.path().join("batch.cpp").into()], &[]);
 
         // Release before any assertion that can panic, so a failure cannot
         // deadlock the verification thread and hang the whole test binary.
         let _ = release_tx.send(());
+        let mut paths = checking.join().unwrap().changed_files;
+        paths.sort();
+        assert_eq!(paths, ["batch.cpp", "src.cpp"]);
     });
 
     let elapsed = elapsed.unwrap();
@@ -755,4 +777,110 @@ fn verify_collect_and_apply_preserve_semantics() {
     let again = mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[]);
     assert_eq!(again.decision, "run");
     assert!(again.changed_files.iter().any(|f| f.contains("a.rs")));
+}
+
+#[test]
+fn warm_membership_without_callbacks() {
+    for mode in ["hash", "two-layer"] {
+        for glob in [false, true] {
+            let tmp = TempDir::new().unwrap();
+            let root = tmp.path().join("src");
+            let cache = tmp.path().join("fp");
+            create_file(&root, "existing/a.py", "a");
+            fs::create_dir(root.join("empty")).unwrap();
+            let mgr = FingerprintManager::new();
+            let (ext, include, exclude) = if glob {
+                (vec![], vec!["**/*.py".into()], vec!["ignored/**".into()])
+            } else {
+                (vec!["py".into()], vec![], vec!["ignored".into()])
+            };
+            let check = || mgr.check(&cache, mode, &root, &ext, &include, &exclude);
+            assert_eq!(check().decision, "run");
+            mgr.mark_success(&cache);
+            assert_eq!(check().decision, "skip");
+            create_file(&root, "ignored/test.py", "ignored");
+            create_file(&root, "outside.txt", "rename");
+            assert_eq!(check().decision, "skip");
+            let expect_change = |path: &str| {
+                let result = check();
+                assert_eq!(result.decision, "run", "{mode} glob={glob} {path}");
+                assert_eq!(result.changed_files, [path]);
+                mgr.mark_success(&cache);
+                assert_eq!(check().decision, "skip", "{path}");
+            };
+            for path in [
+                "test.py",
+                "empty/test.py",
+                "existing/test.py",
+                "new/sub/test.py",
+            ] {
+                create_file(&root, path, "test");
+                expect_change(path);
+            }
+            fs::rename(root.join("outside.txt"), root.join("b.py")).unwrap();
+            expect_change("b.py");
+            fs::remove_file(root.join("b.py")).unwrap();
+            expect_change("b.py");
+        }
+    }
+}
+
+#[test]
+fn warm_membership_filters_batches_and_merges_missed_changes() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path().join("src");
+    let cache = tmp.path().join("fp");
+    let mgr = FingerprintManager::new();
+    let check = || {
+        mgr.check(
+            &cache,
+            "hash",
+            &root,
+            &["py".into()],
+            &[],
+            &["ignored".into()],
+        )
+    };
+    create_file(&root, "a.py", "a");
+    check();
+    mgr.mark_success(&cache);
+    create_file(&root, "ignored/b.py", "ignored");
+    mgr.on_batch(&[root.join("ignored/b.py").into()], &[]);
+    assert_eq!(check().decision, "skip");
+    create_file(&root, "a.py", "edited");
+    mgr.on_batch(&[root.join("a.py").into()], &[]);
+    create_file(&root, "child/b.py", "new");
+    let mut paths = check().changed_files;
+    paths.sort();
+    assert_eq!(paths, ["a.py", "child/b.py"]);
+    mgr.mark_failure(&cache);
+    assert_eq!(check().changed_files.len(), 2);
+    mgr.mark_success(&cache);
+    assert_eq!(check().decision, "skip");
+
+    fs::rename(&root, tmp.path().join("away")).unwrap();
+    let failed = check();
+    assert_eq!(failed.decision, "run");
+    assert!(failed.reason.unwrap().contains("scan error"));
+    mgr.mark_success(&cache);
+    assert_eq!(check().decision, "run");
+}
+
+#[test]
+fn perf_warm_membership_2539() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path().join("src");
+    let cache = tmp.path().join("fp");
+    for i in 0..1000 {
+        create_file(&root, &format!("pkg{}/test_{i}.py", i % 50), "pass");
+    }
+    let mgr = FingerprintManager::new();
+    let check = || mgr.check(&cache, "two-layer", &root, &["py".into()], &[], &[]);
+    assert_eq!(check().decision, "run");
+    mgr.mark_success(&cache);
+    let start = std::time::Instant::now();
+    assert_eq!(check().decision, "skip");
+    let elapsed = start.elapsed();
+    eprintln!("warm membership (1000 files, 50 packages): {elapsed:?}");
+    assert!(elapsed < std::time::Duration::from_secs(10));
 }

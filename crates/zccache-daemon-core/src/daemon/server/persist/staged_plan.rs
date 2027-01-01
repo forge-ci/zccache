@@ -195,13 +195,32 @@ impl StagedCompilePlan {
         }
     }
 
-    /// Build a plan for the narrow Phase 3 Rust lane.  A plan is absent for
-    /// unsupported invocations, preserving the proven legacy path.
-    pub(in crate::daemon::server) fn rustc(
+    /// Test convenience wrapper for callers passing raw expected paths.
+    #[cfg(test)]
+    pub(in crate::daemon::server) fn rustc_for_paths(
         staging_dir: &Path,
         args: &[String],
         primary_output: &NormalizedPath,
         expected_outputs: &[NormalizedPath],
+        cwd: &Path,
+    ) -> StagedPlanOutcome<Self> {
+        let planned: Vec<crate::daemon::server::ExpectedRustcOutput> = expected_outputs
+            .iter()
+            .cloned()
+            .map(crate::daemon::server::ExpectedRustcOutput::required)
+            .collect();
+        Self::rustc(staging_dir, args, primary_output, &planned, cwd)
+    }
+
+    /// Build a plan for the narrow Phase 3 Rust lane from typed expected
+    /// outputs (carrying explicit optional-sidecar declarations such as Dylint
+    /// 6.6.0/6.2.0 `@<toolchain>` sidecars and MSVC `.pdb`s). A plan is absent
+    /// for unsupported invocations, preserving the proven legacy path.
+    pub(in crate::daemon::server) fn rustc(
+        staging_dir: &Path,
+        args: &[String],
+        primary_output: &NormalizedPath,
+        expected_outputs: &[crate::daemon::server::ExpectedRustcOutput],
         cwd: &Path,
     ) -> StagedPlanOutcome<Self> {
         if !staged_lane_enabled(crate::compiler::CompilerFamily::Rustc) {
@@ -213,13 +232,11 @@ impl StagedCompilePlan {
         if rustc_has_missing_option_value(args) {
             return StagedPlanOutcome::Unsupported(StagedPlanReason::MissingOptionValue);
         }
-        let root: NormalizedPath = staging_dir
-            .join(format!(
-                ".compile-{}-{}",
-                std::process::id(),
-                PLAN_COUNTER.fetch_add(1, Ordering::Relaxed)
-            ))
-            .into();
+        let root = NormalizedPath::new(staging_dir).join(format!(
+            ".compile-{}-{}",
+            std::process::id(),
+            PLAN_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
         if let Err(source) = std::fs::create_dir_all(&root) {
             return StagedPlanOutcome::Error(planning_error(
                 StagedPlanReason::StagingDirectoryCreate,
@@ -230,8 +247,8 @@ impl StagedCompilePlan {
         let result = (|| -> Result<StagedPlanOutcome<Self>, StagedPlanError> {
             let mut primary = absolute(primary_output, cwd);
             let mut outputs = Vec::with_capacity(expected_outputs.len());
-            for requested in expected_outputs {
-                let requested = absolute(requested, cwd);
+            for expected in expected_outputs {
+                let requested = absolute(&expected.path, cwd);
                 let file_name = requested
                     .file_name()
                     .ok_or_else(|| missing_filename(StagedPlanReason::OutputMissingFilename))?;
@@ -245,9 +262,10 @@ impl StagedCompilePlan {
                     ));
                 }
                 let role = if requested != primary
-                    && requested
-                        .extension()
-                        .is_some_and(|ext| ext.eq_ignore_ascii_case("pdb"))
+                    && (expected.is_optional()
+                        || requested
+                            .extension()
+                            .is_some_and(|ext| ext.eq_ignore_ascii_case("pdb")))
                 {
                     StagedOutputRole::OptionalSidecar
                 } else if requested != primary
@@ -437,13 +455,11 @@ impl StagedCompilePlan {
         {
             return StagedPlanOutcome::Unsupported(StagedPlanReason::MissingRequiredOutputFlag);
         }
-        let root: NormalizedPath = staging_dir
-            .join(format!(
-                ".compile-{}-{}",
-                std::process::id(),
-                PLAN_COUNTER.fetch_add(1, Ordering::Relaxed)
-            ))
-            .into();
+        let root = NormalizedPath::new(staging_dir).join(format!(
+            ".compile-{}-{}",
+            std::process::id(),
+            PLAN_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
         if let Err(source) = std::fs::create_dir_all(&root) {
             return StagedPlanOutcome::Error(planning_error(
                 StagedPlanReason::StagingDirectoryCreate,
@@ -586,13 +602,11 @@ impl StagedCompilePlan {
         if !super::staged_archive_lane_enabled() {
             return StagedPlanOutcome::Unsupported(StagedPlanReason::LaneDisabled);
         }
-        let root: NormalizedPath = staging_dir
-            .join(format!(
-                ".compile-{}-{}",
-                std::process::id(),
-                PLAN_COUNTER.fetch_add(1, Ordering::Relaxed)
-            ))
-            .into();
+        let root = NormalizedPath::new(staging_dir).join(format!(
+            ".compile-{}-{}",
+            std::process::id(),
+            PLAN_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
         if let Err(source) = std::fs::create_dir_all(&root) {
             return StagedPlanOutcome::Error(planning_error(
                 StagedPlanReason::StagingDirectoryCreate,
@@ -662,13 +676,11 @@ impl StagedCompilePlan {
         if has_unmodeled_link_output_option(args) {
             return StagedPlanOutcome::Unsupported(StagedPlanReason::UnmodeledSideOutput);
         }
-        let root: NormalizedPath = staging_dir
-            .join(format!(
-                ".link-{}-{}",
-                std::process::id(),
-                PLAN_COUNTER.fetch_add(1, Ordering::Relaxed)
-            ))
-            .into();
+        let root = NormalizedPath::new(staging_dir).join(format!(
+            ".link-{}-{}",
+            std::process::id(),
+            PLAN_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
         if let Err(source) = std::fs::create_dir_all(&root) {
             return StagedPlanOutcome::Error(planning_error(
                 StagedPlanReason::StagingDirectoryCreate,
@@ -783,7 +795,7 @@ impl StagedCompilePlan {
             .map(|output| output.staged.clone())
             .collect();
         Ok(std::fs::read_dir(&self.root)?
-            .map(|entry| entry.map(|entry| entry.path().into()))
+            .map(|entry| entry.map(|entry| NormalizedPath::from_dir_entry(&entry)))
             .collect::<io::Result<Vec<_>>>()?
             .into_iter()
             .filter(|path| !declared.contains(path))

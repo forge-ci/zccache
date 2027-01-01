@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -63,7 +64,7 @@ DIST_DIR = Path("dist")
 
 def run(cmd: list[str], **kwargs) -> subprocess.CompletedProcess:
     """Run a command, print it, and return the result."""
-    print(f"  $ {' '.join(cmd)}", file=sys.stderr)
+    print(f"  $ {shlex.join(cmd)}", file=sys.stderr)
     return subprocess.run(cmd, check=True, **kwargs)
 
 
@@ -96,14 +97,24 @@ def trigger_workflow(repo: str, ref: str) -> int:
     print(f"\n==> Triggering build workflow on {repo} @ {ref}", file=sys.stderr)
 
     # Get current run count to detect the new run
-    existing = run_capture([
-        "gh", "run", "list",
-        "--repo", repo,
-        "--workflow", WORKFLOW_FILE,
-        "--limit", "1",
-        "--json", "databaseId",
-    ])
-    existing_ids = {r["databaseId"] for r in json.loads(existing)} if existing else set()
+    existing = run_capture(
+        [
+            "gh",
+            "run",
+            "list",
+            "--repo",
+            repo,
+            "--workflow",
+            WORKFLOW_FILE,
+            "--limit",
+            "1",
+            "--json",
+            "databaseId",
+        ]
+    )
+    existing_ids = (
+        {r["databaseId"] for r in json.loads(existing)} if existing else set()
+    )
 
     # Trigger the workflow
     run(["gh", "workflow", "run", WORKFLOW_FILE, "--repo", repo, "--ref", ref])
@@ -112,13 +123,21 @@ def trigger_workflow(repo: str, ref: str) -> int:
     print("  Waiting for run to appear...", file=sys.stderr)
     for _ in range(30):
         time.sleep(2)
-        result = run_capture([
-            "gh", "run", "list",
-            "--repo", repo,
-            "--workflow", WORKFLOW_FILE,
-            "--limit", "5",
-            "--json", "databaseId,status",
-        ])
+        result = run_capture(
+            [
+                "gh",
+                "run",
+                "list",
+                "--repo",
+                repo,
+                "--workflow",
+                WORKFLOW_FILE,
+                "--limit",
+                "5",
+                "--json",
+                "databaseId,status",
+            ]
+        )
         runs = json.loads(result)
         for r in runs:
             if r["databaseId"] not in existing_ids:
@@ -142,11 +161,18 @@ def download_failed_logs(repo: str, run_id: int) -> list[Path]:
 
     # Identify which jobs failed
     try:
-        jobs_raw = run_capture([
-            "gh", "run", "view", str(run_id),
-            "--repo", repo,
-            "--json", "jobs",
-        ])
+        jobs_raw = run_capture(
+            [
+                "gh",
+                "run",
+                "view",
+                str(run_id),
+                "--repo",
+                repo,
+                "--json",
+                "jobs",
+            ]
+        )
         jobs = json.loads(jobs_raw).get("jobs", [])
     except (subprocess.CalledProcessError, json.JSONDecodeError):
         jobs = []
@@ -170,7 +196,11 @@ def download_failed_logs(repo: str, run_id: int) -> list[Path]:
     try:
         result = subprocess.run(
             ["gh", "run", "view", str(run_id), "--repo", repo, "--log-failed"],
-            capture_output=True, text=True, timeout=120,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=120,
         )
         raw_output = result.stdout or result.stderr or ""
     except (subprocess.TimeoutExpired, FileNotFoundError) as e:
@@ -199,45 +229,69 @@ def download_failed_logs(repo: str, run_id: int) -> list[Path]:
     for job_name, target in failed_jobs.items():
         lines = per_job.get(job_name, [])
         log_file = logs_dir / f"failed-{target}-{run_id}.log"
-        log_file.write_text("\n".join(lines) + "\n" if lines else "(no log output)\n", encoding="utf-8")
+        log_file.write_text(
+            "\n".join(lines) + "\n" if lines else "(no log output)\n", encoding="utf-8"
+        )
         saved.append(log_file)
 
         print(f"\n  --- {target} ({len(lines)} lines) ---", file=sys.stderr)
         print(f"  Log: {log_file}", file=sys.stderr)
         if len(lines) > preview_lines:
-            print(f"  ... (showing last {preview_lines} of {len(lines)} lines)", file=sys.stderr)
-            for l in lines[-preview_lines:]:
-                print(f"  | {l}", file=sys.stderr)
+            print(
+                f"  ... (showing last {preview_lines} of {len(lines)} lines)",
+                file=sys.stderr,
+            )
+            for line in lines[-preview_lines:]:
+                print(f"  | {line}", file=sys.stderr)
         else:
-            for l in lines:
-                print(f"  | {l}", file=sys.stderr)
+            for line in lines:
+                print(f"  | {line}", file=sys.stderr)
 
     return saved
 
 
 def wait_for_run(repo: str, run_id: int, timeout: int) -> None:
     """Wait for a workflow run to complete."""
-    print(f"\n==> Waiting for run {run_id} to complete (timeout: {timeout}s)", file=sys.stderr)
-    print(f"  Watch live: https://github.com/{repo}/actions/runs/{run_id}", file=sys.stderr)
+    print(
+        f"\n==> Waiting for run {run_id} to complete (timeout: {timeout}s)",
+        file=sys.stderr,
+    )
+    print(
+        f"  Watch live: https://github.com/{repo}/actions/runs/{run_id}",
+        file=sys.stderr,
+    )
 
     deadline = time.time() + timeout
     while time.time() < deadline:
-        result = run_capture([
-            "gh", "run", "view", str(run_id),
-            "--repo", repo,
-            "--json", "status,conclusion",
-        ])
+        result = run_capture(
+            [
+                "gh",
+                "run",
+                "view",
+                str(run_id),
+                "--repo",
+                repo,
+                "--json",
+                "status,conclusion",
+            ]
+        )
         data = json.loads(result)
         status = data["status"]
         conclusion = data.get("conclusion", "")
 
         if status == "completed":
             if conclusion == "success":
-                print(f"  Run completed successfully.", file=sys.stderr)
+                print("  Run completed successfully.", file=sys.stderr)
                 return
             else:
-                print(f"ERROR: Run finished with conclusion: {conclusion}", file=sys.stderr)
-                print(f"  See: https://github.com/{repo}/actions/runs/{run_id}", file=sys.stderr)
+                print(
+                    f"ERROR: Run finished with conclusion: {conclusion}",
+                    file=sys.stderr,
+                )
+                print(
+                    f"  See: https://github.com/{repo}/actions/runs/{run_id}",
+                    file=sys.stderr,
+                )
                 download_failed_logs(repo, run_id)
                 sys.exit(1)
 
@@ -251,14 +305,23 @@ def wait_for_run(repo: str, run_id: int, timeout: int) -> None:
 
 def find_latest_run(repo: str) -> int:
     """Find the latest successful build run."""
-    result = run_capture([
-        "gh", "run", "list",
-        "--repo", repo,
-        "--workflow", WORKFLOW_FILE,
-        "--status", "success",
-        "--limit", "1",
-        "--json", "databaseId",
-    ])
+    result = run_capture(
+        [
+            "gh",
+            "run",
+            "list",
+            "--repo",
+            repo,
+            "--workflow",
+            WORKFLOW_FILE,
+            "--status",
+            "success",
+            "--limit",
+            "1",
+            "--json",
+            "databaseId",
+        ]
+    )
     runs = json.loads(result)
     if not runs:
         print("ERROR: No successful build runs found.", file=sys.stderr)
@@ -278,11 +341,18 @@ def download_artifacts(repo: str, run_id: int) -> None:
     # Download all artifacts into a temp directory
     tmp = DIST_DIR / "_tmp"
     tmp.mkdir()
-    run([
-        "gh", "run", "download", str(run_id),
-        "--repo", repo,
-        "--dir", str(tmp),
-    ])
+    run(
+        [
+            "gh",
+            "run",
+            "download",
+            str(run_id),
+            "--repo",
+            repo,
+            "--dir",
+            str(tmp),
+        ]
+    )
 
     # Organize into platform subdirectories
     found_targets = 0
@@ -313,18 +383,22 @@ def download_artifacts(repo: str, run_id: int) -> None:
     manifest = {
         target_info["subdir"]: {
             "wheel_plat": target_info["wheel_plat"],
-            "binaries": [
-                f.name for f in (DIST_DIR / target_info["subdir"]).iterdir()
-            ] if (DIST_DIR / target_info["subdir"]).exists() else [],
+            "binaries": [f.name for f in (DIST_DIR / target_info["subdir"]).iterdir()]
+            if (DIST_DIR / target_info["subdir"]).exists()
+            else [],
         }
         for target_info in TARGETS.values()
     }
     manifest_path = DIST_DIR / "manifest.json"
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
 
-    print(f"\n==> dist/ ready: {found_targets}/{len(TARGETS)} platforms", file=sys.stderr)
+    print(
+        f"\n==> dist/ ready: {found_targets}/{len(TARGETS)} platforms", file=sys.stderr
+    )
     if found_targets < len(TARGETS):
-        print("  Some platforms are missing — check the workflow logs.", file=sys.stderr)
+        print(
+            "  Some platforms are missing — check the workflow logs.", file=sys.stderr
+        )
 
 
 def print_summary() -> None:
@@ -342,7 +416,8 @@ def main() -> None:
         description="Build native binaries via GitHub Actions and assemble dist/"
     )
     parser.add_argument(
-        "--ref", default="main",
+        "--ref",
+        default="main",
         help="Git ref to build (branch, tag, or SHA). Default: main",
     )
     parser.add_argument(
@@ -350,15 +425,19 @@ def main() -> None:
         help="GitHub repo (owner/repo). Auto-detected from git remote if omitted.",
     )
     parser.add_argument(
-        "--timeout", type=int, default=1800,
+        "--timeout",
+        type=int,
+        default=1800,
         help="Max seconds to wait for the build. Default: 1800 (30 min)",
     )
     parser.add_argument(
-        "--skip-build", action="store_true",
+        "--skip-build",
+        action="store_true",
         help="Skip triggering a new build; download artifacts from the latest successful run.",
     )
     parser.add_argument(
-        "--run-id", type=int,
+        "--run-id",
+        type=int,
         help="Download artifacts from a specific run ID instead of triggering a new one.",
     )
     args = parser.parse_args()

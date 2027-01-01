@@ -34,11 +34,11 @@ pub(super) fn compute_artifact_fingerprint(path: &Path) -> io::Result<ArtifactFi
 
 pub(super) fn temp_download_path(destination: &Path) -> NormalizedPath {
     let destination = NormalizedPath::new(destination);
-    NormalizedPath::new(destination.with_extension(format!(
+    destination.with_extension(format!(
         "{}part",
         destination
             .extension()
             .map(|ext| format!("{}.", ext.to_string_lossy()))
             .unwrap_or_default()
-    )))
+    ))
 }

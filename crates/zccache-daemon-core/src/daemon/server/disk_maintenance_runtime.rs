@@ -212,7 +212,7 @@ pub(super) fn reap_finished_sessions_with_grace(
     is_alive: impl Fn(u32) -> bool,
     grace: std::time::Duration,
 ) {
-    let mut expired = state.sessions.cleanup_expired();
+    let mut expired = state.sessions.cleanup_expired_unless(&is_alive);
     let dead = state.sessions.cleanup_dead_pids_idle_for(is_alive, grace);
     let expired_count = expired.len();
     let dead_count = dead.len();

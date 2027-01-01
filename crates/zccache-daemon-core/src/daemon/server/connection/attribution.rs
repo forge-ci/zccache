@@ -9,12 +9,13 @@
 //! the same reach for `server::tests::connection_self_profile` unit tests.
 
 use super::*;
+use crate::daemon::compile_journal::JournalOutcome;
 
 // `pub(super)` so the embedded compile path (`lifecycle.rs`) attributes
 // miss reasons identically to the IPC path (soldr#1286).
 pub(in crate::daemon::server) fn compile_miss_reason(
     ctx: &JournalContext,
-    outcome: &str,
+    outcome: JournalOutcome,
     default_reason: Option<&'static str>,
     latency_ns: u128,
     cache_root: &std::path::Path,
@@ -29,13 +30,13 @@ pub(in crate::daemon::server) fn compile_miss_reason(
     // confuses CI triage (the reason describes a probe that was superseded
     // by a real cache hit later in the same request). Only `miss` /
     // `link_miss` outcomes may carry a `miss_reason` at all.
-    if !matches!(outcome, "miss" | "link_miss") {
+    if !outcome.is_miss() {
         return None;
     }
     if default_reason != Some(miss_reason::UNKNOWN) {
         return default_reason;
     }
-    if outcome == "link_miss" {
+    if outcome == JournalOutcome::LinkMiss {
         return Some(miss_reason::CONTEXT_NOT_FOUND);
     }
     // Issue #951: expand `@response-file` args before parsing. The
@@ -56,7 +57,8 @@ pub(in crate::daemon::server) fn compile_miss_reason(
             crate::compiler::ParsedInvocation::NonCacheable { .. } => {
                 Some(miss_reason::UNCACHEABLE_INPUT)
             }
-            _ => default_reason,
+            crate::compiler::ParsedInvocation::Cacheable(_)
+            | crate::compiler::ParsedInvocation::MultiFile { .. } => default_reason,
         },
         Err(_) => default_reason,
     };
@@ -156,7 +158,25 @@ pub(in crate::daemon::server) fn append_unknown_miss_warning(
 ) {
     let stderr = match response {
         Response::CompileResult { stderr, .. } | Response::LinkResult { stderr, .. } => stderr,
-        _ => return,
+        Response::Pong
+        | Response::ShuttingDown
+        | Response::Status(_)
+        | Response::LookupResult(_)
+        | Response::StoreResult(_)
+        | Response::SessionStarted { .. }
+        | Response::SessionEnded { .. }
+        | Response::Error { .. }
+        | Response::Cleared { .. }
+        | Response::SessionStatsResult { .. }
+        | Response::FingerprintCheckResult { .. }
+        | Response::FingerprintAck
+        | Response::RustArtifactList { .. }
+        | Response::GenericToolExecResult { .. }
+        | Response::Backpressure { .. }
+        | Response::ReleaseWorktreeHandlesResult { .. }
+        | Response::ExecProbeResult { .. }
+        | Response::ExecStoreAck { .. }
+        | Response::CompileProgress { .. } => return,
     };
     let args_preview = serde_json::to_string(&redacted_args_preview(&ctx.args))
         .unwrap_or_else(|_| "[]".to_string());
@@ -191,12 +211,12 @@ path=<unavailable> errno=<unavailable>; inspect daemon lifecycle logs\n",
 /// choice; a v2 follow-up can swap in genuine per-site spans without
 /// changing the wire field.
 pub(in crate::daemon::server) fn derive_approx_spans(
-    outcome: &str,
+    outcome: JournalOutcome,
     total_ns: u128,
 ) -> Option<SelfProfileSpans> {
     let mut spans = SelfProfileSpans::default();
     match outcome {
-        "hit" | "link_hit" => {
+        JournalOutcome::Hit | JournalOutcome::LinkHit => {
             // Hit path: hash_inputs (input fingerprint) → lookup (artifact
             // resolution) → decompress (materialize cached bytes). No store.
             let third = total_ns / 3;
@@ -204,7 +224,7 @@ pub(in crate::daemon::server) fn derive_approx_spans(
             spans.add_lookup_ns(third);
             spans.add_decompress_ns(total_ns - 2 * third);
         }
-        "miss" | "link_miss" => {
+        JournalOutcome::Miss | JournalOutcome::LinkMiss => {
             // Miss path: hash_inputs → lookup → store (write new artifact).
             // No decompress (nothing cached to materialize).
             let quarter = total_ns / 4;
@@ -212,7 +232,9 @@ pub(in crate::daemon::server) fn derive_approx_spans(
             spans.add_lookup_ns(quarter);
             spans.add_store_ns(total_ns - 2 * quarter);
         }
-        _ => return None,
+        JournalOutcome::Passthrough | JournalOutcome::Error | JournalOutcome::CachedError => {
+            return None;
+        }
     }
     Some(spans)
 }

@@ -2,7 +2,7 @@
 
 Perf Guard prints, once per job, a delimited block of `runner.<key>=<value>`
 lines plus a closing `runner-identity-delta` line. This module turns a raw
-GitHub Actions log (timestamp prefixes and all) back into dictionaries so an
+GitHub Actions log (timestamp prefixes and all) back into typed records so an
 analysis script can group attempts by runner CPU model. Observability only:
 nothing here feeds a threshold or pass/fail decision.
 """
@@ -10,75 +10,133 @@ nothing here feeds a threshold or pass/fail decision.
 from __future__ import annotations
 
 import re
-from typing import Any
+from dataclasses import dataclass, replace
 
 BEGIN_MARKER = "runner-identity-begin"
 END_MARKER = "runner-identity-end"
 DELTA_MARKER = "runner-identity-delta"
 KEY_PREFIX = "runner."
 
-_INT_KEYS = frozenset(
-    {"logical_cores", "mem_total_kb", "steal_ticks_begin", "total_ticks_begin"}
-)
-_FLOAT_KEYS = frozenset({"load1_begin", "load5_begin"})
-_DELTA_INT_KEYS = frozenset({"steal_ticks", "total_ticks"})
-_DELTA_FLOAT_KEYS = frozenset({"steal_pct", "load1_end", "load5_end"})
 # `2026-09-30T12:00:00.1234567Z ` prefix on raw Actions log lines.
 _TIMESTAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T[\d:.]+Z\s+")
 
 
-def _coerce(value: str, *, ints: frozenset[str], floats: frozenset[str], key: str) -> Any:
+@dataclass(frozen=True, slots=True)
+class RunnerDelta:
+    """Load and CPU steal over the job. `None` means the probe had no number."""
+
+    steal_ticks: int | None
+    total_ticks: int | None
+    steal_pct: float | None
+    load1_end: float | None
+    load5_end: float | None
+
+
+@dataclass(frozen=True, slots=True)
+class RunnerIdentity:
+    """One probe block. The probe prints `unknown` for a value it cannot read:
+    text fields keep that word, numeric fields become `None`."""
+
+    cpu_model: str | None
+    logical_cores: int | None
+    mem_total_kb: int | None
+    kernel: str | None
+    image_os: str | None
+    image_version: str | None
+    name: str | None
+    arch: str | None
+    steal_ticks_begin: int | None
+    total_ticks_begin: int | None
+    load1_begin: float | None
+    load5_begin: float | None
+    delta: RunnerDelta | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class CpuModelGroup:
+    cpu_model: str
+    blocks: list[RunnerIdentity]
+
+
+def _int(value: str | None) -> int | None:
     try:
-        if key in ints:
-            return int(value)
-        if key in floats:
-            return float(value)
+        return int(value) if value is not None else None
     except ValueError:
-        pass  # "unknown" stays a string
-    return value
+        return None
+
+
+def _float(value: str | None) -> float | None:
+    try:
+        return float(value) if value is not None else None
+    except ValueError:
+        return None
 
 
 def _clean(line: str) -> str:
     return _TIMESTAMP.sub("", line.rstrip("\r\n").strip())
 
 
-def parse_runner_identity(text: str) -> list[dict[str, Any]]:
-    """Return one dict per runner-identity block found in `text`.
+def _parse_block(values: dict[str, str]) -> RunnerIdentity:
+    return RunnerIdentity(
+        cpu_model=values.get("cpu_model"),
+        logical_cores=_int(values.get("logical_cores")),
+        mem_total_kb=_int(values.get("mem_total_kb")),
+        kernel=values.get("kernel"),
+        image_os=values.get("image_os"),
+        image_version=values.get("image_version"),
+        name=values.get("name"),
+        arch=values.get("arch"),
+        steal_ticks_begin=_int(values.get("steal_ticks_begin")),
+        total_ticks_begin=_int(values.get("total_ticks_begin")),
+        load1_begin=_float(values.get("load1_begin")),
+        load5_begin=_float(values.get("load5_begin")),
+    )
 
-    Each dict holds the identity keys (without the `runner.` prefix, numeric
-    fields converted) and, when a `runner-identity-delta` line followed the
-    block, a nested `delta` dict. Blocks that never reach the end marker are
-    skipped. Returns `[]` when the log has no block.
+
+def _parse_delta(line: str) -> RunnerDelta:
+    values: dict[str, str] = {}
+    for token in line.split()[1:]:
+        key, sep, value = token.partition("=")
+        if sep:
+            values[key] = value
+    return RunnerDelta(
+        steal_ticks=_int(values.get("steal_ticks")),
+        total_ticks=_int(values.get("total_ticks")),
+        steal_pct=_float(values.get("steal_pct")),
+        load1_end=_float(values.get("load1_end")),
+        load5_end=_float(values.get("load5_end")),
+    )
+
+
+def parse_runner_identity(text: str) -> list[RunnerIdentity]:
+    """Return one record per runner-identity block found in `text`.
+
+    `delta` is set when a `runner-identity-delta` line followed the block.
+    Blocks that never reach the end marker are skipped. Returns `[]` when the
+    log has no block.
     """
-    blocks: list[dict[str, Any]] = []
-    current: dict[str, Any] | None = None
+    blocks: list[RunnerIdentity] = []
+    current: dict[str, str] | None = None
     for raw in text.splitlines():
         line = _clean(raw)
         if line.startswith(BEGIN_MARKER):
             current = {}
         elif line.startswith(END_MARKER):
             if current is not None:
-                blocks.append(current)
+                blocks.append(_parse_block(current))
             current = None
         elif current is not None:
             if line.startswith(KEY_PREFIX) and "=" in line:
-                key, _, value = line[len(KEY_PREFIX):].partition("=")
-                current[key] = _coerce(value, ints=_INT_KEYS, floats=_FLOAT_KEYS, key=key)
+                key, _, value = line[len(KEY_PREFIX) :].partition("=")
+                current[key] = value
         elif line.startswith(DELTA_MARKER) and blocks:
-            delta: dict[str, Any] = {}
-            for token in line.split()[1:]:
-                key, sep, value = token.partition("=")
-                if sep and key != "v":
-                    delta[key] = _coerce(
-                        value, ints=_DELTA_INT_KEYS, floats=_DELTA_FLOAT_KEYS, key=key
-                    )
-            blocks[-1]["delta"] = delta
+            blocks[-1] = replace(blocks[-1], delta=_parse_delta(line))
     return blocks
 
 
-def group_by_cpu_model(blocks: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+def group_by_cpu_model(blocks: list[RunnerIdentity]) -> list[CpuModelGroup]:
     """Group parsed blocks by `cpu_model` (missing model groups as "unknown")."""
-    groups: dict[str, list[dict[str, Any]]] = {}
+    groups: dict[str, list[RunnerIdentity]] = {}
     for block in blocks:
-        groups.setdefault(str(block.get("cpu_model", "unknown")), []).append(block)
-    return groups
+        groups.setdefault(block.cpu_model or "unknown", []).append(block)
+    return [CpuModelGroup(model, members) for model, members in groups.items()]

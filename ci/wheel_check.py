@@ -62,7 +62,9 @@ def elf_section_names(data: bytes) -> list[str]:
     if shoff == 0 or shnum == 0 or shstrndx >= shnum:
         return []
     strtab_header = shoff + shstrndx * shentsize
-    strtab_offset = struct.unpack_from(order + offset_fmt, data, strtab_header + offset_at)[0]
+    strtab_offset = struct.unpack_from(
+        order + offset_fmt, data, strtab_header + offset_at
+    )[0]
     names = []
     for index in range(shnum):
         header = shoff + index * shentsize
@@ -124,66 +126,120 @@ def pe_section_names(data: bytes) -> list[str]:
     return names
 
 
-def debug_sections(data: bytes) -> tuple[str, list[str]] | None:
-    """(format, debug section names) for a native binary, or None if not one."""
+@dataclass(frozen=True, slots=True)
+class DebugSections:
+    """A native binary's format name and its debug section or segment names."""
+
+    format_name: str
+    names: list[str]
+
+
+def debug_sections(data: bytes) -> DebugSections | None:
+    """The debug sections of a native binary, or None if `data` is not one."""
     if data[:4] == b"\x7fELF":
         names = elf_section_names(data)
-        return "ELF", [n for n in names if n.startswith((".debug_", ".zdebug_")) and n not in ELF_KEPT]
-    if data[:4] in MACHO_THIN or data[:4] == MACHO_FAT and len(data) > 8 and data[4:8] < b"\0\0\0\x30":
-        return "Mach-O", [n for n in macho_segment_names(data) if n == "__DWARF"]
+        return DebugSections(
+            "ELF",
+            [
+                n
+                for n in names
+                if n.startswith((".debug_", ".zdebug_")) and n not in ELF_KEPT
+            ],
+        )
+    if (
+        data[:4] in MACHO_THIN
+        or data[:4] == MACHO_FAT
+        and len(data) > 8
+        and data[4:8] < b"\0\0\0\x30"
+    ):
+        return DebugSections(
+            "Mach-O", [n for n in macho_segment_names(data) if n == "__DWARF"]
+        )
     if data[:2] == b"MZ" and len(data) > 0x40:
-        return "PE", [n for n in pe_section_names(data) if n.startswith(".debug")]
+        return DebugSections(
+            "PE", [n for n in pe_section_names(data) if n.startswith(".debug")]
+        )
     return None
 
 
 # -- wheel checks -----------------------------------------------------------
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
+class WheelFile:
+    """A readable wheel and its compressed size in bytes."""
+
+    name: str
+    size: int
+    archive: zipfile.ZipFile
+
+
+@dataclass(frozen=True, slots=True)
+class NativeBinary:
+    path: str
+    format_name: str
+    size: int
+
+
+@dataclass(frozen=True, slots=True)
 class WheelReport:
     name: str
     size: int
-    binaries: list[tuple[str, str, int]] = field(default_factory=list)
+    binaries: list[NativeBinary] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
 
 
-def check_wheel(name: str, size: int, archive: zipfile.ZipFile) -> WheelReport:
-    report = WheelReport(name, size)
-    if size > MAX_WHEEL_BYTES:
-        report.problems.append(f"{name} is {size / MIB:.1f} MiB; budget is {MAX_WHEEL_BYTES / MIB:.0f} MiB")
-    for info in archive.infolist():
+def check_wheel(wheel: WheelFile) -> WheelReport:
+    report = WheelReport(wheel.name, wheel.size)
+    if wheel.size > MAX_WHEEL_BYTES:
+        report.problems.append(
+            f"{wheel.name} is {wheel.size / MIB:.1f} MiB; budget is {MAX_WHEEL_BYTES / MIB:.0f} MiB"
+        )
+    for info in wheel.archive.infolist():
         if info.is_dir():
             continue
-        with archive.open(info) as member:
+        with wheel.archive.open(info) as member:
             head = member.read(8)
-        if not (head[:4] == b"\x7fELF" or head[:4] in MACHO_THIN or head[:4] == MACHO_FAT or head[:2] == b"MZ"):
+        if not (
+            head[:4] == b"\x7fELF"
+            or head[:4] in MACHO_THIN
+            or head[:4] == MACHO_FAT
+            or head[:2] == b"MZ"
+        ):
             continue
-        found = debug_sections(archive.read(info))
+        found = debug_sections(wheel.archive.read(info))
         if found is None:
             continue
-        kind, debug = found
-        report.binaries.append((info.filename, kind, info.file_size))
-        if debug:
-            listed = ", ".join(sorted(set(debug))[:6])
+        report.binaries.append(
+            NativeBinary(info.filename, found.format_name, info.file_size)
+        )
+        if found.names:
+            listed = ", ".join(sorted(set(found.names))[:6])
             report.problems.append(
-                f"{info.filename} ({kind}, {info.file_size / MIB:.1f} MiB) embeds debug info: {listed}"
+                f"{info.filename} ({found.format_name}, {info.file_size / MIB:.1f} MiB) embeds debug info: {listed}"
             )
     return report
 
 
-def check_wheels(wheels: list[tuple[str, int, zipfile.ZipFile]]) -> list[str]:
+def check_wheels(wheels: list[WheelFile]) -> list[str]:
     problems = []
     total = 0
-    for name, size, archive in wheels:
-        report = check_wheel(name, size, archive)
-        total += size
-        print(f"{name}: {size / MIB:.1f} MiB")
-        for filename, kind, file_size in report.binaries:
-            print(f"    {kind:6} {file_size / MIB:6.1f} MiB  {filename}")
+    for wheel in wheels:
+        report = check_wheel(wheel)
+        total += wheel.size
+        print(f"{wheel.name}: {wheel.size / MIB:.1f} MiB")
+        for binary in report.binaries:
+            print(
+                f"    {binary.format_name:6} {binary.size / MIB:6.1f} MiB  {binary.path}"
+            )
         problems.extend(report.problems)
-    print(f"release total: {total / MIB:.1f} MiB (budget {MAX_RELEASE_BYTES / MIB:.0f} MiB)")
+    print(
+        f"release total: {total / MIB:.1f} MiB (budget {MAX_RELEASE_BYTES / MIB:.0f} MiB)"
+    )
     if total > MAX_RELEASE_BYTES:
-        problems.append(f"release totals {total / MIB:.1f} MiB; budget is {MAX_RELEASE_BYTES / MIB:.0f} MiB")
+        problems.append(
+            f"release totals {total / MIB:.1f} MiB; budget is {MAX_RELEASE_BYTES / MIB:.0f} MiB"
+        )
     return problems
 
 
@@ -193,28 +249,38 @@ def _download(url: str) -> bytes:
         return response.read()
 
 
-def pypi_wheels(version: str) -> list[tuple[str, int, zipfile.ZipFile]]:
+def pypi_wheels(version: str) -> list[WheelFile]:
     import io
 
     meta = json.loads(_download(f"https://pypi.org/pypi/zccache/{version}/json"))
     wheels = []
     for entry in meta["urls"]:
         if entry["filename"].endswith(".whl"):
-            wheels.append((entry["filename"], entry["size"], zipfile.ZipFile(io.BytesIO(_download(entry["url"])))))
+            wheels.append(
+                WheelFile(
+                    entry["filename"],
+                    entry["size"],
+                    zipfile.ZipFile(io.BytesIO(_download(entry["url"]))),
+                )
+            )
     return wheels
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("wheels", nargs="*", type=Path, help="wheel files to check")
-    parser.add_argument("--pypi", metavar="VERSION", help="check a release already on PyPI")
+    parser.add_argument(
+        "--pypi", metavar="VERSION", help="check a release already on PyPI"
+    )
     args = parser.parse_args(argv)
     if args.pypi:
         wheels = pypi_wheels(args.pypi)
     else:
         if not args.wheels:
             parser.error("give wheel paths or --pypi VERSION")
-        wheels = [(p.name, p.stat().st_size, zipfile.ZipFile(p)) for p in args.wheels]
+        wheels = [
+            WheelFile(p.name, p.stat().st_size, zipfile.ZipFile(p)) for p in args.wheels
+        ]
     problems = check_wheels(wheels)
     for problem in problems:
         print(f"::error::{problem}")

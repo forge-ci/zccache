@@ -5,8 +5,9 @@ from __future__ import annotations
 import argparse
 import json
 import subprocess
+from collections.abc import Iterator
+from dataclasses import dataclass, fields, replace
 from pathlib import Path
-from typing import Any
 
 TRACKED_PATHS = (
     ".github/workflows/perf-rust-cluster.yml",
@@ -26,39 +27,96 @@ RELAXATION_KEYS = (
 )
 
 
+@dataclass(frozen=True, slots=True)
+class HistoryCommit:
+    """One commit that touched a threshold or provenance surface."""
+
+    commit: str
+    subject: str
+    paths: tuple[str, ...] = ()
+    threshold_lines: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class Threshold:
+    """One numeric manifest entry, named by its dotted path."""
+
+    path: str
+    value: int | float
+
+
+@dataclass(frozen=True, slots=True)
+class ThresholdManifest:
+    thresholds: tuple[Threshold, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Relaxation:
+    path: str
+    old: int | float
+    new: int | float
+
+
+@dataclass(frozen=True, slots=True)
+class RelaxationEvidence:
+    """Free-form justification; only its presence is checked."""
+
+    issue: object
+    samples: object
+    rationale: object
+
+    def missing(self) -> list[str]:
+        names: list[str] = []
+        if not self.issue:
+            names.append("issue")
+        if not self.samples:
+            names.append("samples")
+        if not self.rationale:
+            names.append("rationale")
+        return names
+
+
 def _git(repo: Path, *args: str) -> str:
     return subprocess.run(
         ["git", "-C", str(repo), *args],
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     ).stdout
 
 
-def history_inventory(repo: Path) -> list[dict[str, Any]]:
+def history_inventory(repo: Path) -> list[HistoryCommit]:
     """Return every commit touching the threshold/provenance surfaces."""
     raw = _git(repo, "log", "--format=%H%x00%s", "--name-only", "--", *TRACKED_PATHS)
-    rows: list[dict[str, Any]] = []
-    current: dict[str, Any] | None = None
+    commits: list[HistoryCommit] = []
     for line in raw.splitlines():
         if "\x00" in line:
             commit, subject = line.split("\x00", 1)
-            current = {"commit": commit, "subject": subject, "paths": []}
-            rows.append(current)
-        elif current is not None and line in TRACKED_PATHS and line not in current["paths"]:
-            current["paths"].append(line)
-    for row in rows:
-        patch = _git(repo, "show", "--format=", "--unified=0", row["commit"], "--", *row["paths"])
-        row["threshold_lines"] = [
-            line
-            for line in patch.splitlines()
-            if line[:1] in "+-" and not line.startswith(("+++", "---"))
-            and any(key in line for key in RELAXATION_KEYS)
-        ]
-    return rows
+            commits.append(HistoryCommit(commit=commit, subject=subject))
+        elif commits and line in TRACKED_PATHS and line not in commits[-1].paths:
+            commits[-1] = replace(commits[-1], paths=(*commits[-1].paths, line))
+    return [
+        replace(commit, threshold_lines=_threshold_lines(repo, commit))
+        for commit in commits
+    ]
 
 
-def curated_entries(path: Path) -> list[dict[str, Any]]:
+def _threshold_lines(repo: Path, commit: HistoryCommit) -> tuple[str, ...]:
+    patch = _git(
+        repo, "show", "--format=", "--unified=0", commit.commit, "--", *commit.paths
+    )
+    return tuple(
+        line
+        for line in patch.splitlines()
+        if line[:1] in "+-"
+        and not line.startswith(("+++", "---"))
+        and any(key in line for key in RELAXATION_KEYS)
+    )
+
+
+def curated_entries(path: Path) -> list[dict[str, object]]:
     """Hand-recorded entries (no `commit`) in an existing inventory file.
 
     The file is a regenerated git-log inventory, but sample provenance for a
@@ -71,73 +129,113 @@ def curated_entries(path: Path) -> list[dict[str, Any]]:
         return []
     if not isinstance(existing, list):
         return []
-    return [entry for entry in existing if isinstance(entry, dict) and "commit" not in entry]
+    return [
+        entry for entry in existing if isinstance(entry, dict) and "commit" not in entry
+    ]
 
 
-def _flatten(payload: Any, prefix: str = "") -> dict[str, int | float | None]:
-    values: dict[str, int | float | None] = {}
+def _flatten(payload: object, prefix: str = "") -> Iterator[Threshold]:
     if isinstance(payload, dict):
         for key, value in payload.items():
-            values.update(_flatten(value, f"{prefix}.{key}" if prefix else key))
-    elif payload is None or isinstance(payload, (int, float)) and not isinstance(payload, bool):
-        values[prefix] = payload
-    return values
+            yield from _flatten(value, f"{prefix}.{key}" if prefix else key)
+    elif isinstance(payload, (int, float)) and not isinstance(payload, bool):
+        yield Threshold(path=prefix, value=payload)
 
 
-def manifest_relaxations(old: dict[str, Any], new: dict[str, Any]) -> list[dict[str, Any]]:
+def parse_manifest(text: str) -> ThresholdManifest:
+    """Read a JSON manifest; anything but a number is not a threshold."""
+    return ThresholdManifest(thresholds=tuple(_flatten(json.loads(text))))
+
+
+def parse_evidence(text: str) -> RelaxationEvidence | None:
+    """Read a JSON evidence object, or None if the document is not one."""
+    payload: object = json.loads(text)
+    if not isinstance(payload, dict):
+        return None
+    return RelaxationEvidence(
+        issue=payload.get("issue"),
+        samples=payload.get("samples"),
+        rationale=payload.get("rationale"),
+    )
+
+
+def manifest_relaxations(
+    old: ThresholdManifest, new: ThresholdManifest
+) -> list[Relaxation]:
     """Identify changes that make timing acceptance less strict."""
-    old_values = _flatten(old)
-    new_values = _flatten(new)
-    relaxations: list[dict[str, Any]] = []
-    for key in sorted(set(old_values) & set(new_values)):
+    old_values = {threshold.path: threshold.value for threshold in old.thresholds}
+    new_values = {threshold.path: threshold.value for threshold in new.thresholds}
+    relaxations: list[Relaxation] = []
+    for key in sorted(old_values.keys() & new_values.keys()):
         before, after = old_values[key], new_values[key]
-        if before is None or after is None or not isinstance(before, (int, float)) or not isinstance(after, (int, float)):
-            continue
         is_floor = key.endswith("minimum_speedup")
         is_ceiling = "maximum_warm_ms" in key or "maximum_staged_overhead_ms" in key
         if (is_floor and after < before) or (is_ceiling and after > before):
-            relaxations.append({"path": key, "old": before, "new": after})
+            relaxations.append(Relaxation(path=key, old=before, new=after))
     return relaxations
 
 
 def validate_ratchet(
-    old: dict[str, Any], new: dict[str, Any], evidence: dict[str, Any] | None
+    old: ThresholdManifest,
+    new: ThresholdManifest,
+    evidence: RelaxationEvidence | None,
 ) -> list[str]:
     """Return violations for an unexplained threshold relaxation."""
-    relaxations = manifest_relaxations(old, new)
-    if not relaxations:
+    if not manifest_relaxations(old, new):
         return []
-    if not isinstance(evidence, dict):
+    if evidence is None:
         return ["threshold relaxation requires an evidence object"]
-    required = ("issue", "samples", "rationale")
-    missing = [key for key in required if not evidence.get(key)]
+    missing = evidence.missing()
     if missing:
         return [f"threshold relaxation evidence missing: {', '.join(missing)}"]
     return []
+
+
+def _json_default(value: object) -> object:
+    if isinstance(value, HistoryCommit):
+        return {field.name: getattr(value, field.name) for field in fields(value)}
+    raise TypeError(f"{type(value).__name__} is not JSON serializable")
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", type=Path, default=Path.cwd())
     parser.add_argument("--output", type=Path)
-    parser.add_argument("--old", type=Path, help="old threshold manifest for ratchet checking")
-    parser.add_argument("--new", type=Path, help="new threshold manifest for ratchet checking")
-    parser.add_argument("--evidence", type=Path, help="JSON evidence for an intentional relaxation")
+    parser.add_argument(
+        "--old", type=Path, help="old threshold manifest for ratchet checking"
+    )
+    parser.add_argument(
+        "--new", type=Path, help="new threshold manifest for ratchet checking"
+    )
+    parser.add_argument(
+        "--evidence", type=Path, help="JSON evidence for an intentional relaxation"
+    )
     args = parser.parse_args()
     if args.old or args.new:
         if not args.old or not args.new:
             parser.error("--old and --new must be supplied together")
-        old = json.loads(args.old.read_text(encoding="utf-8"))
-        new = json.loads(args.new.read_text(encoding="utf-8"))
-        evidence = json.loads(args.evidence.read_text(encoding="utf-8")) if args.evidence else None
+        old = parse_manifest(args.old.read_text(encoding="utf-8"))
+        new = parse_manifest(args.new.read_text(encoding="utf-8"))
+        evidence = (
+            parse_evidence(args.evidence.read_text(encoding="utf-8"))
+            if args.evidence
+            else None
+        )
         violations = validate_ratchet(old, new, evidence)
         for violation in violations:
             print(f"RATCHET FAIL: {violation}")
         return 1 if violations else 0
-    payload = history_inventory(args.repo)
-    if args.output:
-        payload = [*curated_entries(args.output), *payload]
-    rendered = json.dumps(payload, indent=2, sort_keys=True) + "\n"
+    commits = history_inventory(args.repo)
+    curated = curated_entries(args.output) if args.output else []
+    rendered = (
+        json.dumps(
+            [*curated, *commits],
+            indent=2,
+            sort_keys=True,
+            default=_json_default,
+        )
+        + "\n"
+    )
     if args.output:
         args.output.write_text(rendered, encoding="utf-8")
     else:

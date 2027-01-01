@@ -44,7 +44,7 @@ jobs:
               *) echo "ZCCACHE_CACHE_DIR=$SOLDR_CACHE_DIR/cache/zccache" >> "$GITHUB_ENV" ;;
             esac
           fi
-      - uses: forge-ci/setup-soldr@b2adb4d556f6a3d73664602d0ea29a8ccaf1da61 # setup-soldr#746
+      - uses: forge-ci/setup-soldr@dev # ci-lint: allow RUST-045 Track the Soldr dev channel uniformly during the cache rollout.
         with:
           s3-bucket: forge-ci-cache # setup-soldr#629 S3 remote build cache
           s3-endpoint: sfo3.digitaloceanspaces.com
@@ -55,7 +55,7 @@ jobs:
           save-cache: auto
           save-cache-remote: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && env.ZCCACHE_CACHE_WRITES == 'true' && 'auto' || 'false' }}
           zccache-seed-strict: true
-          toolchain: nightly-2026-11-13
+          toolchain: 1.100.1
           cache: true
           solo-toolchain-cache: false # #1677 retires the standalone toolchain archive.
           linker: fast
@@ -79,8 +79,8 @@ jobs:
         env:
           ZCCACHE_REQUIRE_REFLINK_E2E: "1"
         run: >-
-          soldr cargo test -p zccache --features test-support --test cache_rust
-          -- --ignored reflink_e2e --nocapture --test-threads=1  # ci-lint: allow RUST-017 btrfs reflink e2e probe, printed clone stats are the evidence
+          soldr cargo test -p zccache --features test-support --test integration
+          -- --ignored reflink_e2e --nocapture  # ci-lint: allow RUST-017 btrfs reflink e2e probe, printed clone stats are the evidence
       - name: Mode, store, accounting and COPY-block tests on btrfs
         env:
           TMPDIR: ${{ runner.temp }}/btrfs

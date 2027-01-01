@@ -118,7 +118,9 @@ class Api:
         import time
 
         directory = (
-            str(start_directory) if start_directory is not None else str(Path.cwd() / "src")
+            str(start_directory)
+            if start_directory is not None
+            else str(Path.cwd() / "src")
         )
         start_time = time.time()
         try:

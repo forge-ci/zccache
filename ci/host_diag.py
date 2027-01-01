@@ -23,6 +23,7 @@ import argparse
 import hashlib
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -32,8 +33,8 @@ from pathlib import Path
 from typing import Any
 
 from ci import typed_env as _env
-from ci.env_keys import EnvKey
 from ci.env import clean_env
+from ci.env_keys import EnvKey
 from ci.soldr import self_build_env, soldr_executable
 
 # --------------------------------------------------------------------------
@@ -228,7 +229,9 @@ def _sessions_overlap(sessions: "list[dict]") -> bool:
 
 def _journal_ts_to_epoch_ns(value: str) -> "int | None":
     try:
-        parsed = datetime.strptime(value, JOURNAL_TS_FORMAT).replace(tzinfo=timezone.utc)
+        parsed = datetime.strptime(value, JOURNAL_TS_FORMAT).replace(
+            tzinfo=timezone.utc
+        )
     except ValueError:
         return None
     return int(parsed.timestamp() * 1_000_000_000)
@@ -319,7 +322,7 @@ def capture_environment() -> dict:
     try:
         soldr = soldr_executable()
         environment["rustc_vv"] = _run_capture(
-            [soldr, "--no-cache", "rustc", "-vV"], env=_env.child_env(self_build_env())
+            [soldr, "rustc", "-vV"], env=_env.child_env(self_build_env())
         )
     except SystemExit as error:
         environment["rustc_vv"] = {"error": str(error)}
@@ -408,7 +411,7 @@ def run_gate(
     started_monotonic_ns = time.monotonic_ns()
     started_utc = datetime.now(timezone.utc)
 
-    status(f"[host-diag] gate '{name}' starting: {' '.join(cmd)}")
+    status(f"[host-diag] gate '{name}' starting: {shlex.join(cmd)}")
 
     line_count = 0
     exit_code: int
@@ -445,8 +448,10 @@ def run_gate(
 
     wall_ns = time.monotonic_ns() - started_monotonic_ns
     status(
-        f"[host-diag] gate '{name}' finished: exit={exit_code} "
-        f"wall={wall_ns / 1_000_000_000:.3f}s"
+        (
+            f"[host-diag] gate '{name}' finished: exit={exit_code} "
+            f"wall={wall_ns / 1_000_000_000:.3f}s"
+        )
     )
 
     return {
@@ -460,9 +465,7 @@ def run_gate(
     }
 
 
-def _snapshot_journal_for_gate(
-    gate_result: dict, environment: dict
-) -> "dict | None":
+def _snapshot_journal_for_gate(gate_result: dict, environment: dict) -> "dict | None":
     cache_root = _cache_root_from_environment(environment)
     if cache_root is None:
         return None
@@ -480,7 +483,9 @@ def _snapshot_journal_for_gate(
     records, malformed = parse_journal_lines(raw_lines)
     numeric_records = _numericize_journal_records(records)
 
-    started_utc = datetime.fromisoformat(gate_result["started_utc"].replace("Z", "+00:00"))
+    started_utc = datetime.fromisoformat(
+        gate_result["started_utc"].replace("Z", "+00:00")
+    )
     window_start_ns = int(started_utc.timestamp() * 1_000_000_000)
     window_end_ns = window_start_ns + gate_result["wall_ns"]
 
@@ -514,7 +519,7 @@ def _unit_test_cmd(*, no_cache: bool) -> "list[str]":
     cmd = [soldr]
     if no_cache:
         cmd.append("--no-cache")
-    cmd += ["cargo", "test", "--workspace", "--", "--test-threads=1"]
+    cmd += ["cargo", "test", "--workspace"]
     return cmd
 
 
@@ -537,7 +542,6 @@ def _integration_test_cmd(*, no_cache: bool) -> "list[str]":
         "stress_",
         "--skip",
         "_stress",
-        "--test-threads=1",
     ]
     return cmd
 
@@ -601,7 +605,9 @@ def _print_summary_table(gate_results: "list[dict]") -> None:
         aggregate = journal.get("aggregate") if isinstance(journal, dict) else None
         hit_rate = aggregate.get("hit_rate") if isinstance(aggregate, dict) else None
         hit_rate_display = f"{hit_rate:.3f}" if isinstance(hit_rate, float) else "n/a"
-        print(f"{gate['name']:<20} {wall_s:>10.3f} {gate['exit_code']:>6} {hit_rate_display:>10}")
+        print(
+            f"{gate['name']:<20} {wall_s:>10.3f} {gate['exit_code']:>6} {hit_rate_display:>10}"
+        )
 
 
 def cmd_run(args: argparse.Namespace) -> int:
@@ -622,7 +628,9 @@ def cmd_run(args: argparse.Namespace) -> int:
     gates.append(("unit_build", _unit_build_cmd(no_cache=args.no_cache)))
     gates.append(("unit_test", _unit_test_cmd(no_cache=args.no_cache)))
     if not args.skip_integration:
-        gates.append(("integration_test", _integration_test_cmd(no_cache=args.no_cache)))
+        gates.append(
+            ("integration_test", _integration_test_cmd(no_cache=args.no_cache))
+        )
 
     gate_results = _run_gate_sequence(gates, run_dir, environment)
     auto_gc = scan_auto_gc()
@@ -666,9 +674,7 @@ def cmd_scenario_no_change_pair(args: argparse.Namespace) -> int:
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        prog="ci.host_diag", description=__doc__
-    )
+    parser = argparse.ArgumentParser(prog="ci.host_diag", description=__doc__)
     subparsers = parser.add_subparsers(dest="subcommand")
 
     run_parser = subparsers.add_parser(

@@ -1,8 +1,164 @@
 //! `zccache analyze` — read a per-session compile journal and roll it up.
 
+use std::collections::BTreeMap;
 use std::process::ExitCode;
 
-use super::util::print_json_value;
+use serde::{Deserialize, Serialize};
+
+use super::util::print_json;
+use zccache_daemon_core::daemon::compile_journal::JournalOutcome;
+
+/// `status` of an `analyze --json` document.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum AnalyzeStatus {
+    Ok,
+    Error,
+}
+
+/// `--outcome` filter: a class of outcomes, or one exact journal outcome.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OutcomeFilter {
+    Hits,
+    Misses,
+    NonCacheable,
+    Exact(JournalOutcome),
+    /// An unrecognized spelling selects no rows.
+    Nothing,
+}
+
+impl OutcomeFilter {
+    pub(crate) fn parse(text: &str) -> Self {
+        match text {
+            "hit" => Self::Hits,
+            "miss" => Self::Misses,
+            "non-cacheable" => Self::NonCacheable,
+            other => JournalOutcome::parse(other).map_or(Self::Nothing, Self::Exact),
+        }
+    }
+
+    fn matches(self, outcome: JournalOutcome) -> bool {
+        match self {
+            Self::Hits => matches!(outcome, JournalOutcome::Hit | JournalOutcome::LinkHit),
+            Self::Misses => outcome.is_miss(),
+            Self::NonCacheable => {
+                matches!(outcome, JournalOutcome::Error | JournalOutcome::Passthrough)
+            }
+            Self::Exact(want) => outcome == want,
+            Self::Nothing => false,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum LatencyNs {
+    Int(u64),
+    Float(f64),
+}
+
+impl LatencyNs {
+    fn as_u128(&self) -> u128 {
+        match *self {
+            Self::Int(n) => u128::from(n),
+            Self::Float(f) => f as u128,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct JournalLineRecord {
+    outcome: JournalOutcome,
+    compiler: String,
+    args: Vec<String>,
+    #[serde(default)]
+    latency_ns: Option<LatencyNs>,
+    #[serde(default)]
+    session_id: Option<String>,
+    #[serde(default)]
+    crate_name: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[allow(dead_code)]
+struct SessionStatsProbe {
+    compilations: serde::de::IgnoredAny,
+    hits: serde::de::IgnoredAny,
+    misses: serde::de::IgnoredAny,
+    hit_rate: serde::de::IgnoredAny,
+}
+
+#[derive(Serialize)]
+struct AnalyzeNoJournalPayload<'a> {
+    status: AnalyzeStatus,
+    schema_version: u32,
+    journal_path: &'a str,
+    line_count: u64,
+    note: &'static str,
+}
+
+#[derive(Serialize)]
+struct AnalyzeErrorPayload<'a> {
+    status: AnalyzeStatus,
+    journal_path: &'a str,
+    error: String,
+    expected_input: &'static str,
+}
+
+#[derive(Serialize)]
+struct ExtensionBucketPayload {
+    hits: u64,
+    misses: u64,
+    total_ms: u128,
+}
+
+#[derive(Serialize)]
+struct SlowestEntryPayload<'a> {
+    outcome: JournalOutcome,
+    crate_name: Option<&'a str>,
+    crate_type: Option<&'a str>,
+    tool: &'a str,
+    ms: u128,
+}
+
+#[derive(Serialize)]
+struct TopMissCratePayload {
+    crate_name: String,
+    misses: u64,
+}
+
+#[derive(Serialize)]
+struct CrateBucketPayload<'a> {
+    crate_name: &'a str,
+    hits: u64,
+    misses: u64,
+    errors: u64,
+    total_ms: u64,
+}
+
+#[derive(Serialize)]
+struct AnalyzeReportPayload<'a> {
+    status: AnalyzeStatus,
+    schema_version: u32,
+    journal_path: &'a str,
+    line_count: u64,
+    parsed_count: u64,
+    compile_count: u64,
+    link_count: u64,
+    hit_count: u64,
+    miss_count: u64,
+    error_count: u64,
+    link_hit_count: u64,
+    link_miss_count: u64,
+    hit_rate: Option<f64>,
+    total_latency_ms: u64,
+    by_extension: BTreeMap<String, ExtensionBucketPayload>,
+    by_tool_total_ms: BTreeMap<String, u64>,
+    by_tool_calls: BTreeMap<String, u64>,
+    top_slowest: Vec<SlowestEntryPayload<'a>>,
+    top_miss_crates: Vec<TopMissCratePayload>,
+    by_crate: Vec<CrateBucketPayload<'a>>,
+}
 
 /// Filters and sort/limit knobs for `zccache analyze`. Constructed
 /// from the matching CLI flags (issue #256). All filters are
@@ -13,19 +169,9 @@ pub(crate) struct AnalyzeOptions {
     pub json: bool,
     pub session: Option<String>,
     pub crate_name: Option<String>,
-    pub outcome: Option<String>,
-    pub sort: String,
+    pub outcome: Option<OutcomeFilter>,
+    pub sort: AnalyzeSort,
     pub top: Option<usize>,
-}
-
-impl AnalyzeOptions {
-    pub(crate) fn sort_mode(&self) -> AnalyzeSort {
-        match self.sort.as_str() {
-            "misses" => AnalyzeSort::Misses,
-            "hits" => AnalyzeSort::Hits,
-            _ => AnalyzeSort::WallClock,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,6 +179,25 @@ pub(crate) enum AnalyzeSort {
     WallClock,
     Misses,
     Hits,
+}
+
+impl AnalyzeSort {
+    /// Parse `--sort`; an unrecognized spelling keeps the default order.
+    pub(crate) fn parse(text: &str) -> Self {
+        match text {
+            "misses" => Self::Misses,
+            "hits" => Self::Hits,
+            _ => Self::WallClock,
+        }
+    }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::WallClock => "wall-clock",
+            Self::Misses => "misses",
+            Self::Hits => "hits",
+        }
+    }
 }
 
 pub(crate) fn cmd_analyze(journal_path: &str, opts: AnalyzeOptions) -> ExitCode {
@@ -43,13 +208,13 @@ pub(crate) fn cmd_analyze(journal_path: &str, opts: AnalyzeOptions) -> ExitCode 
             // analyzer exits 0 with a `(no journal)` message so callers
             // can scaffold the file before the first build runs.
             if opts.json {
-                print_json_value(&serde_json::json!({
-                    "status": "ok",
-                    "schema_version": 1,
-                    "journal_path": journal_path,
-                    "line_count": 0,
-                    "note": "(no journal)",
-                }));
+                print_json(&AnalyzeNoJournalPayload {
+                    status: AnalyzeStatus::Ok,
+                    schema_version: 1,
+                    journal_path,
+                    line_count: 0,
+                    note: "(no journal)",
+                });
             } else {
                 println!("zccache analyze: {journal_path}: (no journal)");
             }
@@ -58,7 +223,7 @@ pub(crate) fn cmd_analyze(journal_path: &str, opts: AnalyzeOptions) -> ExitCode 
         Err(e) => {
             let message = format_analyze_error(journal_path, &e);
             if opts.json {
-                print_json_value(&analyze_error_json(journal_path, &e));
+                print_json(&analyze_error_payload(journal_path, &e));
             } else {
                 eprintln!("{message}");
             }
@@ -67,7 +232,7 @@ pub(crate) fn cmd_analyze(journal_path: &str, opts: AnalyzeOptions) -> ExitCode 
     };
 
     if opts.json {
-        print_json_value(&report.to_json(journal_path));
+        print_json(&report.to_payload(journal_path));
     } else {
         report.print_human_by_crate(journal_path, &opts);
     }
@@ -117,13 +282,18 @@ pub(crate) fn format_analyze_error(journal_path: &str, err: &AnalyzeError) -> St
     format!("zccache analyze: {journal_path}: {err}")
 }
 
+fn analyze_error_payload<'a>(journal_path: &'a str, err: &AnalyzeError) -> AnalyzeErrorPayload<'a> {
+    AnalyzeErrorPayload {
+        status: AnalyzeStatus::Error,
+        journal_path,
+        error: format_analyze_error(journal_path, err),
+        expected_input: ANALYZE_EXPECTED_INPUT,
+    }
+}
+
+#[cfg(test)]
 pub(crate) fn analyze_error_json(journal_path: &str, err: &AnalyzeError) -> serde_json::Value {
-    serde_json::json!({
-        "status": "error",
-        "journal_path": journal_path,
-        "error": format_analyze_error(journal_path, err),
-        "expected_input": ANALYZE_EXPECTED_INPUT,
-    })
+    serde_json::to_value(analyze_error_payload(journal_path, err)).unwrap_or_default()
 }
 
 /// Aggregated read-only view of a compile journal.
@@ -173,7 +343,7 @@ pub(crate) struct ExtensionBucket {
 
 #[derive(Debug, Clone)]
 pub(crate) struct SlowestEntry {
-    pub(crate) outcome: String,
+    pub(crate) outcome: JournalOutcome,
     pub(crate) crate_name: Option<String>,
     pub(crate) crate_type: Option<String>,
     pub(crate) tool: String,
@@ -187,37 +357,22 @@ pub(crate) struct TopMissCrate {
 }
 
 impl AnalyzeReport {
+    #[cfg(test)]
     pub(crate) fn ingest(&mut self, line: &serde_json::Value) {
+        if let Ok(record) = serde_json::from_value::<JournalLineRecord>(line.clone()) {
+            self.ingest_record(&record);
+        }
+    }
+
+    fn ingest_record(&mut self, record: &JournalLineRecord) {
         self.parsed_count += 1;
-        let outcome = line
-            .get("outcome")
-            .and_then(|v| v.as_str())
-            .unwrap_or("unknown");
-        let latency_ns = line
-            .get("latency_ns")
-            .and_then(|v| v.as_u64())
-            .map(u128::from)
-            .or_else(|| {
-                line.get("latency_ns")
-                    .and_then(|v| v.as_f64())
-                    .map(|f| f as u128)
-            })
-            .unwrap_or(0);
+        let outcome = record.outcome;
+        let latency_ns = record.latency_ns.as_ref().map_or(0, LatencyNs::as_u128);
         self.total_latency_ns = self.total_latency_ns.saturating_add(latency_ns);
 
-        let args = line
-            .get("args")
-            .and_then(|v| v.as_array())
-            .map(|a| {
-                a.iter()
-                    .filter_map(|v| v.as_str().map(|s| s.to_string()))
-                    .collect::<Vec<String>>()
-            })
-            .unwrap_or_default();
-        let compiler = line.get("compiler").and_then(|v| v.as_str()).unwrap_or("");
-        let tool = tool_basename(compiler);
-        let crate_name = extract_flag_value(&args, "--crate-name");
-        let crate_type = extract_flag_value(&args, "--crate-type");
+        let tool = tool_basename(&record.compiler);
+        let crate_name = extract_flag_value(&record.args, "--crate-name");
+        let crate_type = extract_flag_value(&record.args, "--crate-type");
         let extension_bucket = classify_extension(outcome, &crate_type);
 
         // Issue #256: roll every compile entry up into a per-crate
@@ -228,7 +383,7 @@ impl AnalyzeReport {
             .clone()
             .unwrap_or_else(|| "<unknown>".to_string());
         match outcome {
-            "hit" => {
+            JournalOutcome::Hit => {
                 self.compile_count += 1;
                 self.hit_count += 1;
                 let bucket = self.by_extension.entry(extension_bucket).or_default();
@@ -238,7 +393,7 @@ impl AnalyzeReport {
                 cb.hits += 1;
                 cb.total_ns = cb.total_ns.saturating_add(latency_ns);
             }
-            "miss" => {
+            JournalOutcome::Miss => {
                 self.compile_count += 1;
                 self.miss_count += 1;
                 let bucket = self.by_extension.entry(extension_bucket).or_default();
@@ -251,22 +406,22 @@ impl AnalyzeReport {
                 cb.misses += 1;
                 cb.total_ns = cb.total_ns.saturating_add(latency_ns);
             }
-            "error" | "cached_error" => {
+            JournalOutcome::Error | JournalOutcome::CachedError => {
                 self.compile_count += 1;
                 self.error_count += 1;
                 let cb = self.by_crate.entry(crate_key).or_default();
                 cb.errors += 1;
                 cb.total_ns = cb.total_ns.saturating_add(latency_ns);
             }
-            "link_hit" => {
+            JournalOutcome::LinkHit => {
                 self.link_count += 1;
                 self.link_hit_count += 1;
             }
-            "link_miss" => {
+            JournalOutcome::LinkMiss => {
                 self.link_count += 1;
                 self.link_miss_count += 1;
             }
-            _ => {}
+            JournalOutcome::Passthrough => {}
         }
 
         *self.by_tool_calls.entry(tool.clone()).or_default() += 1;
@@ -274,7 +429,7 @@ impl AnalyzeReport {
         *tool_entry = tool_entry.saturating_add(latency_ns);
 
         let entry = SlowestEntry {
-            outcome: outcome.to_string(),
+            outcome,
             crate_name,
             crate_type,
             tool,
@@ -326,99 +481,85 @@ impl AnalyzeReport {
         v
     }
 
-    pub(crate) fn to_json(&self, journal_path: &str) -> serde_json::Value {
-        let by_extension: serde_json::Map<String, serde_json::Value> = self
+    fn to_payload<'a>(&'a self, journal_path: &'a str) -> AnalyzeReportPayload<'a> {
+        let by_extension = self
             .by_extension
             .iter()
             .map(|(ext, bucket)| {
                 (
                     ext.clone(),
-                    serde_json::json!({
-                        "hits": bucket.hits,
-                        "misses": bucket.misses,
-                        "total_ms": bucket.total_ns / 1_000_000,
-                    }),
+                    ExtensionBucketPayload {
+                        hits: bucket.hits,
+                        misses: bucket.misses,
+                        total_ms: bucket.total_ns / 1_000_000,
+                    },
                 )
             })
             .collect();
-        let by_tool_total_ms: serde_json::Map<String, serde_json::Value> = self
+        let by_tool_total_ms = self
             .by_tool_total_ns
             .iter()
-            .map(|(tool, ns)| {
-                (
-                    tool.clone(),
-                    serde_json::Value::from((ns / 1_000_000) as u64),
-                )
-            })
+            .map(|(tool, ns)| (tool.clone(), (ns / 1_000_000) as u64))
             .collect();
-        let by_tool_calls: serde_json::Map<String, serde_json::Value> = self
-            .by_tool_calls
-            .iter()
-            .map(|(tool, calls)| (tool.clone(), serde_json::Value::from(*calls)))
-            .collect();
-        let slowest = self
+        let by_tool_calls = self.by_tool_calls.clone();
+        let top_slowest = self
             .slowest_entries
             .iter()
-            .map(|e| {
-                serde_json::json!({
-                    "outcome": e.outcome,
-                    "crate_name": e.crate_name,
-                    "crate_type": e.crate_type,
-                    "tool": e.tool,
-                    "ms": e.latency_ns / 1_000_000,
-                })
+            .map(|e| SlowestEntryPayload {
+                outcome: e.outcome,
+                crate_name: e.crate_name.as_deref(),
+                crate_type: e.crate_type.as_deref(),
+                tool: &e.tool,
+                ms: e.latency_ns / 1_000_000,
             })
-            .collect::<Vec<_>>();
+            .collect();
         let top_miss_crates = self
             .top_miss_crates(10)
             .into_iter()
-            .map(|c| {
-                serde_json::json!({
-                    "crate_name": c.crate_name,
-                    "misses": c.misses,
-                })
+            .map(|c| TopMissCratePayload {
+                crate_name: c.crate_name,
+                misses: c.misses,
             })
-            .collect::<Vec<_>>();
-        serde_json::json!({
-            "status": "ok",
-            "schema_version": 1,
-            "journal_path": journal_path,
-            "line_count": self.line_count,
-            "parsed_count": self.parsed_count,
-            "compile_count": self.compile_count,
-            "link_count": self.link_count,
-            "hit_count": self.hit_count,
-            "miss_count": self.miss_count,
-            "error_count": self.error_count,
-            "link_hit_count": self.link_hit_count,
-            "link_miss_count": self.link_miss_count,
-            "hit_rate": self.hit_rate(),
-            "total_latency_ms": (self.total_latency_ns / 1_000_000) as u64,
-            "by_extension": by_extension,
-            "by_tool_total_ms": by_tool_total_ms,
-            "by_tool_calls": by_tool_calls,
-            "top_slowest": slowest,
-            "top_miss_crates": top_miss_crates,
-            "by_crate": self.by_crate_json(),
-        })
-    }
-
-    fn by_crate_json(&self) -> serde_json::Value {
+            .collect();
         let mut rows: Vec<(&String, &CrateBucket)> = self.by_crate.iter().collect();
         rows.sort_by(|a, b| b.1.total_ns.cmp(&a.1.total_ns).then_with(|| a.0.cmp(b.0)));
-        serde_json::Value::Array(
-            rows.into_iter()
-                .map(|(name, b)| {
-                    serde_json::json!({
-                        "crate_name": name,
-                        "hits": b.hits,
-                        "misses": b.misses,
-                        "errors": b.errors,
-                        "total_ms": (b.total_ns / 1_000_000) as u64,
-                    })
-                })
-                .collect(),
-        )
+        let by_crate = rows
+            .into_iter()
+            .map(|(name, b)| CrateBucketPayload {
+                crate_name: name.as_str(),
+                hits: b.hits,
+                misses: b.misses,
+                errors: b.errors,
+                total_ms: (b.total_ns / 1_000_000) as u64,
+            })
+            .collect();
+        AnalyzeReportPayload {
+            status: AnalyzeStatus::Ok,
+            schema_version: 1,
+            journal_path,
+            line_count: self.line_count,
+            parsed_count: self.parsed_count,
+            compile_count: self.compile_count,
+            link_count: self.link_count,
+            hit_count: self.hit_count,
+            miss_count: self.miss_count,
+            error_count: self.error_count,
+            link_hit_count: self.link_hit_count,
+            link_miss_count: self.link_miss_count,
+            hit_rate: self.hit_rate(),
+            total_latency_ms: (self.total_latency_ns / 1_000_000) as u64,
+            by_extension,
+            by_tool_total_ms,
+            by_tool_calls,
+            top_slowest,
+            top_miss_crates,
+            by_crate,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn to_json(&self, journal_path: &str) -> serde_json::Value {
+        serde_json::to_value(self.to_payload(journal_path)).unwrap_or_default()
     }
 
     /// Legacy human printer, kept for reference and reused by
@@ -487,7 +628,7 @@ impl AnalyzeReport {
                     .unwrap_or_else(|| e.crate_type.as_deref().unwrap_or("?"));
                 println!(
                     "    {:<10} {:<24}  ms={}  tool={}",
-                    e.outcome,
+                    e.outcome.as_str(),
                     crate_label,
                     e.latency_ns / 1_000_000,
                     e.tool
@@ -528,7 +669,7 @@ impl AnalyzeReport {
             return;
         }
         println!();
-        println!("  by crate (sorted by {}):", opts.sort);
+        println!("  by crate (sorted by {}):", opts.sort.as_str());
         println!(
             "    {col:<32}  hits={h:>6}  misses={m:>6}  errors={e:>4}  ms",
             col = "crate",
@@ -563,7 +704,7 @@ impl AnalyzeReport {
                 total_ns: b.total_ns,
             })
             .collect();
-        match opts.sort_mode() {
+        match opts.sort {
             AnalyzeSort::WallClock => rows.sort_by(|a, b| {
                 b.total_ns
                     .cmp(&a.total_ns)
@@ -615,18 +756,19 @@ pub(crate) fn analyze_journal_with(
         if trimmed.is_empty() {
             continue;
         }
-        match serde_json::from_str::<serde_json::Value>(trimmed) {
-            Ok(value) => {
-                if !is_compile_journal_entry(&value) {
+        match serde_json::from_str::<JournalLineRecord>(trimmed) {
+            Ok(record) => {
+                if !analyze_passes_filters(&record, opts) {
                     continue;
                 }
-                if !analyze_passes_filters(&value, opts) {
-                    continue;
-                }
-                report.ingest(&value);
+                report.ingest_record(&record);
             }
             Err(_) => {
-                malformed += 1;
+                // Distinguish a valid JSON object that isn't a compile journal entry
+                // (silently skipped, e.g. metadata rows) from genuinely malformed JSON.
+                if serde_json::from_str::<serde::de::IgnoredAny>(trimmed).is_err() {
+                    malformed += 1;
+                }
             }
         }
     }
@@ -653,47 +795,22 @@ pub(crate) fn analyze_journal_with(
 /// Filters are conjunctive; missing values on the line are
 /// treated as non-matches so a `--crate foo` filter never
 /// matches a record without a `crate_name`.
-fn analyze_passes_filters(value: &serde_json::Value, opts: &AnalyzeOptions) -> bool {
+fn analyze_passes_filters(record: &JournalLineRecord, opts: &AnalyzeOptions) -> bool {
     if let Some(want) = &opts.session {
-        let got = value.get("session_id").and_then(|v| v.as_str());
-        if got != Some(want.as_str()) {
+        if record.session_id.as_deref() != Some(want.as_str()) {
             return false;
         }
     }
     if let Some(want) = &opts.crate_name {
-        let direct = value
-            .get("crate_name")
-            .and_then(|v| v.as_str())
-            .map(str::to_string);
-        let derived = direct.or_else(|| {
-            let args: Vec<String> = value
-                .get("args")
-                .and_then(|v| v.as_array())
-                .map(|a| {
-                    a.iter()
-                        .filter_map(|v| v.as_str().map(str::to_string))
-                        .collect()
-                })
-                .unwrap_or_default();
-            extract_flag_value(&args, "--crate-name")
-        });
+        let derived = record
+            .crate_name
+            .clone()
+            .or_else(|| extract_flag_value(&record.args, "--crate-name"));
         if derived.as_deref() != Some(want.as_str()) {
             return false;
         }
     }
-    if let Some(want) = &opts.outcome {
-        let got = value.get("outcome").and_then(|v| v.as_str()).unwrap_or("");
-        let matches_outcome = match want.as_str() {
-            "hit" => got == "hit" || got == "link_hit",
-            "miss" => got == "miss" || got == "link_miss",
-            "non-cacheable" => matches!(got, "error" | "passthrough"),
-            other => got == other,
-        };
-        if !matches_outcome {
-            return false;
-        }
-    }
-    true
+    opts.outcome.is_none_or(|want| want.matches(record.outcome))
 }
 
 /// Legacy unfiltered analyze entry point. Production callers use
@@ -710,11 +827,8 @@ pub(crate) fn analyze_journal(journal_path: &str) -> Result<AnalyzeReport, Analy
             continue;
         }
         // Permissive parse: skip malformed lines rather than fail the run.
-        if let Ok(value) = serde_json::from_str::<serde_json::Value>(trimmed) {
-            if !is_compile_journal_entry(&value) {
-                continue;
-            }
-            report.ingest(&value);
+        if let Ok(record) = serde_json::from_str::<JournalLineRecord>(trimmed) {
+            report.ingest_record(&record);
         }
     }
     if report.parsed_count == 0 {
@@ -730,34 +844,13 @@ fn classify_analyze_input_without_entries(trimmed: &str, line_count: u64) -> Ana
     if trimmed.is_empty() {
         return AnalyzeError::EmptyInput;
     }
-    if let Ok(value) = serde_json::from_str::<serde_json::Value>(trimmed) {
-        if is_session_stats_json(&value) {
-            return AnalyzeError::SessionStatsJson;
-        }
+    if serde_json::from_str::<SessionStatsProbe>(trimmed).is_ok() {
+        return AnalyzeError::SessionStatsJson;
+    }
+    if serde_json::from_str::<serde::de::IgnoredAny>(trimmed).is_ok() {
         return AnalyzeError::JsonDocument;
     }
     AnalyzeError::NoJournalEntries { line_count }
-}
-
-fn is_compile_journal_entry(value: &serde_json::Value) -> bool {
-    let outcome = value.get("outcome").and_then(|v| v.as_str());
-    let has_known_outcome = matches!(
-        outcome,
-        Some("hit" | "miss" | "passthrough" | "error" | "cached_error" | "link_hit" | "link_miss")
-    );
-    has_known_outcome
-        && value.get("compiler").and_then(|v| v.as_str()).is_some()
-        && value.get("args").and_then(|v| v.as_array()).is_some()
-}
-
-fn is_session_stats_json(value: &serde_json::Value) -> bool {
-    let Some(object) = value.as_object() else {
-        return false;
-    };
-    object.contains_key("compilations")
-        && object.contains_key("hits")
-        && object.contains_key("misses")
-        && object.contains_key("hit_rate")
 }
 
 pub(crate) fn tool_basename(compiler: &str) -> String {
@@ -786,11 +879,11 @@ pub(crate) fn extract_flag_value(args: &[String], flag: &str) -> Option<String> 
     None
 }
 
-fn classify_extension(outcome: &str, crate_type: &Option<String>) -> String {
+fn classify_extension(outcome: JournalOutcome, crate_type: &Option<String>) -> String {
     // Links are not parameterized by --crate-type in the rustc sense; bucket
     // them separately so the rollup can distinguish linker work from compile
     // work even when the per-compile classification is unknown.
-    if outcome == "link_hit" || outcome == "link_miss" {
+    if matches!(outcome, JournalOutcome::LinkHit | JournalOutcome::LinkMiss) {
         return "link".to_string();
     }
     match crate_type.as_deref() {

@@ -10,7 +10,9 @@ import os
 import shutil
 import subprocess
 import sys
-from distutils.command.build_scripts import build_scripts
+from distutils.command.build_scripts import (  # pyright: ignore[reportMissingImports]
+    build_scripts,
+)
 from pathlib import Path
 
 from setuptools import Extension
@@ -45,7 +47,12 @@ class RustBuildExt(build_ext):
         target_dir = Path(env.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
         env["CARGO_TARGET_DIR"] = str(target_dir)
         info = subprocess.check_output(
-            rust_tool_command("rustc", "-vV"), cwd=ROOT, env=_env.child_env(env), text=True
+            rust_tool_command("rustc", "-vV"),
+            cwd=ROOT,
+            env=_env.child_env(env),
+            text=True,
+            encoding="utf-8",
+            errors="replace",
         )
         host = next(
             line.removeprefix("host: ")

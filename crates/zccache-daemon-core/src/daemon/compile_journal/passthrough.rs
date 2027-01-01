@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 use std::future::Future;
 
-use super::{miss_reason, record_miss_reason, JournalEntry};
+use super::{miss_reason, record_miss_reason, JournalEntry, JournalOutcome};
 
 kernal_api::task_local! {
     static ACTIVE_PASSTHROUGH_REASON: RefCell<Option<String>> = ACTIVE_PASSTHROUGH_REASON_TLS;
@@ -32,8 +32,8 @@ impl JournalEntry {
     /// Successful deliberately uncached compiles are skips; failed compiles,
     /// cached results, and cacheable misses retain their original classification.
     pub fn with_passthrough_reason(mut self, reason: Option<String>) -> Self {
-        if self.outcome == "miss" && self.exit_code == 0 && reason.is_some() {
-            self.outcome = "passthrough";
+        if self.outcome == JournalOutcome::Miss && self.exit_code == 0 && reason.is_some() {
+            self.outcome = JournalOutcome::Passthrough;
             self.passthrough_reason = reason;
             self.miss_reason = None;
         }
@@ -49,11 +49,11 @@ mod tests {
     #[test]
     fn passthrough_preserves_errors_hits_and_real_misses() {
         for (outcome, exit_code) in [
-            ("error", 1),
-            ("error", -143),
-            ("cached_error", 1),
-            ("hit", 0),
-            ("link_hit", 0),
+            (JournalOutcome::Error, 1),
+            (JournalOutcome::Error, -143),
+            (JournalOutcome::CachedError, 1),
+            (JournalOutcome::Hit, 0),
+            (JournalOutcome::LinkHit, 0),
         ] {
             let entry = JournalEntry::new(make_ctx(vec![]), outcome, exit_code, 0, None)
                 .with_passthrough_reason(Some("parser refusal".into()));
@@ -63,13 +63,13 @@ mod tests {
         }
         let entry = JournalEntry::new(
             make_ctx(vec![]),
-            "miss",
+            JournalOutcome::Miss,
             0,
             0,
             Some(miss_reason::CONTEXT_NOT_FOUND),
         )
         .with_passthrough_reason(None);
-        assert_eq!(entry.outcome, "miss");
+        assert_eq!(entry.outcome, JournalOutcome::Miss);
         assert_eq!(
             entry.miss_reason.as_deref(),
             Some(miss_reason::CONTEXT_NOT_FOUND)
@@ -84,8 +84,8 @@ mod tests {
             })))
             .await;
         assert_eq!(miss, Some(miss_reason::UNCACHEABLE_INPUT));
-        let entry =
-            JournalEntry::new(make_ctx(vec![]), "miss", 0, 0, miss).with_passthrough_reason(reason);
+        let entry = JournalEntry::new(make_ctx(vec![]), JournalOutcome::Miss, 0, 0, miss)
+            .with_passthrough_reason(reason);
         let json = serde_json::to_value(&entry).unwrap();
         assert_eq!(json["outcome"], "passthrough");
         assert_eq!(
@@ -100,14 +100,14 @@ mod tests {
     /// #1865: classification reuses the result and reason; no I/O is required.
     #[test]
     fn perf_passthrough_classification_budget() {
-        let mut entry = JournalEntry::new(make_ctx(vec![]), "miss", 0, 0, None);
+        let mut entry = JournalEntry::new(make_ctx(vec![]), JournalOutcome::Miss, 0, 0, None);
         entry.passthrough_reason = Some("test harness link product not cacheable".into());
         let start = std::time::Instant::now();
         for _ in 0..100_000 {
             let reason = entry.passthrough_reason.take();
-            entry.outcome = "miss";
+            entry.outcome = JournalOutcome::Miss;
             entry = std::hint::black_box(entry).with_passthrough_reason(reason);
-            assert_eq!(entry.outcome, "passthrough");
+            assert_eq!(entry.outcome, JournalOutcome::Passthrough);
         }
         assert!(start.elapsed() < std::time::Duration::from_secs(1));
     }

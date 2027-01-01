@@ -452,7 +452,7 @@ async fn staged_exec_publication_failure_salvages_requested_output() {
     let staged: NormalizedPath = root.join("result.bin").into();
     std::fs::write(&staged, b"complete exact output").unwrap();
     let plan = ExecStagedPlan {
-        root,
+        root: root.into(),
         rewritten_args: Vec::new(),
         outputs: vec![(requested.clone(), staged.clone())],
     };
@@ -479,7 +479,7 @@ async fn staged_exec_publication_failure_salvages_requested_output() {
     materialize_exec_plan_observed(
         &server.state,
         &plan,
-        Some(reason.id()),
+        Some(reason),
         MaterializationMode::Auto,
     )
     .unwrap();

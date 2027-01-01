@@ -13,10 +13,11 @@ use super::ignore::IgnoreFilter;
 use super::WatchEvent;
 use kernal_api::async_engine as mpsc;
 use kernal_api::platform::fs_watch::{
-    ChangeEvent, ChangeKind, RecursiveMode, RenameSide, WatchNotification, Watcher,
+    ChangeEvent, ChangeKind, RecursiveMode, RenameSide, RescanRequired, WatchNotification, Watcher,
 };
 use std::path::Path;
 use std::sync::Arc;
+use zccache_core::NormalizedPath;
 
 /// File watcher backed by the shared systems facade.
 ///
@@ -58,8 +59,10 @@ impl NotifyWatcher {
                 Ok(notification) => {
                     if let WatchNotification::RescanRequired(rescan) = &notification {
                         if rescan.watch_lost() {
+                            let lost_paths =
+                                NormalizedPath::from_call1(rescan, RescanRequired::paths);
                             tracing::warn!(
-                                paths = ?rescan.paths(),
+                                paths = ?lost_paths,
                                 "watch was lost; paths must be re-watched after the rescan"
                             );
                         }
@@ -145,7 +148,7 @@ fn convert_notification(
 /// comment warned about: there is no longer an event whose path loop yields
 /// nothing and silently swallows the overflow.
 fn convert_event(ignore: &IgnoreFilter, event: &ChangeEvent) -> Vec<WatchEvent> {
-    let paths = event.paths();
+    let paths = NormalizedPath::from_call1(event, ChangeEvent::paths);
 
     // Handle rename with both paths present.
     if matches!(event.kind(), ChangeKind::NameModified(RenameSide::Both)) && paths.len() >= 2 {
@@ -158,43 +161,43 @@ fn convert_event(ignore: &IgnoreFilter, event: &ChangeEvent) -> Vec<WatchEvent> 
         }
         if from_ignored {
             // File appeared from ignored area — treat as creation.
-            return vec![WatchEvent::Created(to.as_path().into())];
+            return vec![WatchEvent::Created(to.clone())];
         }
         if to_ignored {
             // File moved to ignored area — treat as removal.
-            return vec![WatchEvent::Removed(from.as_path().into())];
+            return vec![WatchEvent::Removed(from.clone())];
         }
         return vec![WatchEvent::Renamed {
-            from: from.as_path().into(),
-            to: to.as_path().into(),
+            from: from.clone(),
+            to: to.clone(),
         }];
     }
 
     let mut result = Vec::new();
     for path in paths {
-        if ignore.should_ignore(path) {
+        if ignore.should_ignore(&path) {
             continue;
         }
 
         let watch_event = match event.kind() {
-            ChangeKind::Created(_) => WatchEvent::Created(path.as_path().into()),
-            ChangeKind::Removed(_) => WatchEvent::Removed(path.as_path().into()),
+            ChangeKind::Created(_) => WatchEvent::Created(path),
+            ChangeKind::Removed(_) => WatchEvent::Removed(path),
             ChangeKind::NameModified(RenameSide::From) => {
                 // Half of a rename — treat as removal (conservative).
-                WatchEvent::Removed(path.as_path().into())
+                WatchEvent::Removed(path)
             }
             ChangeKind::NameModified(RenameSide::To) => {
                 // Half of a rename — treat as creation (conservative).
-                WatchEvent::Created(path.as_path().into())
+                WatchEvent::Created(path)
             }
             ChangeKind::ContentModified
             | ChangeKind::MetadataModified
             // A `Both` rename with fewer than two paths never reached the
             // branch above, and `Unknown` is a rename whose side the host did
             // not say. Both are modifications, conservatively.
-            | ChangeKind::NameModified(_) => WatchEvent::Modified(path.as_path().into()),
+            | ChangeKind::NameModified(_) => WatchEvent::Modified(path),
             ChangeKind::Accessed => continue,
-            ChangeKind::Other => WatchEvent::Modified(path.as_path().into()),
+            ChangeKind::Other => WatchEvent::Modified(path),
         };
 
         result.push(watch_event);
@@ -208,7 +211,7 @@ mod tests {
     use super::*;
     // Only the fixtures name these: the conversion above reads a kind, it
     // does not build one.
-    use kernal_api::platform::fs_watch::{EntryKind, RescanRequired};
+    use kernal_api::platform::fs_watch::EntryKind;
 
     fn test_filter() -> IgnoreFilter {
         IgnoreFilter::new(vec![".git".to_string(), "target".to_string()])

@@ -12,7 +12,14 @@ pub(super) fn detect_archive_format(
 ) -> Result<ArchiveFormat, String> {
     match request.archive_format {
         ArchiveFormat::Auto => auto_archive_format(&request.cache_path),
-        other => Ok(other),
+        other @ (ArchiveFormat::None
+        | ArchiveFormat::Zst
+        | ArchiveFormat::Zip
+        | ArchiveFormat::Xz
+        | ArchiveFormat::TarGz
+        | ArchiveFormat::TarXz
+        | ArchiveFormat::TarZst
+        | ArchiveFormat::SevenZip) => Ok(other),
     }
 }
 
@@ -105,26 +112,31 @@ pub(crate) fn extract_archive_at(
 pub(super) fn extract_7z(archive_path: &Path, destination: &Path) -> Result<(), String> {
     fs::create_dir_all(destination).map_err(|e| e.to_string())?;
     let base = NormalizedPath::new(destination);
-    sevenz_rust::decompress_file_with_extract_fn(
-        archive_path,
-        destination,
-        move |entry, reader, _default_dest| {
-            let relative = Path::new(entry.name());
-            let out_path = safe_join(&base, relative).map_err(std::io::Error::other)?;
-            if entry.is_directory() {
-                fs::create_dir_all(&out_path)?;
-                return Ok(true);
-            }
-            if let Some(parent) = out_path.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            let mut output = File::create(&out_path)?;
-            io::copy(reader, &mut output)?;
-            output.flush()?;
-            Ok(true)
-        },
-    )
-    .map_err(|e| e.to_string())
+    let mut archive =
+        sevenz_rust::ArchiveReader::open(archive_path, sevenz_rust::Password::empty())
+            .map_err(|e| e.to_string())?;
+    let mut extract = |entry: &sevenz_rust::ArchiveEntry,
+                       reader: &mut dyn Read|
+     -> Result<bool, sevenz_rust::Error> {
+        // A Windows-authored `..\..\x` must be refused on every host.
+        safe_join(&base, Path::new(&entry.name().replace('\\', "/")))
+            .map_err(std::io::Error::other)?;
+        let out_path = safe_join(&base, Path::new(entry.name())).map_err(std::io::Error::other)?;
+        if entry.is_directory() {
+            fs::create_dir_all(&out_path)?;
+            return Ok(true);
+        }
+        if let Some(parent) = out_path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let mut output = File::create(&out_path)?;
+        io::copy(reader, &mut output)?;
+        output.flush()?;
+        Ok(true)
+    };
+    archive
+        .for_each_entries(&mut extract)
+        .map_err(|e| e.to_string())
 }
 
 pub(super) fn write_decoded_to_file(reader: &mut dyn Read, destination: &Path) -> io::Result<()> {
@@ -159,12 +171,13 @@ pub(super) fn extract_zip(archive_path: &Path, destination: &Path) -> Result<(),
                 String::from_utf8_lossy(entry.name_raw())
             ));
         }
-        let name = entry.enclosed_name().ok_or_else(|| {
-            format!(
-                "unsafe zip entry: {}",
-                String::from_utf8_lossy(entry.name_raw())
-            )
-        })?;
+        let name = NormalizedPath::from_call1(&entry, zip::read::ZipFile::enclosed_name)
+            .ok_or_else(|| {
+                format!(
+                    "unsafe zip entry: {}",
+                    String::from_utf8_lossy(entry.name_raw())
+                )
+            })?;
         let out_path = safe_join(destination, &name)?;
         if entry.is_dir() {
             fs::create_dir_all(&out_path).map_err(|e| e.to_string())?;
@@ -232,7 +245,9 @@ pub(super) fn safe_join(base: &Path, entry: &Path) -> Result<NormalizedPath, Str
     for component in entry.components() {
         match component {
             Component::Normal(_) | Component::CurDir => {}
-            _ => return Err(format!("unsafe archive entry: {}", entry.display())),
+            Component::Prefix(_) | Component::RootDir | Component::ParentDir => {
+                return Err(format!("unsafe archive entry: {}", entry.display()))
+            }
         }
     }
     Ok(NormalizedPath::new(base).join(entry))

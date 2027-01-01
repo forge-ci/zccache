@@ -37,12 +37,12 @@ pub(super) fn pch_source_header(path: &Path) -> Option<NormalizedPath> {
             // Walk up from the build dir looking for a matching path
             let mut search: NormalizedPath = parent.into();
             for _ in 0..10 {
-                if let Some(up) = search.parent() {
+                if let Some(up) = search.parent_normalized() {
                     let candidate = up.join(&relative);
                     if candidate.exists() {
-                        return Some(candidate.into());
+                        return Some(candidate);
                     }
-                    search = up.into();
+                    search = up;
                 } else {
                     break;
                 }
@@ -58,8 +58,8 @@ fn pch_sibling_header(path: &Path) -> Option<NormalizedPath> {
     if ext != "pch" && ext != "gch" {
         return None;
     }
-    let sibling = path.with_file_name(path.file_stem()?);
-    sibling.exists().then(|| sibling.into())
+    let sibling = NormalizedPath::new(path).with_file_name(path.file_stem()?);
+    sibling.exists().then_some(sibling)
 }
 
 /// Resolve the source header for a PCH binary: an existing sibling header,

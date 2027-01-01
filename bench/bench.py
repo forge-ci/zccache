@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 if not __package__:
@@ -37,13 +38,29 @@ ITERATIONS = 5  # runs per measurement
 WARMUP = 1      # discarded warmup runs
 
 
+@dataclass(frozen=True, slots=True)
+class SourceFiles:
+    """The generated C++ source and the response file that compiles it."""
+
+    source: Path
+    response_file: Path
+
+
+@dataclass(frozen=True, slots=True)
+class BuildTimes:
+    """Median wall-clock seconds for one tool."""
+
+    cold: float
+    warm: float
+
+
 def log(msg: str) -> None:
     print(msg, file=sys.stderr, flush=True)
 
 
 # ── Test file generation ───────────────────────────────────────────────
 
-def create_test_files(workdir: Path) -> tuple[Path, Path]:
+def create_test_files(workdir: Path) -> SourceFiles:
     """Create a realistic C++ source and a response file with many -I paths."""
 
     # Create 100 fake include directories (simulates ESP32-level complexity)
@@ -131,7 +148,7 @@ int main() {{
         lines.append(f'-I"{p}"')
     rsp.write_text("\n".join(lines) + "\n")
 
-    return src, rsp
+    return SourceFiles(source=src, response_file=rsp)
 
 
 # ── Timing helpers ─────────────────────────────────────────────────────
@@ -219,7 +236,9 @@ def main() -> None:
     workdir = Path(tempfile.mkdtemp(prefix="zccache_bench_"))
     log(f"Workdir: {workdir}")
 
-    src, rsp = create_test_files(workdir)
+    files = create_test_files(workdir)
+    src = files.source
+    rsp = files.response_file
     out = workdir / "main.o"
     rsp_arg = f"@{str(rsp).replace(chr(92), '/')}"
 
@@ -233,14 +252,14 @@ def main() -> None:
     flags_with_includes = ["-c", "-O2", "-std=c++17"] + explicit_includes + [str(src), "-o", str(out)]
     flags_with_rsp = ["-c", "-O2", "-std=c++17", rsp_arg, str(src), "-o", str(out)]
 
-    results: dict[str, dict[str, float]] = {}
+    results: dict[str, BuildTimes] = {}
 
     # ── 1. Bare clang (baseline) ──────────────────────────────────────
     log("\n=== Bare clang (no cache) ===")
     bare_cmd = [CLANG] + flags_with_rsp
     times = benchmark("bare clang", bare_cmd, workdir)
     med = statistics.median(times)
-    results["bare clang"] = {"cold": med, "warm": med}  # no cache = same both times
+    results["bare clang"] = BuildTimes(cold=med, warm=med)  # no cache = same both times
     log(f"  -> median: {med:.3f}s\n")
 
     # ── 2. sccache — cold (empty cache) ──────────────────────────────
@@ -257,14 +276,14 @@ def main() -> None:
     times_warm = benchmark("sccache warm", sccache_cold_cmd, workdir)
     warm_med = statistics.median(times_warm)
     show_sccache_stats()
-    results["sccache"] = {"cold": cold_med, "warm": warm_med}
+    results["sccache"] = BuildTimes(cold=cold_med, warm=warm_med)
     log(f"  -> cold median: {cold_med:.3f}s, warm median: {warm_med:.3f}s\n")
 
     # ── 4. sccache + response file (must bypass — the fbuild problem) ──
     log("=== sccache + @file (must bypass = bare clang) ===")
     log("  (sccache expands @file, hits 32K limit on Windows)")
-    log(f"  -> same as bare clang: {results['bare clang']['cold']:.3f}s\n")
-    results["sccache + @file"] = results["bare clang"].copy()
+    log(f"  -> same as bare clang: {results['bare clang'].cold:.3f}s\n")
+    results["sccache + @file"] = results["bare clang"]
 
     # ── 5. zccache — cold (empty cache) ──────────────────────────────
     log("=== zccache (cold) ===")
@@ -301,8 +320,8 @@ def main() -> None:
     times_warm_z = benchmark("zccache warm", zccache_cmd, workdir, overrides=zccache_env)
     warm_med_z = statistics.median(times_warm_z)
     show_zccache_stats()
-    results["zccache"] = {"cold": cold_med_z, "warm": warm_med_z}
-    results["zccache + @file"] = results["zccache"].copy()  # same — zccache handles it
+    results["zccache"] = BuildTimes(cold=cold_med_z, warm=warm_med_z)
+    results["zccache + @file"] = results["zccache"]  # same — zccache handles it
     log(f"  -> cold median: {cold_med_z:.3f}s, warm median: {warm_med_z:.3f}s\n")
 
     # End session
@@ -313,7 +332,7 @@ def main() -> None:
     subprocess.run([SCCACHE, "--stop-server"], capture_output=True)
 
     # ── Results table ────────────────────────────────────────────────
-    baseline = results["bare clang"]["cold"]
+    baseline = results["bare clang"].cold
     print("\n## Benchmark Results\n")
     print(f"**System**: Windows x86_64, clang 21.1.5, {ITERATIONS} iterations (median)")
     print(f"**Source**: Template-heavy C++ with 100 include dirs, STL usage")
@@ -322,8 +341,8 @@ def main() -> None:
     print("|------|-----------|------------|---------------------|")
     for name in ["bare clang", "sccache", "sccache + @file", "zccache", "zccache + @file"]:
         r = results[name]
-        cold = r["cold"]
-        warm = r["warm"]
+        cold = r.cold
+        warm = r.warm
         speedup = baseline / warm if warm > 0 else 0
         speedup_str = f"{speedup:.1f}x" if speedup > 1.05 else "1.0x (no cache)"
         note = ""

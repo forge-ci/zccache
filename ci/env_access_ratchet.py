@@ -63,9 +63,7 @@ PY_OS_ENV_NAMES = frozenset({"environ", "getenv", "putenv", "unsetenv"})
 
 def mask_rust(source: str) -> str:
     """Blank comments and string/char literals, keeping newlines."""
-    return RUST_MASK_RE.sub(
-        lambda match: re.sub(r"[^\n]", " ", match.group(0)), source
-    )
+    return RUST_MASK_RE.sub(lambda match: re.sub(r"[^\n]", " ", match.group(0)), source)
 
 
 def rust_count(source: str) -> int:
@@ -142,7 +140,9 @@ def python_count(source: str) -> int:
         for alias in statement.names
         if alias.name == "typed_env"
     }
-    parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+    parents = {
+        child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)
+    }
     found = 0
     for node in ast.walk(tree):
         if (
@@ -152,7 +152,11 @@ def python_count(source: str) -> int:
             and node.value.id == "os"
         ):
             found += 1
-        elif isinstance(node, ast.Name) and node.id in imported and isinstance(node.ctx, ast.Load):
+        elif (
+            isinstance(node, ast.Name)
+            and node.id in imported
+            and isinstance(node.ctx, ast.Load)
+        ):
             found += 1
         elif isinstance(node, ast.keyword) and node.arg == "env":
             value = node.value
@@ -167,17 +171,19 @@ def python_count(source: str) -> int:
 # Pin the complete source (normalized for Git line endings). Any edit restores
 # the full raw count until the fixture is reviewed again.
 FIXTURE_SHA256 = {
-    "dylints/ban_registered_env_read/ui/disallowed.rs": "73cb825ea97f3d6e558254224c9a688fd2112990dec8b0d51c72cca7e59551bd",
-    "dylints/ban_raw_env_flag/ui/allowed.rs": "d7a6a39057ab17d2fa1ea14d14677ec84865753444d661ecc38ef1d80f33fb10",
-    "dylints/ban_raw_env_flag/ui/disallowed.rs": "8e4829aca209f341b65694cc008d3cc5322ca37049369047753679c66f8452b2",
+    "dylints/ban_registered_env_read/ui/disallowed.rs": "0bdb00016abe635e85e0736626ca11c1ffb4bfa1686de3e9d060a792542f65d4",
+    "dylints/ban_raw_env_flag/ui/allowed.rs": "cea4dc8cffb70e2faa6b786efc9e70c1429243b5f9cf464d0f6c1692c0aec395",
+    "dylints/ban_raw_env_flag/ui/disallowed.rs": "edf30e36c65da566e513f1876937e38dcee0ab1d904c333b06196695624f3233",
 }
 
 
 def pinned_fixture(path: str, source: str) -> bool:
     expected = FIXTURE_SHA256.get(path)
-    return expected is not None and hashlib.sha256(
-        source.replace("\r\n", "\n").encode()
-    ).hexdigest() == expected
+    return (
+        expected is not None
+        and hashlib.sha256(source.replace("\r\n", "\n").encode()).hexdigest()
+        == expected
+    )
 
 
 def count(path: str, source: str | None) -> int:
@@ -206,11 +212,33 @@ class Growth:
     after: int
 
     def describe(self) -> str:
-        origin = "" if self.base_path in (None, self.path) else f" (from {self.base_path})"
+        origin = (
+            "" if self.base_path in (None, self.path) else f" (from {self.base_path})"
+        )
         return (
             f"{self.path}{origin}: raw env access {self.before} -> {self.after}. "
             "Read through the typed zccache_core::config accessors instead."
         )
+
+
+@dataclass(frozen=True, slots=True)
+class ChangedFile:
+    """A changed path and where the base had it (`None` when it is new)."""
+
+    path: str
+    base_path: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class Evaluation:
+    growth: list[Growth]
+    checked: int
+
+
+@dataclass(frozen=True, slots=True)
+class FileCount:
+    path: str
+    sites: int
 
 
 class NoMergeBase(Exception):
@@ -219,7 +247,12 @@ class NoMergeBase(Exception):
 
 def _git(*args: str) -> str:
     return subprocess.run(
-        ["git", *args], check=True, capture_output=True, text=True
+        ["git", *args],
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
     ).stdout
 
 
@@ -230,19 +263,21 @@ def resolve_base(base_ref: str) -> str:
         raise NoMergeBase(base_ref) from error
 
 
-def changed_files(base: str) -> list[tuple[str, str | None]]:
+def changed_files(base: str) -> list[ChangedFile]:
     raw = _git("diff", "--name-status", "-M", "--diff-filter=AMR", base, "HEAD")
-    pairs: list[tuple[str, str | None]] = []
+    changed: list[ChangedFile] = []
     for line in raw.splitlines():
         fields = line.split("\t")
         status = fields[0]
         if status.startswith("R") and len(fields) == 3:
-            pairs.append((fields[2], fields[1]))
+            changed.append(ChangedFile(fields[2], fields[1]))
         elif status == "A" and len(fields) == 2:
-            pairs.append((fields[1], None))
+            changed.append(ChangedFile(fields[1], None))
         elif status == "M" and len(fields) == 2:
-            pairs.append((fields[1], fields[1]))
-    return sorted(pair for pair in pairs if is_scanned(pair[0]))
+            changed.append(ChangedFile(fields[1], fields[1]))
+    return sorted(
+        (file for file in changed if is_scanned(file.path)), key=lambda file: file.path
+    )
 
 
 def read_worktree(path: str) -> str | None:
@@ -262,26 +297,30 @@ def read_at_ref(ref: str, path: str) -> str | None:
     return blob.decode("utf-8", errors="replace")
 
 
-def evaluate(base_ref: str) -> tuple[list[Growth], int]:
+def evaluate(base_ref: str) -> Evaluation:
     base = resolve_base(base_ref)
     growth: list[Growth] = []
     files = changed_files(base)
-    for path, base_path in files:
-        after = count(path, read_worktree(path))
-        before = 0 if base_path is None else count(base_path, read_at_ref(base, base_path))
+    for file in files:
+        after = count(file.path, read_worktree(file.path))
+        before = (
+            0
+            if file.base_path is None
+            else count(file.base_path, read_at_ref(base, file.base_path))
+        )
         if after > before:
-            growth.append(Growth(path, base_path, before, after))
-    return growth, len(files)
+            growth.append(Growth(file.path, file.base_path, before, after))
+    return Evaluation(growth, len(files))
 
 
-def inventory() -> list[tuple[str, int]]:
-    rows = []
+def inventory() -> list[FileCount]:
+    rows: list[FileCount] = []
     for path in _git("ls-files").splitlines():
         if is_scanned(path):
             found = count(path, read_worktree(path))
             if found:
-                rows.append((path, found))
-    rows.sort(key=lambda row: (-row[1], row[0]))
+                rows.append(FileCount(path, found))
+    rows.sort(key=lambda row: (-row.sites, row.path))
     return rows
 
 
@@ -297,9 +336,11 @@ def main(argv: list[str] | None = None) -> int:
             source = read_worktree(path)
             if source and pinned_fixture(path, source):
                 print(f"  {rust_count(source):5d} pinned fixture reads in {path}")
-        print(f"env_access_ratchet: {sum(n for _, n in rows)} raw sites in {len(rows)} files")
-        for path, found in rows:
-            print(f"  {found:5d} {path}")
+        print(
+            f"env_access_ratchet: {sum(row.sites for row in rows)} raw sites in {len(rows)} files"
+        )
+        for row in rows:
+            print(f"  {row.sites:5d} {row.path}")
         if rows and not args.list_all:
             print("env_access_ratchet: FAIL (ENV-002)", file=sys.stderr)
             return 1
@@ -307,15 +348,20 @@ def main(argv: list[str] | None = None) -> int:
 
     base_ref = args.base_ref
     try:
-        growth, checked = evaluate(base_ref)
+        result = evaluate(base_ref)
     except NoMergeBase:
-        print(f"env_access_ratchet: zero raw sites, no merge base with {base_ref}.", file=sys.stderr)
+        print(
+            f"env_access_ratchet: zero raw sites, no merge base with {base_ref}.",
+            file=sys.stderr,
+        )
         return 0
-    if not growth:
-        print(f"env_access_ratchet: {checked} changed file(s) checked, no growth.")
+    if not result.growth:
+        print(
+            f"env_access_ratchet: {result.checked} changed file(s) checked, no growth."
+        )
         return 0
     print("env_access_ratchet: FAIL (ENV-002, forge-ci/ci.yml#647)", file=sys.stderr)
-    for item in growth:
+    for item in result.growth:
         print(f"  - {item.describe()}", file=sys.stderr)
     return 1
 

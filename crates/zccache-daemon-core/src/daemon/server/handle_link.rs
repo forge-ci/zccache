@@ -23,6 +23,13 @@ pub(super) async fn handle_link_ephemeral(
         return response;
     }
     let _active_request = state.begin_cache_request();
+    // #2510: a link names its session only in the environment. Holding it
+    // keeps a long link from being the session's last, silent, request.
+    let sid = env.as_deref().and_then(|env| {
+        let (_, id) = env.iter().find(|(key, _)| key == "ZCCACHE_SESSION_ID")?;
+        id.parse::<crate::depgraph::SessionId>().ok()
+    });
+    let _in_flight = sid.and_then(|sid| state.sessions.begin_request(sid));
     // Resolved before `env` moves into the spawned tool (#1683).
     let link_mode = state.non_rustc_materialization_mode(env.as_deref());
     // Emit hosted cold link/archive phase profiles when requested (#535).
@@ -93,7 +100,7 @@ pub(super) async fn handle_link_ephemeral(
             if input.is_absolute() {
                 input.clone()
             } else {
-                cwd_path.join(input).into()
+                NormalizedPath::new(cwd_path).join(input)
             }
         })
         .collect();
@@ -103,7 +110,7 @@ pub(super) async fn handle_link_ephemeral(
     let output_path = if parsed_tool.output_file.is_absolute() {
         parsed_tool.output_file.clone()
     } else {
-        cwd_path.join(&parsed_tool.output_file).into()
+        NormalizedPath::new(cwd_path).join(&parsed_tool.output_file)
     };
     let output_dir = output_path.parent().unwrap_or(cwd_path);
     // Exclude declared sibling inputs from implicit-output scans while still
@@ -169,7 +176,7 @@ pub(super) async fn handle_link_ephemeral(
     let (hashes, mut speculative_archive, mut prepared_link_miss) =
         if let Some(plan) = speculative_archive_plan {
             let hash_state = Arc::clone(state);
-            let hash_tool = tool.to_path_buf();
+            let hash_tool = NormalizedPath::new(tool);
             let hash_inputs = inputs.clone();
             let hash_task = kernal_api::async_engine::launch_blocking(move || {
                 hash_link_inputs(&hash_state, &hash_tool, &hash_inputs, profile_enabled)
@@ -302,7 +309,7 @@ pub(super) async fn handle_link_ephemeral(
     let t_cache_lookup = profile_enabled.then(std::time::Instant::now);
     let hit_state = Arc::clone(state);
     let hit_key = key_hex.clone();
-    let hit_cwd = cwd_path.to_path_buf();
+    let hit_cwd = NormalizedPath::new(cwd_path);
     let hit_output = parsed_tool.output_file.clone();
     let hit_secondary = parsed_tool.secondary_outputs.clone();
     let hit_is_directory =
@@ -707,21 +714,20 @@ pub(super) async fn handle_link_ephemeral(
             }
         }
 
-        let mut read_targets: Vec<(String, std::path::PathBuf, Option<ContentHash>)> =
+        let mut read_targets: Vec<(String, NormalizedPath, Option<ContentHash>)> =
             Vec::with_capacity(1 + parsed_tool.secondary_outputs.len() + side_effects.len());
         read_targets.push((
             primary_name_os.to_string_lossy().into_owned(),
-            staged_plan.as_ref().map_or_else(
-                || std::path::PathBuf::from(output_path.as_path()),
-                |plan| std::path::PathBuf::from(plan.primary_staged().as_path()),
-            ),
+            staged_plan
+                .as_ref()
+                .map_or_else(|| output_path.clone(), |plan| plan.primary_staged().clone()),
             None,
         ));
         for secondary in &parsed_tool.secondary_outputs {
             let sec_path = if secondary.is_absolute() {
-                secondary.to_path_buf()
+                secondary.clone()
             } else {
-                cwd_path.join(secondary)
+                NormalizedPath::new(cwd_path).join(secondary)
             };
             let name = secondary
                 .file_name()
@@ -731,13 +737,13 @@ pub(super) async fn handle_link_ephemeral(
             let read_path = staged_plan
                 .as_ref()
                 .and_then(|plan| plan.staged_for_requested(&sec_path))
-                .map_or(sec_path.clone(), |path| path.into_path_buf());
+                .unwrap_or_else(|| sec_path.clone());
             read_targets.push((name, read_path, None));
         }
         for se in &side_effects {
             read_targets.push((
                 se.file_name.to_string_lossy().into_owned(),
-                std::path::PathBuf::from(se.path.as_path()),
+                se.path.clone(),
                 Some(se.content_hash),
             ));
         }
@@ -825,7 +831,7 @@ pub(super) async fn handle_link_ephemeral(
                 let persist_meta = cached.meta().clone();
                 let source_paths: Vec<NormalizedPath> = read_targets
                     .iter()
-                    .map(|(_, path, _)| NormalizedPath::from(path.as_path()))
+                    .map(|(_, path, _)| path.clone())
                     .collect();
                 let mut payloads = Vec::with_capacity(artifact.outputs.len());
                 for output in &artifact.outputs {
@@ -874,6 +880,10 @@ pub(super) async fn handle_link_ephemeral(
                     let published = cached.clone();
                     let persist_state = Arc::clone(state);
                     let failure_state = Arc::clone(state);
+                    #[expect(
+                        clippy::expect_used,
+                        reason = "the publication path acquired its guard above"
+                    )]
                     let publication_guard_for_task = publication_guard
                         .take()
                         .expect("link publication acquired an owned guard");

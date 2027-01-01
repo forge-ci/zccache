@@ -53,14 +53,7 @@ where
 }
 
 fn is_truthy(value: &str) -> bool {
-    let trimmed = value.trim();
-    if trimmed.is_empty() {
-        return false;
-    }
-    !matches!(
-        trimmed.to_ascii_lowercase().as_str(),
-        "0" | "false" | "no" | "off" | "n"
-    )
+    zccache_core::config::env_flag_not_off(Some(value))
 }
 
 /// Run a CPU/IO-heavy **synchronous** section without stalling the async
@@ -250,7 +243,7 @@ impl CompilePriority {
     ) -> CompilePriorityDecision {
         let effective = match self {
             Self::Auto => Self::auto_effective_priority(cpu_usage_percent, is_ci, in_flight_before),
-            priority => priority,
+            priority @ (Self::Normal | Self::Low | Self::Idle | Self::High) => priority,
         };
         CompilePriorityDecision {
             requested: self,

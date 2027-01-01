@@ -104,23 +104,113 @@ mod dylint_sidecar_tests {
         env
     }
 
-    /// zccache#2023: Dylint 6.2.0's dylint-link writes no toolchain copy while
-    /// cargo-dylint builds libraries, so the link's only output is the
-    /// cdylib — and that output set is complete, so the link stays cacheable.
+    /// zccache#2023 + dylint-link 6.6.0: `DYLINT_BUILDING_LIBRARIES=1` (without
+    /// `DYLINT_LINK_ENABLE_COPY_LIBRARY`) is ambiguous across dylint-link
+    /// versions — 6.2.0 skips the `<crate>@<toolchain>` copy whereas 6.6.0
+    /// removed the env check and writes it unconditionally. Declaring the
+    /// sidecar as optional keeps the output set complete and stages/caches
+    /// 6.6.0's copy while tolerating 6.2.0's omission.
     #[test]
-    fn dylint_building_libraries_predicts_no_toolchain_copy() {
+    fn dylint_building_libraries_declares_optional_toolchain_copy() {
         let cwd = Path::new("/repo");
         let (parsed, primary) = building_libraries_case();
         let env = dylint_env(&[("DYLINT_BUILDING_LIBRARIES", "1")]);
 
-        let outputs = rustc_expected_output_paths(&parsed, &primary, cwd, Some(&env));
-        assert_eq!(outputs, vec![NormalizedPath::new(&primary)]);
+        let expectation = dylint_library_sidecar_expectation(
+            &parsed,
+            &primary,
+            cwd,
+            Some(&env),
+            HostFamily::Other,
+        );
+        assert!(
+            matches!(expectation, Some(DylintSidecarExpectation::Optional(_))),
+            "expected Optional sidecar expectation, got {expectation:?}"
+        );
+        let outputs = rustc_expected_outputs(&parsed, &primary, cwd, Some(&env));
+        assert_eq!(outputs.len(), 2, "{outputs:?}");
+        assert_eq!(
+            outputs[0],
+            ExpectedRustcOutput::required(NormalizedPath::new(&primary))
+        );
+        assert!(
+            outputs[1].is_optional(),
+            "sidecar under DYLINT_BUILDING_LIBRARIES=1 must be optional: {outputs:?}"
+        );
         assert!(dylint_cdylib_has_complete_output_identity(
             &parsed,
             &primary,
             cwd,
             Some(&env)
         ));
+    }
+
+    #[test]
+    fn dylint_660_building_libraries_with_crate_name_only_declares_sidecar() {
+        let cwd = Path::new("/repo");
+        let (parsed, primary) = building_libraries_case();
+        let env = vec![
+            ("CARGO_CRATE_NAME".to_string(), "lint".to_string()),
+            (
+                "RUSTUP_TOOLCHAIN".to_string(),
+                "nightly-2026-11-13-x86_64-unknown-linux-gnu".to_string(),
+            ),
+            ("DYLINT_BUILDING_LIBRARIES".to_string(), "1".to_string()),
+        ];
+
+        let expectation = dylint_library_sidecar_expectation(
+            &parsed,
+            &primary,
+            cwd,
+            Some(&env),
+            HostFamily::Other,
+        );
+        match expectation {
+            Some(DylintSidecarExpectation::Optional(path)) => {
+                assert!(
+                    path.ends_with("debug/liblint@nightly-2026-11-13-x86_64-unknown-linux-gnu.so"),
+                    "unexpected optional sidecar path: {path:?}"
+                );
+            }
+            other => panic!("expected Optional sidecar for 6.6.0 env, got {other:?}"),
+        }
+        let outputs = rustc_expected_outputs(&parsed, &primary, cwd, Some(&env));
+        assert_eq!(outputs.len(), 2, "{outputs:?}");
+        assert!(outputs[1].is_optional());
+        assert!(dylint_cdylib_has_complete_output_identity(
+            &parsed,
+            &primary,
+            cwd,
+            Some(&env)
+        ));
+    }
+
+    #[test]
+    fn dylint_660_crate_name_only_without_building_libraries_is_required() {
+        let cwd = Path::new("/repo");
+        let (parsed, primary) = building_libraries_case();
+        let env = vec![
+            ("CARGO_CRATE_NAME".to_string(), "lint".to_string()),
+            (
+                "RUSTUP_TOOLCHAIN".to_string(),
+                "nightly-2026-11-13-x86_64-unknown-linux-gnu".to_string(),
+            ),
+        ];
+
+        let expectation = dylint_library_sidecar_expectation(
+            &parsed,
+            &primary,
+            cwd,
+            Some(&env),
+            HostFamily::Other,
+        );
+        assert!(
+            matches!(expectation, Some(DylintSidecarExpectation::Required(_))),
+            "expected Required sidecar when DYLINT_BUILDING_LIBRARIES is unset, got {expectation:?}"
+        );
+        let outputs = rustc_expected_outputs(&parsed, &primary, cwd, Some(&env));
+        assert_eq!(outputs.len(), 2, "{outputs:?}");
+        assert!(!outputs[1].is_optional());
     }
 
     /// `DYLINT_LINK_ENABLE_COPY_LIBRARY` forces dylint-link to copy again, and
@@ -137,8 +227,12 @@ mod dylint_sidecar_tests {
             &[("DYLINT_BUILDING_LIBRARIES", "0")][..],
         ] {
             let env = dylint_env(extra);
-            let outputs = rustc_expected_output_paths(&parsed, &primary, cwd, Some(&env));
+            let outputs = rustc_expected_outputs(&parsed, &primary, cwd, Some(&env));
             assert_eq!(outputs.len(), 2, "{extra:?}: {outputs:?}");
+            assert!(
+                !outputs[1].is_optional(),
+                "{extra:?}: override/zero should require toolchain sidecar: {outputs:?}"
+            );
         }
     }
 

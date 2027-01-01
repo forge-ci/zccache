@@ -15,11 +15,23 @@ INCLUDE = ("zccache", "zccache-fp")
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--version", required=True, help="Release version, e.g. 1.2.3 or v1.2.3")
+    parser.add_argument(
+        "--version", required=True, help="Release version, e.g. 1.2.3 or v1.2.3"
+    )
     parser.add_argument("--target", required=True, help="Rust target triple")
     parser.add_argument("--binary-ext", default="", help="Executable suffix, e.g. .exe")
-    parser.add_argument("--input-dir", type=Path, required=True, help="Directory containing built binaries")
-    parser.add_argument("--output-dir", type=Path, required=True, help="Directory to write archives into")
+    parser.add_argument(
+        "--input-dir",
+        type=Path,
+        required=True,
+        help="Directory containing built binaries",
+    )
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        required=True,
+        help="Directory to write archives into",
+    )
     parser.add_argument(
         "--debug-input-dir",
         type=Path,
@@ -37,7 +49,10 @@ def normalize_version(version: str) -> str:
     return version if version.startswith("v") else f"v{version}"
 
 
-def stage_tree(version: str, target: str, binary_ext: str, input_dir: Path, output_dir: Path) -> tuple[Path, Path]:
+def stage_tree(
+    version: str, target: str, binary_ext: str, input_dir: Path, output_dir: Path
+) -> Path:
+    """Stage the binaries and README; the returned directory is the archive root."""
     tag = normalize_version(version)
     root_name = f"zccache-{tag}-{target}"
     stage_dir = output_dir / root_name
@@ -55,11 +70,11 @@ def stage_tree(version: str, target: str, binary_ext: str, input_dir: Path, outp
     if readme.exists():
         shutil.copy2(readme, stage_dir / "README.md")
 
-    return stage_dir, output_dir / root_name
+    return stage_dir
 
 
-def write_tarball(stage_dir: Path, archive_base: Path) -> Path:
-    archive_path = archive_base.parent / f"{archive_base.name}.tar.gz"
+def write_tarball(stage_dir: Path) -> Path:
+    archive_path = stage_dir.parent / f"{stage_dir.name}.tar.gz"
     if archive_path.exists():
         archive_path.unlink()
     with tarfile.open(archive_path, "w:gz") as tar:
@@ -67,8 +82,8 @@ def write_tarball(stage_dir: Path, archive_base: Path) -> Path:
     return archive_path
 
 
-def write_zip(stage_dir: Path, archive_base: Path) -> Path:
-    archive_path = archive_base.parent / f"{archive_base.name}.zip"
+def write_zip(stage_dir: Path) -> Path:
+    archive_path = stage_dir.parent / f"{stage_dir.name}.zip"
     if archive_path.exists():
         archive_path.unlink()
     with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
@@ -82,7 +97,7 @@ def stage_debug_tree(
     target: str,
     debug_input_dir: Path,
     output_dir: Path,
-) -> tuple[Path, Path] | None:
+) -> Path | None:
     """Stage debug-symbol sidecars into <root>-debug for a separate archive.
 
     Copies anything present in the debug input dir (.dwp/.dSYM/.pdb). Returns
@@ -91,7 +106,9 @@ def stage_debug_tree(
     """
     if not debug_input_dir.exists():
         return None
-    entries = [path for path in debug_input_dir.iterdir() if not path.name.startswith(".")]
+    entries = [
+        path for path in debug_input_dir.iterdir() if not path.name.startswith(".")
+    ]
     if not entries:
         return None
 
@@ -109,7 +126,7 @@ def stage_debug_tree(
         else:
             shutil.copy2(entry, target_path)
 
-    return stage_dir, output_dir / root_name
+    return stage_dir
 
 
 def main() -> None:
@@ -117,7 +134,7 @@ def main() -> None:
     output_dir = args.output_dir.resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    stage_dir, archive_base = stage_tree(
+    stage_dir = stage_tree(
         version=args.version,
         target=args.target,
         binary_ext=args.binary_ext,
@@ -126,25 +143,24 @@ def main() -> None:
     )
 
     if args.binary_ext == ".exe":
-        archive = write_zip(stage_dir, archive_base)
+        archive = write_zip(stage_dir)
     else:
-        archive = write_tarball(stage_dir, archive_base)
+        archive = write_tarball(stage_dir)
 
     print(archive)
 
     if args.debug_input_dir is not None:
-        debug_staged = stage_debug_tree(
+        debug_stage_dir = stage_debug_tree(
             version=args.version,
             target=args.target,
             debug_input_dir=args.debug_input_dir.resolve(),
             output_dir=output_dir,
         )
-        if debug_staged is not None:
-            debug_stage_dir, debug_archive_base = debug_staged
+        if debug_stage_dir is not None:
             if args.binary_ext == ".exe":
-                debug_archive = write_zip(debug_stage_dir, debug_archive_base)
+                debug_archive = write_zip(debug_stage_dir)
             else:
-                debug_archive = write_tarball(debug_stage_dir, debug_archive_base)
+                debug_archive = write_tarball(debug_stage_dir)
             print(debug_archive)
 
 

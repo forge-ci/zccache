@@ -194,7 +194,10 @@ async fn perf_rustc_out_dir_hit_materializes_b_depinfo_without_a_paths() {
         record_compilation: true,
         downgrade_output_metadata: false,
         mtime_floor_paths: Vec::new(),
-        rustc_metadata_compat_outputs: Some(vec![output_path.clone(), depfile_dest.clone()]),
+        rustc_metadata_compat_outputs: Some(vec![
+            ExpectedRustcOutput::required(output_path.clone()),
+            ExpectedRustcOutput::required(depfile_dest.clone()),
+        ]),
         rustc_archive_hardlink_eligible: Some(true),
         materialization_mode: MaterializationMode::Auto,
         pch_mtime_replay: true,
@@ -293,7 +296,11 @@ async fn rustc_hit_skips_absent_optional_pdb_and_replays_present_pdb() {
             vec![cached_exe.clone(), cached_dep.clone()],
         ),
     );
-    let requested = vec![exe_path.clone(), dep_path.clone(), pdb_path.clone()];
+    let requested = vec![
+        ExpectedRustcOutput::required(exe_path.clone()),
+        ExpectedRustcOutput::required(dep_path.clone()),
+        ExpectedRustcOutput::optional_sidecar(pdb_path.clone()),
+    ];
     let hit = materialize_cached_compile_hit(CachedHitMaterializeRequest {
         state,
         sid: &sid,
@@ -448,11 +455,13 @@ async fn rustc_hit_restores_packed_apple_dsym_directory_bundle() {
         downgrade_output_metadata: false,
         mtime_floor_paths: Vec::new(),
         rustc_metadata_compat_outputs: Some(vec![
-            bin_path.clone(),
-            dir.path()
-                .join("target/aarch64-apple-darwin/release/deps/kernal_symbolize-abc.d")
-                .into(),
-            dsym_path.clone(),
+            ExpectedRustcOutput::required(bin_path.clone()),
+            ExpectedRustcOutput::required(
+                dir.path()
+                    .join("target/aarch64-apple-darwin/release/deps/kernal_symbolize-abc.d")
+                    .into(),
+            ),
+            ExpectedRustcOutput::required(dsym_path.clone()),
         ]),
         rustc_archive_hardlink_eligible: Some(false),
         materialization_mode: MaterializationMode::Auto,
@@ -472,4 +481,168 @@ async fn rustc_hit_restores_packed_apple_dsym_directory_bundle() {
         std::fs::read(dsym_path.join("Contents/Resources/DWARF/kernal_symbolize-abc")).unwrap(),
         b"dwarf-bytes"
     );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn rustc_hit_handles_optional_and_required_dylint_sidecar() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let server = crate::daemon::server::tests::bind_isolated_server(dir.path());
+    let state = server.state.as_ref();
+    let source_path: NormalizedPath = dir.path().join("lib.rs").into();
+    let release_dir = dir.path().join("target/dylint/libraries/nightly/release");
+    let deps_dir = release_dir.join("deps");
+    std::fs::create_dir_all(&deps_dir).expect("deps dir");
+    let primary_path: NormalizedPath = deps_dir.join("liblint.so").into();
+    let sidecar_path: NormalizedPath = release_dir
+        .join("liblint@nightly-2026-11-13-x86_64-unknown-linux-gnu.so")
+        .into();
+
+    let cached_primary: NormalizedPath = state.artifact_dir.join("key-dylint-test_0");
+    let cached_sidecar: NormalizedPath = state.artifact_dir.join("key-dylint-test_1");
+    std::fs::write(&cached_primary, b"cdylib-bytes").expect("cached primary");
+    std::fs::write(&cached_sidecar, b"sidecar-bytes").expect("cached sidecar");
+    write_authoritative_blob_digest(&cached_primary).expect("primary digest");
+    write_authoritative_blob_digest(&cached_sidecar).expect("sidecar digest");
+
+    let sid = state.sessions.create(crate::depgraph::SessionConfig {
+        client_pid: std::process::id(),
+        working_dir: dir.path().into(),
+        log_file: None,
+        track_stats: true,
+        journal_path: None,
+        profile: false,
+        private_env: Vec::new(),
+        owner_pids: Vec::new(),
+    });
+
+    // 6.2.0 artifact stored without sidecar: hit with OptionalSidecar succeeds
+    // and must NOT alias or fabricate the absent sidecar from primary liblint.so.
+    let meta_620 = ArtifactIndex::new(
+        vec!["liblint.so".into()],
+        vec![12],
+        Arc::new(Vec::new()),
+        Arc::new(Vec::new()),
+        0,
+    );
+    state.artifacts.insert(
+        "key-dylint-620".to_string(),
+        CachedArtifact::from_file_payloads(meta_620, vec![cached_primary.clone()]),
+    );
+    let optional_requested = vec![
+        ExpectedRustcOutput::required(primary_path.clone()),
+        ExpectedRustcOutput::optional_sidecar(sidecar_path.clone()),
+    ];
+    let hit_620 = materialize_cached_compile_hit(CachedHitMaterializeRequest {
+        state,
+        sid: &sid,
+        artifact_key_hex: "key-dylint-620",
+        verdict_keys: None,
+        source_path: &source_path,
+        output_path: &primary_path,
+        secondary_output_dir: deps_dir.clone().into(),
+        current_depfile_dest: None,
+        current_rustc_dep_info: None,
+        depfile_key_root: None,
+        compile_start: Instant::now(),
+        hit_label: "HIT_TEST",
+        cached_error_label: "CACHED_ERROR_TEST",
+        record_compilation: true,
+        downgrade_output_metadata: false,
+        mtime_floor_paths: Vec::new(),
+        rustc_metadata_compat_outputs: Some(optional_requested.clone()),
+        rustc_archive_hardlink_eligible: Some(false),
+        materialization_mode: MaterializationMode::Auto,
+        pch_mtime_replay: true,
+        phases: CachedHitPhases::request_cache(0, 0),
+    });
+    assert!(
+        matches!(hit_620, Ok(Response::CompileResult { cached: true, .. })),
+        "6.2.0 optional-sidecar hit failed: {hit_620:?}"
+    );
+    assert_eq!(std::fs::read(&primary_path).unwrap(), b"cdylib-bytes");
+    assert!(
+        !sidecar_path.exists(),
+        "6.2.0 hit must not fabricate absent @toolchain sidecar"
+    );
+
+    // Same 6.2.0 artifact requested with a REQUIRED sidecar must fail closed.
+    let required_requested = vec![
+        ExpectedRustcOutput::required(primary_path.clone()),
+        ExpectedRustcOutput::required(sidecar_path.clone()),
+    ];
+    let hit_required_missing = materialize_cached_compile_hit(CachedHitMaterializeRequest {
+        state,
+        sid: &sid,
+        artifact_key_hex: "key-dylint-620",
+        verdict_keys: None,
+        source_path: &source_path,
+        output_path: &primary_path,
+        secondary_output_dir: deps_dir.clone().into(),
+        current_depfile_dest: None,
+        current_rustc_dep_info: None,
+        depfile_key_root: None,
+        compile_start: Instant::now(),
+        hit_label: "HIT_TEST",
+        cached_error_label: "CACHED_ERROR_TEST",
+        record_compilation: true,
+        downgrade_output_metadata: false,
+        mtime_floor_paths: Vec::new(),
+        rustc_metadata_compat_outputs: Some(required_requested),
+        rustc_archive_hardlink_eligible: Some(false),
+        materialization_mode: MaterializationMode::Auto,
+        pch_mtime_replay: true,
+        phases: CachedHitPhases::request_cache(0, 0),
+    });
+    assert!(
+        matches!(
+            hit_required_missing,
+            Err(CachedHitFailure::CacheBlobMissing(_))
+        ),
+        "required sidecar missing from artifact must fail closed: {hit_required_missing:?}"
+    );
+
+    // 6.6.0 artifact stored with sidecar: hit with OptionalSidecar replays both.
+    let meta_660 = ArtifactIndex::new(
+        vec![
+            "liblint.so".into(),
+            "liblint@nightly-2026-11-13-x86_64-unknown-linux-gnu.so".into(),
+        ],
+        vec![12, 13],
+        Arc::new(Vec::new()),
+        Arc::new(Vec::new()),
+        0,
+    );
+    state.artifacts.insert(
+        "key-dylint-660".to_string(),
+        CachedArtifact::from_file_payloads(meta_660, vec![cached_primary, cached_sidecar]),
+    );
+    let hit_660 = materialize_cached_compile_hit(CachedHitMaterializeRequest {
+        state,
+        sid: &sid,
+        artifact_key_hex: "key-dylint-660",
+        verdict_keys: None,
+        source_path: &source_path,
+        output_path: &primary_path,
+        secondary_output_dir: deps_dir.into(),
+        current_depfile_dest: None,
+        current_rustc_dep_info: None,
+        depfile_key_root: None,
+        compile_start: Instant::now(),
+        hit_label: "HIT_TEST",
+        cached_error_label: "CACHED_ERROR_TEST",
+        record_compilation: true,
+        downgrade_output_metadata: false,
+        mtime_floor_paths: Vec::new(),
+        rustc_metadata_compat_outputs: Some(optional_requested),
+        rustc_archive_hardlink_eligible: Some(false),
+        materialization_mode: MaterializationMode::Auto,
+        pch_mtime_replay: true,
+        phases: CachedHitPhases::request_cache(0, 0),
+    });
+    assert!(
+        matches!(hit_660, Ok(Response::CompileResult { cached: true, .. })),
+        "6.6.0 optional-sidecar hit failed: {hit_660:?}"
+    );
+    assert_eq!(std::fs::read(&primary_path).unwrap(), b"cdylib-bytes");
+    assert_eq!(std::fs::read(&sidecar_path).unwrap(), b"sidecar-bytes");
 }

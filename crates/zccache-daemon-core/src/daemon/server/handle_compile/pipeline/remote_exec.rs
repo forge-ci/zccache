@@ -128,7 +128,9 @@ pub(super) async fn offer(
         | DepfileStrategy::InjectedMmd { path }
         | DepfileStrategy::UserSpecified { path, .. }
         | DepfileStrategy::UserDefault { path, .. } => outputs.push(path.clone()),
-        _ => {}
+        DepfileStrategy::CompilerTrace
+        | DepfileStrategy::ShowIncludes
+        | DepfileStrategy::Unsupported => {}
     }
     if let Some(trace) = trace {
         outputs.push(trace.clone());

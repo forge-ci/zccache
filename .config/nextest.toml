@@ -22,6 +22,17 @@ threads-required = "num-cpus"
 [profile.hang-proof]
 slow-timeout = { period = "5s", terminate-after = 2, grace-period = "2s" }
 
+# CMP-05 (forge-ci/ci.yml#757): compact CI output that prints failures and slow
+# tests while emitting structured JUnit XML. Inherits slow-timeout, exclusive
+# timing overrides, and the Unix isolation-guard wrapper from [profile.default].
+[profile.ci]
+status-level = "fail"
+final-status-level = "slow"
+fail-fast = false
+
+[profile.ci.junit]
+path = "junit.xml"
+
 # zackees/ci.yml#168 (GATE-005): zccache's tests start zccache daemons and
 # touch zccache state roots, and zccache is the live compiler cache of every
 # soldr build on a developer host. Every Unix test process nextest launches

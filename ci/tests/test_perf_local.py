@@ -8,28 +8,14 @@ container.
 from __future__ import annotations
 
 import importlib
-import importlib.util
 import json
 import subprocess
-import sys
 from pathlib import Path
 
+import pytest
 
-def _load_perf_local():
-    module_path = Path(__file__).resolve().parents[1] / "perf_local.py"
-    spec = importlib.util.spec_from_file_location("perf_local", module_path)
-    assert spec is not None
-    assert spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.path.insert(0, str(module_path.parent))
-    try:
-        spec.loader.exec_module(module)
-    finally:
-        sys.path.pop(0)
-    return module
-
-
-perf_local = _load_perf_local()
+from ci import perf_local
+from ci.perf_local_results import MillisecondDistribution, PerfLayout, Scenario
 
 
 def test_perf_local_supports_package_import() -> None:
@@ -84,15 +70,21 @@ def test_managed_volume_create_commands_label_every_persistent_volume() -> None:
 
 
 def test_persistent_volume_budget_is_a_hard_ceiling() -> None:
-    assert not perf_local.volumes_over_budget(perf_local.VOLUME_BUDGET_BYTES)
-    assert perf_local.volumes_over_budget(perf_local.VOLUME_BUDGET_BYTES + 1)
+    assert not perf_local.volumes_over_budget(
+        perf_local.DOCKER_LIMITS.volume_budget_bytes
+    )
+    assert perf_local.volumes_over_budget(
+        perf_local.DOCKER_LIMITS.volume_budget_bytes + 1
+    )
 
 
 def test_volume_usage_command_mounts_every_managed_volume() -> None:
     command = perf_local.volume_usage_command()
     for volume in perf_local.MANAGED_VOLUMES:
         assert any(arg.startswith(f"{volume}:") for arg in command)
-    assert command[command.index("--entrypoint") : command.index("--entrypoint") + 3] == [
+    assert command[
+        command.index("--entrypoint") : command.index("--entrypoint") + 3
+    ] == [
         "--entrypoint",
         "sh",
         perf_local.IMAGE_ZCCACHE,
@@ -118,7 +110,9 @@ def test_remove_previous_results_repairs_container_owned_tree(tmp_path, monkeypa
     monkeypatch.setattr(
         perf_local,
         "run",
-        lambda command, **_kwargs: commands.append(command) or subprocess.CompletedProcess(command, 0),
+        lambda command, **_kwargs: (
+            commands.append(command) or subprocess.CompletedProcess(command, 0)
+        ),
     )
 
     perf_local.remove_previous_results(results_dir)
@@ -153,7 +147,9 @@ def test_git_is_worktree_root_rejects_empty_submodule_directory(tmp_path):
     assert not perf_local.git_is_worktree_root(empty_submodule)
 
 
-def test_pin_soldr_zccache_source_initializes_and_pins_current_checkout(tmp_path, monkeypatch):
+def test_pin_soldr_zccache_source_initializes_and_pins_current_checkout(
+    tmp_path, monkeypatch
+):
     soldr_src = tmp_path / "soldr-src"
     soldr_src.mkdir()
     (soldr_src / ".gitmodules").write_text(
@@ -165,7 +161,9 @@ def test_pin_soldr_zccache_source_initializes_and_pins_current_checkout(tmp_path
     monkeypatch.setattr(
         perf_local,
         "run",
-        lambda command, **_kwargs: commands.append(command) or subprocess.CompletedProcess(command, 0),
+        lambda command, **_kwargs: (
+            commands.append(command) or subprocess.CompletedProcess(command, 0)
+        ),
     )
     heads = iter(["abc123", "def456", "abc123"])
     monkeypatch.setattr(perf_local, "git_head", lambda _repo: next(heads))
@@ -223,7 +221,9 @@ def test_pin_soldr_zccache_source_rejects_dirty_checkout(tmp_path, monkeypatch):
         raise AssertionError("dirty zccache source must not be silently ignored")
 
 
-def test_pin_soldr_zccache_source_patches_current_registry_dependency(tmp_path, monkeypatch):
+def test_pin_soldr_zccache_source_patches_current_registry_dependency(
+    tmp_path, monkeypatch
+):
     soldr_src = tmp_path / "soldr-src"
     config = soldr_src / ".cargo" / "config.toml"
     config.parent.mkdir(parents=True)
@@ -238,7 +238,9 @@ def test_pin_soldr_zccache_source_patches_current_registry_dependency(tmp_path, 
     assert 'path = "/zccache-src/crates/zccache"' in contents
 
 
-def test_pin_soldr_zccache_source_aligns_exact_zccache_requirement(tmp_path, monkeypatch):
+def test_pin_soldr_zccache_source_aligns_exact_zccache_requirement(
+    tmp_path, monkeypatch
+):
     soldr_src = tmp_path / "soldr-src"
     cache = soldr_src / "crates" / "soldr-cache" / "Cargo.toml"
     cli = soldr_src / "crates" / "soldr-cli" / "Cargo.toml"
@@ -246,8 +248,10 @@ def test_pin_soldr_zccache_source_aligns_exact_zccache_requirement(tmp_path, mon
     for manifest in (cache, cli, ignored):
         manifest.parent.mkdir(parents=True)
     cache.write_text(
-        '[dependencies]\nzccache = { version = "=1.14.0", default-features = false }\n'
-        'zccache-extra = { version = "=1.14.0" }\n',
+        (
+            '[dependencies]\nzccache = { version = "=1.14.0", default-features = false }\n'
+            'zccache-extra = { version = "=1.14.0" }\n'
+        ),
         encoding="utf-8",
     )
     cli.write_text('[dependencies]\nzccache = "=1.14.0"\n', encoding="utf-8")
@@ -257,8 +261,13 @@ def test_pin_soldr_zccache_source_aligns_exact_zccache_requirement(tmp_path, mon
 
     perf_local.pin_soldr_zccache_source(soldr_src)
 
-    assert 'zccache = { version = "=9.8.7", default-features = false }' in cache.read_text(encoding="utf-8")
-    assert 'zccache-extra = { version = "=1.14.0" }' in cache.read_text(encoding="utf-8")
+    assert (
+        'zccache = { version = "=9.8.7", default-features = false }'
+        in cache.read_text(encoding="utf-8")
+    )
+    assert 'zccache-extra = { version = "=1.14.0" }' in cache.read_text(
+        encoding="utf-8"
+    )
     assert 'zccache = "=9.8.7"' in cli.read_text(encoding="utf-8")
     assert 'zccache = "=1.14.0"' in ignored.read_text(encoding="utf-8")
 
@@ -272,12 +281,16 @@ def test_ensure_soldr_source_refreshes_requested_ref(tmp_path, monkeypatch):
     monkeypatch.setattr(
         perf_local,
         "run",
-        lambda command, **_kwargs: commands.append(command) or subprocess.CompletedProcess(command, 0),
+        lambda command, **_kwargs: (
+            commands.append(command) or subprocess.CompletedProcess(command, 0)
+        ),
     )
     monkeypatch.setattr(
         perf_local.subprocess,
         "run",
-        lambda command, **_kwargs: subprocess.CompletedProcess(command, 0, stdout="def456\n"),
+        lambda command, **_kwargs: subprocess.CompletedProcess(
+            command, 0, stdout="def456\n"
+        ),
     )
     pin_calls = []
     monkeypatch.setattr(
@@ -288,7 +301,10 @@ def test_ensure_soldr_source_refreshes_requested_ref(tmp_path, monkeypatch):
     heads = iter(["abc123", "def456"])
     monkeypatch.setattr(perf_local, "git_head", lambda _repo: next(heads))
 
-    assert perf_local.ensure_soldr_source("fix/1651-portable-zccache-identity") == soldr_src
+    assert (
+        perf_local.ensure_soldr_source("fix/1651-portable-zccache-identity")
+        == soldr_src
+    )
     assert commands == [
         [
             "git",
@@ -314,12 +330,16 @@ def test_ensure_soldr_source_does_not_mutate_unchanged_checkout(tmp_path, monkey
     monkeypatch.setattr(
         perf_local,
         "run",
-        lambda command, **_kwargs: commands.append(command) or subprocess.CompletedProcess(command, 0),
+        lambda command, **_kwargs: (
+            commands.append(command) or subprocess.CompletedProcess(command, 0)
+        ),
     )
     monkeypatch.setattr(
         perf_local.subprocess,
         "run",
-        lambda command, **_kwargs: subprocess.CompletedProcess(command, 0, stdout="abc123\n"),
+        lambda command, **_kwargs: subprocess.CompletedProcess(
+            command, 0, stdout="abc123\n"
+        ),
     )
     pin_calls = []
     monkeypatch.setattr(
@@ -330,27 +350,44 @@ def test_ensure_soldr_source_does_not_mutate_unchanged_checkout(tmp_path, monkey
     monkeypatch.setattr(perf_local, "git_head", lambda _repo: "abc123")
 
     assert perf_local.ensure_soldr_source("main") == soldr_src
-    assert commands == [["git", "-C", str(soldr_src), "fetch", "--depth", "1", "origin", "main"]]
+    assert commands == [
+        ["git", "-C", str(soldr_src), "fetch", "--depth", "1", "origin", "main"]
+    ]
     assert pin_calls == [(soldr_src, {"initialize_submodules": False})]
 
 
 def test_soldr_builder_skips_when_all_inputs_match_stamp(tmp_path, monkeypatch):
-    layout = {
-        "soldr_src": tmp_path / "soldr-src",
-        "bin_soldr": tmp_path / "bin-soldr",
-        "results": tmp_path / "results",
-    }
-    layout["bin_soldr"].mkdir()
-    (layout["bin_soldr"] / "soldr").touch()
+    layout = PerfLayout(
+        soldr_src=tmp_path / "soldr-src",
+        bin_soldr=tmp_path / "bin-soldr",
+        results=tmp_path / "results",
+    )
+    layout.bin_soldr.mkdir()
+    (layout.bin_soldr / "soldr").touch()
     identity = {
         "schema_version": 1,
         "soldr_sha": "soldr-sha",
         "zccache_sha": "zccache-sha",
         "builder_image_id": "sha256:image",
     }
-    (layout["bin_soldr"] / "build-identity.json").write_text(json.dumps(identity))
-    monkeypatch.setattr(perf_local, "soldr_build_identity", lambda _layout: identity)
-    monkeypatch.setattr(perf_local, "run", lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("builder must be skipped")))
+    (layout.bin_soldr / "build-identity.json").write_text(json.dumps(identity))
+    monkeypatch.setattr(
+        perf_local,
+        "soldr_build_identity",
+        lambda _layout: perf_local.SoldrBuildIdentity(
+            schema_version=1,
+            soldr_sha="soldr-sha",
+            zccache_sha="zccache-sha",
+            builder_image_id="sha256:image",
+        ),
+    )
+    monkeypatch.setattr(
+        perf_local,
+        "run",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("builder must be skipped")
+        ),
+    )
 
     perf_local.run_soldr_builder(layout)
 
@@ -366,20 +403,51 @@ def test_threshold_manifest_is_authoritative_for_evaluation_and_rendering():
     assert perf_local.PERF_THRESHOLDS_PATH.is_file()
     assert perf_local.LOCAL_MIN_SPEEDUP == perf_local.PERF_THRESHOLDS["minimum_speedup"]
     assert perf_local.LOCAL_MAX_WARM_MS == perf_local.PERF_THRESHOLDS["maximum_warm_ms"]
-    assert perf_local.LOCAL_MAX_STAGED_OVERHEAD_MS_PER_PUBLICATION == (perf_local.PERF_THRESHOLDS["maximum_staged_overhead_ms_per_publication"])
+    assert (
+        perf_local.LOCAL_MAX_STAGED_OVERHEAD_MS_PER_PUBLICATION
+        == (perf_local.PERF_THRESHOLDS["maximum_staged_overhead_ms_per_publication"])
+    )
 
 
 def test_distribution_reports_repeatability_statistics():
     summary = perf_local._distribution([100, 110, 120, 130, 140])
 
-    assert summary == {
-        "count": 5,
-        "min_ms": 100,
-        "median_ms": 120,
-        "p95_ms": 140,
-        "mad_ms": 10,
-        "max_ms": 140,
+    assert summary == MillisecondDistribution(
+        count=5, min_ms=100, median_ms=120, p95_ms=140, mad_ms=10, max_ms=140
+    )
+
+
+def test_repeat_summary_keeps_its_published_format(tmp_path):
+    for number, warm in enumerate((10, 30), start=1):
+        sample_dir = tmp_path / f"sample-{number:02d}"
+        sample_dir.mkdir()
+        (sample_dir / "result.json").write_text(
+            json.dumps({"a_ms": 100, "b_ms": warm}), encoding="utf-8"
+        )
+    samples = [
+        perf_local.read_rollout_sample(path, Scenario.WORKTREE_SHARE)
+        for path in sorted(tmp_path.iterdir())
+    ]
+
+    perf_local._write_repeat_summary(
+        tmp_path, samples, Scenario.WORKTREE_SHARE, "medium"
+    )
+
+    cold = {"count": 2, "min_ms": 100, "median_ms": 100.0, "p95_ms": 100}
+    warm = {"count": 2, "min_ms": 10, "median_ms": 20.0, "p95_ms": 30}
+    expected = {
+        "schema_version": 1,
+        "fixture": "medium",
+        "scenario": "worktree-share",
+        "samples": ["sample-01", "sample-02"],
+        "distributions": {
+            "cold_ms": {**cold, "mad_ms": 0.0, "max_ms": 100},
+            "warm_ms": {**warm, "mad_ms": 10.0, "max_ms": 30},
+        },
     }
+    assert (tmp_path / "repeat-summary.json").read_text(encoding="utf-8") == (
+        json.dumps(expected, indent=2, sort_keys=True) + "\n"
+    )
 
 
 def test_fmt_ms_seconds_with_fraction():
@@ -504,8 +572,14 @@ def _write_scenario_results(
     (results_dir / "result.json").write_text(json.dumps(result))
 
     if cache_report is not None:
-        report_name = "b-cache-report.json" if scenario == "worktree-share" else "warm-cache-report.json"
-        (results_dir / report_name).write_text(json.dumps({"last_session": cache_report}))
+        report_name = (
+            "b-cache-report.json"
+            if scenario == "worktree-share"
+            else "warm-cache-report.json"
+        )
+        (results_dir / report_name).write_text(
+            json.dumps({"last_session": cache_report})
+        )
 
     return results_dir
 
@@ -530,7 +604,7 @@ def test_render_summary_pass_at_threshold(tmp_path, capsys):
             "unique_sources": 95,
         },
     )
-    rc = perf_local.render_summary(results_dir, "cold-tar-untar-warm", "medium")
+    rc = perf_local.render_summary(results_dir, Scenario.COLD_TAR_UNTAR_WARM, "medium")
     assert rc == 0
     out = capsys.readouterr().out
     assert "**PASS**" in out
@@ -558,7 +632,7 @@ def test_render_summary_fail_below_threshold(tmp_path, capsys):
             "unique_sources": 115,
         },
     )
-    rc = perf_local.render_summary(results_dir, "cold-tar-untar-warm", "medium")
+    rc = perf_local.render_summary(results_dir, Scenario.COLD_TAR_UNTAR_WARM, "medium")
     assert rc == 1
     out = capsys.readouterr().out
     assert "**FAIL**" in out
@@ -579,7 +653,7 @@ def test_render_summary_handles_missing_cache_report(tmp_path, capsys):
         warm_ms=10_000,  # 6.0x — well above threshold
         cache_report=None,
     )
-    rc = perf_local.render_summary(results_dir, "cold-tar-untar-warm", "medium")
+    rc = perf_local.render_summary(results_dir, Scenario.COLD_TAR_UNTAR_WARM, "medium")
     assert rc == 0
     out = capsys.readouterr().out
     assert "**PASS**" in out
@@ -609,7 +683,7 @@ def test_render_summary_handles_worktree_share_a_b_keys(tmp_path, capsys):
             "unique_sources": 40,
         },
     )
-    rc = perf_local.render_summary(results_dir, "worktree-share", "medium")
+    rc = perf_local.render_summary(results_dir, Scenario.WORKTREE_SHARE, "medium")
     assert rc == 0
     out = capsys.readouterr().out
     assert "**PASS**" in out
@@ -621,7 +695,7 @@ def test_render_summary_missing_result_json_fails(tmp_path, capsys):
     with a clear message."""
     results_dir = tmp_path / "broken"
     results_dir.mkdir()
-    rc = perf_local.render_summary(results_dir, "cold-tar-untar-warm", "medium")
+    rc = perf_local.render_summary(results_dir, Scenario.COLD_TAR_UNTAR_WARM, "medium")
     assert rc == 1
     out = capsys.readouterr().out
     assert "result.json missing" in out
@@ -636,7 +710,7 @@ def test_render_summary_bad_timing_fails(tmp_path, capsys):
         warm_ms=0,
         cache_report=None,
     )
-    rc = perf_local.render_summary(results_dir, "cold-tar-untar-warm", "medium")
+    rc = perf_local.render_summary(results_dir, Scenario.COLD_TAR_UNTAR_WARM, "medium")
     assert rc == 1
     out = capsys.readouterr().out
     assert "bad timing" in out
@@ -686,14 +760,21 @@ def _write_gated_results(tmp_path: Path, scenario: str = "cold-tar-untar-warm") 
     result_path.write_text(json.dumps(result))
     (results / "soldr-aborts-warm.jsonl").touch()
     (results / "soldr-daemon-fallbacks-warm.jsonl").touch()
-    (results / "cold-cache-report.json").write_text(json.dumps({"last_session": {"phase_profile": {"staged": staged}}}))
+    (results / "cold-cache-report.json").write_text(
+        json.dumps({"last_session": {"phase_profile": {"staged": staged}}})
+    )
     return results
 
 
 def test_rollout_evaluator_accepts_complete_local_cell(tmp_path):
     results = _write_gated_results(tmp_path)
 
-    assert perf_local.evaluate_rollout_result(results, "cold-tar-untar-warm", "medium") == []
+    assert (
+        perf_local.evaluate_rollout_result(
+            results, Scenario.COLD_TAR_UNTAR_WARM, "medium"
+        )
+        == []
+    )
 
 
 def test_rollout_evaluator_normalizes_staged_overhead_by_publication_count(tmp_path):
@@ -716,7 +797,7 @@ def test_rollout_evaluator_normalizes_staged_overhead_by_publication_count(tmp_p
         report_path.write_text(json.dumps(report))
         return perf_local.evaluate_rollout_result(
             results,
-            "cold-tar-untar-warm",
+            Scenario.COLD_TAR_UNTAR_WARM,
             "medium",
         )
 
@@ -739,11 +820,13 @@ def test_rollout_evaluator_rejects_per_publication_staged_regression(tmp_path):
 
     failures = perf_local.evaluate_rollout_result(
         results,
-        "cold-tar-untar-warm",
+        Scenario.COLD_TAR_UNTAR_WARM,
         "medium",
     )
 
-    assert ("staged miss overhead 850ms/publication exceeds " "750ms/publication for medium") in failures
+    assert (
+        "staged miss overhead 850ms/publication exceeds 750ms/publication for medium"
+    ) in failures
 
 
 def test_rollout_evaluator_rejects_missing_tier_and_staged_failure(tmp_path):
@@ -756,9 +839,25 @@ def test_rollout_evaluator_rejects_missing_tier_and_staged_failure(tmp_path):
     counters["publication_failure"] = 1
     report_path.write_text(json.dumps(report))
 
-    failures = perf_local.evaluate_rollout_result(results, "cold-tar-untar-warm", "medium")
+    failures = perf_local.evaluate_rollout_result(
+        results, Scenario.COLD_TAR_UNTAR_WARM, "medium"
+    )
     assert any("critical_failures=1" in failure for failure in failures)
     assert "warm build reported no materialization tier" in failures
+
+
+def test_rollout_evaluator_never_reads_a_malformed_counter_as_zero(tmp_path):
+    results = _write_gated_results(tmp_path)
+    report_path = results / "warm-cache-report.json"
+    report = json.loads(report_path.read_text())
+    counters = report["last_session"]["phase_profile"]["staged"]["counters"]
+    counters["publication_failure"] = "many"
+    report_path.write_text(json.dumps(report))
+
+    with pytest.raises(ValueError, match="publication_failure"):
+        perf_local.evaluate_rollout_result(
+            results, Scenario.COLD_TAR_UNTAR_WARM, "medium"
+        )
 
 
 def test_rollout_evaluator_rejects_local_warm_ceiling(tmp_path):
@@ -769,7 +868,9 @@ def test_rollout_evaluator_rejects_local_warm_ceiling(tmp_path):
     result["warm_ms"] = 10_001
     result_path.write_text(json.dumps(result))
 
-    failures = perf_local.evaluate_rollout_result(results, "touch-no-change", "medium")
+    failures = perf_local.evaluate_rollout_result(
+        results, Scenario.TOUCH_NO_CHANGE, "medium"
+    )
     assert "warm time 10001ms exceeds 10000ms" in failures
 
 
@@ -780,7 +881,9 @@ def test_rollout_evaluator_rejects_restore_miss(tmp_path):
     result["warm_misses"] = 1
     result_path.write_text(json.dumps(result))
 
-    failures = perf_local.evaluate_rollout_result(results, "restore-no-clean-warm", "sqlite-link")
+    failures = perf_local.evaluate_rollout_result(
+        results, Scenario.RESTORE_NO_CLEAN_WARM, "sqlite-link"
+    )
     assert "restore warm build had cache misses: 1" in failures
 
 
@@ -858,7 +961,7 @@ def test_render_summary_includes_phase_breakdown(tmp_path, capsys):
             "phase_profile": _phase_profile_with_writeoutput_dominant(),
         },
     )
-    rc = perf_local.render_summary(results_dir, "cold-tar-untar-warm", "medium")
+    rc = perf_local.render_summary(results_dir, Scenario.COLD_TAR_UNTAR_WARM, "medium")
     assert rc == 0
     out = capsys.readouterr().out
 
@@ -880,7 +983,11 @@ def test_render_summary_includes_phase_breakdown(tmp_path, capsys):
     # Sort order: the first phase-table row after the header must be the
     # largest total (compiler_exec at 900ms beats write_output at 312ms).
     breakdown = out.split("Phase breakdown", 1)[1]
-    first_data_row = next(line for line in breakdown.splitlines() if line.startswith("| ") and "Phase" not in line and "---" not in line)
+    first_data_row = next(
+        line
+        for line in breakdown.splitlines()
+        if line.startswith("| ") and "Phase" not in line and "---" not in line
+    )
     assert "compiler_exec" in first_data_row
 
 
@@ -905,7 +1012,7 @@ def test_render_summary_handles_absent_phase_profile(tmp_path, capsys):
             # No phase_profile key — emulating an old daemon report.
         },
     )
-    rc = perf_local.render_summary(results_dir, "cold-tar-untar-warm", "medium")
+    rc = perf_local.render_summary(results_dir, Scenario.COLD_TAR_UNTAR_WARM, "medium")
     assert rc == 0
     out = capsys.readouterr().out
     assert "**PASS**" in out
@@ -933,7 +1040,7 @@ def test_render_summary_skips_phase_breakdown_when_all_counts_zero(tmp_path, cap
             "phase_profile": empty_profile,
         },
     )
-    rc = perf_local.render_summary(results_dir, "cold-tar-untar-warm", "medium")
+    rc = perf_local.render_summary(results_dir, Scenario.COLD_TAR_UNTAR_WARM, "medium")
     assert rc == 0
     out = capsys.readouterr().out
     assert "Phase breakdown" not in out

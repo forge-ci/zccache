@@ -24,11 +24,8 @@ async fn canonicalize_watch_registration_batch(
 ) -> Vec<(NormalizedPath, NormalizedPath)> {
     kernal_api::async_engine::launch_blocking(move || {
         dirs.into_iter()
-            .filter_map(|dir| match dir.canonicalize() {
-                Ok(p) => Some((
-                    dir,
-                    crate::platform::fs::path::strip_verbatim_prefix(&p).into(),
-                )),
+            .filter_map(|dir| match NormalizedPath::canonicalize(&dir) {
+                Ok(p) => Some((dir, crate::platform::fs::path::strip_verbatim_prefix(&p))),
                 Err(e) => {
                     tracing::debug!("cannot canonicalize {}: {e}", dir.display());
                     None

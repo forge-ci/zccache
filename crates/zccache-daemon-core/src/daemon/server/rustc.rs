@@ -79,7 +79,12 @@ fn build_cc_compile_context(
         crate::compiler::CompilerFamily::Msvc => {
             crate::depgraph::msvc_args::parse_msvc_args(&compilation.original_args, cwd)
         }
-        _ => crate::depgraph::args::parse_gnu_args(&compilation.original_args, cwd),
+        crate::compiler::CompilerFamily::Gcc
+        | crate::compiler::CompilerFamily::Clang
+        | crate::compiler::CompilerFamily::Rustc
+        | crate::compiler::CompilerFamily::Rustfmt => {
+            crate::depgraph::args::parse_gnu_args(&compilation.original_args, cwd)
+        }
     };
     let dep_flags = parsed.dep_flags.clone();
     let mut ctx = CompileContext::from_parsed_args(parsed, compiler_hash);
@@ -100,7 +105,7 @@ fn build_cc_compile_context(
     let source_path = if compilation.source_file.is_absolute() {
         compilation.source_file.clone()
     } else {
-        cwd.join(&compilation.source_file).into()
+        NormalizedPath::new(cwd).join(&compilation.source_file)
     };
     ctx.source_file = source_path;
 
@@ -488,16 +493,16 @@ pub(super) fn parse_rustc_depinfo(content: &str, source_path: &Path, cwd: &Path)
     let source_canonical: NormalizedPath = if source_path.is_absolute() {
         source_path.into()
     } else {
-        cwd.join(source_path).into()
+        NormalizedPath::new(cwd).join(source_path)
     };
 
     let mut resolved = Vec::new();
     for dep in &deps {
         let dep_path = Path::new(dep);
         let abs = if dep_path.is_absolute() {
-            dep_path.to_path_buf()
+            NormalizedPath::new(dep_path)
         } else {
-            cwd.join(dep_path)
+            NormalizedPath::new(cwd).join(dep_path)
         };
         // Exclude the source file itself
         if abs == source_canonical {
@@ -505,7 +510,7 @@ pub(super) fn parse_rustc_depinfo(content: &str, source_path: &Path, cwd: &Path)
         }
         // Only include files that exist (skip phantom deps)
         if abs.exists() {
-            resolved.push(abs.into());
+            resolved.push(abs);
         }
     }
     resolved.sort();
@@ -518,12 +523,6 @@ pub(super) fn parse_rustc_depinfo(content: &str, source_path: &Path, cwd: &Path)
             has_computed: false,
         },
         env_dep_names,
-    }
-}
-
-pub(super) fn push_unique_output_path(paths: &mut Vec<NormalizedPath>, path: NormalizedPath) {
-    if !paths.iter().any(|existing| existing == &path) {
-        paths.push(path);
     }
 }
 
@@ -577,7 +576,7 @@ fn rustc_aux_output_path(
             .len();
         let syntax = match HostFamily::current() {
             HostFamily::Windows => crate::compiler::RustcPathSyntax::Windows,
-            _ => crate::compiler::RustcPathSyntax::Unix,
+            HostFamily::MacOs | HostFamily::Other => crate::compiler::RustcPathSyntax::Unix,
         };
         match crate::compiler::rustc_explicit_output_plan(
             &output.to_string_lossy(),
@@ -588,21 +587,19 @@ fn rustc_aux_output_path(
             false,
             syntax,
         ) {
-            crate::compiler::RustcOutputPlan::Explicit(path) => {
-                NormalizedPath::new(path).into_path_buf()
-            }
+            crate::compiler::RustcOutputPlan::Explicit(path) => NormalizedPath::new(path),
             crate::compiler::RustcOutputPlan::InDirectory {
                 directory,
                 filename,
-            } => Path::new(&directory).join(filename),
+            } => NormalizedPath::new(&directory).join(filename),
         }
     } else {
-        args.out_dir.as_deref().unwrap_or(cwd).join(filename)
+        NormalizedPath::new(args.out_dir.as_deref().unwrap_or(cwd)).join(filename)
     };
     Some(if path.is_absolute() {
-        path.into()
+        path
     } else {
-        cwd.join(path).into()
+        NormalizedPath::new(cwd).join(path)
     })
 }
 
@@ -613,33 +610,129 @@ pub(super) struct RustcOutputFile {
     pub(super) size: u64,
 }
 
-pub(super) fn rustc_expected_output_paths(
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::daemon::server) enum ExpectedRustcOutputKind {
+    Required,
+    OptionalSidecar,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::daemon::server) struct ExpectedRustcOutput {
+    pub(in crate::daemon::server) path: NormalizedPath,
+    pub(in crate::daemon::server) kind: ExpectedRustcOutputKind,
+}
+
+impl ExpectedRustcOutput {
+    pub(in crate::daemon::server) fn required(path: NormalizedPath) -> Self {
+        Self {
+            path,
+            kind: ExpectedRustcOutputKind::Required,
+        }
+    }
+
+    pub(in crate::daemon::server) fn optional_sidecar(path: NormalizedPath) -> Self {
+        Self {
+            path,
+            kind: ExpectedRustcOutputKind::OptionalSidecar,
+        }
+    }
+
+    pub(in crate::daemon::server) fn is_optional(&self) -> bool {
+        self.kind == ExpectedRustcOutputKind::OptionalSidecar
+    }
+}
+
+/// Whether a Dylint `<crate>@<toolchain>` library sidecar is required or
+/// optional for a `dylint-link` cdylib invocation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum DylintSidecarExpectation {
+    /// `dylint-link` is expected to write the `<crate>@<toolchain>` copy
+    /// (6.0.x, 6.6.0+, or 6.2.0 when `DYLINT_BUILDING_LIBRARIES` is unset/0 or
+    /// `DYLINT_LINK_ENABLE_COPY_LIBRARY` is enabled).
+    Required(NormalizedPath),
+    /// `DYLINT_BUILDING_LIBRARIES` is enabled without
+    /// `DYLINT_LINK_ENABLE_COPY_LIBRARY`: `dylint-link` 6.6.0+ unconditionally
+    /// writes the `<crate>@<toolchain>` copy whereas 6.2.0 skips it. Declaring
+    /// it as optional materializes and caches 6.6.0's copy while skipping
+    /// cleanly on `NotFound` for 6.2.0.
+    Optional(NormalizedPath),
+}
+
+#[cfg(test)]
+impl DylintSidecarExpectation {
+    pub(super) fn into_path(self) -> NormalizedPath {
+        match self {
+            Self::Required(path) | Self::Optional(path) => path,
+        }
+    }
+}
+
+/// Whether `path` names a `<crate>@<toolchain>` shared-library sidecar written
+/// by `dylint-link` (`.so` / `.dylib` / `.dll` with `@` separating crate and
+/// toolchain in the file stem).
+pub(in crate::daemon::server) fn is_dylint_toolchain_sidecar_path(path: &Path) -> bool {
+    let Some(ext) = path.extension().and_then(|ext| ext.to_str()) else {
+        return false;
+    };
+    if !(ext.eq_ignore_ascii_case("so")
+        || ext.eq_ignore_ascii_case("dylib")
+        || ext.eq_ignore_ascii_case("dll"))
+    {
+        return false;
+    }
+    path.file_stem()
+        .and_then(|stem| stem.to_str())
+        .and_then(|stem| stem.split_once('@'))
+        .is_some_and(|(crate_part, toolchain_part)| {
+            !crate_part.is_empty() && !toolchain_part.is_empty()
+        })
+}
+
+fn push_unique_expected_output(
+    outputs: &mut Vec<ExpectedRustcOutput>,
+    candidate: ExpectedRustcOutput,
+) {
+    if !outputs
+        .iter()
+        .any(|existing| existing.path == candidate.path)
+    {
+        outputs.push(candidate);
+    }
+}
+
+pub(super) fn rustc_expected_outputs(
     rustc_args: &crate::depgraph::RustcParsedArgs,
     primary_output_path: &Path,
     cwd: &Path,
     client_env: Option<&[(String, String)]>,
-) -> Vec<NormalizedPath> {
+) -> Vec<ExpectedRustcOutput> {
     let explicit_link = rustc_args
         .explicit_emit_paths
         .iter()
         .rev()
         .find(|(kind, _)| kind == "link")
         .map(|(_, path)| path.clone());
-    let mut paths = vec![explicit_link.unwrap_or_else(|| NormalizedPath::new(primary_output_path))];
+    let mut outputs = vec![ExpectedRustcOutput::required(
+        explicit_link.unwrap_or_else(|| NormalizedPath::new(primary_output_path)),
+    )];
     for kind in &rustc_args.emit_types {
         if let Some(path) = rustc_aux_output_path(rustc_args, kind, cwd) {
-            push_unique_output_path(&mut paths, path);
+            push_unique_expected_output(&mut outputs, ExpectedRustcOutput::required(path));
         }
     }
 
-    if let Some(sidecar) = dylint_library_sidecar_output_path(
+    if let Some(sidecar) = dylint_library_sidecar_expectation(
         rustc_args,
         primary_output_path,
         cwd,
         client_env,
         HostFamily::current(),
     ) {
-        push_unique_output_path(&mut paths, sidecar);
+        let expected = match sidecar {
+            DylintSidecarExpectation::Required(path) => ExpectedRustcOutput::required(path),
+            DylintSidecarExpectation::Optional(path) => ExpectedRustcOutput::optional_sidecar(path),
+        };
+        push_unique_expected_output(&mut outputs, expected);
     }
 
     // soldr#2148. Declaring it is what gets it redirected into the staging
@@ -655,7 +748,7 @@ pub(super) fn rustc_expected_output_paths(
     // filesystem and was naturally immune).
     if msvc_target_writes_pdb(rustc_args) {
         if let Some(pdb) = msvc_pdb_sidecar_output_path(primary_output_path) {
-            push_unique_output_path(&mut paths, pdb);
+            push_unique_expected_output(&mut outputs, ExpectedRustcOutput::optional_sidecar(pdb));
         }
     }
 
@@ -676,14 +769,26 @@ pub(super) fn rustc_expected_output_paths(
     // doc comment for the full naming-risk writeup.
 
     if let Some(dwp) = linux_packed_dwarf_sidecar_output_path(rustc_args, primary_output_path) {
-        push_unique_output_path(&mut paths, dwp);
+        push_unique_expected_output(&mut outputs, ExpectedRustcOutput::required(dwp));
     }
 
     if let Some(dsym) = apple_packed_dsym_sidecar_output_path(rustc_args, primary_output_path) {
-        push_unique_output_path(&mut paths, dsym);
+        push_unique_expected_output(&mut outputs, ExpectedRustcOutput::required(dsym));
     }
 
-    paths
+    outputs
+}
+
+pub(super) fn rustc_expected_output_paths(
+    rustc_args: &crate::depgraph::RustcParsedArgs,
+    primary_output_path: &Path,
+    cwd: &Path,
+    client_env: Option<&[(String, String)]>,
+) -> Vec<NormalizedPath> {
+    rustc_expected_outputs(rustc_args, primary_output_path, cwd, client_env)
+        .into_iter()
+        .map(|output| output.path)
+        .collect()
 }
 
 /// Host OS family, threaded explicitly through the Dylint sidecar-naming
@@ -755,21 +860,20 @@ fn dylint_link_skips_toolchain_copy(
 /// the Dylint output set, without which a replayed hit would leave dylint
 /// unable to load the library it just "built".
 ///
-/// zackees/soldr#3044: the output tree is not part of the decision. See
-/// [`is_dylint_cdylib_args`] — dylint builds lint cdylibs under
-/// `dylint/libraries` *and* under `dylint/tests/<lint>/target/...`, and the
-/// adjacency check rejected the latter. Because
-/// [`dylint_cdylib_has_complete_output_identity`] treats a `None` here as
-/// "identity incomplete", that rejection is what turned a tests-tree lint
-/// compile into `uncacheable_input` daemon-side even once the wrapper
-/// accepted it.
-fn dylint_library_sidecar_output_path(
+/// `dylint-link` 6.6.0 removed `DYLINT_BUILDING_LIBRARIES`,
+/// `DYLINT_LINK_ENABLE_COPY_LIBRARY`, and `CARGO_PKG_NAME` checks — it only
+/// reads `RUSTUP_TOOLCHAIN` + `CARGO_CRATE_NAME` and unconditionally writes
+/// the `@<toolchain>` copy. When `DYLINT_BUILDING_LIBRARIES` is enabled
+/// without `DYLINT_LINK_ENABLE_COPY_LIBRARY`, we return
+/// [`DylintSidecarExpectation::Optional`] so 6.6.0's copy is staged, cached,
+/// and replayed while 6.2.0's omission still skips cleanly on `NotFound`.
+fn dylint_library_sidecar_expectation(
     rustc_args: &crate::depgraph::RustcParsedArgs,
     primary_output_path: &Path,
     cwd: &Path,
     client_env: Option<&[(String, String)]>,
     host: HostFamily,
-) -> Option<NormalizedPath> {
+) -> Option<DylintSidecarExpectation> {
     if rustc_args.crate_types != ["cdylib"] {
         return None;
     }
@@ -778,16 +882,14 @@ fn dylint_library_sidecar_output_path(
         return None;
     }
     let env = client_env?;
-    if !dylint_link_writes_toolchain_copy(env) {
-        return None;
-    }
     let env_value = |name: &str| {
         env.iter()
             .find_map(|(key, value)| (key == name).then_some(value.as_str()))
     };
-    let package_name = env_value("CARGO_PKG_NAME")?.replace('-', "_");
     let crate_name = rustc_args.crate_name.as_deref()?;
-    if package_name != crate_name {
+    let matches_crate_name = env_value("CARGO_CRATE_NAME").is_some_and(|name| name == crate_name)
+        || env_value("CARGO_PKG_NAME").is_some_and(|name| name.replace('-', "_") == crate_name);
+    if !matches_crate_name {
         return None;
     }
     let toolchain = env_value("RUSTUP_TOOLCHAIN")?.trim();
@@ -814,7 +916,24 @@ fn dylint_library_sidecar_output_path(
         HostFamily::MacOs => format!("lib{crate_name}@{toolchain}.dylib"),
         HostFamily::Other => format!("lib{crate_name}@{toolchain}.so"),
     };
-    Some(sidecar_dir.join(sidecar_name).into())
+    let sidecar_path = NormalizedPath::new(sidecar_dir).join(sidecar_name);
+    if dylint_link_writes_toolchain_copy(env) {
+        Some(DylintSidecarExpectation::Required(sidecar_path))
+    } else {
+        Some(DylintSidecarExpectation::Optional(sidecar_path))
+    }
+}
+
+#[cfg(test)]
+fn dylint_library_sidecar_output_path(
+    rustc_args: &crate::depgraph::RustcParsedArgs,
+    primary_output_path: &Path,
+    cwd: &Path,
+    client_env: Option<&[(String, String)]>,
+    host: HostFamily,
+) -> Option<NormalizedPath> {
+    dylint_library_sidecar_expectation(rustc_args, primary_output_path, cwd, client_env, host)
+        .map(DylintSidecarExpectation::into_path)
 }
 
 /// `<primary>.pdb` beside a linked Windows image.
@@ -835,15 +954,7 @@ fn dylint_library_sidecar_output_path(
 /// `--target` decides directly; with no `--target`, the compile is
 /// host-native and only an MSVC host writes pdbs.
 pub(super) fn msvc_target_writes_pdb(rustc_args: &crate::depgraph::RustcParsedArgs) -> bool {
-    match rustc_args.target.as_deref() {
-        Some(triple) => triple.ends_with("-pc-windows-msvc"),
-        // Host-native compile: only a Windows host can be MSVC-hosted. This
-        // deliberately over-approximates (a windows-gnu host toolchain also
-        // returns true) because a declared-but-unproduced pdb is filtered at
-        // collection time (see the doc comment above), while host `cfg!` is
-        // not allowed outside approved adapters (enforce_platform_boundary).
-        None => crate::platform::host::is_windows(),
-    }
+    zccache_core::host::TargetTriple::from_optional(rustc_args.target.as_deref()).is_msvc
 }
 
 pub(super) fn msvc_pdb_sidecar_output_path(primary_output_path: &Path) -> Option<NormalizedPath> {
@@ -851,9 +962,7 @@ pub(super) fn msvc_pdb_sidecar_output_path(primary_output_path: &Path) -> Option
     if !extension.eq_ignore_ascii_case("exe") && !extension.eq_ignore_ascii_case("dll") {
         return None;
     }
-    Some(NormalizedPath::new(
-        primary_output_path.with_extension("pdb"),
-    ))
+    Some(NormalizedPath::new(primary_output_path).with_extension("pdb"))
 }
 
 /// `<primary>.lib` + `<primary>.exp` import-library pair beside a linked
@@ -918,10 +1027,8 @@ pub(super) fn msvc_dll_implib_sidecar_output_paths(
     if !extension.eq_ignore_ascii_case("dll") || !msvc_target_writes_pdb(rustc_args) {
         return None;
     }
-    let mut implib_name = primary_output_path.as_os_str().to_owned();
-    implib_name.push(".lib");
-    let implib_path = NormalizedPath::new(Path::new(&implib_name));
-    let exp_path = NormalizedPath::new(implib_path.with_extension("exp"));
+    let implib_path = NormalizedPath::new(primary_output_path).with_appended_os_str(".lib");
+    let exp_path = implib_path.with_extension("exp");
     Some([implib_path, exp_path])
 }
 
@@ -931,10 +1038,8 @@ pub(super) fn linux_packed_dwarf_sidecar_output_path(
     rustc_args: &crate::depgraph::RustcParsedArgs,
     primary_output_path: &Path,
 ) -> Option<NormalizedPath> {
-    let is_linux = match rustc_args.target.as_deref() {
-        Some(triple) => triple.split('-').any(|part| part == "linux"),
-        None => crate::platform::host::is_linux(),
-    };
+    let is_linux = zccache_core::host::TargetTriple::from_optional(rustc_args.target.as_deref()).os
+        == zccache_core::host::TargetOs::Linux;
     let links_image = rustc_args
         .crate_types
         .iter()
@@ -961,10 +1066,8 @@ pub(super) fn apple_packed_dsym_sidecar_output_path(
     rustc_args: &crate::depgraph::RustcParsedArgs,
     primary_output_path: &Path,
 ) -> Option<NormalizedPath> {
-    let is_apple = match rustc_args.target.as_deref() {
-        Some(triple) => triple.split('-').any(|part| part == "apple"),
-        None => crate::platform::host::is_macos(),
-    };
+    let is_apple = zccache_core::host::TargetTriple::from_optional(rustc_args.target.as_deref()).os
+        == zccache_core::host::TargetOs::MacOs;
     let links_image = rustc_args
         .crate_types
         .iter()
@@ -994,7 +1097,7 @@ pub(super) fn dylint_cdylib_has_complete_output_identity(
 ) -> bool {
     rustc_args.crate_types != ["cdylib"]
         || dylint_link_skips_toolchain_copy(rustc_args, client_env)
-        || dylint_library_sidecar_output_path(
+        || dylint_library_sidecar_expectation(
             rustc_args,
             primary_output_path,
             cwd,

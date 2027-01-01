@@ -35,7 +35,7 @@ pub(super) fn plugin_paths(args: &RustcParsedArgs, cwd: &Path) -> Vec<(usize, No
                 .or_else(|| flag.strip_prefix(SPLIT))?;
             value
                 .contains('.')
-                .then(|| (index, NormalizedPath::new(cwd.join(value))))
+                .then(|| (index, NormalizedPath::new(cwd).join(value)))
         })
         .collect()
 }

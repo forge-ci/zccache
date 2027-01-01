@@ -172,10 +172,14 @@ class FileWatcher:
         normalized_changed = _normalize_paths(changed)
         normalized_removed = _normalize_paths(removed)
         keep_changed = [
-            path for path in normalized_changed.paths if self._predicate_allows(path, "changed")
+            path
+            for path in normalized_changed.paths
+            if self._predicate_allows(path, "changed")
         ]
         keep_removed = [
-            path for path in normalized_removed.paths if self._predicate_allows(path, "removed")
+            path
+            for path in normalized_removed.paths
+            if self._predicate_allows(path, "removed")
         ]
         if not keep_changed and not keep_removed and not overflow:
             return None
@@ -222,7 +226,9 @@ class FileWatcher:
                 batch = self._native.poll_batch(timeout_ms)
                 if batch is None:
                     continue
-                event = self._event_from_batch(batch.changed, batch.removed, batch.overflow)
+                event = self._event_from_batch(
+                    batch.changed, batch.removed, batch.overflow
+                )
                 if event is None:
                     continue
                 self._queue.put(event)
@@ -322,7 +328,9 @@ class FileWatcherProcess:
 
 
 class DebouncedFileWatcherProcess:
-    def __init__(self, watcher: FileWatcherProcess, debounce_seconds: float = 0.2) -> None:
+    def __init__(
+        self, watcher: FileWatcherProcess, debounce_seconds: float = 0.2
+    ) -> None:
         self.watcher = watcher
         self.debounce_seconds = debounce_seconds
         self.last_event_time: float | None = None

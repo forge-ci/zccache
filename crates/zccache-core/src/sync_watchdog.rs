@@ -1,5 +1,4 @@
 //! Private bookkeeping for short critical sections, independent of async runtimes.
-use std::io::Write;
 use std::panic::Location;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, SyncSender};
@@ -12,11 +11,41 @@ enum Phase {
     Holding,
 }
 
+/// What a registered thread waits for or holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WaitKind {
+    Mutex,
+    RwLockRead,
+    RwLockWrite,
+    State,
+    StateBlocking,
+    RecvFor,
+    SendFor,
+    JoinFor,
+    FileLockFor,
+}
+
+impl std::fmt::Display for WaitKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Mutex => "Mutex",
+            Self::RwLockRead => "RwLock(read)",
+            Self::RwLockWrite => "RwLock(write)",
+            Self::State => "State",
+            Self::StateBlocking => "State(blocking)",
+            Self::RecvFor => "wait::recv_for",
+            Self::SendFor => "wait::send_for",
+            Self::JoinFor => "wait::join_for",
+            Self::FileLockFor => "wait::file_lock_for",
+        })
+    }
+}
+
 #[derive(Clone, Debug)]
 struct Entry {
     id: u64,
     owner: usize,
-    kind: &'static str,
+    kind: WaitKind,
     phase: Phase,
     site: &'static Location<'static>,
     thread: String,
@@ -55,6 +84,9 @@ pub(crate) fn warn_acquisition(site: &Location<'_>, bound: Duration) {
 }
 
 fn warn(sender: &SyncSender<Diagnostic>, text: String) {
+    // Seen here, before the one-slot queue that may drop a report.
+    #[cfg(test)]
+    observers().retain(|observer| observer.send(text.clone()).is_ok());
     let _ = sender.try_send(Diagnostic {
         text,
         complete: None,
@@ -86,31 +118,73 @@ fn reporter() -> &'static SyncSender<Diagnostic> {
                         Err(mpsc::RecvTimeoutError::Timeout) => continue,
                         Err(mpsc::RecvTimeoutError::Disconnected) => return,
                     };
-                    if diagnostic.complete.is_some() {
-                        let _ = crate::crash::write_watchdog_dump(&diagnostic.text);
-                    }
                     // Direct I/O survives libtest capture. Only this dedicated
                     // writer can block on the sink.
-                    let _ = std::io::stderr().write_all(diagnostic.text.as_bytes());
-                    if let Some(complete) = diagnostic.complete {
-                        let _ = complete.try_send(());
-                    }
+                    deliver(diagnostic, &mut std::io::stderr(), |text| {
+                        let _ = crate::crash::write_watchdog_dump(text);
+                    });
                 }
             });
         sender
     })
 }
 
+/// An acknowledged report is persisted first, then written, then confirmed.
+fn deliver(diagnostic: Diagnostic, sink: &mut dyn std::io::Write, persist: impl FnOnce(&str)) {
+    if diagnostic.complete.is_some() {
+        persist(&diagnostic.text);
+    }
+    let _ = sink.write_all(diagnostic.text.as_bytes());
+    if let Some(complete) = diagnostic.complete {
+        let _ = complete.try_send(());
+    }
+}
+
 #[cfg(test)]
-fn report_for(sender: &SyncSender<Diagnostic>, text: String, bound: Duration) -> bool {
-    let (complete, receiver) = mpsc::sync_channel(1);
-    sender
-        .try_send(Diagnostic {
-            text,
-            complete: Some(complete),
-        })
-        .is_ok()
-        && receiver.recv_timeout(bound).is_ok()
+fn observers() -> std::sync::MutexGuard<'static, Vec<mpsc::Sender<String>>> {
+    static OBSERVERS: Mutex<Vec<mpsc::Sender<String>>> = Mutex::new(Vec::new());
+    OBSERVERS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Make `owner`'s held lock overdue and return the monitor thread's report of
+/// it. Time is injected by backdating the registration, so nothing here
+/// depends on how fast the host is (zccache#2511).
+#[cfg(test)]
+pub(crate) fn report_of_overdue_holder<T: ?Sized>(owner: &T) -> String {
+    let (sender, reports) = mpsc::channel();
+    observers().push(sender);
+    let owner = std::ptr::from_ref(owner).cast::<()>() as usize;
+    with_entries(|entries| {
+        let held = entries
+            .iter_mut()
+            .find(|entry| entry.owner == owner && entry.phase == Phase::Holding)
+            .expect("the holder is registered");
+        held.since = held
+            .since
+            .checked_sub(held.limit)
+            .expect("the host has been up longer than one hold budget");
+        held.reported = false;
+    });
+    let ours = format!("owner={owner:#x} ");
+    loop {
+        // Only a hang guard: reached when no report ever comes.
+        let text = crate::wait::recv_for(&reports, Duration::from_secs(60))
+            .expect("the watchdog never reported the overdue holder");
+        // A report lists every lock, so another test's holder can trigger one
+        // that names ours before ours was found overdue: check our own line.
+        let overdue = |line: &str| {
+            let field = |name: &str| {
+                line.split_whitespace()
+                    .find_map(|word| word.strip_prefix(name)?.parse::<u128>().ok())
+            };
+            line.contains("Holding")
+                && line.contains(&ours)
+                && field("age_ns=") >= field("budget_ns=")
+        };
+        if text.contains("lock hold exceeded") && text.lines().any(overdue) {
+            return text;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -126,7 +200,7 @@ pub(crate) struct Ticket(u64);
 impl Ticket {
     pub(crate) fn waiting<T: ?Sized>(
         owner: &T,
-        kind: &'static str,
+        kind: WaitKind,
         site: &'static Location<'static>,
     ) -> Self {
         Self::waiting_with_limit(owner, kind, site, super::sync::STATE_TIMEOUT)
@@ -134,7 +208,7 @@ impl Ticket {
 
     pub(crate) fn waiting_with_limit<T: ?Sized>(
         owner: &T,
-        kind: &'static str,
+        kind: WaitKind,
         site: &'static Location<'static>,
         limit: Duration,
     ) -> Self {

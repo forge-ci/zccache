@@ -34,6 +34,11 @@ Split into focused submodules (file-size discipline: every source file < 1,000 L
   request-scoped `--test` harness admission policy (explicit option, then the
   request's forwarded `ZCCACHE_CACHE_TEST_BINS`, then the process default) and
   `MAX_ADMITTED_TEST_HARNESS_BYTES`.
+- **`retired_store.rs`** - The daemon's sweep of older `v<VERSION>` stores
+  (#1659); tests in `retired_store_tests.rs`.
+- **`store_reclaim.rs`** - Checked deletion shared by that sweep and
+  `zccache clear` (#2509): writer locks, the `fetch/` use marker, rename aside,
+  check again, delete; tests in `store_reclaim_tests.rs`.
 - **`cleanup.rs`** - Legacy / stale temp-state cleanup
   (`cleanup_legacy_temp_root_state`, `cleanup_stale_depfile_dirs`).
 - **`tests.rs`** - Unit tests for all of the above (kept here because they

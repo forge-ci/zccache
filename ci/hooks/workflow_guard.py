@@ -50,9 +50,20 @@ def _relative(path: str, root: Path) -> str | None:
 def dirty_watched_paths(root: Path) -> list[str]:
     """Watched paths modified or untracked relative to HEAD."""
     result = subprocess.run(
-        ["git", "-C", str(root), "status", "--porcelain", "--", *WATCHED_PREFIXES, *WATCHED_FILES],
+        [
+            "git",
+            "-C",
+            str(root),
+            "status",
+            "--porcelain",
+            "--",
+            *WATCHED_PREFIXES,
+            *WATCHED_FILES,
+        ],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
     )
     if result.returncode != 0:
@@ -89,10 +100,15 @@ def main(stdin: str, root: Path = ROOT) -> int:
     errors = run_guard(root)
     if not errors:
         return 0
-    print("setup-soldr cache-footprint guard failed (ci/check_cache_footprint.py):", file=sys.stderr)
+    print(
+        "setup-soldr cache-footprint guard failed (ci/check_cache_footprint.py):",
+        file=sys.stderr,
+    )
     for error in errors:
         print(f"  error: {error}", file=sys.stderr)
-    print("Fix the workflow before reporting the change as done (#1760).", file=sys.stderr)
+    print(
+        "Fix the workflow before reporting the change as done (#1760).", file=sys.stderr
+    )
     return 2
 
 

@@ -113,39 +113,39 @@ fn derived_staged_side_outputs(
             cwd.join(&compilation.output_file)
         };
         if split_dwarf {
-            outputs.insert(object.as_path().with_extension("dwo").into());
+            outputs.insert(object.with_extension("dwo"));
         }
         if default_depfiles {
-            outputs.insert(object.as_path().with_extension("d").into());
+            outputs.insert(object.with_extension("d"));
         }
         if stack_usage {
-            outputs.insert(object.as_path().with_extension("su").into());
+            outputs.insert(object.with_extension("su"));
         }
         if coverage {
-            outputs.insert(object.as_path().with_extension("gcno").into());
+            outputs.insert(object.with_extension("gcno"));
         }
         if time_trace {
-            outputs.insert(object.as_path().with_extension("json").into());
+            outputs.insert(object.with_extension("json"));
         }
         if callgraph {
-            outputs.insert(object.as_path().with_extension("ci").into());
+            outputs.insert(object.with_extension("ci"));
         }
         if optimization_record {
-            outputs.insert(object.as_path().with_extension("opt.yaml").into());
+            outputs.insert(object.with_extension("opt.yaml"));
         }
         if sarif {
-            outputs.insert(source.as_path().with_extension("sarif").into());
+            outputs.insert(source.with_extension("sarif"));
         }
         if default_doc {
-            outputs.insert(source.as_path().with_extension("xdc").into());
+            outputs.insert(source.with_extension("xdc"));
         }
         if default_assembly_listing {
-            outputs.insert(object.as_path().with_extension("asm").into());
+            outputs.insert(object.with_extension("asm"));
         }
         if creates_pch && !explicit_pch {
-            outputs.insert(source.as_path().with_extension("pch").into());
+            outputs.insert(source.with_extension("pch"));
             if let Some(name) = source.file_stem() {
-                outputs.insert(cwd.join(Path::new(name).with_extension("pch")));
+                outputs.insert(cwd.join(NormalizedPath::new(name).with_extension("pch")));
             }
         }
         if save_temps {
@@ -158,9 +158,9 @@ fn derived_staged_side_outputs(
                 "ii"
             };
             for extension in [preprocessed, "s"] {
-                outputs.insert(object.as_path().with_extension(extension).into());
+                outputs.insert(object.with_extension(extension));
                 if let Some(name) = source.file_stem() {
-                    outputs.insert(cwd.join(Path::new(name).with_extension(extension)));
+                    outputs.insert(cwd.join(NormalizedPath::new(name).with_extension(extension)));
                 }
             }
         }

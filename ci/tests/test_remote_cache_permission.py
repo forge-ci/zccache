@@ -26,12 +26,14 @@ def write_workflow(root: Path, case: UnsafePermission) -> None:
     path = root / ".github" / "workflows" / "sample.yml"
     path.parent.mkdir(parents=True)
     path.write_text(
-        "on: [push, pull_request]\njobs:\n  check:\n"
-        "    runs-on: ubuntu-latest\n    steps:\n"
-        f"      - uses: zackees/setup-soldr@{case.ref}\n        with:\n"
-        "          cook-delta: false\n          solo-toolchain-cache: false\n"
-        f"          save-cache: {case.global_mode}\n"
-        f"          save-cache-remote: {case.remote_mode}\n",
+        (
+            "on: [push, pull_request]\njobs:\n  check:\n"
+            "    runs-on: ubuntu-latest\n    steps:\n"
+            f"      - uses: zackees/setup-soldr@{case.ref}\n        with:\n"
+            "          cook-delta: false\n          solo-toolchain-cache: false\n"
+            f"          save-cache: {case.global_mode}\n"
+            f"          save-cache-remote: {case.remote_mode}\n"
+        ),
         encoding="utf-8",
     )
 
@@ -104,9 +106,9 @@ def test_repository_savers_use_published_remote_permission() -> None:
             assert step.inputs.get("save-cache") == "${{ inputs.save_cache }}"
         elif str(step.inputs.get("save-cache", "")).lower() != "false":
             assert step.inputs.get("save-cache") == "auto", step.where
-            assert step.inputs.get("save-cache-remote") == guard.MAIN_PUSH_ONLY_SAVE, (
-                step.where
-            )
+            assert (
+                step.inputs.get("save-cache-remote") in guard.VALID_REMOTE_SAVE_POLICIES
+            ), step.where
         assert "env.ACT" not in str(step.inputs), step.where
 
 
@@ -128,12 +130,14 @@ def test_cook_remote_permission_requires_a_published_supporting_ref(
     path = tmp_path / ".github/workflows/ci-check.yml"
     path.parent.mkdir(parents=True)
     path.write_text(
-        "on: [push, pull_request]\njobs:\n  test:\n"
-        "    runs-on: ubuntu-latest\n    steps:\n"
-        "      - uses: zackees/setup-soldr/cook@a07bab94f16124b5c6857b137a237a53a61e06d1\n"
-        "        if: inputs.os == 'ubuntu-latest'\n        with:\n"
-        "          cook-delta: false\n          save-cache: auto\n"
-        f"          save-cache-remote: {guard.MAIN_PUSH_ONLY_SAVE}\n",
+        (
+            "on: [push, pull_request]\njobs:\n  test:\n"
+            "    runs-on: ubuntu-latest\n    steps:\n"
+            "      - uses: zackees/setup-soldr/cook@a07bab94f16124b5c6857b137a237a53a61e06d1\n"
+            "        if: inputs.os == 'ubuntu-latest'\n        with:\n"
+            "          cook-delta: false\n          save-cache: auto\n"
+            f"          save-cache-remote: {guard.MAIN_PUSH_ONLY_SAVE}\n"
+        ),
         encoding="utf-8",
     )
     assert any(

@@ -137,6 +137,10 @@ impl Candidate {
         if *digest != self.digest.2 {
             return Ok(());
         }
+        #[expect(
+            clippy::expect_used,
+            reason = "bucket entries are joined onto the store root"
+        )]
         let parent = self
             .entry
             .as_path()
@@ -144,13 +148,14 @@ impl Candidate {
             .expect("shared bucket has a parent");
         fs::create_dir_all(parent)?;
         let scratch = tempfile::tempdir_in(parent)?;
-        let file = scratch.path().join("payload");
+        let file = NormalizedPath::new(scratch.path()).join("payload");
         clone_staged_payload(source, &file)?;
         fs::rename(file, self.entry.as_path())
     }
 }
 
-#[cfg(all(test, feature = "test-support"))]
+#[cfg(test)]
+#[cfg(feature = "test-support")]
 mod tests {
     use super::super::publish::persist_staged_generation;
     use super::*;

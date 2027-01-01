@@ -13,6 +13,15 @@
 //!   * Per-stage progress markers
 //!   * Orphan zccache-daemon reaper at startup
 
+#![cfg_attr(
+    test,
+    allow(
+        clippy::wildcard_enum_match_arm,
+        clippy::match_wildcard_for_single_variants,
+        reason = "a wildcard in a test panics on an unexpected variant, so it cannot hide one"
+    )
+)]
+
 use std::env;
 use std::fs;
 use std::path::Path;
@@ -27,19 +36,20 @@ fn project_root() -> NormalizedPath {
         clippy::expect_used,
         reason = "ci helper bootstrap: cannot perform any CI operation without a working directory; no useful recovery path"
     )]
-    let current = env::current_dir().expect("cannot determine working directory");
-    let mut dir = current.as_path();
+    let current = NormalizedPath::current_dir().expect("cannot determine working directory");
+    let mut dir = current.clone();
     loop {
-        if dir.join("Cargo.toml").exists() {
-            if let Ok(content) = fs::read_to_string(dir.join("Cargo.toml")) {
+        let cargo_toml = dir.join("Cargo.toml");
+        if cargo_toml.exists() {
+            if let Ok(content) = fs::read_to_string(&cargo_toml) {
                 if content.contains("[workspace]") {
-                    return dir.into();
+                    return dir;
                 }
             }
         }
-        dir = match dir.parent() {
+        dir = match dir.parent_normalized() {
             Some(p) => p,
-            None => return current.into(),
+            None => return current,
         };
     }
 }
@@ -63,16 +73,21 @@ fn current_fingerprint(root: &Path) -> Option<String> {
     Some(format!("{:x}", md5::compute(stdout.as_bytes())))
 }
 
-fn session_fingerprint(root: &Path) -> Option<String> {
+#[derive(serde::Deserialize)]
+struct SessionFingerprintFile {
+    fingerprint: String,
+}
+
+fn session_fingerprint(root: &NormalizedPath) -> Option<String> {
     let path = root.join(".cache").join("session_fingerprint.json");
     let content = fs::read_to_string(path).ok()?;
-    let v: serde_json::Value = serde_json::from_str(&content).ok()?;
-    v.get("fingerprint")?.as_str().map(String::from)
+    let parsed: SessionFingerprintFile = serde_json::from_str(&content).ok()?;
+    Some(parsed.fingerprint)
 }
 
 /// Returns `Skip` when repo is totally clean, `QuickCheck` when dirty files
 /// exist but haven't changed this session, or `Full` when new changes detected.
-fn check_level(root: &Path) -> CheckLevel {
+fn check_level(root: &NormalizedPath) -> CheckLevel {
     match current_fingerprint(root) {
         None => CheckLevel::Skip, // repo is clean
         Some(current) => match session_fingerprint(root) {
@@ -99,30 +114,30 @@ enum CheckLevel {
 
 /// Prefer the repo-local rustup installation so spawned cargo/rustc calls use
 /// the pinned workspace toolchain. Fall back to the user home for compatibility.
-fn activate_rustup_toolchain(root: &Path) {
+fn activate_rustup_toolchain(root: &NormalizedPath) {
     let project_cargo_home = root.join(".cargo");
     let project_rustup_home = root.join(".rustup");
     EnvKey::CargoHome.set_var(&project_cargo_home);
     EnvKey::RustupHome.set_var(&project_rustup_home);
 
-    let mut candidates: Vec<NormalizedPath> =
-        vec![NormalizedPath::new(project_cargo_home.join("bin"))];
-    if let Some(home) = if kernal_api::platform::host::target_is_windows() {
-        EnvKey::Userprofile.var().ok()
-    } else {
-        EnvKey::Home.var().ok()
+    let mut candidates: Vec<NormalizedPath> = vec![project_cargo_home.join("bin")];
+    let host_os = zccache::core::host::TargetTriple::for_host().os;
+    if let Some(home) = match host_os {
+        zccache::core::host::TargetOs::Windows => EnvKey::Userprofile.var().ok(),
+        zccache::core::host::TargetOs::MacOs
+        | zccache::core::host::TargetOs::Linux
+        | zccache::core::host::TargetOs::Other => EnvKey::Home.var().ok(),
     } {
-        candidates.push(NormalizedPath::new(
-            Path::new(&home).join(".cargo").join("bin"),
-        ));
+        candidates.push(NormalizedPath::new(&home).join(".cargo").join("bin"));
     }
 
     for cargo_bin in candidates {
         if cargo_bin.is_dir() {
-            let sep = if kernal_api::platform::host::target_is_windows() {
-                ";"
-            } else {
-                ":"
+            let sep = match host_os {
+                zccache::core::host::TargetOs::Windows => ";",
+                zccache::core::host::TargetOs::MacOs
+                | zccache::core::host::TargetOs::Linux
+                | zccache::core::host::TargetOs::Other => ":",
             };
             let current = EnvKey::Path.var().unwrap_or_default();
             EnvKey::Path.set_var(format!("{}{sep}{current}", cargo_bin.display()));
@@ -237,7 +252,7 @@ fn main() -> ExitCode {
     // Cross-compile check: on Windows, verify code also compiles for Linux.
     // Catches #[cfg(windows)]-gated code called from cross-platform tests/code,
     // which local-only clippy/check cannot detect.
-    if kernal_api::platform::host::target_is_windows() {
+    if zccache::core::host::TargetTriple::for_host().os == zccache::core::host::TargetOs::Windows {
         let target = "x86_64-unknown-linux-musl";
         if is_target_installed(target) {
             let mut xcheck_cmd = build_cmd(

@@ -227,7 +227,7 @@ async fn spawn_with_slot(
 /// Issue #952: RAII guard for the single-flight spawn slot. Removes the
 /// slot file on drop so the next cold start can win a fresh slot.
 pub(crate) struct SpawnSlotGuard {
-    path: std::path::PathBuf,
+    path: NormalizedPath,
 }
 
 impl Drop for SpawnSlotGuard {
@@ -259,7 +259,7 @@ impl SpawnSlotGuard {
 /// count, so a crashed winner cannot extend anyone's wait.
 pub(crate) fn spawn_slot_in_flight(endpoint: &str) -> bool {
     let lock_path = crate::ipc::lock_file_path_for(endpoint);
-    let slot_path = std::path::PathBuf::from(format!("{}.spawn", lock_path.display()));
+    let slot_path = NormalizedPath::new(format!("{}.spawn", lock_path.display()));
     std::fs::metadata(slot_path)
         .and_then(|metadata| metadata.modified())
         .ok()
@@ -278,7 +278,7 @@ pub(crate) fn spawn_slot_in_flight(endpoint: &str) -> bool {
 /// worst case is the pre-#952 thundering herd, never a lost spawn.
 pub(crate) fn acquire_spawn_slot(endpoint: &str) -> Option<SpawnSlotGuard> {
     let lock_path = crate::ipc::lock_file_path_for(endpoint);
-    let slot_path = std::path::PathBuf::from(format!("{}.spawn", lock_path.display()));
+    let slot_path = NormalizedPath::new(format!("{}.spawn", lock_path.display()));
     acquire_spawn_slot_at(slot_path, SPAWN_SLOT_STALE)
 }
 
@@ -286,7 +286,7 @@ pub(crate) fn acquire_spawn_slot(endpoint: &str) -> Option<SpawnSlotGuard> {
 /// arbitration logic is unit-testable without touching the process-
 /// global endpoint/lockfile config.
 fn acquire_spawn_slot_at(
-    slot_path: std::path::PathBuf,
+    slot_path: NormalizedPath,
     stale_after: std::time::Duration,
 ) -> Option<SpawnSlotGuard> {
     if let Some(parent) = slot_path.parent() {
@@ -318,7 +318,7 @@ fn acquire_spawn_slot_at(
             // Unexpected fs error: fail open (spawn without a guard).
             Err(_) => {
                 return Some(SpawnSlotGuard {
-                    path: std::path::PathBuf::new(),
+                    path: NormalizedPath::default(),
                 });
             }
         }
@@ -771,6 +771,9 @@ pub async fn ensure_daemon(endpoint: &str) -> Result<(), String> {
             super::recovery::clear_breaker(endpoint);
             Ok(())
         }
+        // #2577: a host without a deployable `zccache` says nothing about the
+        // daemon, so it must not open the breaker the CLI shares with it.
+        Err(reason) if daemon_source::daemon_source().is_err() => Err(reason),
         Err(reason) => unreachable::settle_failed_recovery(endpoint, reason).await,
     }
 }
@@ -784,7 +787,12 @@ async fn ensure_daemon_ladder(endpoint: &str) -> Result<(), String> {
     if crate::core::config::daemon_spawn_disabled() {
         return match check_daemon_version(endpoint).await {
             VersionCheck::Ok | VersionCheck::DaemonNewer => Ok(()),
-            _ => Err(crate::core::config::no_spawn_error("zccache-daemon")),
+            VersionCheck::Unreachable
+            | VersionCheck::DaemonOlder { .. }
+            | VersionCheck::CommError
+            | VersionCheck::ClientConfigError(_) => {
+                Err(crate::core::config::no_spawn_error("zccache-daemon"))
+            }
         };
     }
     // #1161: capture *before* probing. This names the instance we are about
@@ -842,8 +850,10 @@ async fn ensure_daemon_ladder(endpoint: &str) -> Result<(), String> {
     spawn_and_wait(endpoint, crate::core::lifecycle::REASON_INITIAL_START, None).await
 }
 
+mod daemon_source;
 mod deploy;
 mod unreachable;
+pub use daemon_source::register_host_script_dirs;
 #[allow(deprecated)]
 pub use deploy::gc_daemon_spawn_logs;
 pub use deploy::{

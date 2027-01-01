@@ -8,9 +8,9 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import tomllib
 from pathlib import Path
 
-import tomllib
 from ci import typed_env as _env
 
 MAX_SDIST_BYTES = 20 * 1024 * 1024
@@ -34,7 +34,10 @@ def check_sdist(archive: Path) -> int:
             if not member.isfile() or Path(member.name).name != "Cargo.toml":
                 continue
             manifest = Path(*Path(member.name).parts[1:])
-            with stream.extractfile(member) as source:
+            extracted = stream.extractfile(member)
+            if extracted is None:
+                continue
+            with extracted as source:
                 data = tomllib.loads(source.read().decode())
             for bench in data.get("bench", []):
                 path = manifest.parent / bench.get(

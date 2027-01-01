@@ -258,7 +258,7 @@ pub fn sibling_floor_above(path: &Path, base: FileTime) -> std::io::Result<Optio
     };
     let mut max_mtime = base;
     for entry in std::fs::read_dir(parent)?.flatten() {
-        let p = entry.path();
+        let p = crate::NormalizedPath::from_dir_entry(&entry);
         // Skip self: comparing against our own mtime is a no-op but
         // would waste a stat.
         if p == path {

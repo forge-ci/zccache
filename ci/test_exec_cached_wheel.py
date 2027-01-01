@@ -6,6 +6,7 @@ installing the wheel assembled from that platform's native artifacts.
 
 from __future__ import annotations
 
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -13,13 +14,12 @@ import threading
 import uuid
 from pathlib import Path
 
-import sys
-
-if not __package__:
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
-from ci import typed_env as _env
-from ci.env_keys import EnvKey
+try:
+    from ci import typed_env as _env
+    from ci.env_keys import EnvKey
+except ImportError:
+    import typed_env as _env
+    from env_keys import EnvKey
 
 
 def _dump_daemon_logs() -> None:
@@ -40,10 +40,12 @@ def _run(binary: str, *args: str) -> subprocess.CompletedProcess[str]:
         check=False,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=30,
     )
     if result.returncode != 0:
-        print(f"zccache {' '.join(args)} exited {result.returncode}", flush=True)
+        print(f"zccache {shlex.join(args)} exited {result.returncode}", flush=True)
         print(f"----- stdout -----\n{result.stdout}", flush=True)
         print(f"----- stderr -----\n{result.stderr}", flush=True)
         _dump_daemon_logs()
@@ -110,16 +112,25 @@ def main() -> None:
                         parallel_runner,
                     )
                     parallel_results.append(result)
-                except BaseException as error:  # retain thread failures for the main thread
+                except KeyboardInterrupt:
+                    raise
+                except (
+                    BaseException
+                ) as error:  # retain thread failures for the main thread
                     parallel_errors.append(error)
 
-            threads = [threading.Thread(target=parallel_call, args=(index,)) for index in range(2)]
+            threads = [
+                threading.Thread(target=parallel_call, args=(index,))
+                for index in range(2)
+            ]
             for thread in threads:
                 thread.start()
             for thread in threads:
                 thread.join(timeout=15)
             assert not parallel_errors, parallel_errors
-            assert all(not thread.is_alive() for thread in threads), "parallel calls deadlocked"
+            assert all(not thread.is_alive() for thread in threads), (
+                "parallel calls deadlocked"
+            )
             assert sorted(parallel_results) == [b"parallel-0", b"parallel-1"]
 
             class RunnerFailure(Exception):
@@ -170,6 +181,8 @@ def main() -> None:
                 check=False,
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=30,
             )
 

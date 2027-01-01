@@ -493,7 +493,7 @@ fn build_config(
     include_globs: &[String],
     excluded_patterns: &[String],
 ) -> std::io::Result<ScanConfig> {
-    let root = NormalizedPath::new(root.canonicalize()?);
+    let root = NormalizedPath::canonicalize(root)?;
 
     let include_folders = if include_folders.is_empty() {
         vec![root.clone()]
@@ -502,13 +502,11 @@ fn build_config(
             .iter()
             .map(|folder| {
                 let absolute = if folder.is_absolute() {
-                    folder.clone().into_path_buf()
+                    folder.clone()
                 } else {
-                    root.join(folder).into_path_buf()
+                    root.join(folder)
                 };
-                Ok(NormalizedPath::new(
-                    absolute.canonicalize().unwrap_or(absolute),
-                ))
+                Ok(NormalizedPath::canonicalize(&absolute).unwrap_or(absolute))
             })
             .collect::<std::io::Result<Vec<_>>>()?
     };
@@ -591,19 +589,23 @@ fn scan_snapshot(
         let exclude_names = config.excluded_names.clone();
         let exclude_globs = config.exclude_globs.clone();
 
-        let walker = kernal_api::platform::fs::DirectoryWalk::new(base.to_path_buf())
+        let include_directory = move |directory: &Path| {
+            if let Some(name) = directory.file_name().and_then(|name| name.to_str()) {
+                if exclude_names.contains(name) {
+                    return false;
+                }
+            }
+            !exclude_globs.is_match(rel_string(&root, directory))
+        };
+        // DirectoryWalk applies its pruning predicate only to descendants.
+        if !include_directory(base) {
+            continue;
+        }
+        let walker = NormalizedPath::directory_walk(base)
             .follow_symbolic_links(false)
             .include_hidden_entries(true)
             .parallelism(parallelism)
-            .prune_directories(move |directory| {
-                if let Some(name) = directory.file_name().and_then(|name| name.to_str()) {
-                    if exclude_names.contains(name) {
-                        return false;
-                    }
-                }
-                let rel = rel_string(&root, directory);
-                !exclude_globs.is_match(&rel)
-            });
+            .prune_directories(include_directory);
 
         // Step 1: collect the candidate file paths from the (already-parallel)
         // traversal. Applying the include/exclude globs here is cheap (string

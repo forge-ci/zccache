@@ -43,12 +43,36 @@ zccache = ["py.typed"]
 "zccache.fingerprint" = ["py.typed"]
 "zccache.watcher" = ["py.typed"]
 
-[tool.basedpyright]
-include = ["ci/benchmark_metrics.py"]
-typeCheckingMode = "strict"
+[tool.pyrighter]
+typeCheckingMode = "basic"
+pythonVersion = "3.13"
+reportMatchNotExhaustive = "error"
+reportUnnecessaryComparison = "error"
+reportUnnecessaryContains = "error"
+reportImplicitStringConcatenation = "error"
+reportMissingModuleSource = "none"
+include = ["ci", "python/zccache"]
+exclude = [
+    "target",
+    ".venv",
+    ".git",
+    "**/__pycache__",
+    "**/node_modules",
+    "**/__editable__.*",
+]
+extraPaths = ["python"]
+executionEnvironments = [
+    { root = "python/zccache", pythonVersion = "3.10" },
+]
 
 [tool.ruff]
-include = ["ci/benchmark_metrics.py"]
+target-version = "py310"
+line-length = 88
+include = ["ci/**/*.py", "python/zccache/**/*.py"]
+extend-exclude = ["target", ".venv", "__pycache__"]
 
 [tool.ruff.lint]
-select = ["I"]
+select = ["E4", "E7", "E9", "F", "I"]
+
+[tool.ruff.lint.isort]
+extra-standard-library = ["tomllib"]

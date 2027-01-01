@@ -13,8 +13,8 @@ pub(in crate::daemon::server) fn detach_clear_artifact_paths_for(
     let _guard = StagedReadGuard::acquire_for(artifact_dir, bound)?;
     let mut children = super::immediate_children::ImmediateChildren::open_for(artifact_dir, bound)?;
     while let Some(entry) = children.next_entry()? {
-        let path = entry.path();
-        if path == root.as_path() {
+        let path = NormalizedPath::from_dir_entry(&entry);
+        if path == root {
             continue;
         }
         let metadata = fs::symlink_metadata(&path)?;
@@ -37,7 +37,8 @@ pub(in crate::daemon::server) fn detach_clear_artifact_paths_for(
     }
     // Preserve the prior exact meson-cache location beneath this daemon store.
     if let Some(parent) = artifact_dir.parent() {
-        detached.detach_cache_child(parent, &parent.join("meson-configure"))?;
+        detached
+            .detach_cache_child(parent, &NormalizedPath::new(parent).join("meson-configure"))?;
     }
     Ok(detached)
 }

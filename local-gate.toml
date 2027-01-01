@@ -3,35 +3,35 @@
 #
 # Optional client-side accelerator before pushing from a clean committed tree:
 #
-#   ./push   (prooft --push: runs `soldr lint` via ci/push_gate.py + py-static)
+#   ./push   (prooft --push: runs `soldr lint` via lint + py-static)
 #
 # Plain `git push` and GitHub Web UI edits are always accepted (mode = "shadow",
 # GATE-003): unattested PRs run the single `ci.yml:lint` job (`soldr lint`) on
 # warm Dell runners; validly attested PRs skip `ci.yml:lint` in ~5 s.
 [gate]
-run = ["uv", "run", "--no-project", "--python", "3.13", "python", "ci/local_gate.py"]
+run = ["soldr", "lint", "--check", "--skip", "py-policy"]
 mirrors = []
 setup-steps = ["actions/checkout", "astral-sh/setup-uv", "forge-ci/setup-soldr", "./.github/actions/wait-cache-pre-prune"]
 verify = "ci.yml:ci-mode"
-verify-exempt = ["cache-pre-prune", "cancel-superseded", "select-pool", "pool-lint", "pool-dylint-libraries"]
+verify-exempt = ["cache-pre-prune", "cancel-superseded", "pool-lint", "pool-dylint-libraries"]
 # Client-optional (GATE-003): unattested PRs never fail verify; CI runs `lint`.
 mode = "shadow"
 
-# Single host `soldr lint` attestation lane (RUST-034, GATE-016/019, #622):
-# `soldr lint rust --check --lib --bins --cross-dylint` owns fmt, host + cross
-# Clippy and Dylint across all 7 declared platforms in
-# `[workspace.metadata.soldr].targets`, and Cargo.toml's
-# `[workspace.metadata.soldr.lint].extra` (static/Python/policy checks, docs,
-# hosted Clippy, product Dylint, and Dylint fixture proof). Product tests run
-# in CI. Lint never runs under bosn.
+# Single host `soldr lint` attestation lane (RUST-034, GATE-016/019, #622/#775):
+# Cargo.toml runs py-policy with the repository ratchet.
+# `soldr lint --check` is the sole Rust + Python lint engine, owning fmt,
+# pinned Python lint (Ruff + Pyrighter), and Cargo.toml's
+# `[workspace.metadata.soldr.lint].extra` (static policy checks, docs, all-platform
+# Clippy and product Dylint, and Dylint fixture proof). Product tests run in
+# CI. Lint never runs under bosn.
 [gate.lanes.lint]
-run = ["soldr", "lint", "rust", "--check"]
+run = ["soldr", "lint", "--check", "--skip", "py-policy"]
 tools = ["soldr", "uv"]
 
-# GATE-020 Python static lint (basedpyright, ruff check -I, ruff format --check).
+# GATE-020 Python static lint (delegated exclusively to `soldr lint python`).
 [gate.lanes.py-static]
-run = ["uv", "run", "--no-project", "--python", "3.13", "python", "ci/local_gate.py", "--lane", "py-static"]
-tools = ["uv"]
+run = ["soldr", "lint", "python"]
+tools = ["soldr", "uv"]
 
 # GATE-008/010: an attested PR head skips `ci.yml:lint` when every gate in
 # ci-attestations.yml is validly attested. Unattested heads never fail verify.
@@ -41,8 +41,9 @@ skip = ["ci.yml:lint"]
 covered-by = { "ci.yml:lint" = ["lint", "py-static"] }
 surfaces = [
   "ci.toml",
+  "ci/py-lint-baseline.json",
   "push",
-  "ci/push_gate.py",
+  "lint",
   "ci/lint.py",
   "ci/nextest_isolation_guard.sh",
   ".config/nextest.toml",

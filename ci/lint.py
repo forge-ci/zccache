@@ -1,43 +1,52 @@
-"""Run workspace linting: rustfmt check + clippy.
+"""Run workspace linting exclusively through `soldr lint` with `zccache fp` caching.
 
 Usage:
-    ./lint                  # fmt, clippy, Dylint for every OS, docs
-    ./lint --fix            # auto-fix formatting + clippy (no Dylint)
+    ./lint                  # `soldr lint --check` with client-side `zccache fp` caching
+    ./lint --no-cache       # bypass `zccache fp` cache (or set SOLDR_LINT_NO_CACHE=1)
+    ./lint --fix            # auto-fix Rust + Python formatting via `soldr lint --fix`
     ./lint <file.rs>        # single-file rustfmt + per-crate clippy (no Dylint)
     ./lint --dylint-only    # Dylint for the host and every other OS target
     ./lint --dylint-only --pass default  # CI default-feature shard
     ./lint --dylint-only --pass product  # CI shipped-feature shard
     ./lint --clippy-only    # default and shipped-product clippy passes
 
-`soldr lint` (Cargo.toml [workspace.metadata.soldr.lint]) runs fmt, Clippy
-and the host Dylint pass itself, then these repo extras on the host. Lint
-never runs under bosn:
-    ./lint --clippy-hosted          # clippy.yml's feature set + spawn ownership
-    ./lint --dylint-libraries       # format and test every dylints/* library
-    ./lint --dylint-only --pass cross    # Dylint for every non-host OS
-    ./lint --dylint-fixture         # prove custom-lint selection for every OS
+`soldr lint` (Cargo.toml [workspace.metadata.soldr.lint]) is the sole lint
+engine for BOTH Rust and Python (forge-ci/ci.yml#775). Warm lint target is
+< 120s (~12s target); unchanged local runs hit `.cache/soldr-lint-fp.json`
+via `zccache fp` in < 1s. Lint never runs under bosn.
 """
 
 import argparse
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from shutil import which
 
-import tomllib
-
 from ci import check_kernal_api_baseline
 from ci import typed_env as _env
-from ci.env_keys import EnvKey
 from ci.env import clean_env
+from ci.env_keys import EnvKey
+from ci.lint_records import (
+    CommandOutput,
+    DylintPass,
+    DylintTargetOutcome,
+    EditionSources,
+    FindingKey,
+    LintCommand,
+    LintStep,
+    LintWave,
+    ProductFindings,
+    WaveOutcome,
+    plan_dylint_pass,
+)
 from ci.release_checks import ReleaseCheckError, validate_release_metadata
 from ci.soldr import cargo_command, rust_tool_command, self_build_env
 
@@ -59,6 +68,7 @@ DYLINT_OS_TARGETS = {
 def release_targets() -> list[str]:
     config = tomllib.loads((SCRIPT_DIR / "ci.toml").read_text(encoding="utf-8"))
     return [platform["target"] for platform in config["platforms"].values()]
+
 
 # Late lints only see cfg-selected code too, so the default-feature pass misses
 # every feature-gated product surface (#1967). This pass selects them all;
@@ -104,20 +114,22 @@ CLIPPY_HOSTED_FEATURES = [
     "zccache-cli/python",
 ]
 DYLINT_FIXTURE = SCRIPT_DIR / "ci" / "dylint-target-fixture"
-DYLINT_FIXTURE_FINDING = "use zccache_core::path::NormalizedPath instead of std::path::PathBuf"
+DYLINT_FIXTURE_FINDING = (
+    "use zccache_core::path::NormalizedPath instead of std::path::PathBuf"
+)
 _DIAGNOSTIC = re.compile(r"(?:^|\s)warning: (.+)$")
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
 _LOCATION = re.compile(r"--> (\S+?):\d+:\d+")
 
 
-def parse_feature_findings(output: str) -> Counter[tuple[str, str]]:
+def parse_feature_findings(output: str) -> Counter[FindingKey]:
     """Count capped lint diagnostics by (source file, message)."""
-    findings: Counter[tuple[str, str]] = Counter()
+    findings: Counter[FindingKey] = Counter()
     message = None
     for line in _ANSI.sub("", output).splitlines():
         location = _LOCATION.search(line)
         if location and message is not None:
-            findings[(location.group(1).replace("\\", "/"), message)] += 1
+            findings[FindingKey(location.group(1).replace("\\", "/"), message)] += 1
             message = None
             continue
         diagnostic = _DIAGNOSTIC.search(line)
@@ -125,44 +137,48 @@ def parse_feature_findings(output: str) -> Counter[tuple[str, str]]:
     return findings
 
 
-def load_feature_baseline(path: Path) -> Counter[tuple[str, str]]:
-    baseline: Counter[tuple[str, str]] = Counter()
+def load_feature_baseline(path: Path) -> Counter[FindingKey]:
+    baseline: Counter[FindingKey] = Counter()
     for line in path.read_text(encoding="utf-8").splitlines():
         if line.strip() and not line.startswith("#"):
             count, file_path, message = line.split("\t", 2)
-            baseline[(file_path, message)] = int(count)
+            baseline[FindingKey(file_path, message)] = int(count)
     return baseline
 
 
 def compare_feature_findings(
-    findings: Counter[tuple[str, str]], baseline: Counter[tuple[str, str]]
+    findings: Counter[FindingKey], baseline: Counter[FindingKey]
 ) -> list[str]:
     """Ratchet: new findings fail, and fixed ones must leave the baseline."""
     errors = []
     for key in sorted(set(findings) | set(baseline)):
         found, allowed = findings[key], baseline[key]
         if found > allowed:
-            errors.append(f"new ({found} > {allowed}): {key[0]}: {key[1]}")
+            errors.append(f"new ({found} > {allowed}): {key.path}: {key.message}")
         elif found < allowed:
-            errors.append(f"fixed, shrink baseline ({found} < {allowed}): {key[0]}: {key[1]}")
+            errors.append(
+                f"fixed, shrink baseline ({found} < {allowed}): {key.path}: {key.message}"
+            )
     return errors
 
 
 # Timeout policy is deny-level even while unrelated feature findings are
 # ratcheted: a finding of these ban_unbounded_sync lints fails the product
 # pass outright and never enters the baseline.
-STRICT_PRODUCT_LINTS = frozenset({
-    "ban_unbounded_sync",
-    "ban_guard_across_await",
-    "ban_sweep_under_exclusion",
-})
+STRICT_PRODUCT_LINTS = frozenset(
+    {
+        "ban_std_pathbuf",
+        "ban_unbounded_sync",
+        "ban_guard_across_await",
+        "ban_sweep_under_exclusion",
+    }
+)
 
 
-def parse_json_findings(output: str) -> tuple[Counter[tuple[str, str]], list[str], bool]:
-    """Read `--message-format=json` lines: (baseline findings, strict
-    findings, whether any compiler message was seen). Prints each rendered
-    diagnostic so the log reads like a human-format run."""
-    findings: Counter[tuple[str, str]] = Counter()
+def parse_json_findings(output: str) -> ProductFindings:
+    """Read `--message-format=json` lines. Prints each rendered diagnostic so
+    the log reads like a human-format run."""
+    findings: Counter[FindingKey] = Counter()
     strict: list[str] = []
     seen = False
     # rustc's human emitter drops an exact repeat (same span and message);
@@ -191,8 +207,13 @@ def parse_json_findings(output: str) -> tuple[Counter[tuple[str, str]], list[str
             continue
         path = str(spans[0]["file_name"]).replace("\\", "/")
         code = (message.get("code") or {}).get("code")
-        identity = (path, spans[0].get("line_start"), spans[0].get("column_start"),
-                    code, message.get("message"))
+        identity = (
+            path,
+            spans[0].get("line_start"),
+            spans[0].get("column_start"),
+            code,
+            message.get("message"),
+        )
         if identity in emitted:
             continue
         emitted.add(identity)
@@ -201,8 +222,8 @@ def parse_json_findings(output: str) -> tuple[Counter[tuple[str, str]], list[str
         if code in STRICT_PRODUCT_LINTS:
             strict.append(f"{path}: {message.get('message')} ({code})")
         else:
-            findings[(path, str(message.get("message", "")).strip())] += 1
-    return findings, strict, seen
+            findings[FindingKey(path, str(message.get("message", "")).strip())] += 1
+    return ProductFindings(findings, strict, seen)
 
 
 def resolve_lint_parallelism(check_count: int) -> int:
@@ -219,34 +240,22 @@ def resolve_lint_parallelism(check_count: int) -> int:
 
 
 def _base_target_dir(env: dict[str, str]) -> Path:
-    configured = env.get("CARGO_TARGET_DIR") or _env.get(EnvKey.CARGO_TARGET_DIR) or "target"
+    configured = (
+        env.get("CARGO_TARGET_DIR") or _env.get(EnvKey.CARGO_TARGET_DIR) or "target"
+    )
     path = Path(configured)
     return path if path.is_absolute() else SCRIPT_DIR / path
-
-
-def _budgeted_env(base_env: dict[str, str], workers: int) -> dict[str, str]:
-    """Copy `base_env` with bounded CARGO_BUILD_JOBS when running workers concurrently."""
-    updated = dict(base_env)
-    if (
-        workers > 1
-        and not base_env.get("CARGO_BUILD_JOBS", "").strip()
-        and not base_env.get("SOLDR_JOBS", "").strip()
-    ):
-        cpus = os.cpu_count() or 4
-        updated["CARGO_BUILD_JOBS"] = str(max(2, min(cpus, (cpus * 3 // 2) // workers)))
-    return updated
 
 
 def _isolated_target_env(
     base_env: dict[str, str],
     subdir: str,
-    workers: int,
     *,
     base_root: Path | None = None,
 ) -> dict[str, str]:
-    """Assign a disjoint CARGO_TARGET_DIR and bounded CARGO_BUILD_JOBS per worker."""
+    """Isolate worker artifacts while Soldr schedules compiler processes."""
     target_root = base_root if base_root is not None else _base_target_dir(base_env)
-    updated = _budgeted_env(base_env, workers)
+    updated = dict(base_env)
     updated["CARGO_TARGET_DIR"] = str(target_root / "lint-targets" / subdir)
     return updated
 
@@ -256,7 +265,7 @@ def _run_to_output(
     *,
     cwd: Path,
     env: dict[str, str],
-) -> tuple[int, str]:
+) -> CommandOutput:
     """Run `command` capturing combined output via a temp file (PY-003).
 
     Falls back to reading `result.stdout` when unit tests monkeypatch
@@ -272,12 +281,14 @@ def _run_to_output(
             stderr=subprocess.STDOUT,
         )
         if isinstance(result.stdout, str):
-            return result.returncode, result.stdout
+            return CommandOutput(result.returncode, result.stdout)
         out.seek(0)
-        return result.returncode, out.read().decode("utf-8", errors="replace")
+        return CommandOutput(
+            result.returncode, out.read().decode("utf-8", errors="replace")
+        )
 
 
-def _dylint_command_prefix() -> list[str]:
+def _dylint_command_prefix(*, libraries_warm: bool = False) -> list[str]:
     """`soldr dylint` loading every library the workspace metadata declares.
 
     soldr and cargo-dylint resolve and build those libraries while soldr holds
@@ -286,40 +297,53 @@ def _dylint_command_prefix() -> list[str]:
     under that lock (zccache#2471). `--all` with metadata loads only declared
     libraries, not stale ones another checkout left in the shared store.
     """
-    return ["soldr", "dylint", "--all", "--fail-on-no-libraries", "--"]
+    # After a successful library build, take Soldr's shared reader lock
+    # instead of serializing every target behind an exclusive rebuild.
+    command = ["soldr", "dylint", "--all", "--fail-on-no-libraries"]
+    if libraries_warm:
+        command.append("--no-build")
+    return [*command, "--"]
 
 
 def _run_dylint_product_target(
     target: str | None,
     prefix: list[str],
     capped_env: dict[str, str],
-) -> tuple[int, Counter[tuple[str, str]], list[str], str]:
+) -> DylintTargetOutcome:
     command = [
         *prefix,
-        "--workspace", "--lib", "--bins",
-        "--features", ",".join(DYLINT_PRODUCT_FEATURES),
+        "--workspace",
+        "--lib",
+        "--bins",
+        "--features",
+        ",".join(DYLINT_PRODUCT_FEATURES),
         *(["--target", target] if target else []),
         "--message-format=json",
     ]
     run_env = capped_env
     output = ""
-    found: Counter[tuple[str, str]] = Counter()
-    strict: list[str] = []
+    found = ProductFindings(Counter(), [], seen=False)
     for _attempt in range(2):
-        rc, output = _run_to_output(command, cwd=SCRIPT_DIR, env=_env.child_env(run_env))
-        if rc != 0:
-            return rc, Counter(), [], output
-        found, strict, seen = parse_json_findings(output)
-        if seen or run_env.get("SOLDR_VERDICTS") == "off":
+        result = _run_to_output(command, cwd=SCRIPT_DIR, env=_env.child_env(run_env))
+        output = result.output
+        if result.rc != 0:
+            return DylintTargetOutcome(result.rc, Counter(), [], output)
+        found = parse_json_findings(output)
+        if found.seen or run_env.get("SOLDR_VERDICTS") == "off":
             break
         # A soldr verdict hit prints no diagnostics, which would read as
         # every finding fixed. Cargo replays its cached diagnostics, so a
         # verdict-off rerun on the same target dir is cheap.
         run_env = {**capped_env, "SOLDR_VERDICTS": "off"}
-    return 0, found, strict, output
+    return DylintTargetOutcome(0, found.findings, found.strict, output)
 
 
-def dylint_product_pass(env: dict[str, str], targets: list[str | None]) -> int:
+def dylint_product_pass(
+    env: dict[str, str],
+    targets: list[str | None],
+    *,
+    libraries_warm: bool = False,
+) -> int:
     """Lint product features per OS against the shrinking baseline.
 
     One capped run per OS: capping lints to warnings on workspace crates
@@ -328,46 +352,58 @@ def dylint_product_pass(env: dict[str, str], targets: list[str | None]) -> int:
     the ratcheted ones, so no second strict build is needed. A key's count is
     its maximum across OSes.
 
-    The first target runs alone and builds the lint libraries; the rest then
-    fan out on disjoint `CARGO_TARGET_DIR`s (soldr#4519).
+    When `libraries_warm` is True (e.g. `lint_dylint_only("product")` already
+    ran `soldr dylint list --all` to warm/build every declared `.so`), every
+    target fans out in a single parallel wave on disjoint `CARGO_TARGET_DIR`s
+    instead of paying a serial host wave before cross-OS targets. Otherwise the
+    first target runs alone to build the lint libraries before the rest fan out
+    (soldr#4519).
     """
     if not targets:
         return 0
     capped = {**env, "DYLINT_RUSTFLAGS": "--cap-lints=warn"}
-    prefix = _dylint_command_prefix()
-    findings: Counter[tuple[str, str]] = Counter()
-    first, *remaining = targets
-
-    rc, found, strict, output = _run_dylint_product_target(first, prefix, capped)
-    if rc != 0:
-        print(output)
-        return rc
-    if strict:
-        for line in strict:
-            print(f"dylint product features: deny-level finding: {line}", file=sys.stderr)
-        return 1
-    findings |= found
+    prefix = _dylint_command_prefix(libraries_warm=libraries_warm)
+    findings: Counter[FindingKey] = Counter()
+    if libraries_warm and len(targets) > 1:
+        remaining = list(targets)
+    else:
+        first, *remaining = targets
+        res = _run_dylint_product_target(first, prefix, capped)
+        if res.rc != 0:
+            print(res.output)
+            return res.rc
+        if res.strict:
+            for line in res.strict:
+                print(
+                    f"dylint product features: deny-level finding: {line}",
+                    file=sys.stderr,
+                )
+            return 1
+        findings |= res.findings
 
     if remaining:
         workers = resolve_lint_parallelism(len(remaining))
         if workers <= 1 or len(remaining) == 1:
             for target in remaining:
                 target_env = (
-                    _isolated_target_env(capped, f"dylint-product-{target}", 1)
+                    _isolated_target_env(capped, f"dylint-product-{target}")
                     if target is not None
                     else capped
                 )
-                rc, found, strict, output = _run_dylint_product_target(target, prefix, target_env)
-                if rc != 0:
-                    print(output)
-                    return rc
-                if strict:
-                    for line in strict:
-                        print(f"dylint product features: deny-level finding: {line}", file=sys.stderr)
+                res = _run_dylint_product_target(target, prefix, target_env)
+                if res.rc != 0:
+                    print(res.output)
+                    return res.rc
+                if res.strict:
+                    for line in res.strict:
+                        print(
+                            f"dylint product features: deny-level finding: {line}",
+                            file=sys.stderr,
+                        )
                     return 1
-                findings |= found
+                findings |= res.findings
         else:
-            results_by_idx: dict[int, tuple[int, Counter[tuple[str, str]], list[str], str]] = {}
+            results_by_idx: dict[int, DylintTargetOutcome] = {}
             with ThreadPoolExecutor(max_workers=workers) as pool:
                 future_to_idx = {}
                 for idx, target in enumerate(remaining):
@@ -375,26 +411,29 @@ def dylint_product_pass(env: dict[str, str], targets: list[str | None]) -> int:
                     # (target/dylint/target/<nightly>/, disjoint from Clippy's
                     # target/debug/) and isolate only cross-OS targets (#4519).
                     target_env = (
-                        _budgeted_env(capped, workers)
+                        dict(capped)
                         if target is None
-                        else _isolated_target_env(
-                            capped, f"dylint-product-{target}", workers
-                        )
+                        else _isolated_target_env(capped, f"dylint-product-{target}")
                     )
-                    future = pool.submit(_run_dylint_product_target, target, prefix, target_env)
+                    future = pool.submit(
+                        _run_dylint_product_target, target, prefix, target_env
+                    )
                     future_to_idx[future] = idx
                 for future in as_completed(future_to_idx):
                     results_by_idx[future_to_idx[future]] = future.result()
             for idx in range(len(remaining)):
-                rc, found, strict, output = results_by_idx[idx]
-                if rc != 0:
-                    print(output)
-                    return rc
-                if strict:
-                    for line in strict:
-                        print(f"dylint product features: deny-level finding: {line}", file=sys.stderr)
+                res = results_by_idx[idx]
+                if res.rc != 0:
+                    print(res.output)
+                    return res.rc
+                if res.strict:
+                    for line in res.strict:
+                        print(
+                            f"dylint product features: deny-level finding: {line}",
+                            file=sys.stderr,
+                        )
                     return 1
-                findings |= found
+                findings |= res.findings
 
     errors = compare_feature_findings(
         findings, load_feature_baseline(DYLINT_FEATURE_BASELINE)
@@ -413,11 +452,7 @@ def dylint_manifests() -> list[str]:
 
 
 def is_soldr_cargo_command(cmd):
-    return (
-        len(cmd) >= 2
-        and Path(cmd[0]).name.startswith("soldr")
-        and cmd[1] == "cargo"
-    )
+    return len(cmd) >= 2 and Path(cmd[0]).name.startswith("soldr") and cmd[1] == "cargo"
 
 
 def run_cmd(cmd, *, env_overrides=None):
@@ -485,11 +520,16 @@ def ensure_dylint_components():
         )
         return 1
 
-    result = run_cmd_capture([
-        "rustup", "component", "list",
-        "--toolchain", DYLINT_TOOLCHAIN,
-        "--installed",
-    ])
+    result = run_cmd_capture(
+        [
+            "rustup",
+            "component",
+            "list",
+            "--toolchain",
+            DYLINT_TOOLCHAIN,
+            "--installed",
+        ]
+    )
     if result.returncode != 0:
         sys.stdout.write(result.stdout)
         sys.stderr.write(result.stderr)
@@ -508,15 +548,19 @@ def ensure_dylint_components():
         return 0
 
     print(
-        "Installing missing Rust components for dylint: "
-        + ", ".join(missing),
+        "Installing missing Rust components for dylint: " + ", ".join(missing),
         file=sys.stderr,
     )
-    result = run_cmd([
-        "rustup", "component", "add",
-        "--toolchain", DYLINT_TOOLCHAIN,
-        *missing,
-    ])
+    result = run_cmd(
+        [
+            "rustup",
+            "component",
+            "add",
+            "--toolchain",
+            DYLINT_TOOLCHAIN,
+            *missing,
+        ]
+    )
     return result.returncode
 
 
@@ -529,12 +573,12 @@ def skip_dylint_on_windows():
 def dylint_cross_targets() -> list[str]:
     """Return the OS target triples the native host pass does not select."""
     host = {"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux")
-    return [
-        target for os_name, target in DYLINT_OS_TARGETS.items() if os_name != host
-    ]
+    return [target for os_name, target in DYLINT_OS_TARGETS.items() if os_name != host]
 
 
-def lint_dylint_only(pass_name: str = "all", *, all_platforms: bool = False):
+def lint_dylint_only(
+    selected: DylintPass = DylintPass.ALL, *, all_platforms: bool = False
+):
     """Run the pinned, published Dylint toolchain for every supported OS.
 
     The native host pass runs first, then one cross-target check per other
@@ -561,35 +605,41 @@ def lint_dylint_only(pass_name: str = "all", *, all_platforms: bool = False):
     cross_targets = dylint_cross_targets()
     if all_platforms:
         cross_targets = release_targets()
+    plan = plan_dylint_pass(selected)
     commands = [["soldr", "dylint", "prepare"]]
-    # `cross`: `soldr lint`'s built-in Dylint step already ran the host pass.
-    if pass_name not in ("product", "cross"):
+    if plan.host_default:
         commands.append(workspace)
-    commands.append([
-        "soldr", "rustup", "target", "add",
-        "--toolchain", DYLINT_TOOLCHAIN, *cross_targets,
-    ])
-    if pass_name == "product":
-        # zccache#2433: `soldr lint` no longer runs a duplicate default-feature
-        # Linux Dylint pass ahead of `--ci-extras`. Warm/rebuild all declared
-        # `.so` libraries once via `soldr dylint list --all` (0.15s warm) so
-        # `dylint_product_pass` can fan out Linux, Windows, and macOS in
-        # parallel without running a redundant Linux lint pass.
+    commands.append(
+        [
+            "soldr",
+            "rustup",
+            "target",
+            "add",
+            "--toolchain",
+            DYLINT_TOOLCHAIN,
+            *cross_targets,
+        ]
+    )
+    if plan.warm_libraries:
         commands.append(["soldr", "dylint", "list", "--all"])
-    if pass_name != "product":
+    if plan.cross_default:
         commands.extend([*workspace, "--target", target] for target in cross_targets)
     for command in commands:
+        # A verdict can survive library eviction. Only the materialization
+        # step needs to run unconditionally, keeping Cargo fingerprints.
+        build = command == ["soldr", "dylint", "list", "--all"]
+        overrides = {EnvKey.SOLDR_VERDICTS: "off"} if build else None
         result = subprocess.run(
             command,
             text=True,
             encoding="utf-8",
             errors="replace",
             cwd=str(SCRIPT_DIR),
-            env=_env.child_env(env),
+            env=_env.child_env(env, values=overrides),
         )
         if result.returncode != 0:
             return result.returncode
-    if pass_name in ("default", "cross"):
+    if not plan.product_ratchet:
         return 0
     if cross_targets:
         # Pre-install cross targets on the workspace's active toolchain once
@@ -608,6 +658,12 @@ def lint_dylint_only(pass_name: str = "all", *, all_platforms: bool = False):
         )
         if active_targets.returncode != 0:
             return active_targets.returncode
+    if plan.warm_libraries:
+        return dylint_product_pass(
+            env,
+            [*cross_targets] if all_platforms else [None, *cross_targets],
+            libraries_warm=True,
+        )
     return dylint_product_pass(env, [None, *cross_targets])
 
 
@@ -628,24 +684,26 @@ def _run_dylint_fixture_target(
     base: list[str],
     target: str,
     env: dict[str, str],
-) -> tuple[str, int, str]:
-    rc, negative_out = _run_to_output(
+) -> CommandOutput:
+    negative = _run_to_output(
         [*base, "--features", "violate", "--target", target],
         cwd=DYLINT_FIXTURE,
         env=_env.child_env(env),
     )
-    if rc == 0 or DYLINT_FIXTURE_FINDING not in negative_out:
-        return (
-            target,
+    if negative.rc == 0 or DYLINT_FIXTURE_FINDING not in negative.output:
+        return CommandOutput(
             1,
-            f"{negative_out}\ndylint fixture: {target}: violating build did not report the finding",
+            f"{negative.output}\ndylint fixture: {target}: violating build did not report the finding",
         )
-    pos_rc, pos_out = _run_to_output(
+    positive = _run_to_output(
         [*base, "--target", target],
         cwd=DYLINT_FIXTURE,
         env=_env.child_env(env),
     )
-    return target, pos_rc, f"{negative_out}\n{pos_out}" if pos_out else negative_out
+    return CommandOutput(
+        positive.rc,
+        f"{negative.output}\n{positive.output}" if positive.output else negative.output,
+    )
 
 
 def lint_dylint_fixture() -> int:
@@ -657,15 +715,35 @@ def lint_dylint_fixture() -> int:
     """
     env = dylint_tool_env()
     base = _dylint_command_prefix()
-    # Keep the tiny 6-check fixture proof serial (~5s total): running cross-OS
-    # `soldr dylint` calls concurrently in the fixture can race `rustup target
-    # add` on the nightly toolchain's rust-std component.
-    for target in DYLINT_OS_TARGETS.values():
-        _, rc, output = _run_dylint_fixture_target(base, target, env)
-        if output:
-            print(output)
-        if rc != 0:
-            return rc
+    targets = list(DYLINT_OS_TARGETS.values())
+    workers = resolve_lint_parallelism(len(targets))
+    if workers <= 1:
+        for target in targets:
+            result = _run_dylint_fixture_target(base, target, env)
+            if result.output:
+                print(result.output)
+            if result.rc != 0:
+                return result.rc
+        return 0
+    results: dict[str, CommandOutput] = {}
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        future_to_target = {
+            pool.submit(
+                _run_dylint_fixture_target,
+                base,
+                target,
+                _isolated_target_env(env, f"dylint-fixture-{target}"),
+            ): target
+            for target in targets
+        }
+        for future in as_completed(future_to_target):
+            results[future_to_target[future]] = future.result()
+    for target in targets:
+        result = results[target]
+        if result.output:
+            print(result.output)
+        if result.rc != 0:
+            return result.rc
     return 0
 
 
@@ -679,10 +757,12 @@ def _dylint_cargo_shim(env: dict[str, str]) -> Path:
     shim_dir.mkdir(parents=True, exist_ok=True)
     shim = shim_dir / "cargo"
     shim.write_text(
-        "#!/usr/bin/env bash\n"
-        "unset IN_SOLDR_PID\n"
-        f"export RUSTUP_TOOLCHAIN={DYLINT_TOOLCHAIN}\n"
-        f'exec soldr rustup run {DYLINT_TOOLCHAIN} cargo "$@"\n',
+        (
+            "#!/usr/bin/env bash\n"
+            "unset IN_SOLDR_PID\n"
+            f"export RUSTUP_TOOLCHAIN={DYLINT_TOOLCHAIN}\n"
+            f'exec soldr rustup run {DYLINT_TOOLCHAIN} cargo "$@"\n'
+        ),
         encoding="utf-8",
     )
     shim.chmod(0o755)
@@ -690,7 +770,7 @@ def _dylint_cargo_shim(env: dict[str, str]) -> Path:
     return shim_dir
 
 
-def _dylint_source_files_by_edition() -> dict[str, list[str]]:
+def _dylint_source_files_by_edition() -> list[EditionSources]:
     """Collect Rust sources for every standalone Dylint crate, grouped by edition."""
     by_edition: dict[str, list[str]] = {}
     for manifest in dylint_manifests():
@@ -709,7 +789,10 @@ def _dylint_source_files_by_edition() -> dict[str, list[str]]:
         build_rs = crate_dir / "build.rs"
         if build_rs.is_file():
             files.append(build_rs.relative_to(SCRIPT_DIR).as_posix())
-    return by_edition
+    return [
+        EditionSources(edition, tuple(files))
+        for edition, files in sorted(by_edition.items())
+    ]
 
 
 def _resolve_rustfmt_command() -> list[str]:
@@ -746,16 +829,16 @@ def format_dylint_libraries() -> int:
     """
     by_edition = _dylint_source_files_by_edition()
     rustfmt_cmd = _resolve_rustfmt_command()
-    for edition, files in sorted(by_edition.items()):
-        if not files:
+    for sources in by_edition:
+        if not sources.files:
             continue
         result = run_cmd(
-            [*rustfmt_cmd, "--edition", edition, "--check", *files],
+            [*rustfmt_cmd, "--edition", sources.edition, "--check", *sources.files],
             env_overrides={EnvKey.SOLDR_VERDICTS: "off"},
         )
         if result.returncode != 0:
             print(
-                f"Dylint library formatting issues found (edition {edition}).",
+                f"Dylint library formatting issues found (edition {sources.edition}).",
                 file=sys.stderr,
             )
             return result.returncode
@@ -765,7 +848,10 @@ def format_dylint_libraries() -> int:
 def lint_dylint_libraries(*, compile_only: bool = False) -> int:
     """Build or run the test binaries for each standalone lint library."""
     if sys.platform == "win32":
-        print("dylint library tests need a POSIX shell for the Cargo shim", file=sys.stderr)
+        print(
+            "dylint library tests need a POSIX shell for the Cargo shim",
+            file=sys.stderr,
+        )
         return 1
     env = dylint_tool_env()
     env.pop("SOLDR_DYLINT_TOOLCHAIN", None)
@@ -781,7 +867,9 @@ def lint_dylint_libraries(*, compile_only: bool = False) -> int:
         encoding="utf-8",
         errors="replace",
         cwd=str(SCRIPT_DIR),
-        env=_env.child_env(env, values={EnvKey.SOLDR_DYLINT_TOOLCHAIN: DYLINT_TOOLCHAIN}),
+        env=_env.child_env(
+            env, values={EnvKey.SOLDR_DYLINT_TOOLCHAIN: DYLINT_TOOLCHAIN}
+        ),
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
     )
@@ -849,7 +937,7 @@ def lint_single_file(file_path):
         return result.returncode
 
     crate = detect_crate(file_path)
-    cmd = cargo_command("clippy")
+    cmd = cargo_command(f"+{DYLINT_TOOLCHAIN}", "clippy")
     if crate:
         cmd += ["-p", crate]
     else:
@@ -863,10 +951,18 @@ def lint_single_file(file_path):
 def lint_clippy_only() -> int:
     """Check both default and shipped feature selections through one owner."""
     for features in ([], ["--features", ",".join(CLIPPY_HOSTED_FEATURES)]):
-        result = run_cmd(cargo_command(
-            "clippy", "--workspace", "--all-targets", *features,
-            "--", "-D", "warnings",
-        ))
+        result = run_cmd(
+            cargo_command(
+                f"+{DYLINT_TOOLCHAIN}",
+                "clippy",
+                "--workspace",
+                "--all-targets",
+                *features,
+                "--",
+                "-D",
+                "warnings",
+            )
+        )
         if result.returncode != 0:
             return result.returncode
     return 0
@@ -879,87 +975,140 @@ def lint_clippy_hosted(*, all_platforms: bool = False) -> int:
     (soldr#4519) so the `--features test-support` spawn-ownership pass never
     thrashes the workspace hosted-feature Cargo fingerprint.
     """
-    targets = [("--target", target) for target in release_targets()] if all_platforms else [()]
+    targets = (
+        [("--target", target) for target in release_targets()]
+        if all_platforms
+        else [()]
+    )
     passes = [
         (
             "workspace",
-            ["--workspace", "--all-targets", "--features", ",".join(CLIPPY_HOSTED_FEATURES),
-             "--", "-D", "warnings"],
+            [
+                "--workspace",
+                "--all-targets",
+                "--features",
+                ",".join(CLIPPY_HOSTED_FEATURES),
+                "--",
+                "-D",
+                "warnings",
+            ],
         ),
         # #2027: crates/zccache-daemon-core/clippy.toml bans
         # kernal_api::SpawnSpec::new outside daemon::server::compiler_spawn.
         (
             "spawn-ownership",
-            ["-p", "zccache-daemon-core", "--all-targets", "--features", "test-support",
-             "--", "-D", "warnings", "-A", "clippy::all", "-D", "clippy::disallowed_methods"],
+            [
+                "-p",
+                "zccache-daemon-core",
+                "--all-targets",
+                "--features",
+                "test-support",
+                "--",
+                "-A",
+                "clippy::all",
+                "-D",
+                "clippy::disallowed_methods",
+            ],
         ),
     ]
-    jobs: list[tuple[str, list[str]]] = []
+    jobs: list[LintCommand] = []
     for pass_name, args in passes:
         for target_args in targets:
             suffix = f"{pass_name}-{target_args[1]}" if target_args else pass_name
-            jobs.append((suffix, cargo_command("clippy", *target_args, *args)))
-
-    base_env = self_build_env()
-    # CI exports RUSTFLAGS="-D warnings", which Cargo hashes into every
-    # dependency. Dylint drops it, so the two could never share one; each pass
-    # denies warnings through its own `--` flags instead (forge-ci/soldr#5277).
-    base_env.pop("RUSTFLAGS", None)
+            cmd = cargo_command(f"+{DYLINT_TOOLCHAIN}", "clippy", *target_args, *args)
+            jobs.append(LintCommand(suffix, tuple(cmd)))
 
     workers = resolve_lint_parallelism(len(jobs))
-    if workers <= 1:
-        for _, cmd in jobs:
-            result = subprocess.run(cmd, cwd=SCRIPT_DIR, env=_env.child_env(base_env))
-            if result.returncode != 0:
-                return result.returncode
-        return 0
+    base_env = self_build_env()
+    # Match Dylint's dependency flags. Clippy still denies warnings via argv.
+    base_env.pop("RUSTFLAGS", None)
+    base_env.pop("RUSTUP_TOOLCHAIN", None)
 
-    def _run_one(item: tuple[str, list[str]]) -> tuple[str, int, str]:
-        suffix, cmd = item
-        # Keep the host workspace Clippy pass on the warm default target dir
-        # (reusing host artifacts from `soldr lint`), and isolate the
-        # `--features test-support` spawn-ownership pass and cross targets.
-        env = (
-            _budgeted_env(base_env, workers)
-            if suffix == "workspace"
-            else _isolated_target_env(base_env, f"clippy-hosted-{suffix}", workers)
-        )
-        rc, output = _run_to_output(cmd, cwd=SCRIPT_DIR, env=_env.child_env(env))
-        return suffix, rc, output
+    def _run_one(job: LintCommand) -> CommandOutput:
+        suffix = job.label
+        if suffix == "workspace":
+            env = dict(base_env)
+        elif suffix.startswith("workspace-"):
+            # Share the product dependency cache by target. Spawn ownership
+            # has a different feature graph and keeps its own directory.
+            target = suffix.removeprefix("workspace-")
+            env = _isolated_target_env(base_env, f"dylint-product-{target}")
+        else:
+            env = _isolated_target_env(base_env, f"clippy-hosted-{suffix}")
+        return _run_to_output(list(job.argv), cwd=SCRIPT_DIR, env=_env.child_env(env))
 
-    results: dict[str, tuple[int, str]] = {}
+    results: dict[str, CommandOutput] = {}
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        future_to_suffix = {pool.submit(_run_one, job): job[0] for job in jobs}
+        future_to_suffix = {pool.submit(_run_one, job): job.label for job in jobs}
         for future in as_completed(future_to_suffix):
-            suffix, rc, output = future.result()
-            results[suffix] = (rc, output)
-    for suffix, _ in jobs:
-        rc, output = results[suffix]
-        if rc != 0:
-            if output:
-                print(output)
-            return rc
+            results[future_to_suffix[future]] = future.result()
+    for job in jobs:
+        result = results[job.label]
+        if result.rc != 0:
+            if result.output:
+                print(result.output)
+            return result.rc
     return 0
 
 
-CI_EXTRAS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    (
-        "Static checks (py-static + lint)",
-        ("uv", "run", "--no-project", "--python", "3.13", "python", "-m", "ci.lint", "--static-checks"),
+CI_EXTRAS: tuple[LintCommand, ...] = (
+    LintCommand(
+        "Static checks (repo policy + metadata)",
+        (
+            "uv",
+            "run",
+            "--no-project",
+            "--python",
+            "3.13",
+            "python",
+            "-m",
+            "ci.lint",
+            "--static-checks",
+        ),
     ),
-    (
+    LintCommand(
         "Docs (rustdoc)",
-        ("uv", "run", "--no-project", "--python", "3.13", "python", "-m", "ci.lint", "--docs"),
+        (
+            "uv",
+            "run",
+            "--no-project",
+            "--python",
+            "3.13",
+            "python",
+            "-m",
+            "ci.lint",
+            "--docs",
+        ),
     ),
-    (
+    LintCommand(
         "Clippy (hosted + spawn ownership)",
-        ("uv", "run", "--no-project", "python", "-m", "ci.lint", "--clippy-hosted"),
+        (
+            "uv",
+            "run",
+            "--no-project",
+            "python",
+            "-m",
+            "ci.lint",
+            "--clippy-hosted",
+            "--all-platforms",
+        ),
     ),
-    (
+    LintCommand(
         "Dylint (product)",
-        ("uv", "run", "--no-project", "python", "-m", "ci.lint", "--dylint-only", "--pass", "product"),
+        (
+            "uv",
+            "run",
+            "--no-project",
+            "python",
+            "-m",
+            "ci.lint",
+            "--dylint-only",
+            "--pass",
+            "product",
+            "--all-platforms",
+        ),
     ),
-    (
+    LintCommand(
         "Dylint (fixture)",
         ("uv", "run", "--no-project", "python", "-m", "ci.lint", "--dylint-fixture"),
     ),
@@ -975,87 +1124,99 @@ def lint_ci_extras() -> int:
     serial chain.
     """
     base_env = _env.snapshot()
+    # Install once before the two consumers start. Neither may silently
+    # fall back to the workspace stable compiler when a target is missing.
+    prepared = subprocess.run(
+        [
+            "soldr",
+            "rustup",
+            "toolchain",
+            "install",
+            DYLINT_TOOLCHAIN,
+            "--profile",
+            "minimal",
+            "--component",
+            "clippy,rustc-dev,llvm-tools-preview,rust-src",
+            "--target",
+            ",".join(release_targets()),
+        ],
+        cwd=SCRIPT_DIR,
+        env=_env.child_env(base_env),
+        check=False,
+    )
+    if prepared.returncode:
+        return prepared.returncode
     base_root = _base_target_dir(base_env)
-    waves: list[tuple[str, list[tuple[str, list[str], dict[str, str]]]]] = [
-        (
+    static_checks, docs, clippy, dylint_product, dylint_fixture = (
+        extra.argv for extra in CI_EXTRAS
+    )
+    waves = [
+        LintWave(
             "Static checks",
-            [(
-                "Static checks",
-                list(CI_EXTRAS[0][1]),
-                _isolated_target_env(base_env, "static-checks", 4, base_root=base_root),
-            )],
-        ),
-        (
-            "Docs (rustdoc)",
-            [(
-                "Docs (rustdoc)",
-                list(CI_EXTRAS[1][1]),
-                _isolated_target_env(base_env, "docs", 4, base_root=base_root),
-            )],
-        ),
-        (
-            "Clippy (hosted)",
-            [(
-                "Clippy (hosted)",
-                list(CI_EXTRAS[2][1]),
-                {
-                    **base_env,
-                    # Bound inner fan-out so Clippy + Dylint don't oversubscribe RAM.
-                    "SOLDR_LINT_PARALLELISM": _env.get(EnvKey.SOLDR_LINT_PARALLELISM) or "2",
-                },
-            )],
-        ),
-        (
-            "Dylint (product + fixture)",
-            [
-                (
-                    "Dylint (product)",
-                    list(CI_EXTRAS[3][1]),
-                    {
-                        **base_env,
-                        "SOLDR_LINT_PARALLELISM": _env.get(EnvKey.SOLDR_LINT_PARALLELISM) or "3",
-                    },
+            (
+                LintStep(
+                    LintCommand("Static checks", static_checks),
+                    target_dir="static-checks",
                 ),
-                ("Dylint (fixture)", list(CI_EXTRAS[4][1]), base_env),
-            ],
+            ),
+        ),
+        LintWave(
+            "Docs (rustdoc)",
+            (LintStep(LintCommand("Docs (rustdoc)", docs), target_dir="docs"),),
+        ),
+        LintWave(
+            "Clippy (hosted)",
+            (LintStep(LintCommand("Clippy (hosted)", clippy)),),
+        ),
+        LintWave(
+            "Dylint (product + fixture)",
+            (
+                LintStep(LintCommand("Dylint (product)", dylint_product)),
+                LintStep(LintCommand("Dylint (fixture)", dylint_fixture)),
+            ),
         ),
     ]
 
     workers = resolve_lint_parallelism(len(waves))
 
-    def _run_wave(
-        name: str,
-        steps: list[tuple[str, list[str], dict[str, str]]],
-    ) -> tuple[str, int, float, str]:
+    def _run_wave(wave: LintWave) -> WaveOutcome:
         start = time.monotonic()
         combined: list[str] = []
-        for step_name, cmd, env in steps:
-            rc, out = _run_to_output(cmd, cwd=SCRIPT_DIR, env=_env.child_env(env))
-            if out:
-                combined.append(out)
-            if rc != 0:
-                return f"{name} / {step_name}", rc, time.monotonic() - start, "\n".join(combined)
-        return name, 0, time.monotonic() - start, "\n".join(combined)
+        for step in wave.steps:
+            env = dict(base_env)
+            if step.target_dir is not None:
+                env = _isolated_target_env(env, step.target_dir, base_root=base_root)
+            result = _run_to_output(
+                list(step.command.argv), cwd=SCRIPT_DIR, env=_env.child_env(env)
+            )
+            if result.output:
+                combined.append(result.output)
+            if result.rc != 0:
+                return WaveOutcome(
+                    f"{wave.name} / {step.command.label}",
+                    result.rc,
+                    time.monotonic() - start,
+                    "\n".join(combined),
+                )
+        return WaveOutcome(wave.name, 0, time.monotonic() - start, "\n".join(combined))
 
     start_all = time.monotonic()
-    outcomes: dict[int, tuple[str, int, float, str]] = {}
+    outcomes: dict[int, WaveOutcome] = {}
     with ThreadPoolExecutor(max_workers=workers) as pool:
         future_to_idx = {
-            pool.submit(_run_wave, name, steps): idx
-            for idx, (name, steps) in enumerate(waves)
+            pool.submit(_run_wave, wave): idx for idx, wave in enumerate(waves)
         }
         for future in as_completed(future_to_idx):
-            idx = future_to_idx[future]
-            label, rc, secs, output = future.result()
-            outcomes[idx] = (label, rc, secs, output)
-            status = "ok  " if rc == 0 else "FAIL"
-            print(f"{status} {secs:6.1f}s  {label}", flush=True)
+            outcome = future.result()
+            outcomes[future_to_idx[future]] = outcome
+            status = "ok  " if outcome.rc == 0 else "FAIL"
+            print(f"{status} {outcome.secs:6.1f}s  {outcome.label}", flush=True)
 
-    failed = [outcomes[i] for i in range(len(waves)) if outcomes[i][1] != 0]
-    for label, rc, _, output in failed:
-        print(f"\n===== FAIL: {label} (exit {rc}) =====", flush=True)
-        if output:
-            print(output.rstrip()[-20000:], flush=True)
+    failed = [outcomes[i] for i in range(len(waves)) if outcomes[i].rc != 0]
+    for outcome in failed:
+        print(f"\n===== FAIL: {outcome.label} (exit {outcome.rc}) =====", flush=True)
+        if outcome.output:
+            print(outcome.output.rstrip()[-20000:], flush=True)
     total = time.monotonic() - start_all
     print(
         f"ci.lint --ci-extras: {len(waves) - len(failed)}/{len(waves)} waves passed in {total:.0f}s",
@@ -1064,66 +1225,116 @@ def lint_ci_extras() -> int:
     return 1 if failed else 0
 
 
-def lint_workspace():
-    """Full workspace lint: fmt check, clippy, Dylint, and doc check."""
-    result = run_cmd(cargo_command("fmt", "--all", "--check"))
-    if result.returncode != 0:
-        print("Formatting issues found. Run './lint --fix' to auto-fix.", file=sys.stderr)
-        return result.returncode
+FP_CACHE_FILE = SCRIPT_DIR / ".cache" / "soldr-lint-fp.json"
+FP_EXTENSIONS: tuple[str, ...] = (
+    "rs",
+    "toml",
+    "lock",
+    "py",
+    "pyi",
+    "sh",
+    "bash",
+    "yml",
+    "yaml",
+    "txt",
+    "json",
+    "md",
+)
+FP_EXCLUDES: tuple[str, ...] = (
+    "target",
+    ".git",
+    ".cache",
+    ".venv",
+    "__pycache__",
+    ".pytest_cache",
+    "dist",
+    "build",
+    ".perf-local",
+    ".perf-standalone",
+)
 
-    skip_dylint = skip_dylint_on_windows()
-    if not skip_dylint:
-        for dylint_manifest in (
-            "dylints/ban_std_pathbuf/Cargo.toml",
-            "dylints/ban_unrooted_tempdir/Cargo.toml",
-            "dylints/ban_tmp_literal/Cargo.toml",
-            "dylints/ban_raw_subprocess_in_daemon/Cargo.toml",
-            "dylints/ban_legacy_artifact_path/Cargo.toml",
-            "dylints/ban_normalized_path_deref_containment/Cargo.toml",
-            "dylints/ban_dashmap_guard_across_blocking/Cargo.toml",
-            "dylints/ban_discarded_write_result/Cargo.toml",
-            "dylints/ban_client_refusal_in_scan/Cargo.toml",
-            "dylints/enforce_platform_boundary/Cargo.toml",
-            "dylints/ban_registered_env_read/Cargo.toml",
-            "dylints/ban_unbounded_sync/Cargo.toml",
-            "dylints/ban_swallowed_child_stdio/Cargo.toml",
-            "dylints/ban_raw_env_flag/Cargo.toml",
-            "dylints/ban_raw_network_access/Cargo.toml",
-            "dylints/ban_resident_artifact_publication/Cargo.toml",
-            "dylints/ban_sweep_under_exclusion/Cargo.toml",
-            "dylints/ban_db_open_in_loop/Cargo.toml",
-        ):
-            result = run_cmd(cargo_command(
-                "fmt",
-                "--manifest-path", dylint_manifest,
-                "--all", "--check",
-            ))
-            if result.returncode != 0:
-                print(
-                    f"Dylint library formatting issues found in {dylint_manifest}.",
-                    file=sys.stderr,
-                )
-                return result.returncode
 
-    clippy_result = lint_clippy_only()
-    if clippy_result != 0:
-        return clippy_result
+def fp_check_command(cache_file: Path = FP_CACHE_FILE) -> list[str]:
+    """Build the `zccache fp ... check` command for the lint input surface."""
+    cmd = [
+        "zccache",
+        "fp",
+        "--cache-file",
+        str(cache_file),
+        "check",
+        "--root",
+        str(SCRIPT_DIR),
+    ]
+    for ext in FP_EXTENSIONS:
+        cmd.extend(["--ext", ext])
+    for excl in FP_EXCLUDES:
+        cmd.extend(["--exclude", excl])
+    return cmd
 
-    if not skip_dylint:
-        result = lint_dylint_only()
-        if result != 0:
-            return result
 
-    env = self_build_env()
-    env["RUSTDOCFLAGS"] = "-D warnings"
-    result = subprocess.run(
-        cargo_command("doc", "--workspace", "--no-deps"),
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        cwd=str(SCRIPT_DIR),
-        env=_env.child_env(env),
+def fp_mark_command(cache_file: Path, *, success: bool) -> list[str]:
+    """Build the `zccache fp ... mark-success|mark-failure` command."""
+    return [
+        "zccache",
+        "fp",
+        "--cache-file",
+        str(cache_file),
+        "mark-success" if success else "mark-failure",
+    ]
+
+
+def _fp_cache_disabled(no_cache: bool) -> bool:
+    return no_cache or _env.get(EnvKey.SOLDR_LINT_NO_CACHE) == "1"
+
+
+def lint_workspace(
+    *,
+    check: bool = True,
+    no_cache: bool = False,
+    cache_file: Path = FP_CACHE_FILE,
+) -> int:
+    """Run workspace lint exclusively through `soldr lint` with `zccache fp` caching."""
+    use_cache = (
+        check and not _fp_cache_disabled(no_cache) and which("zccache") is not None
     )
+    fp_pending = False
+    if use_cache:
+        cache_file.parent.mkdir(parents=True, exist_ok=True)
+        fp_res = subprocess.run(
+            fp_check_command(cache_file),
+            cwd=str(SCRIPT_DIR),
+            env=_env.child_env(clean_env()),
+            check=False,
+        )
+        if fp_res.returncode == 1:
+            print("soldr lint: cache hit (zccache fp: no changes)", flush=True)
+            return 0
+        if fp_res.returncode == 0:
+            fp_pending = True
+        else:
+            print(
+                f"zccache fp check exited {fp_res.returncode}; running soldr lint uncached",
+                file=sys.stderr,
+            )
+
+    soldr_cmd = (
+        ["soldr", "lint", "--check", "--skip", "py-policy"]
+        if check
+        else ["soldr", "lint", "--fix", "--skip", "py-policy"]
+    )
+    result = subprocess.run(
+        soldr_cmd,
+        cwd=str(SCRIPT_DIR),
+        env=_env.child_env(self_build_env()),
+        check=False,
+    )
+    if fp_pending:
+        subprocess.run(
+            fp_mark_command(cache_file, success=(result.returncode == 0)),
+            cwd=str(SCRIPT_DIR),
+            env=_env.child_env(clean_env()),
+            check=False,
+        )
     return result.returncode
 
 
@@ -1146,12 +1357,18 @@ def main():
 
     args = sys.argv[1:]
 
+    no_cache = False
+    if "--no-cache" in args:
+        args.remove("--no-cache")
+        no_cache = True
+    if "--check" in args:
+        args.remove("--check")
+
     if (
         _env.get(EnvKey.ZCCACHE_LINT_SKIP_EXTRA) == "1"
         and args
         and args[0]
         in {
-            "--ci-extras",
             "--clippy-hosted",
             "--dylint-only",
             "--dylint-fixture",
@@ -1163,15 +1380,8 @@ def main():
 
     if "--fix" in args:
         args.remove("--fix")
-        result = run_cmd(cargo_command("fmt", "--all"))
-        if result.returncode != 0:
-            return result.returncode
         if not args:
-            # Stop-hook case: --fix with no positional args.
-            # Run only the declared clippy passes — do NOT fall through to
-            # lint_workspace() below (which also runs clippy + dylint + doc)
-            # otherwise clippy would run twice. See #139 fix 5.
-            return lint_clippy_only()
+            return lint_workspace(check=False, no_cache=True)
 
     if args and args[0].endswith(".rs"):
         return lint_single_file(args[0])
@@ -1180,14 +1390,17 @@ def main():
         parser = argparse.ArgumentParser(description="Dylint for every OS")
         parser.add_argument("--dylint-only", action="store_true")
         parser.add_argument(
-            "--pass", dest="pass_name",
-            choices=("all", "default", "product", "cross"), default="all",
+            "--pass",
+            dest="pass_name",
+            choices=tuple(item.value for item in DylintPass),
+            default=DylintPass.ALL.value,
         )
         parser.add_argument("--all-platforms", action="store_true")
         options = parser.parse_args(args)
+        selected = DylintPass(options.pass_name)
         if options.all_platforms:
-            return lint_dylint_only(options.pass_name, all_platforms=True)
-        return lint_dylint_only(options.pass_name)
+            return lint_dylint_only(selected, all_platforms=True)
+        return lint_dylint_only(selected)
 
     if args == ["--ci-extras"]:
         return lint_ci_extras()
@@ -1210,13 +1423,13 @@ def main():
     if args == ["--static-checks"]:
         from ci import local_gate
 
-        return local_gate.main(["--lane", "py-static", "--lane", "lint"])
+        return local_gate.main(["--lane", "lint"])
     if args == ["--docs"]:
         from ci import local_gate
 
         return local_gate.main(["--lane", "docs"])
 
-    return lint_workspace()
+    return lint_workspace(check=True, no_cache=no_cache)
 
 
 if __name__ == "__main__":

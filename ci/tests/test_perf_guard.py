@@ -1,8 +1,15 @@
 import json
+from dataclasses import replace
 from pathlib import Path
 
-from ci import benchmark_stats, perf_guard, perf_watchdog
-
+from ci import benchmark_stats, perf_distribution, perf_guard, perf_watchdog
+from ci.benchmark_records import (
+    BenchmarkMetadata,
+    Mode,
+    RunnerMetadata,
+    VersionsMetadata,
+)
+from ci.perf_guard_records import AttemptSource, BenchmarkRun, RunMetadata
 
 PASSING_LOG = """
 ## C Benchmark: 50 .c files, 5 warm trials
@@ -89,7 +96,9 @@ def test_below_threshold_fails():
 
     assert not report.passed
     failing = [status for status in report.statuses if not status.passed]
-    assert [(status.language, status.scenario, status.baseline) for status in failing] == [
+    assert [
+        (status.language, status.scenario, status.baseline.value) for status in failing
+    ] == [
         ("rust", "Build, Warm", "bare"),
         ("rust", "Build, Warm", "sccache"),
     ]
@@ -100,9 +109,9 @@ def test_sccache_threshold_is_enforced_separately_from_bare():
 
     assert not report.passed
     failing = [status for status in report.statuses if not status.passed]
-    assert [(status.language, status.scenario, status.baseline) for status in failing] == [
-        ("c", "Single-file, Warm", "sccache")
-    ]
+    assert [
+        (status.language, status.scenario, status.baseline.value) for status in failing
+    ] == [("c", "Single-file, Warm", "sccache")]
 
 
 def test_default_cold_thresholds_allow_near_bare_misses():
@@ -112,8 +121,8 @@ def test_default_cold_thresholds_allow_near_bare_misses():
     )
 
     assert report.passed
-    cold_statuses = [status for status in report.statuses if status.mode == "cold"]
-    assert [(status.baseline, status.threshold) for status in cold_statuses] == [
+    cold_statuses = [status for status in report.statuses if status.mode is Mode.COLD]
+    assert [(status.baseline.value, status.threshold) for status in cold_statuses] == [
         ("bare", 0.85),
         ("sccache", 1.0),
     ]
@@ -140,16 +149,19 @@ def test_c_static_library_link_cold_uses_dedicated_threshold_and_passes_baseline
     )
 
     cold_statuses = [
-        status for status in report.statuses if status.scenario == "Static archive, Cold"
+        status
+        for status in report.statuses
+        if status.scenario == "Static archive, Cold"
     ]
     assert {
-        (status.baseline, status.best_ratio, status.threshold) for status in cold_statuses
+        (status.baseline.value, status.best_ratio, status.threshold)
+        for status in cold_statuses
     } == {
         ("bare", 0.829, perf_guard.C_STATIC_LIBRARY_LINK_COLD_BARE_THRESHOLD),
         ("sccache", 0.786, perf_guard.C_STATIC_LIBRARY_LINK_COLD_SCCACHE_THRESHOLD),
     }
     assert all(status.passed for status in cold_statuses), [
-        (s.baseline, s.best_ratio, s.threshold) for s in cold_statuses
+        (s.baseline.value, s.best_ratio, s.threshold) for s in cold_statuses
     ]
 
 
@@ -165,7 +177,7 @@ def test_c_static_library_link_cold_regression_below_threshold_fails():
     )
 
     failing_baselines = {
-        status.baseline
+        status.baseline.value
         for status in report.statuses
         if status.scenario == "Static archive, Cold" and not status.passed
     }
@@ -183,7 +195,7 @@ def test_cold_floor_overrides_are_targeted():
     cpp_cold_sccache = [
         status
         for status in cpp_report.statuses
-        if status.scenario == "Single-file, Cold" and status.baseline == "sccache"
+        if status.scenario == "Single-file, Cold" and status.baseline.value == "sccache"
     ][0]
     assert cpp_cold_sccache.best_ratio == 0.95
     assert cpp_cold_sccache.threshold == 0.9
@@ -196,12 +208,10 @@ def test_cold_floor_overrides_are_targeted():
 
     assert rust_report.passed
     rust_cold = [
-        status
-        for status in rust_report.statuses
-        if status.scenario == "Build, Cold"
+        status for status in rust_report.statuses if status.scenario == "Build, Cold"
     ]
     assert {
-        (status.baseline, status.best_ratio, status.threshold)
+        (status.baseline.value, status.best_ratio, status.threshold)
         for status in rust_cold
     } == {
         ("bare", 0.457, 0.4),
@@ -218,7 +228,7 @@ def test_cold_floor_overrides_are_targeted():
     rust_warm_sccache = [
         status
         for status in rust_warm_report.statuses
-        if status.scenario == "Build, Warm" and status.baseline == "sccache"
+        if status.scenario == "Build, Warm" and status.baseline.value == "sccache"
     ][0]
     assert rust_warm_sccache.best_ratio == 1.2
     assert rust_warm_sccache.threshold == 1.5
@@ -251,14 +261,12 @@ def test_rust_workspace_link_cold_uses_dedicated_threshold_and_passes_baseline()
         for status in report.statuses
         if status.scenario == "Workspace staticlib link, Cold"
     ]
-    assert {
-        (status.baseline, status.threshold) for status in cold_statuses
-    } == {
+    assert {(status.baseline.value, status.threshold) for status in cold_statuses} == {
         ("bare", perf_guard.RUST_WORKSPACE_LINK_COLD_BARE_THRESHOLD),
         ("sccache", perf_guard.RUST_WORKSPACE_LINK_COLD_SCCACHE_THRESHOLD),
     }
     assert all(status.passed for status in cold_statuses), [
-        (s.baseline, s.best_ratio, s.threshold) for s in cold_statuses
+        (s.baseline.value, s.best_ratio, s.threshold) for s in cold_statuses
     ]
 
 
@@ -276,7 +284,7 @@ def test_rust_workspace_link_cold_regression_below_threshold_fails():
     )
 
     failing_baselines = {
-        status.baseline
+        status.baseline.value
         for status in report.statuses
         if status.scenario == "Workspace staticlib link, Cold" and not status.passed
     }
@@ -325,14 +333,14 @@ def test_rust_workspace_link_warm_ratchet_catches_injected_1ms_hit_regression():
     )
 
     warm_statuses = {
-        status.baseline: status
+        status.baseline.value: status
         for status in passing_report.statuses
         if status.scenario == "Workspace staticlib link, Warm"
     }
     assert all(status.passed for status in warm_statuses.values()), warm_statuses
 
     regressed_statuses = {
-        status.baseline: status
+        status.baseline.value: status
         for status in regressed_report.statuses
         if status.scenario == "Workspace staticlib link, Warm"
     }
@@ -349,7 +357,8 @@ def test_rust_workspace_link_warm_ratchet_catches_injected_1ms_hit_regression():
     unratcheted_bare = [
         status
         for status in unratcheted.statuses
-        if status.scenario == "Workspace staticlib link, Warm" and status.baseline == "bare"
+        if status.scenario == "Workspace staticlib link, Warm"
+        and status.baseline.value == "bare"
     ][0]
     assert unratcheted_bare.passed
 
@@ -407,7 +416,7 @@ def test_retry_passes_when_later_attempt_clears_threshold():
         for status in report.statuses
         if status.language == "rust"
         and status.scenario == "Build, Warm"
-        and status.baseline == "bare"
+        and status.baseline.value == "bare"
     ][0]
     assert rust_warm.best_attempt == 2
     assert rust_warm.best_ratio == 90.0
@@ -450,7 +459,8 @@ def test_cpp_sibling_sccache_threshold_depends_on_scenario():
     sibling_sccache = [
         status
         for status in report.statuses
-        if status.key.benchmark == "cpp-sibling-remap" and status.baseline == "sccache"
+        if status.key.benchmark == "cpp-sibling-remap"
+        and status.baseline.value == "sccache"
     ]
     assert {
         (status.scenario, status.best_ratio, status.threshold, status.passed)
@@ -505,7 +515,7 @@ def test_distribution_mode_requires_every_attempt_to_succeed():
 def test_distribution_mode_requires_complete_numeric_samples():
     first = rows(PASSING_LOG)
     second = rows(PASSING_LOG)
-    second[0]["zccache_vs_sccache_ratio"] = None
+    second[0] = replace(second[0], zccache_vs_sccache_ratio=None)
 
     report = perf_guard.evaluate_attempts(
         [first, second],
@@ -519,7 +529,7 @@ def test_distribution_mode_requires_complete_numeric_samples():
         for status in report.statuses
         if status.language == "c"
         and status.scenario == "Single-file, Cold"
-        and status.baseline == "sccache"
+        and status.baseline.value == "sccache"
     )
     assert status.attempts_seen == 2
     assert len(status.samples) == 1
@@ -642,12 +652,14 @@ def test_final_status_explains_missing_coverage():
 
 def test_report_json_marks_thresholds_and_failed_statuses():
     report = perf_guard.evaluate_attempts([rows(FAILING_RUST_LOG)], threshold=1.5)
-    payload = perf_guard.format_report_json(
-        report,
-        1.5,
-        1.5,
-        cold_bare_threshold=1.5,
-        cold_sccache_threshold=1.5,
+    payload = json.loads(
+        perf_guard.format_report_json(
+            report,
+            1.5,
+            1.5,
+            cold_bare_threshold=1.5,
+            cold_sccache_threshold=1.5,
+        )
     )
 
     assert payload["schema_version"] == 2
@@ -670,22 +682,47 @@ def test_report_json_marks_thresholds_and_failed_statuses():
 
 
 def test_distribution_statistics_cover_odd_and_even_samples():
-    assert perf_guard._distribution([1.0, 2.0, 9.0]) == {
-        "count": 3,
-        "min": 1.0,
-        "median": 2.0,
-        "p95": 9.0,
-        "mad": 1.0,
-        "max": 9.0,
-    }
-    assert perf_guard._distribution([1.0, 2.0, 4.0, 9.0]) == {
-        "count": 4,
-        "min": 1.0,
-        "median": 3.0,
-        "p95": 9.0,
-        "mad": 1.5,
-        "max": 9.0,
-    }
+    assert perf_distribution.distribution(
+        [1.0, 2.0, 9.0]
+    ) == perf_distribution.Distribution(
+        count=3,
+        min=1.0,
+        median=2.0,
+        p95=9.0,
+        mad=1.0,
+        max=9.0,
+    )
+    assert perf_distribution.distribution(
+        [1.0, 2.0, 4.0, 9.0]
+    ) == perf_distribution.Distribution(
+        count=4,
+        min=1.0,
+        median=3.0,
+        p95=9.0,
+        mad=1.5,
+        max=9.0,
+    )
+
+
+def _run_metadata() -> RunMetadata:
+    return RunMetadata(
+        benchmark=BenchmarkMetadata(
+            generated_at="2026-01-01T00:00:00Z",
+            repository="owner/repo",
+            git_sha="abc123",
+            git_ref="main",
+            run_url=None,
+            runner=RunnerMetadata("Linux", "x64", "test", 4),
+            versions=VersionsMetadata(None, "1", None, None),
+            benchmark_command="bench",
+            pages_url="https://example.invalid/",
+            materialization_mode=None,
+            raw_image_base_url="https://example.invalid/raw",
+            raw_image_urls={"c": "https://example.invalid/raw/c.jpg"},
+        ),
+        dirty=False,
+        command=["python", "-m", "ci.perf_guard"],
+    )
 
 
 def test_report_json_retains_attempt_distributions_and_provenance():
@@ -701,24 +738,40 @@ def test_report_json_retains_attempt_distributions_and_provenance():
         require_all_attempts=True,
     )
 
-    payload = perf_guard.format_report_json(
-        report,
-        1.5,
-        1.5,
-        ("c",),
-        cold_bare_threshold=1.5,
-        cold_sccache_threshold=1.5,
-        metadata={"git_sha": "abc123", "dirty": False},
+    payload = json.loads(
+        perf_guard.format_report_json(
+            report,
+            1.5,
+            1.5,
+            ("c",),
+            cold_bare_threshold=1.5,
+            cold_sccache_threshold=1.5,
+            metadata=_run_metadata(),
+        )
     )
     status = next(
         status
         for status in payload["statuses"]
-        if status["scenario"] == "Single-file, Warm"
-        and status["baseline"] == "bare"
+        if status["scenario"] == "Single-file, Warm" and status["baseline"] == "bare"
     )
 
     assert payload["attempt_policy"] == "all-required"
-    assert payload["metadata"] == {"git_sha": "abc123", "dirty": False}
+    assert payload["metadata"] == {
+        "generated_at": "2026-01-01T00:00:00Z",
+        "repository": "owner/repo",
+        "git_sha": "abc123",
+        "git_ref": "main",
+        "run_url": None,
+        "runner": {"os": "Linux", "arch": "x64", "platform": "test", "cpu_count": 4},
+        "versions": {"soldr": None, "rustc": "1", "clang": None, "sccache": None},
+        "benchmark_command": "bench",
+        "pages_url": "https://example.invalid/",
+        "materialization_mode": None,
+        "raw_image_base_url": "https://example.invalid/raw",
+        "raw_image_urls": {"c": "https://example.invalid/raw/c.jpg"},
+        "dirty": False,
+        "command": ["python", "-m", "ci.perf_guard"],
+    }
     assert status["passed"] is True
     assert [sample["attempt"] for sample in status["samples"]] == [1, 2]
     assert status["samples"][1]["attempt_json"] == "attempt-2.json"
@@ -731,14 +784,12 @@ def test_report_json_retains_attempt_distributions_and_provenance():
         "mad": 0.5,
         "max": 4.0,
     }
-    assert "## Attempt distributions" in perf_guard.format_distribution_report(
-        report
-    )
+    assert "## Attempt distributions" in perf_guard.format_distribution_report(report)
 
 
 def test_report_json_passed_is_boolean_when_no_rows_parse():
     report = perf_guard.evaluate_attempts([[]], threshold=1.5)
-    payload = perf_guard.format_report_json(report, 1.5, 1.5)
+    payload = json.loads(perf_guard.format_report_json(report, 1.5, 1.5))
 
     assert payload["passed"] is False
 
@@ -752,7 +803,7 @@ def test_writes_perf_guard_json_artifacts(tmp_path):
         1,
         parsed_rows,
         0,
-        source="unit-test",
+        source=AttemptSource.INPUT_LOG,
         language="c",
     )
     perf_guard.write_report_json(
@@ -765,12 +816,14 @@ def test_writes_perf_guard_json_artifacts(tmp_path):
         cold_sccache_threshold=1.5,
     )
 
-    attempt_payload = json.loads((tmp_path / "attempt-1.json").read_text(encoding="utf-8"))
+    attempt_payload = json.loads(
+        (tmp_path / "attempt-1.json").read_text(encoding="utf-8")
+    )
     summary_payload = json.loads(
         (tmp_path / "perf-guard-summary.json").read_text(encoding="utf-8")
     )
 
-    assert attempt_payload["source"] == "unit-test"
+    assert attempt_payload["source"] == "input-log"
     assert attempt_payload["language"] == "c"
     assert attempt_payload["returncode"] == 0
     assert attempt_payload["row_count"] == len(parsed_rows)
@@ -795,11 +848,11 @@ def test_run_attempts_stops_after_first_pass_by_default(tmp_path, monkeypatch):
     def fake_run(log_path, language, benchmark_binary, test_name):
         nonlocal calls
         calls += 1
-        return 0, PASSING_LOG
+        return BenchmarkRun(0, PASSING_LOG)
 
     monkeypatch.setattr(perf_guard, "run_benchmarks_once", fake_run)
 
-    attempts, failures = perf_guard._run_attempts(
+    runs = perf_guard._run_attempts(
         tmp_path,
         3,
         1.5,
@@ -812,8 +865,8 @@ def test_run_attempts_stops_after_first_pass_by_default(tmp_path, monkeypatch):
     )
 
     assert calls == 1
-    assert len(attempts) == 1
-    assert failures == []
+    assert len(runs.rows) == 1
+    assert runs.command_failures == []
 
 
 def test_run_attempts_collects_every_requested_sample(tmp_path, monkeypatch):
@@ -822,11 +875,11 @@ def test_run_attempts_collects_every_requested_sample(tmp_path, monkeypatch):
     def fake_run(log_path, language, benchmark_binary, test_name):
         nonlocal calls
         calls += 1
-        return 0, PASSING_LOG
+        return BenchmarkRun(0, PASSING_LOG)
 
     monkeypatch.setattr(perf_guard, "run_benchmarks_once", fake_run)
 
-    attempts, failures = perf_guard._run_attempts(
+    runs = perf_guard._run_attempts(
         tmp_path,
         3,
         1.5,
@@ -840,8 +893,8 @@ def test_run_attempts_collects_every_requested_sample(tmp_path, monkeypatch):
     )
 
     assert calls == 3
-    assert len(attempts) == 3
-    assert failures == []
+    assert len(runs.rows) == 3
+    assert runs.command_failures == []
     assert sorted(path.name for path in tmp_path.glob("attempt-*.json")) == [
         "attempt-1.json",
         "attempt-2.json",
@@ -946,7 +999,9 @@ def test_perf_workflow_has_dedicated_cow_materialization_gate():
     )
 
     assert "\n  pull_request:\n" not in workflow  # deferred off the PR queue
-    assert "\n  push:\n" in workflow and "\n  workflow_dispatch:\n" in workflow
+    assert "\n  push:\n" not in workflow
+    assert "\n  schedule:\n" in workflow
+    assert "\n  workflow_dispatch:\n" in workflow
     job = workflow.split("\n  cow-materialization-budget:\n", 1)[1].split(
         "\n  build-perf-benchmark:\n", 1
     )[0]
@@ -955,27 +1010,25 @@ def test_perf_workflow_has_dedicated_cow_materialization_gate():
     )[0]
     speed_floor_job = workflow.split("\n  perf-guard:\n", 1)[1]
     assert not any(line.startswith("    if:") for line in job.splitlines())
-    assert "    if: github.ref == 'refs/heads/main'" in build_job
-    assert "    if: github.ref == 'refs/heads/main'" in speed_floor_job
+    assert "fromJSON(needs.plan.outputs.plan || '{}').run_benchmark" in build_job
+    assert "fromJSON(needs.plan.outputs.plan || '{}').run_benchmark" in speed_floor_job
     assert "name: COW materialization hit budget" in job
     assert (
         "soldr cargo test -p zccache-daemon-core --features test-support --lib -- \\\n"
         "            --exact daemon::server::persist::tests::"
-        "cow_materialization_probes_the_volume_once_not_per_delivery" in job
-    )
+        "cow_materialization_probes_the_volume_once_not_per_delivery"
+    ) in job
     assert "perf_cow_materialization_128_hits_under_two_seconds" not in job
     assert "grep -Eq 'test result: ok\\. 1 passed'" in job
     assert "--no-cache" not in job + build_job + speed_floor_job
     assert (
         "--language c --test perf_c_zccache_vs_bare \\\n"
         "            --attempts 3 --cold-bare-threshold 0.75"
-        in speed_floor_job
-    )
+    ) in speed_floor_job
     assert (
         "--language rust --test perf_rustc_zccache_vs_sccache \\\n"
         "            --attempts 3 --cold-bare-threshold 0.75"
-        in speed_floor_job
-    )
+    ) in speed_floor_job
 
 
 def test_run_benchmarks_once_uses_fresh_cache_per_command(tmp_path, monkeypatch):
@@ -1018,15 +1071,15 @@ def test_run_benchmarks_once_uses_fresh_cache_per_command(tmp_path, monkeypatch)
         ),
     )
 
-    returncode, output = perf_guard.run_benchmarks_once(tmp_path / "attempt.log", "c++")
+    run = perf_guard.run_benchmarks_once(tmp_path / "attempt.log", "c++")
 
-    assert returncode == 0
-    assert "one\n" in output
-    assert "two\n" in output
-    assert "starting one" in output
-    assert "starting two" in output
-    assert "finished one" in output
-    assert "finished two" in output
+    assert run.returncode == 0
+    assert "one\n" in run.output
+    assert "two\n" in run.output
+    assert "starting one" in run.output
+    assert "starting two" in run.output
+    assert "finished one" in run.output
+    assert "finished two" in run.output
     assert command_cache_dirs == made_cache_dirs
     assert audited_cache_dirs == cache_dirs
     assert removed_cache_dirs == cache_dirs
@@ -1053,11 +1106,9 @@ def test_run_benchmarks_once_stops_after_first_timeout(tmp_path, monkeypatch):
     )
     output_dir = tmp_path / "perf-guard-output" / "synthetic"
 
-    returncode, _ = perf_guard.run_benchmarks_once(
-        output_dir / "attempt.log", "c++"
-    )
+    run = perf_guard.run_benchmarks_once(output_dir / "attempt.log", "c++")
 
-    assert returncode == 124
+    assert run.returncode == 124
     assert started == ["one"]
     assert (tmp_path / "perf-guard-output" / ".watchdog-timeout").is_file()
 
@@ -1069,16 +1120,14 @@ def test_run_benchmarks_audits_reported_runtime_roots_before_cleanup(
     runtime = tmp_path / "zccache-test-runtime"
     configured.mkdir()
     runtime.mkdir()
-    audited: list[tuple[Path, str]] = []
+    audited: list[perf_watchdog.AuditTarget] = []
     removed: list[Path] = []
     monkeypatch.setattr(
         perf_guard,
         "_benchmark_commands",
         lambda language, benchmark_binary, test_name=None: [["bench", "one"]],
     )
-    monkeypatch.setattr(
-        perf_guard.tempfile, "mkdtemp", lambda prefix: str(configured)
-    )
+    monkeypatch.setattr(perf_guard.tempfile, "mkdtemp", lambda prefix: str(configured))
 
     def fake_streamed_command(command, **kwargs):
         sidecar = kwargs["output_dir"] / "runtime-roots" / "one.txt"
@@ -1091,7 +1140,7 @@ def test_run_benchmarks_audits_reported_runtime_roots_before_cleanup(
         perf_guard,
         "audit_cache_logs",
         lambda cache_dir, output_dir, label, context: (
-            audited.append((Path(cache_dir), context)) or True
+            audited.append(perf_watchdog.AuditTarget(Path(cache_dir), context)) or True
         ),
     )
     monkeypatch.setattr(
@@ -1103,12 +1152,14 @@ def test_run_benchmarks_audits_reported_runtime_roots_before_cleanup(
         lambda path, ignore_errors: removed.append(Path(path)),
     )
 
-    returncode, _ = perf_guard.run_benchmarks_once(tmp_path / "attempt.log", "c++")
+    run = perf_guard.run_benchmarks_once(tmp_path / "attempt.log", "c++")
 
-    assert returncode == 0
+    assert run.returncode == 0
     assert audited == [
-        (configured.resolve(), "integration"),
-        (runtime.resolve(), "perf"),
+        perf_watchdog.AuditTarget(
+            configured.resolve(), perf_watchdog.AuditContext.INTEGRATION
+        ),
+        perf_watchdog.AuditTarget(runtime.resolve(), perf_watchdog.AuditContext.PERF),
     ]
     assert removed == [configured.resolve(), runtime.resolve()]
 
@@ -1126,9 +1177,7 @@ def test_run_benchmarks_retains_every_root_when_runtime_audit_fails(
         "_benchmark_commands",
         lambda language, benchmark_binary, test_name=None: [["bench", "one"]],
     )
-    monkeypatch.setattr(
-        perf_guard.tempfile, "mkdtemp", lambda prefix: str(configured)
-    )
+    monkeypatch.setattr(perf_guard.tempfile, "mkdtemp", lambda prefix: str(configured))
 
     def fake_streamed_command(command, **kwargs):
         sidecar = kwargs["output_dir"] / "runtime-roots" / "one.txt"
@@ -1150,18 +1199,14 @@ def test_run_benchmarks_retains_every_root_when_runtime_audit_fails(
         lambda path, ignore_errors: removed.append(Path(path)),
     )
 
-    returncode, output = perf_guard.run_benchmarks_once(
-        tmp_path / "attempt.log", "c++"
-    )
+    run = perf_guard.run_benchmarks_once(tmp_path / "attempt.log", "c++")
 
-    assert returncode == 1
+    assert run.returncode == 1
     assert removed == []
-    assert "retaining cache roots after log audit failure" in output
+    assert "retaining cache roots after log audit failure" in run.output
 
 
-def test_benchmark_env_uses_auto_priority_and_profiles_rust(
-    tmp_path, monkeypatch
-):
+def test_benchmark_env_uses_auto_priority_and_profiles_rust(tmp_path, monkeypatch):
     monkeypatch.setenv("RUSTC_WRAPPER", "sccache")
 
     env = perf_guard._benchmark_env(tmp_path, "rust")
@@ -1286,10 +1331,11 @@ def test_hosted_benchmarks_time_the_release_built_daemon():
     """
     root = Path(__file__).resolve().parents[2]
     perf_guard = (root / ".github/workflows/perf-guard.yml").read_text(encoding="utf-8")
-    standalone = (root / "ci/docker/standalone_perf_entrypoint.sh").read_text(encoding="utf-8")
+    standalone = (root / "ci/docker/standalone_perf_entrypoint.sh").read_text(
+        encoding="utf-8"
+    )
     assert "perf_bench_test --release --no-run" in perf_guard
     assert "find target/release \\" in perf_guard
     assert "find target/debug" not in perf_guard
     assert "perf_bench_test --release --no-run" in standalone
     assert "--release" in benchmark_stats.BENCHMARK_BASE_COMMAND
-

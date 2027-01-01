@@ -20,7 +20,7 @@ fn sample_thin_v2_plan(root: &Path) -> RustArtifactPlanV1 {
             RustArtifactClass::BuildScriptOutput,
         ],
         cache_schema_version: 2,
-        cache_profile: Some("thin-v2".to_string()),
+        cache_profile: Some(RustPlanCacheProfile::ThinV2),
         dropped_artifact_classes: vec![
             RustArtifactClass::Incremental,
             RustArtifactClass::BuildScriptBuild,
@@ -42,7 +42,7 @@ fn from_json_value_accepts_thin_v2_cache_profile_and_drop_list() {
     let plan = sample_thin_v2_plan(dir.path());
     let value = serde_json::to_value(&plan).unwrap();
     let loaded = RustArtifactPlanV1::from_json_value(value).unwrap();
-    assert_eq!(loaded.cache_profile.as_deref(), Some("thin-v2"));
+    assert_eq!(loaded.cache_profile, Some(RustPlanCacheProfile::ThinV2));
     assert_eq!(loaded.cache_schema_version, 2);
     assert!(loaded
         .dropped_artifact_classes

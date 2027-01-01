@@ -39,7 +39,7 @@
 //! v1 stays primary during rollout. zccache#782 slice 25 collapses
 //! this to v2-only once v1 retires.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use kernal_api::daemon_registration::{
     CacheManifestBuilder, CacheRootKind, DaemonRegistrationError,
@@ -65,9 +65,7 @@ pub fn build_manifest_builder(cache_dir: &NormalizedPath) -> CacheManifestBuilde
         .broker_instance(SHARED_BROKER_INSTANCE)
         .root(
             CacheRootKind::CacheData,
-            path_string(&zccache_core::config::artifacts_dir_from_cache_dir(
-                cache_dir,
-            )),
+            path_string(&zccache_core::config::artifacts_dir_from_cache_dir(cache_dir)),
         )
         .root(CacheRootKind::CacheIndex, path_string(&index_dir))
         .root(CacheRootKind::CacheLogs, path_string(&log_dir))
@@ -89,11 +87,11 @@ pub fn build_manifest_builder(cache_dir: &NormalizedPath) -> CacheManifestBuilde
 /// and ignored.
 ///
 /// Honors `RUNNING_PROCESS_DISABLE=1` (returns `None` without writing).
-pub fn publish_manifest(cache_dir: &NormalizedPath) -> Option<PathBuf> {
+pub fn publish_manifest(cache_dir: &NormalizedPath) -> Option<NormalizedPath> {
     if super::running_process_disabled() {
         return None;
     }
-    match build_manifest_builder(cache_dir).publish() {
+    match publish_manifest_builder(build_manifest_builder(cache_dir)) {
         Ok(path) => Some(path),
         Err(err) => {
             tracing::warn!(error = %err, "failed to publish running-process cache manifest");
@@ -107,8 +105,29 @@ pub fn publish_manifest(cache_dir: &NormalizedPath) -> Option<PathBuf> {
 pub fn publish_manifest_in(
     registry_dir: &Path,
     cache_dir: &NormalizedPath,
-) -> Result<PathBuf, DaemonRegistrationError> {
-    build_manifest_builder(cache_dir).publish_in(registry_dir)
+) -> Result<NormalizedPath, DaemonRegistrationError> {
+    publish_manifest_builder_in(build_manifest_builder(cache_dir), registry_dir)
+}
+
+fn publish_manifest_builder(
+    builder: CacheManifestBuilder,
+) -> Result<NormalizedPath, DaemonRegistrationError> {
+    NormalizedPath::from_call1(builder, CacheManifestBuilder::publish)
+}
+
+fn publish_manifest_builder_in(
+    builder: CacheManifestBuilder,
+    registry_dir: &Path,
+) -> Result<NormalizedPath, DaemonRegistrationError> {
+    NormalizedPath::from_call2(builder, registry_dir, CacheManifestBuilder::publish_in)
+}
+
+fn install_service_definition_in_default_dir(
+    builder: kernal_api::daemon_registration::ServiceDefinitionBuilder,
+) -> Result<NormalizedPath, DaemonRegistrationError> {
+    use kernal_api::daemon_registration::{service_definition_directory, ServiceDefinitionBuilder};
+    let root = NormalizedPath::from_call(service_definition_directory);
+    NormalizedPath::from_call2(builder, &root, ServiceDefinitionBuilder::install_in)
 }
 
 /// Install the zccache `ServiceDefinition` into the running-process service-
@@ -126,14 +145,14 @@ pub fn publish_manifest_in(
 /// a real compatibility floor + range; until that decision lands this
 /// function preserves the existing exact-version policy already shipped by
 /// the `zccache install-servicedef` CLI subcommand.
-pub fn publish_service_definition(daemon_binary: &Path) -> Option<PathBuf> {
-    use kernal_api::daemon_registration::{service_definition_directory, ServiceDefinitionBuilder};
+pub fn publish_service_definition(daemon_binary: &Path) -> Option<NormalizedPath> {
+    use kernal_api::daemon_registration::ServiceDefinitionBuilder;
 
     if super::running_process_disabled() {
         return None;
     }
 
-    let binary = match std::fs::canonicalize(daemon_binary) {
+    let binary = match NormalizedPath::canonicalize(daemon_binary) {
         Ok(p) => p,
         Err(err) => {
             tracing::warn!(
@@ -152,19 +171,16 @@ pub fn publish_service_definition(daemon_binary: &Path) -> Option<PathBuf> {
         return None;
     };
 
-    match ServiceDefinitionBuilder::shared_broker(
-        ZCCACHE_SERVICE_NAME,
-        binary.display().to_string(),
-    )
-    .per_version_binary_dir(binary_dir.display().to_string())
-    .min_version(zccache_core::VERSION)
-    .allow_version(zccache_core::VERSION)
-    .label("vendor", "zackees")
-    .label("package", "zccache")
-    .label("consumer", "zccache")
-    .label("running-process-tracker", "zackees/running-process#435")
-    .install_in(service_definition_directory())
-    {
+    match install_service_definition_in_default_dir(
+        ServiceDefinitionBuilder::shared_broker(ZCCACHE_SERVICE_NAME, binary.display().to_string())
+            .per_version_binary_dir(binary_dir.display().to_string())
+            .min_version(zccache_core::VERSION)
+            .allow_version(zccache_core::VERSION)
+            .label("vendor", "zackees")
+            .label("package", "zccache")
+            .label("consumer", "zccache")
+            .label("running-process-tracker", "zackees/running-process#435"),
+    ) {
         Ok(path) => {
             tracing::debug!(servicedef = %path.display(), "installed running-process service definition");
             Some(path)

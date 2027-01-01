@@ -9,15 +9,15 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import threading
 import time
 from collections import deque
 from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
 from typing import IO, Callable
-
-import sys
 
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -25,8 +25,30 @@ if not __package__:
 from ci import typed_env as _env
 from ci.env_keys import EnvKey
 
-
 TIMEOUT_EXIT_CODE = 124
+
+
+class ConsoleOutput(Enum):
+    """How much child output reaches the console; the log always keeps all of it."""
+
+    FULL = "full"
+    LITE = "lite"
+
+
+class AuditContext(Enum):
+    """The `zccache-ci audit-logs --context` rule set for one evidence root."""
+
+    PERF = "perf"
+    INTEGRATION = "integration"
+
+    def to_wire(self) -> str:
+        return self.value
+
+
+@dataclass(frozen=True, slots=True)
+class AuditTarget:
+    root: Path
+    context: AuditContext
 
 
 @dataclass(frozen=True)
@@ -34,7 +56,7 @@ class WatchdogConfig:
     diagnostic_after_seconds: float = 60.0 * 60.0
     timeout_seconds: float = 75.0 * 60.0
     heartbeat_seconds: float = 5.0 * 60.0
-    console_output: str = "full"
+    console_output: ConsoleOutput = ConsoleOutput.FULL
     debugger_timeout_seconds: float = 30.0
     enable_debugger: bool = True
     output_drain_grace_seconds: float = 2.0
@@ -55,9 +77,10 @@ def config_from_env(env: dict[str, str] | None = None) -> WatchdogConfig:
             raise ValueError(f"{name} must be non-negative")
         return value
 
-    console_output = values.get("PERF_GUARD_CONSOLE_OUTPUT", "full")
-    if console_output not in ("full", "lite"):
-        raise ValueError("PERF_GUARD_CONSOLE_OUTPUT must be 'full' or 'lite'")
+    try:
+        console_output = ConsoleOutput(values.get("PERF_GUARD_CONSOLE_OUTPUT", "full"))
+    except ValueError:
+        raise ValueError("PERF_GUARD_CONSOLE_OUTPUT must be 'full' or 'lite'") from None
     return WatchdogConfig(
         diagnostic_after_seconds=number("PERF_GUARD_DIAGNOSTIC_AFTER_SECONDS", 3600),
         timeout_seconds=number("PERF_GUARD_TIMEOUT_SECONDS", 4500),
@@ -79,39 +102,55 @@ def run_streamed_command(
     status: Callable[[str], None],
 ) -> CommandResult:
     """Run one child while continuously flushing its merged output to disk."""
-    popen_options: dict[str, object] = {}
-    if os.name == "nt":
-        popen_options["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
-    else:
-        popen_options["start_new_session"] = True
-
     runtime_roots_file = _runtime_roots_file(output_dir, label)
     runtime_roots_file.parent.mkdir(parents=True, exist_ok=True)
     runtime_roots_file.unlink(missing_ok=True)
 
-    with subprocess.Popen(
-        command,
-        cwd=cwd,
-        env=_env.child_env(env, values={EnvKey.PERF_GUARD_RUNTIME_ROOTS_FILE: str(runtime_roots_file)}),
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        bufsize=1,
-        **popen_options,
-    ) as proc:
-        assert proc.stdout is not None
+    child_env = _env.child_env(
+        env, values={EnvKey.PERF_GUARD_RUNTIME_ROOTS_FILE: str(runtime_roots_file)}
+    )
+    if os.name == "nt":
+        proc_cm = subprocess.Popen(
+            command,
+            cwd=cwd,
+            env=child_env,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            bufsize=1,
+            creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
+        )
+    else:
+        proc_cm = subprocess.Popen(
+            command,
+            cwd=cwd,
+            env=child_env,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            bufsize=1,
+            start_new_session=True,
+        )
+
+    with proc_cm as proc:
+        stdout = proc.stdout
+        assert stdout is not None
         lines: queue.Queue[str | None] = queue.Queue()
 
         def read_output() -> None:
             try:
-                for line in proc.stdout:
+                for line in stdout:
                     lines.put(line)
             finally:
                 lines.put(None)
 
-        reader = threading.Thread(target=read_output, name="perf-output-reader", daemon=True)
+        reader = threading.Thread(
+            target=read_output, name="perf-output-reader", daemon=True
+        )
         reader.start()
         started = time.monotonic()
         last_output = started
@@ -139,7 +178,7 @@ def run_streamed_command(
                     last_output = now
                     last_line = item.rstrip()[-500:]
                     recent_lines.append(item.rstrip())
-                    if config.console_output == "full" or _is_lite_console_line(item):
+                    if _reaches_console(item, config.console_output):
                         print(item, end="", flush=True)
 
                 running = proc.poll() is None
@@ -148,8 +187,10 @@ def run_streamed_command(
                     phase = _infer_phase(recent_lines)
                     _safe_status(
                         status,
-                        f"{label} is still running after {_elapsed(now - started)}; "
-                        f"last phase={phase!r}; capturing logs and symbolic stacks",
+                        (
+                            f"{label} is still running after {_elapsed(now - started)}; "
+                            f"last phase={phase!r}; capturing logs and symbolic stacks"
+                        ),
                     )
                     try:
                         capture_hang_diagnostics(
@@ -167,14 +208,18 @@ def run_streamed_command(
                             config=config,
                             status=status,
                         )
-                    except Exception as error:  # diagnostics must never defeat timeout cleanup
+                    except (
+                        Exception
+                    ) as error:  # diagnostics must never defeat timeout cleanup
                         _safe_status(status, f"hang diagnostic capture failed: {error}")
                     try:
                         _append_step_summary(
-                            f"### Perf watchdog: {label}\n\n"
-                            f"Still running after {_elapsed(now - started)}. Live stacks and full "
-                            f"logs are in the perf-guard artifact. Last phase: `{phase}`. "
-                            f"Last output: `{last_line}`\n"
+                            (
+                                f"### Perf watchdog: {label}\n\n"
+                                f"Still running after {_elapsed(now - started)}. Live stacks and full "
+                                f"logs are in the perf-guard artifact. Last phase: `{phase}`. "
+                                f"Last output: `{last_line}`\n"
+                            )
                         )
                     except OSError as error:
                         _safe_status(status, f"step-summary write failed: {error}")
@@ -182,16 +227,20 @@ def run_streamed_command(
                 if now >= next_heartbeat and running:
                     _safe_status(
                         status,
-                        f"{label} heartbeat: elapsed={_elapsed(now - started)}, "
-                        f"silent={_elapsed(now - last_output)}, last={last_line!r}",
+                        (
+                            f"{label} heartbeat: elapsed={_elapsed(now - started)}, "
+                            f"silent={_elapsed(now - last_output)}, last={last_line!r}"
+                        ),
                     )
                     next_heartbeat = now + config.heartbeat_seconds
 
                 if now >= timeout_at and running:
                     _safe_status(
                         status,
-                        f"{label} exceeded {_elapsed(config.timeout_seconds)}; "
-                        "terminating its process group immediately",
+                        (
+                            f"{label} exceeded {_elapsed(config.timeout_seconds)}; "
+                            "terminating its process group immediately"
+                        ),
                     )
                     _terminate_process_group(proc, status)
                     reader.join(timeout=5)
@@ -208,8 +257,10 @@ def run_streamed_command(
                     if now - root_exited_at >= config.output_drain_grace_seconds:
                         _safe_status(
                             status,
-                            f"{label} root exited but descendants kept output open; "
-                            "terminating the remaining process group",
+                            (
+                                f"{label} root exited but descendants kept output open; "
+                                "terminating the remaining process group"
+                            ),
                         )
                         _terminate_process_group(proc, status)
                         reader.join(timeout=5)
@@ -257,15 +308,17 @@ def capture_hang_diagnostics(
         json.dumps(summary, indent=2) + "\n", encoding="utf-8"
     )
     (destination / "summary.md").write_text(
-        "# Perf hang snapshot\n\n"
-        f"- Reason: `{reason}`\n"
-        f"- Root PID: `{root_pid}`\n"
-        f"- Elapsed: `{_elapsed(elapsed_seconds)}`\n"
-        f"- Time since output: `{_elapsed(silent_seconds)}`\n"
-        f"- Processes: `{', '.join(map(str, pids)) or 'none'}`\n"
-        f"- Inferred phase: `{_infer_phase(recent_output)}`\n"
-        f"- Last output: `{last_line}`\n\n"
-        "## Recent output\n\n```text\n"
+        (
+            "# Perf hang snapshot\n\n"
+            f"- Reason: `{reason}`\n"
+            f"- Root PID: `{root_pid}`\n"
+            f"- Elapsed: `{_elapsed(elapsed_seconds)}`\n"
+            f"- Time since output: `{_elapsed(silent_seconds)}`\n"
+            f"- Processes: `{', '.join(map(str, pids)) or 'none'}`\n"
+            f"- Inferred phase: `{_infer_phase(recent_output)}`\n"
+            f"- Last output: `{last_line}`\n\n"
+            "## Recent output\n\n```text\n"
+        )
         + "\n".join(recent_output)
         + "\n```\n",
         encoding="utf-8",
@@ -279,7 +332,9 @@ def capture_hang_diagnostics(
 
     debugger = shutil.which("gdb") if config.enable_debugger else None
     if debugger is None:
-        status("live debugger unavailable; /proc and process-tree snapshots were retained")
+        status(
+            "live debugger unavailable; /proc and process-tree snapshots were retained"
+        )
     else:
         for pid in _debugger_target_pids(root_pid, pids):
             status(f"capturing all-thread symbolic stack for PID {pid}")
@@ -311,11 +366,15 @@ def capture_hang_diagnostics(
                 except subprocess.TimeoutExpired:
                     output.write("\n[gdb timed out and was terminated]\n")
             stack_text = stack_path.read_text(encoding="utf-8", errors="replace")
-            if debugger_exit != 0 or not re.search(r"(^|\n)(Thread\s|#0\s)", stack_text):
+            if debugger_exit != 0 or not re.search(
+                r"(^|\n)(Thread\s|#0\s)", stack_text
+            ):
                 _safe_status(
                     status,
-                    f"symbolic stack capture for PID {pid} was incomplete "
-                    f"(gdb exit={debugger_exit})",
+                    (
+                        f"symbolic stack capture for PID {pid} was incomplete "
+                        f"(gdb exit={debugger_exit})"
+                    ),
                 )
     return destination
 
@@ -400,7 +459,7 @@ def runtime_cache_roots(cache_dir: Path, output_dir: Path, label: str) -> list[P
 
 def audit_cache_targets(
     cache_dir: Path, output_dir: Path, label: str
-) -> list[tuple[Path, str]]:
+) -> list[AuditTarget]:
     """Return every evidence root and the policy context it needs.
 
     In-process benchmark daemons write compile journals under their reported
@@ -412,18 +471,22 @@ def audit_cache_targets(
     configured = cache_dir.resolve()
     reported = list(
         dict.fromkeys(
-            root.resolve()
-            for root in _reported_runtime_cache_roots(output_dir, label)
+            root.resolve() for root in _reported_runtime_cache_roots(output_dir, label)
         )
     )
     if not reported:
-        return [(configured, "perf")]
-    if configured in reported:
-        return [
-            (configured, "perf"),
-            *((root, "perf") for root in reported if root != configured),
-        ]
-    return [(configured, "integration"), *((root, "perf") for root in reported)]
+        return [AuditTarget(configured, AuditContext.PERF)]
+    configured_context = (
+        AuditContext.PERF if configured in reported else AuditContext.INTEGRATION
+    )
+    return [
+        AuditTarget(configured, configured_context),
+        *(
+            AuditTarget(root, AuditContext.PERF)
+            for root in reported
+            if root != configured
+        ),
+    ]
 
 
 def _reported_runtime_cache_roots(output_dir: Path, label: str) -> list[Path]:
@@ -468,14 +531,18 @@ def _capture_process_snapshot(pids: list[int], destination: Path) -> None:
         proc_dir = Path("/proc") / str(pid)
         pid_dir = destination / f"proc-{pid}"
         pid_dir.mkdir(parents=True, exist_ok=True)
-        for name in ("cmdline", "status", "wchan", "stack", "maps"):
-            try:
-                data = (proc_dir / name).read_bytes()
-            except OSError as error:
-                data = f"unavailable: {error}\n".encode()
-            if name == "cmdline":
-                data = data.replace(b"\0", b" ")
-            (pid_dir / f"{name}.txt").write_bytes(data)
+        # `cmdline` separates its arguments with NUL; the rest is already text.
+        cmdline = _read_proc_file(proc_dir / "cmdline").replace(b"\0", b" ")
+        (pid_dir / "cmdline.txt").write_bytes(cmdline)
+        for name in ("status", "wchan", "stack", "maps"):
+            (pid_dir / f"{name}.txt").write_bytes(_read_proc_file(proc_dir / name))
+
+
+def _read_proc_file(path: Path) -> bytes:
+    try:
+        return path.read_bytes()
+    except OSError as error:
+        return f"unavailable: {error}\n".encode()
 
 
 def _process_tree(root_pid: int) -> list[int]:
@@ -542,7 +609,10 @@ def _terminate_process_group(
         proc.wait(timeout=10)
         return
     except (OSError, subprocess.TimeoutExpired):
-        _safe_status(status, "graceful termination did not finish; forcing process-group shutdown")
+        _safe_status(
+            status,
+            "graceful termination did not finish; forcing process-group shutdown",
+        )
     try:
         if os.name == "nt":
             proc.kill()
@@ -568,7 +638,7 @@ def _runtime_roots_file(output_dir: Path, label: str) -> Path:
 
 
 def _drain_output_queue(
-    lines: queue.Queue[str | None], log: IO[str], console_output: str
+    lines: queue.Queue[str | None], log: IO[str], console_output: ConsoleOutput
 ) -> None:
     while True:
         try:
@@ -579,8 +649,16 @@ def _drain_output_queue(
             continue
         log.write(item)
         log.flush()
-        if console_output == "full" or _is_lite_console_line(item):
+        if _reaches_console(item, console_output):
             print(item, end="", flush=True)
+
+
+def _reaches_console(line: str, console_output: ConsoleOutput) -> bool:
+    match console_output:
+        case ConsoleOutput.FULL:
+            return True
+        case ConsoleOutput.LITE:
+            return _is_lite_console_line(line)
 
 
 def _is_lite_console_line(line: str) -> bool:
@@ -591,7 +669,10 @@ def _is_lite_console_line(line: str) -> bool:
         or (text.startswith("test ") and text.endswith(("... ok", "... FAILED")))
         or "benchmark" in lower
         or re.match(r"^\[\d+/\d+\]", text) is not None
-        or any(marker in lower for marker in ("single cold:", "single warm:", "multi cold:", "multi warm:"))
+        or any(
+            marker in lower
+            for marker in ("single cold:", "single warm:", "multi cold:", "multi warm:")
+        )
         or text.startswith(("SKIP:", "FAILED", "error:"))
     )
 

@@ -40,8 +40,18 @@ def _repo(tmp_path: Path) -> Path:
     (tmp_path / "README.md").write_text("scratch\n", encoding="utf-8")
     subprocess.run(["git", "-C", str(tmp_path), "add", "-A"], check=True)
     subprocess.run(
-        ["git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@t",
-         "commit", "-qm", "init"],
+        [
+            "git",
+            "-C",
+            str(tmp_path),
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-qm",
+            "init",
+        ],
         check=True,
     )
     return tmp_path

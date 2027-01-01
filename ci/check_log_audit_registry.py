@@ -10,17 +10,30 @@ import subprocess
 import sys
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parents[1]
 SNAPSHOT = ROOT / "ci" / "log_audit_registry.json"
 
 
 def main() -> int:
     result = subprocess.run(
-        ["soldr", "cargo", "run", "-p", "zccache", "--features", "ci-bin", "--bin", "zccache-ci", "--", "dump-registry"],
+        [
+            "soldr",
+            "cargo",
+            "run",
+            "-p",
+            "zccache",
+            "--features",
+            "ci-bin",
+            "--bin",
+            "zccache-ci",
+            "--",
+            "dump-registry",
+        ],
         cwd=ROOT,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
     )
     if result.returncode:
@@ -28,7 +41,9 @@ def main() -> int:
         return result.returncode
     expected = SNAPSHOT.read_text(encoding="utf-8")
     if result.stdout != expected:
-        sys.stderr.write("log-audit registry drift; update ci/log_audit_registry.json from zccache-ci dump-registry\n")
+        sys.stderr.write(
+            "log-audit registry drift; update ci/log_audit_registry.json from zccache-ci dump-registry\n"
+        )
         return 1
     return 0
 

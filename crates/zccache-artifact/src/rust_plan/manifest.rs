@@ -12,7 +12,7 @@ use super::schema::{
     RustArtifactClass, RustArtifactPlanV1, RustPlanArtifactOwnerKind, RustPlanError, RustPlanMode,
     RustPlanOwnershipMode, RUST_ARTIFACT_CACHE_SCHEMA_VERSION,
 };
-use super::summary::RustPlanSummary;
+use super::summary::{RustPlanCompatibilityStatus, RustPlanSummary};
 
 pub(super) const BUNDLE_MANIFEST_NAME: &str = "manifest.pb";
 pub(super) const LEGACY_BUNDLE_MANIFEST_NAME: &str = "manifest.json";
@@ -68,6 +68,7 @@ pub(super) fn write_bundle_manifest(
     bundle_dir: &Path,
     manifest: &RustArtifactBundleManifest,
 ) -> Result<(), RustPlanError> {
+    let bundle_dir = NormalizedPath::new(bundle_dir);
     let mut bytes = Vec::new();
     manifest_to_proto(manifest).encode(&mut bytes)?;
     std::fs::write(bundle_dir.join(BUNDLE_MANIFEST_NAME), bytes)?;
@@ -81,6 +82,7 @@ pub(super) fn write_bundle_manifest(
 pub(super) fn read_bundle_manifest(
     bundle_dir: &Path,
 ) -> Result<RustArtifactBundleManifest, RustPlanError> {
+    let bundle_dir = NormalizedPath::new(bundle_dir);
     let manifest_path = bundle_dir.join(BUNDLE_MANIFEST_NAME);
     if manifest_path.exists() {
         let proto = rust_plan_proto::RustArtifactBundleManifest::decode(
@@ -168,7 +170,7 @@ pub(super) fn validate_manifest(
     if compatible {
         Ok(true)
     } else {
-        summary.compatibility.status = "warning".to_string();
+        summary.compatibility.status = RustPlanCompatibilityStatus::Warning;
         summary.compatibility.errors = summary.key_input_mismatches.clone();
         Ok(false)
     }
@@ -187,5 +189,5 @@ pub(super) fn safe_join(root: &Path, relative: &str) -> Result<NormalizedPath, R
             }
         }
     }
-    Ok(NormalizedPath::new(root.join(rel)))
+    Ok(NormalizedPath::new(root).join(rel))
 }

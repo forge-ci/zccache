@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import subprocess
 from pathlib import Path
+from typing import Any
 
 import yaml
 
@@ -30,7 +31,7 @@ def _live() -> list[dict]:
     return json.loads(FIXTURE.read_text(encoding="utf-8"))["actions_caches"]
 
 
-def _node(expression: str, caches: list[dict]) -> object:
+def _node(expression: str, caches: list[dict[str, Any]]) -> Any:
     script = (
         "const fs=require('node:fs');const p=require(process.argv[1]);"
         "const caches=JSON.parse(fs.readFileSync(0,'utf8'));"
@@ -39,7 +40,12 @@ def _node(expression: str, caches: list[dict]) -> object:
     )
     out = subprocess.run(
         ["node", "-e", script, str(ROOT / "ci/cache_cleanup_plan.js")],
-        input=json.dumps(caches), check=True, capture_output=True, text=True,
+        input=json.dumps(caches),
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
     ).stdout
     return json.loads(out)
 
@@ -50,11 +56,18 @@ def _is_release(key: str) -> bool:
 
 def test_release_build_caches_are_retired_main_keys() -> None:
     caches = _live()
-    retired = set(_node(f"p.planLockTransitionPrePrune(caches,{HASHES},total,total).retireFirstIds", caches))
+    retired = set(
+        _node(
+            f"p.planLockTransitionPrePrune(caches,{HASHES},total,total).retireFirstIds",
+            caches,
+        )
+    )
     release = {c["id"] for c in caches if _is_release(c["key"])}
     assert len(release) == 16
     assert release <= retired
-    stale = set(_node(f"p.planCountPrune(caches,1,{HASHES}).stale.map((c)=>c.id)", caches))
+    stale = set(
+        _node(f"p.planCountPrune(caches,1,{HASHES}).stale.map((c)=>c.id)", caches)
+    )
     assert release <= stale
     # Check-lane prepare archives (`-xcheck-...`) are the 100%-hit musl caches.
     assert not any("-xcheck-" in c["key"] for c in caches if c["id"] in retired)
@@ -62,15 +75,26 @@ def test_release_build_caches_are_retired_main_keys() -> None:
 
 def test_live_inventory_fits_with_test_binary_headroom_after_retire_first() -> None:
     caches = _live()
-    retired = set(_node(f"p.planLockTransitionPrePrune(caches,{HASHES},total,total).retireFirstIds", caches))
+    retired = set(
+        _node(
+            f"p.planLockTransitionPrePrune(caches,{HASHES},total,total).retireFirstIds",
+            caches,
+        )
+    )
     rest = [c for c in caches if c["id"] not in retired]
     plan = _node(f"p.planLockTransitionPrePrune(caches,{HASHES},total,total)", rest)
     assert plan["ok"] is True, plan.get("reason")
-    assert plan["projectedPeakBytes"] + TEST_BINARY_HEADROOM <= TARGET, plan["projectedPeakBytes"]
+    assert plan["projectedPeakBytes"] + TEST_BINARY_HEADROOM <= TARGET, plan[
+        "projectedPeakBytes"
+    ]
 
 
 def test_release_builds_never_save_the_actions_cache() -> None:
-    release = yaml.safe_load((ROOT / ".github/workflows/auto-release.yml").read_text(encoding="utf-8"))
+    release = yaml.safe_load(
+        (ROOT / ".github/workflows/auto-release.yml").read_text(encoding="utf-8")
+    )
     steps = [step for job in release["jobs"].values() for step in job.get("steps", [])]
-    target = next(step for step in steps if step.get("uses") == "./.github/actions/build-target")
+    target = next(
+        step for step in steps if step.get("uses") == "./.github/actions/build-target"
+    )
     assert target["with"]["save_cache"] == "false"

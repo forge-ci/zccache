@@ -1,7 +1,9 @@
 //! Cache-oriented commands: clear, kv, warm, crashes, cache-root, snapshot-bytes/fp.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::ExitCode;
+
+use crate::core::NormalizedPath;
 
 use super::super::snapshot_fp;
 use super::util::{format_bytes, LOST_CONNECTION_MSG};
@@ -253,18 +255,14 @@ pub(crate) fn cmd_warm(target_dir: &Path, profile: &str) -> ExitCode {
     let artifact_dir = cache_dir.join("artifacts");
     // Look for Cargo.lock in cwd or next to target_dir
     let lockfile = {
-        let cwd = Path::new("Cargo.lock");
-        let parent = target_dir.parent().map(|p| p.join("Cargo.lock"));
+        let cwd = NormalizedPath::new("Cargo.lock");
+        let parent = NormalizedPath::new(target_dir)
+            .parent_normalized()
+            .map(|p| p.join("Cargo.lock"));
         if cwd.exists() {
-            Some(cwd.to_path_buf())
-        } else if let Some(ref p) = parent {
-            if p.exists() {
-                Some(p.clone())
-            } else {
-                None
-            }
+            Some(cwd)
         } else {
-            None
+            parent.filter(|path| path.exists())
         }
     };
     match warm_target(
@@ -385,7 +383,7 @@ pub(crate) fn warm_target_with_mode(
 
     let artifacts = all_entries;
 
-    let deps_dir = target_dir.join(profile).join("deps");
+    let deps_dir = NormalizedPath::new(target_dir).join(profile).join("deps");
     std::fs::create_dir_all(&deps_dir)
         .map_err(|e| format!("failed to create {}: {e}", deps_dir.display()))?;
     // mtime bump below is the LRU recency signal for zccache's *own*
@@ -425,7 +423,7 @@ pub(crate) fn warm_target_with_mode(
         .sum();
     let mut work: Vec<(
         crate::artifact::ResolvedArtifactPayload,
-        std::path::PathBuf,
+        NormalizedPath,
         String,
     )> = Vec::with_capacity(total_outputs);
     let mut unresolved = 0_u64;
@@ -528,7 +526,7 @@ pub(crate) fn cmd_crashes(clear: bool) -> ExitCode {
             Ok(entries) => {
                 let mut n = 0u64;
                 for entry in entries.flatten() {
-                    if std::fs::remove_file(entry.path()).is_ok() {
+                    if std::fs::remove_file(NormalizedPath::from_dir_entry(&entry)).is_ok() {
                         n += 1;
                     }
                 }
@@ -543,7 +541,11 @@ pub(crate) fn cmd_crashes(clear: bool) -> ExitCode {
     let mut dumps: Vec<_> = match std::fs::read_dir(&crash_dir) {
         Ok(entries) => entries
             .flatten()
-            .filter(|e| e.path().extension().is_some_and(|ext| ext == "txt"))
+            .filter(|e| {
+                Path::new(&e.file_name())
+                    .extension()
+                    .is_some_and(|ext| ext == "txt")
+            })
             .collect(),
         Err(_) => {
             println!("No crash dumps found.");
@@ -561,7 +563,7 @@ pub(crate) fn cmd_crashes(clear: bool) -> ExitCode {
     println!("Crash dumps ({}):", dumps.len());
     println!();
     for entry in &dumps {
-        let path = entry.path();
+        let path = NormalizedPath::from_dir_entry(entry);
         println!("  {}", path.display());
         if let Ok(content) = std::fs::read_to_string(&path) {
             for (i, line) in content.lines().enumerate() {
@@ -609,7 +611,11 @@ pub(crate) fn cmd_cache_root(json: bool) -> ExitCode {
 /// The daemon refuses to release handles whose target contains the cache
 /// root (`handle_release_worktree_handles` returns `Response::Error`); the
 /// CLI surfaces that as a non-zero exit and a stderr message.
-pub(crate) async fn cmd_release_handles(endpoint: &str, path: PathBuf, json: bool) -> ExitCode {
+pub(crate) async fn cmd_release_handles(
+    endpoint: &str,
+    path: NormalizedPath,
+    json: bool,
+) -> ExitCode {
     let recv_result = match crate::ipc::daemon_release_worktree_handles_roundtrip(
         endpoint,
         path.clone(),
@@ -764,7 +770,7 @@ pub(crate) fn cmd_cache_list(json: bool) -> ExitCode {
         println!(
             "{:<24}  {:<10}  {:>12}  {:<18}  {}",
             r.version,
-            r.status,
+            r.status.as_str(),
             format_bytes(r.size_bytes),
             last_active,
             r.path
@@ -773,11 +779,28 @@ pub(crate) fn cmd_cache_list(json: bool) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// Whether a listed cache backs the running daemon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CacheRowStatus {
+    Warm,
+    Current,
+}
+
+impl CacheRowStatus {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Warm => "warm",
+            Self::Current => "current",
+        }
+    }
+}
+
 /// One row of `zccache cache list` output.
 #[derive(Debug, serde::Serialize)]
 pub(crate) struct CacheListRow {
     pub version: String,
-    pub status: &'static str,
+    pub status: CacheRowStatus,
     pub size_bytes: u64,
     pub last_active_unix: Option<u64>,
     pub path: String,
@@ -798,7 +821,7 @@ fn collect_cache_list_rows(root: &Path) -> Vec<CacheListRow> {
             if !name.starts_with("v-") {
                 continue;
             }
-            let path = entry.path();
+            let path = NormalizedPath::from_dir_entry(&entry);
             if !path.is_dir() {
                 continue;
             }
@@ -807,7 +830,7 @@ fn collect_cache_list_rows(root: &Path) -> Vec<CacheListRow> {
             let last_active_unix = read_active_json(&path).or_else(|| dir_mtime_unix(&path));
             rows.push(CacheListRow {
                 version,
-                status: "warm",
+                status: CacheRowStatus::Warm,
                 size_bytes,
                 last_active_unix,
                 path: path.display().to_string(),
@@ -822,7 +845,7 @@ fn collect_cache_list_rows(root: &Path) -> Vec<CacheListRow> {
         let last_active_unix = read_active_json(root).or_else(|| dir_mtime_unix(root));
         rows.push(CacheListRow {
             version: "(current single-root)".to_string(),
-            status: "current",
+            status: CacheRowStatus::Current,
             size_bytes,
             last_active_unix,
             path: root.display().to_string(),
@@ -836,7 +859,7 @@ fn collect_cache_list_rows(root: &Path) -> Vec<CacheListRow> {
 /// Unix seconds, or `None` if the file is missing / malformed. See the
 /// `active.json` schema in #695.
 fn read_active_json(dir: &Path) -> Option<u64> {
-    let bytes = std::fs::read(dir.join("active.json")).ok()?;
+    let bytes = std::fs::read(NormalizedPath::new(dir).join("active.json")).ok()?;
     let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
     let ms = value.get("last_accepted_ms")?.as_u64()?;
     Some(ms / 1000)
@@ -895,14 +918,14 @@ pub(crate) fn cmd_snapshot_bytes(
 
 pub(crate) fn cmd_snapshot_fp_record(
     target_dir: &Path,
-    workspace_root: Option<PathBuf>,
+    workspace_root: Option<NormalizedPath>,
     profile: &str,
-    manifest_path: Option<PathBuf>,
+    manifest_path: Option<NormalizedPath>,
 ) -> ExitCode {
     let workspace = if let Some(w) = workspace_root {
         w
     } else {
-        match std::env::current_dir() {
+        match NormalizedPath::current_dir() {
             Ok(d) => d,
             Err(e) => {
                 eprintln!("zccache snapshot-fp-record: failed to read cwd: {e}");
@@ -910,7 +933,8 @@ pub(crate) fn cmd_snapshot_fp_record(
             }
         }
     };
-    let manifest = manifest_path.unwrap_or_else(|| target_dir.join(snapshot_fp::MANIFEST_FILENAME));
+    let manifest = manifest_path
+        .unwrap_or_else(|| NormalizedPath::new(target_dir).join(snapshot_fp::MANIFEST_FILENAME));
     match snapshot_fp::record(target_dir, &workspace, &manifest, profile) {
         Ok(stats) => {
             eprintln!(
@@ -939,15 +963,15 @@ pub(crate) fn cmd_snapshot_fp_record(
 
 pub(crate) fn cmd_snapshot_fp_validate(
     target_dir: &Path,
-    workspace_root: Option<PathBuf>,
+    workspace_root: Option<NormalizedPath>,
     profile: &str,
-    manifest_path: Option<PathBuf>,
+    manifest_path: Option<NormalizedPath>,
     stamp_seconds_ahead: u64,
 ) -> ExitCode {
     let workspace = if let Some(w) = workspace_root {
         w
     } else {
-        match std::env::current_dir() {
+        match NormalizedPath::current_dir() {
             Ok(d) => d,
             Err(e) => {
                 eprintln!("zccache snapshot-fp-validate: failed to read cwd: {e}");
@@ -955,7 +979,8 @@ pub(crate) fn cmd_snapshot_fp_validate(
             }
         }
     };
-    let manifest = manifest_path.unwrap_or_else(|| target_dir.join(snapshot_fp::MANIFEST_FILENAME));
+    let manifest = manifest_path
+        .unwrap_or_else(|| NormalizedPath::new(target_dir).join(snapshot_fp::MANIFEST_FILENAME));
     match snapshot_fp::validate(
         target_dir,
         &workspace,
@@ -995,7 +1020,7 @@ pub(crate) fn snapshot_bytes_walk(
     // children) becomes the candidate's own grandparent -- two `parent()`
     // hops from the directory being considered rather than one from its
     // parent. Same `*/build/*/out` shape, read from the other end.
-    let walker = kernal_api::platform::fs::DirectoryWalk::new(target.to_path_buf())
+    let walker = NormalizedPath::directory_walk(target)
         .include_hidden_entries(true)
         .prune_directories(move |directory| {
             let Some(name) = directory.file_name().and_then(|s| s.to_str()) else {

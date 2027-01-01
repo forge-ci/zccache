@@ -10,13 +10,16 @@
 
 use std::path::Path;
 
+use zccache_core::NormalizedPath;
 use zccache_gha::{GhaCache, GhaError};
 
+use super::bundle_lock::{lock_bundle_for_read, lock_bundle_for_write};
 use super::local::{
-    restore_rust_plan_local, rust_plan_bundle_dir, rust_plan_cache_key, save_rust_plan_local,
+    remove_bundle_dir, restore_rust_plan_local, rust_plan_bundle_dir, rust_plan_cache_key,
+    save_rust_plan_local,
 };
 use super::schema::RustArtifactPlanV1;
-use super::summary::RustPlanSummary;
+use super::summary::{RustPlanBackend, RustPlanSummary};
 use super::targz::{tar_gz_decode, tar_gz_encode};
 
 /// Library-native error for the Rust-plan GHA backend.
@@ -99,31 +102,31 @@ pub async fn restore_rust_plan_gha(
         .map_err(gha_error)?
     else {
         let plan = plan.clone();
-        let cache_dir = cache_dir.to_path_buf();
+        let cache_dir = NormalizedPath::new(cache_dir);
         let mut summary = run_rust_plan_backend_blocking(move || {
             restore_rust_plan_local(&plan, &cache_dir).map_err(|err| err.to_string())
         })
         .await?;
-        summary.set_backend("gha", Some(cache_key), Some(version));
+        summary.set_backend(RustPlanBackend::Gha, Some(cache_key), Some(version));
         summary.record_skip("<gha-cache>", "backend_cache_miss");
         return Ok(summary);
     };
 
     let plan = plan.clone();
-    let cache_dir = cache_dir.to_path_buf();
+    let cache_dir = NormalizedPath::new(cache_dir);
     run_rust_plan_backend_blocking(move || {
         let bundle_dir = rust_plan_bundle_dir(&cache_dir, &cache_key);
-        if bundle_dir.exists() {
-            std::fs::remove_dir_all(&bundle_dir).map_err(|err| err.to_string())?;
-        }
+        let writing = lock_bundle_for_write(&bundle_dir).map_err(|err| err.to_string())?;
+        remove_bundle_dir(&bundle_dir).map_err(|err| err.to_string())?;
         let bundle_parent = bundle_dir
             .parent()
             .ok_or_else(|| "invalid rust-plan bundle path".to_string())?;
         std::fs::create_dir_all(bundle_parent).map_err(|err| err.to_string())?;
         tar_gz_decode(&data, bundle_parent).map_err(|err| err.to_string())?;
+        drop(writing);
         let mut summary =
             restore_rust_plan_local(&plan, &cache_dir).map_err(|err| err.to_string())?;
-        summary.set_backend("gha", Some(cache_key), Some(version));
+        summary.set_backend(RustPlanBackend::Gha, Some(cache_key), Some(version));
         Ok(summary)
     })
     .await
@@ -141,11 +144,12 @@ pub async fn save_rust_plan_gha(
     cache_dir: &Path,
 ) -> Result<RustPlanSummary, RustPlanGhaError> {
     let plan = plan.clone();
-    let cache_dir = cache_dir.to_path_buf();
+    let cache_dir = NormalizedPath::new(cache_dir);
     let (summary, data) = run_rust_plan_backend_blocking(move || {
         let summary = save_rust_plan_local(&plan, &cache_dir).map_err(|err| err.to_string())?;
         let cache_key = summary.cache_key.clone();
         let bundle_dir = rust_plan_bundle_dir(&cache_dir, &cache_key);
+        let _reading = lock_bundle_for_read(&bundle_dir).map_err(|err| err.to_string())?;
         let data = tar_gz_encode(&bundle_dir).map_err(|err| err.to_string())?;
         Ok((summary, data))
     })
@@ -158,6 +162,6 @@ pub async fn save_rust_plan_gha(
         .await
         .map_err(gha_error)?;
     let mut summary = summary;
-    summary.set_backend("gha", Some(cache_key), Some(version));
+    summary.set_backend(RustPlanBackend::Gha, Some(cache_key), Some(version));
     Ok(summary)
 }

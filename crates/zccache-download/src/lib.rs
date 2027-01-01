@@ -1,3 +1,11 @@
+#![cfg_attr(
+    test,
+    allow(
+        clippy::wildcard_enum_match_arm,
+        clippy::match_wildcard_for_single_variants,
+        reason = "a wildcard in a test panics on an unexpected variant, so it cannot hide one"
+    )
+)]
 #![allow(clippy::missing_errors_doc)]
 
 use std::path::Path;
@@ -17,6 +25,9 @@ use http::header::{
 use http::{HttpClient, HttpError, HttpPolicy, StatusCode};
 
 pub mod http;
+pub mod staging;
+
+use staging::StagingDir;
 
 #[cfg(test)]
 mod stall_tests;
@@ -144,7 +155,9 @@ impl From<HttpError> for DownloadError {
     fn from(error: HttpError) -> Self {
         match error {
             HttpError::Cancelled => Self::Cancelled,
-            other => Self::Http(other.to_string()),
+            other @ (HttpError::Deadline { .. }
+            | HttpError::Transport(_)
+            | HttpError::BodyTooLarge { .. }) => Self::Http(other.to_string()),
         }
     }
 }
@@ -304,17 +317,14 @@ async fn download_via(
     }
     tokio::fs::create_dir_all(metadata_dir).await?;
 
-    let temp_path = destination.with_extension(format!(
-        "{}part",
-        destination
-            .extension()
-            .map(|ext| format!("{}.", ext.to_string_lossy()))
-            .unwrap_or_default()
-    ));
-
-    if options.force {
-        let _ = tokio::fs::remove_file(&temp_path).await;
-    }
+    // Private to this download, and beside the destination so the publishing
+    // rename stays on one filesystem (zccache#2508).
+    let destination_dir = destination
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let staging = StagingDir::create(destination_dir)?;
+    let temp_path = NormalizedPath::new(staging.path()).join("payload");
 
     progress(0, total, DownloadPhase::Downloading);
 
@@ -359,9 +369,7 @@ async fn download_via(
     match result {
         Ok(bytes) => {
             progress(bytes, total.or(Some(bytes)), DownloadPhase::Finalizing);
-            if destination.exists() {
-                let _ = tokio::fs::remove_file(destination).await;
-            }
+            // Replaces an existing file in one step.
             tokio::fs::rename(&temp_path, destination).await?;
             progress(bytes, total.or(Some(bytes)), DownloadPhase::Completed);
             Ok(Downloaded {
@@ -371,21 +379,21 @@ async fn download_via(
             })
         }
         Err(DownloadError::Cancelled) => {
-            let _ = tokio::fs::remove_file(&temp_path).await;
-            cleanup_segment_dir(metadata_dir).await;
+            remove_if_empty(metadata_dir).await;
             progress(0, total, DownloadPhase::Cancelled);
             Err(DownloadError::Cancelled)
         }
         Err(err) => {
-            let _ = tokio::fs::remove_file(&temp_path).await;
-            cleanup_segment_dir(metadata_dir).await;
+            remove_if_empty(metadata_dir).await;
             Err(err)
         }
     }
 }
 
-async fn cleanup_segment_dir(metadata_dir: &Path) {
-    let _ = tokio::fs::remove_dir_all(metadata_dir).await;
+/// The caller's folder may hold other runs' files, so it is only removed once
+/// nothing is left in it.
+async fn remove_if_empty(metadata_dir: &Path) {
+    let _ = tokio::fs::remove_dir(metadata_dir).await;
 }
 
 fn should_use_segments(
@@ -492,6 +500,7 @@ async fn download_segmented(request: SegmentedDownload<'_>) -> Result<u64, Downl
         cancel_token,
     } = request;
 
+    let segments_dir = StagingDir::create(metadata_dir)?;
     let segments = build_segments(total, max_connections, min_segment_size);
     let progress_total = Arc::new(std::sync::atomic::AtomicU64::new(0));
     let mut tasks = Vec::with_capacity(segments.len());
@@ -499,7 +508,8 @@ async fn download_segmented(request: SegmentedDownload<'_>) -> Result<u64, Downl
     for (index, (start, end)) in segments.iter().copied().enumerate() {
         let client = client.clone();
         let url = url.to_string();
-        let segment_path = metadata_dir.join(format!("segment-{index:03}.part"));
+        let segment_path =
+            NormalizedPath::new(segments_dir.path()).join(format!("segment-{index:03}.part"));
         let validator = validator.clone();
         let progress = Arc::clone(&progress);
         let progress_total = Arc::clone(&progress_total);
@@ -552,7 +562,8 @@ async fn download_segmented(request: SegmentedDownload<'_>) -> Result<u64, Downl
         let _ = tokio::fs::remove_file(&path).await;
     }
     out.flush().await?;
-    cleanup_segment_dir(metadata_dir).await;
+    drop(segments_dir);
+    remove_if_empty(metadata_dir).await;
     Ok(total)
 }
 
@@ -620,12 +631,18 @@ pub fn stable_download_id(path: &Path) -> String {
 }
 
 pub fn canonical_destination(path: &Path) -> Result<NormalizedPath, std::io::Error> {
-    let absolute = if path.is_absolute() {
-        path.to_path_buf()
+    let base = if path.is_absolute() {
+        NormalizedPath::default()
     } else {
-        std::env::current_dir()?.join(path)
+        NormalizedPath::current_dir()?
     };
-    let filename = absolute.file_name().map(ToOwned::to_owned).ok_or_else(|| {
+    let (absolute, filename) = zccache_core::path::with_exact_join(base, path, |path| {
+        (
+            NormalizedPath::naming_same_file(path),
+            path.file_name().map(ToOwned::to_owned),
+        )
+    });
+    let filename = filename.ok_or_else(|| {
         std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
             "destination must include a file name",
@@ -633,8 +650,8 @@ pub fn canonical_destination(path: &Path) -> Result<NormalizedPath, std::io::Err
     })?;
     let parent = absolute.parent().unwrap_or_else(|| Path::new("."));
     std::fs::create_dir_all(parent)?;
-    let canonical_parent = std::fs::canonicalize(parent)?;
-    Ok(NormalizedPath::new(canonical_parent.join(filename)))
+    let canonical_parent = NormalizedPath::canonicalize(parent)?;
+    Ok(canonical_parent.join(filename))
 }
 
 pub fn percentage(downloaded: u64, total: Option<u64>) -> Option<f32> {

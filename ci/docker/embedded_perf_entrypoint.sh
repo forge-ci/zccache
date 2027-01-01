@@ -51,7 +51,7 @@ cp -a /zccache-src/perf/fixtures/embedded-mixed/. "${work_root}/repo-a/"
 
 export EMBEDDED_WORK_ROOT="${work_root}"
 export EMBEDDED_FIXTURE="${work_root}/repo-a"
-export EMBEDDED_TOOL_VERSIONS="$({
+EMBEDDED_TOOL_VERSIONS="$({
     jq -cn \
         --arg soldr "$(soldr version | head -n 1)" \
         --arg rustc "$(soldr rustc --version | head -n 1)" \
@@ -59,5 +59,6 @@ export EMBEDDED_TOOL_VERSIONS="$({
         --arg emscripten "$(em++ --version | head -n 1)" \
         '{soldr: $soldr, rustc: $rustc, clang: $clang, emscripten: $emscripten}'
 })"
+export EMBEDDED_TOOL_VERSIONS
 
 bash /zccache-src/perf/scenarios/embedded-lifecycle/run.sh

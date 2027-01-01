@@ -2,16 +2,17 @@
 
 from __future__ import annotations
 
-import json
 import importlib.util
+import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
 from functools import cache
+from pathlib import Path
+
 from ci import typed_env as _env
 from ci.env_keys import EnvKey
-
+from ci.perf_records import parse_json_object
 
 ROOT = Path(__file__).resolve().parents[2]
 COMMON_SH = ROOT / "perf" / "lib" / "common.sh"
@@ -30,7 +31,12 @@ def perf_local_module():
 @cache
 def bash_executable() -> str:
     names = ("bash.exe", "bash") if os.name == "nt" else ("bash",)
-    candidates = [Path(directory) / name for directory in _env.get(EnvKey.PATH, "").split(os.pathsep) if directory for name in names]
+    candidates = [
+        Path(directory) / name
+        for directory in _env.get(EnvKey.PATH, "").split(os.pathsep)
+        if directory
+        for name in names
+    ]
     resolved = shutil.which("bash")
     if resolved:
         candidates.append(Path(resolved))
@@ -42,9 +48,13 @@ def bash_executable() -> str:
             check=False,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
         )
         system = probe.stdout.strip()
-        if probe.returncode == 0 and (os.name != "nt" or system.startswith(("MINGW", "MSYS", "CYGWIN"))):
+        if probe.returncode == 0 and (
+            os.name != "nt" or system.startswith(("MINGW", "MSYS", "CYGWIN"))
+        ):
             return str(candidate)
     raise AssertionError("a working Bash executable is required")
 
@@ -120,6 +130,8 @@ exit "$final_status"
         env=_env.child_env(env),
         check=False,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         capture_output=True,
     )
     assert completed.returncode == expected_status, completed.stderr
@@ -185,7 +197,9 @@ def test_malformed_new_record_fails_closed(tmp_path: Path) -> None:
     assert "malformed or partial" in result["invalid_reasons"][0]
 
 
-def test_compile_daemon_fallback_is_classified_and_invalidates_sample(tmp_path: Path) -> None:
+def test_compile_daemon_fallback_is_classified_and_invalidates_sample(
+    tmp_path: Path,
+) -> None:
     record = {
         "schema_version": 1,
         "event": "compile_daemon_fallback",
@@ -239,7 +253,9 @@ def test_nonzero_command_without_abort_record_emits_invalid_result(
     assert result["infrastructure_valid"] is False
     assert result["soldr_abort_count"] == 0
     assert result["guarded_command_status"] == 42
-    assert any("exited with status 42" in reason for reason in result["invalid_reasons"])
+    assert any(
+        "exited with status 42" in reason for reason in result["invalid_reasons"]
+    )
 
 
 def test_capture_failure_preserves_original_command_status(tmp_path: Path) -> None:
@@ -291,7 +307,9 @@ def test_initial_abort_log_size_failure_skips_command_and_fails_closed(
     assert result["infrastructure_valid"] is False
     assert result["guarded_command_status"] == 1
     assert not (tmp_path / "command-ran").exists()
-    assert any("initial soldr abort log size" in reason for reason in result["invalid_reasons"])
+    assert any(
+        "initial soldr abort log size" in reason for reason in result["invalid_reasons"]
+    )
 
 
 def test_abort_log_truncation_fails_closed(tmp_path: Path) -> None:
@@ -348,7 +366,9 @@ def test_short_delayed_command_has_no_guard_deadline(tmp_path: Path) -> None:
     assert result["soldr_timeout_count"] == 0
 
 
-def run_evaluator(tmp_path: Path, payload: object, *, create_evidence: bool = True) -> subprocess.CompletedProcess[str]:
+def run_evaluator(
+    tmp_path: Path, payload: object, *, create_evidence: bool = True
+) -> subprocess.CompletedProcess[str]:
     result = tmp_path / "result.json"
     result.parent.mkdir(parents=True, exist_ok=True)
     result.write_text(json.dumps(payload), encoding="utf-8")
@@ -358,14 +378,21 @@ def run_evaluator(tmp_path: Path, payload: object, *, create_evidence: bool = Tr
                 if isinstance(evidence, str) and Path(evidence).name == evidence:
                     (tmp_path / evidence).touch()
     try:
-        perf_local_module().validate_infrastructure_result(payload, tmp_path)
+        perf_local_module().validate_infrastructure_result(
+            parse_json_object(result.read_text(encoding="utf-8")), tmp_path
+        )
     except (TypeError, ValueError) as error:
         return subprocess.CompletedProcess([], 1, "", str(error))
     return subprocess.CompletedProcess([], 0, "", "")
 
 
-def evaluator_accepts(tmp_path: Path, payload: object, *, create_evidence: bool = True) -> bool:
-    return run_evaluator(tmp_path, payload, create_evidence=create_evidence).returncode == 0
+def evaluator_accepts(
+    tmp_path: Path, payload: object, *, create_evidence: bool = True
+) -> bool:
+    return (
+        run_evaluator(tmp_path, payload, create_evidence=create_evidence).returncode
+        == 0
+    )
 
 
 def valid_result() -> dict:
@@ -417,4 +444,6 @@ def test_evaluator_rejects_schema_valid_contamination_and_missing_evidence(
         soldr_timeout_count=1,
     )
     assert not evaluator_accepts(tmp_path / "contaminated", contaminated)
-    assert not evaluator_accepts(tmp_path / "missing-evidence", valid_result(), create_evidence=False)
+    assert not evaluator_accepts(
+        tmp_path / "missing-evidence", valid_result(), create_evidence=False
+    )

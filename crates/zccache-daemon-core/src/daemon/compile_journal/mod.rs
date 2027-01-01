@@ -41,43 +41,103 @@ mod tests;
 
 pub use derive::{derive_crate_name, derive_crate_type, derive_output_ext};
 pub use env::{sanitize_journal_env, SanitizedJournalEnv};
-pub use outcome::{extract_outcome, termination_signal};
+pub use outcome::{extract_outcome, termination_signal, JournalOutcome};
 pub use passthrough::{capture_passthrough_reason, record_passthrough_reason};
 
 use journal_thread::{journal_thread, JournalMessage};
 
-/// Closed enum of `miss_reason` values written to the compile journal.
+/// Typed closed-set enum of `miss_reason` values written to the compile journal.
 ///
-/// Per issue #322 the set is finite so consumers can build histograms over
-/// it. The constants are `&'static str` rather than a real enum because the
-/// JSON serialization is a flat string — modeling them as an enum would add
-/// a `to_str()` shim with no extra type safety in the daemon. The `ALL`
-/// slice is the canonical iteration order; new variants must be appended.
-///
-/// Mapping (the *why* of each bucket):
-/// - `context_not_found` — daemon has no dep-graph context for this compile
-///   unit (cold cache, first time the daemon has seen this crate).
-/// - `input_fingerprint_mismatch` — source files, headers, or flags changed
-///   between the cached entry and the current invocation.
-/// - `no_artifact_for_key` — cache key was computed and a context existed,
-///   but the on-disk artifact is gone (e.g. GC'd, never persisted).
-/// - `version_skew` — compiler/toolchain or zccache schema version differs
-///   from the cached entry.
-/// - `uncacheable_input` — invocation parsed but is intrinsically
-///   uncacheable (rustc emits PGO profile, `-C link-arg=…` host-specific,
-///   etc.).
-/// - `unknown` — fallback; emitted whenever the daemon detected a miss but
-///   has not (yet) attributed a precise reason. Follow-up work narrows
-///   `unknown` into the concrete buckets above. Consumers should still
-///   treat the field as present so dashboards don't crash.
+/// Per issue #322 the set is finite so consumers can build histograms over it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MissReason {
+    ContextNotFound,
+    InputFingerprintMismatch,
+    NoArtifactForKey,
+    VersionSkew,
+    UncacheableInput,
+    DestinationWriteFailed,
+    Unknown,
+}
+
+impl MissReason {
+    /// Closed iteration over all documented buckets. Append-only.
+    pub const ALL: &'static [Self] = &[
+        Self::ContextNotFound,
+        Self::InputFingerprintMismatch,
+        Self::NoArtifactForKey,
+        Self::VersionSkew,
+        Self::UncacheableInput,
+        Self::DestinationWriteFailed,
+        Self::Unknown,
+    ];
+
+    /// Stable snake_case wire/journal representation.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ContextNotFound => "context_not_found",
+            Self::InputFingerprintMismatch => "input_fingerprint_mismatch",
+            Self::NoArtifactForKey => "no_artifact_for_key",
+            Self::VersionSkew => "version_skew",
+            Self::UncacheableInput => "uncacheable_input",
+            Self::DestinationWriteFailed => "destination_write_failed",
+            Self::Unknown => "unknown",
+        }
+    }
+
+    /// Parse a wire/journal string into its typed [`MissReason`].
+    #[must_use]
+    pub fn from_str_opt(value: &str) -> Option<Self> {
+        match value {
+            "context_not_found" => Some(Self::ContextNotFound),
+            "input_fingerprint_mismatch" => Some(Self::InputFingerprintMismatch),
+            "no_artifact_for_key" => Some(Self::NoArtifactForKey),
+            "version_skew" => Some(Self::VersionSkew),
+            "uncacheable_input" => Some(Self::UncacheableInput),
+            "destination_write_failed" => Some(Self::DestinationWriteFailed),
+            "unknown" => Some(Self::Unknown),
+            _ => None,
+        }
+    }
+
+    const fn priority(self) -> u8 {
+        match self {
+            Self::DestinationWriteFailed => 0,
+            Self::NoArtifactForKey => 1,
+            Self::VersionSkew => 2,
+            Self::InputFingerprintMismatch => 3,
+            Self::ContextNotFound => 4,
+            Self::UncacheableInput => 5,
+            Self::Unknown => 6,
+        }
+    }
+}
+
+impl std::fmt::Display for MissReason {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl From<&str> for MissReason {
+    fn from(value: &str) -> Self {
+        Self::from_str_opt(value).unwrap_or(Self::Unknown)
+    }
+}
+
+/// Wire string constants backed by [`MissReason`].
 pub mod miss_reason {
-    pub const CONTEXT_NOT_FOUND: &str = "context_not_found";
-    pub const INPUT_FINGERPRINT_MISMATCH: &str = "input_fingerprint_mismatch";
-    pub const NO_ARTIFACT_FOR_KEY: &str = "no_artifact_for_key";
-    pub const VERSION_SKEW: &str = "version_skew";
-    pub const UNCACHEABLE_INPUT: &str = "uncacheable_input";
-    pub const DESTINATION_WRITE_FAILED: &str = "destination_write_failed";
-    pub const UNKNOWN: &str = "unknown";
+    use super::MissReason;
+
+    pub const CONTEXT_NOT_FOUND: &str = MissReason::ContextNotFound.as_str();
+    pub const INPUT_FINGERPRINT_MISMATCH: &str = MissReason::InputFingerprintMismatch.as_str();
+    pub const NO_ARTIFACT_FOR_KEY: &str = MissReason::NoArtifactForKey.as_str();
+    pub const VERSION_SKEW: &str = MissReason::VersionSkew.as_str();
+    pub const UNCACHEABLE_INPUT: &str = MissReason::UncacheableInput.as_str();
+    pub const DESTINATION_WRITE_FAILED: &str = MissReason::DestinationWriteFailed.as_str();
+    pub const UNKNOWN: &str = MissReason::Unknown.as_str();
 
     /// Closed iteration over all documented buckets. Append-only.
     pub const ALL: &[&str] = &[
@@ -92,7 +152,7 @@ pub mod miss_reason {
 }
 
 kernal_api::task_local! {
-    static ACTIVE_MISS_REASON: Cell<Option<&'static str>> = ACTIVE_MISS_REASON_TLS;
+    static ACTIVE_MISS_REASON: Cell<Option<MissReason>> = ACTIVE_MISS_REASON_TLS;
 }
 
 kernal_api::task_local! {
@@ -121,7 +181,7 @@ where
                     ACTIVE_MISS_REASON
                         .scope(Cell::new(None), async move {
                             let output = future.await;
-                            let reason = ACTIVE_MISS_REASON.with(Cell::get);
+                            let reason = ACTIVE_MISS_REASON.with(Cell::get).map(MissReason::as_str);
                             let context_key = ACTIVE_CONTEXT_KEY.with(|slot| slot.borrow().clone());
                             let child_memory = ACTIVE_CHILD_MEMORY.with(Cell::get);
                             (output, reason, context_key, child_memory)
@@ -176,11 +236,12 @@ pub fn record_child_peak_rss(bytes: u64) {
 }
 
 /// Record the most specific reason known by the active compile pipeline.
-pub fn record_miss_reason(reason: &'static str) {
+pub fn record_miss_reason(reason: impl Into<MissReason>) {
+    let reason = reason.into();
     let _ = ACTIVE_MISS_REASON.try_with(|slot| {
         let replace = slot
             .get()
-            .is_none_or(|current| miss_reason_priority(reason) < miss_reason_priority(current));
+            .is_none_or(|current| reason.priority() < current.priority());
         if replace {
             slot.set(Some(reason));
         }
@@ -196,18 +257,6 @@ pub fn record_context_key(key: &crate::depgraph::ContextKey) {
     let _ = ACTIVE_CONTEXT_KEY.try_with(|slot| {
         *slot.borrow_mut() = Some(value);
     });
-}
-
-fn miss_reason_priority(reason: &str) -> u8 {
-    match reason.as_bytes() {
-        b"destination_write_failed" => 0,
-        b"no_artifact_for_key" => 1,
-        b"version_skew" => 2,
-        b"input_fingerprint_mismatch" => 3,
-        b"context_not_found" => 4,
-        b"uncacheable_input" => 5,
-        _ => 6,
-    }
 }
 
 /// zackees/soldr#2436 D4: the identity stamped into every journal row.
@@ -239,8 +288,8 @@ pub struct JournalEntry {
     pub execution: Option<crate::embedded::CompileExecution>,
     /// ISO 8601 UTC timestamp.
     pub ts: String,
-    /// Outcome: "hit", "miss", "passthrough", "error", "cached_error", "link_hit", "link_miss".
-    pub outcome: &'static str,
+    /// How the request ended.
+    pub outcome: JournalOutcome,
     /// Full path to compiler/tool.
     pub compiler: String,
     /// Full argument list (for replay).
@@ -377,13 +426,13 @@ impl JournalContext {
 impl JournalEntry {
     /// Create a new journal entry with the current UTC timestamp.
     ///
-    /// `miss_reason` must be `Some(_)` when `outcome == "miss" | "link_miss"`
+    /// `miss_reason` must be `Some(_)` when `outcome.is_miss()`
     /// and `None` otherwise. The canonical caller threads the value from
     /// [`extract_outcome`], which enforces this invariant. The string must
     /// be one of the constants in the [`miss_reason`] module.
     pub fn new(
         ctx: JournalContext,
-        outcome: &'static str,
+        outcome: JournalOutcome,
         exit_code: i32,
         latency_ns: u128,
         miss_reason: Option<&'static str>,
@@ -465,7 +514,7 @@ impl JournalEntry {
         self.crate_type = derived_type.map(str::to_string);
         self.crate_name = derived_name;
         self.self_profile_ns = spans.map(SelfProfileSpans::finish);
-        if matches!(self.outcome, "miss" | "link_miss") {
+        if self.outcome.is_miss() {
             self.miss_diff = Some(MissDiff::default());
         }
         self

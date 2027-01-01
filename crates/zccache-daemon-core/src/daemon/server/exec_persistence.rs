@@ -56,6 +56,10 @@ pub(super) async fn store_exec_artifact_inner(
         let persist_state = Arc::clone(state);
         let failure_state = Arc::clone(state);
         let sem = Arc::clone(&state.persist_semaphore);
+        #[expect(
+            clippy::expect_used,
+            reason = "the publication path acquired its guard above"
+        )]
         let publication_guard_for_task =
             publication_guard.expect("direct exec publication acquired an owned guard");
         kernal_api::async_engine::launch(async move {

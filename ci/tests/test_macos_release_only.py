@@ -12,7 +12,13 @@ from pathlib import Path
 import yaml
 
 WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
-NIGHTLY = ("ci-macos.yml", "ci-windows.yml", "fs-matrix.yml", "wrapper-e2e.yml", "test-action.yml")
+NIGHTLY = (
+    "ci-macos.yml",
+    "ci-windows.yml",
+    "fs-matrix.yml",
+    "wrapper-e2e.yml",
+    "test-action.yml",
+)
 
 
 def _load(name: str) -> dict:
@@ -38,6 +44,11 @@ def test_release_publishes_only_after_macos_gate() -> None:
     gate = jobs["macos-release-gate"]
     assert gate["uses"] == "./.github/workflows/ci-check.yml"
     assert gate["with"]["os"] == "macos-15"
+    pre_gate = jobs["pre-publish-gate"]
+    assert "macos-release-gate" in pre_gate["needs"]
     publish = jobs["publish-release"]
-    assert "macos-release-gate" in publish["needs"]
-    assert "needs.macos-release-gate.result == 'success'" in publish["if"]
+    assert publish["needs"] == "pre-publish-gate"
+    assert (
+        "fromJSON(needs.pre-publish-gate.outputs.plan || '{}').allow_publish_release"
+        in publish["if"]
+    )

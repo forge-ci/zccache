@@ -228,7 +228,8 @@ finish_skipped() {
 
 finish_too_large() {
   local bytes="$1"
-  local message="target snapshot exceeds limit: $(format_bytes "$bytes") > $(format_bytes "$MAX_BYTES")"
+  local message
+  message="target snapshot exceeds limit: $(format_bytes "$bytes") > $(format_bytes "$MAX_BYTES")"
   SNAPSHOT_SAVED=false
   SNAPSHOT_SKIPPED_REASON="target-too-large"
   emit_outputs

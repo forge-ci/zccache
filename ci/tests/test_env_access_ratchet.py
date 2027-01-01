@@ -82,24 +82,26 @@ def test_adapters_are_exempt():
 
 
 def test_new_raw_access_fails(tmp_path):
-    growth, checked = _branch(tmp_path, {"src/lib.rs": TYPED}, {"src/lib.rs": TYPED + RAW})
-    assert checked == 1
-    assert [(g.path, g.before, g.after) for g in growth] == [("src/lib.rs", 0, 1)]
+    result = _branch(tmp_path, {"src/lib.rs": TYPED}, {"src/lib.rs": TYPED + RAW})
+    assert result.checked == 1
+    assert [(g.path, g.before, g.after) for g in result.growth] == [
+        ("src/lib.rs", 0, 1)
+    ]
 
 
 def test_new_file_with_raw_access_fails(tmp_path):
-    growth, _ = _branch(tmp_path, {"src/lib.rs": TYPED}, {"src/new.rs": RAW})
-    assert [(g.path, g.after) for g in growth] == [("src/new.rs", 1)]
+    result = _branch(tmp_path, {"src/lib.rs": TYPED}, {"src/new.rs": RAW})
+    assert [(g.path, g.after) for g in result.growth] == [("src/new.rs", 1)]
 
 
 def test_migrating_to_typed_access_passes(tmp_path):
-    growth, _ = _branch(tmp_path, {"src/lib.rs": RAW}, {"src/lib.rs": TYPED})
-    assert growth == []
+    result = _branch(tmp_path, {"src/lib.rs": RAW}, {"src/lib.rs": TYPED})
+    assert result.growth == []
 
 
 def test_preexisting_debt_in_touched_file_passes(tmp_path):
-    growth, _ = _branch(tmp_path, {"src/lib.rs": RAW}, {"src/lib.rs": RAW + "fn g() {}\n"})
-    assert growth == []
+    result = _branch(tmp_path, {"src/lib.rs": RAW}, {"src/lib.rs": RAW + "fn g() {}\n"})
+    assert result.growth == []
 
 
 def test_rename_carries_its_baseline(tmp_path):
@@ -109,9 +111,9 @@ def test_rename_carries_its_baseline(tmp_path):
     _git(repo, "checkout", "-q", "-b", "topic")
     _git(repo, "mv", "src/old.rs", "src/new.rs")
     _git(repo, "commit", "-q", "-m", "rename")
-    growth, checked = _evaluate(repo)
-    assert checked == 1
-    assert growth == []
+    result = _evaluate(repo)
+    assert result.checked == 1
+    assert result.growth == []
 
 
 def test_child_env_requires_direct_ci_adapter_call():
@@ -127,17 +129,26 @@ def test_child_env_requires_direct_ci_adapter_call():
 
 
 def test_child_env_local_must_be_unmodified_and_unambiguous():
-    prefix = "from ci import typed_env as _env\ndef f():\n    child = _env.child_env(base)\n"
+    prefix = (
+        "from ci import typed_env as _env\ndef f():\n    child = _env.child_env(base)\n"
+    )
     call = "    run(env=child)\n"
     assert ratchet.python_count(prefix + call) == 0
-    for change in ("child['X'] = '1'", "child.update(extra)", "child = other", "child |= extra"):
+    for change in (
+        "child['X'] = '1'",
+        "child.update(extra)",
+        "child = other",
+        "child |= extra",
+    ):
         assert ratchet.python_count(prefix + "    " + change + "\n" + call) == 1
     assert ratchet.python_count(prefix + "    def g(child):\n    " + call) == 1
 
 
 def test_only_exact_fixture_sources_are_separate():
     for path in ratchet.FIXTURE_SHA256:
-        source = (Path(__file__).resolve().parents[2] / path).read_text(encoding="utf-8")
+        source = (Path(__file__).resolve().parents[2] / path).read_text(
+            encoding="utf-8"
+        )
         raw = ratchet.rust_count(source)
         assert raw > 0
         assert ratchet.count(path, source) == 0
@@ -147,7 +158,9 @@ def test_only_exact_fixture_sources_are_separate():
         assert ratchet.count(path, source + RAW) == raw + 1
 
 
-def test_zero_gate_rejects_existing_raw_access_without_merge_base(tmp_path, monkeypatch):
+def test_zero_gate_rejects_existing_raw_access_without_merge_base(
+    tmp_path, monkeypatch
+):
     repo = _repo(tmp_path)
     _commit(repo, {"src/lib.rs": RAW}, "existing raw access")
     monkeypatch.chdir(repo)

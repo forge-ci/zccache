@@ -21,11 +21,35 @@ pub struct ExternCrate {
     pub path: NormalizedPath,
 }
 
+/// Which lookups an `-L KIND=PATH` search path serves.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RustcSearchKind {
+    Dependency,
+    Native,
+    Crate,
+    Framework,
+    All,
+    /// A kind this parser does not know, kept verbatim.
+    Unknown(String),
+}
+
+impl RustcSearchKind {
+    fn parse(text: &str) -> Self {
+        match text {
+            "dependency" => Self::Dependency,
+            "native" => Self::Native,
+            "crate" => Self::Crate,
+            "framework" => Self::Framework,
+            "all" => Self::All,
+            other => Self::Unknown(other.to_string()),
+        }
+    }
+}
+
 /// An ordered rustc library search path, including its selection kind (#1930).
 #[derive(Debug, Clone)]
 pub struct RustcSearchPath {
-    /// `dependency`, `native`, `crate`, `framework`, `all`, or an unknown kind.
-    pub kind: String,
+    pub kind: RustcSearchKind,
     /// Directory resolved against the request working directory.
     pub path: NormalizedPath,
 }
@@ -480,7 +504,7 @@ fn handle_codegen_option(opt: &str, cwd: &Path, result: &mut RustcParsedArgs) {
 fn parse_search_path(value: &str, cwd: &Path) -> RustcSearchPath {
     let (kind, path) = value.split_once('=').unwrap_or(("all", value));
     RustcSearchPath {
-        kind: kind.to_string(),
+        kind: RustcSearchKind::parse(kind),
         path: resolve_path(path, cwd),
     }
 }
@@ -490,7 +514,7 @@ fn resolve_path(path: &str, cwd: &Path) -> NormalizedPath {
     if p.is_absolute() {
         NormalizedPath::new(p)
     } else {
-        NormalizedPath::new(cwd.join(p))
+        NormalizedPath::new(cwd).join(p)
     }
 }
 

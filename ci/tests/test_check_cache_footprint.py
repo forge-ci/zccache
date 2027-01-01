@@ -56,7 +56,7 @@ def test_measured_cache_cuts_cannot_be_reintroduced(tmp_path: Path) -> None:
         (
             # Hosted-only job: the forge node-cache cook expression is not allowed.
             "ci.yml",
-            "runs-on: ${{ fromJSON(needs.pool-lint.outputs.runs-on) }}",
+            "runs-on: ${{ fromJSON(needs.pool-lint.outputs.runs-on || '\"ubuntu-24.04\"') }}",
             "runs-on: ubuntu-latest",
             "measured cook policy",
         ),
@@ -258,9 +258,11 @@ def test_local_action_main_only_save_gate_passes(tmp_path: Path) -> None:
     _workflow(
         tmp_path,
         "a.yml",
-        "  action:\n    runs-on: ubuntu-latest\n    steps:\n"
-        "      - uses: ./\n        with:\n"
-        "          save-cache: ${{ github.ref == 'refs/heads/main' }}\n",
+        (
+            "  action:\n    runs-on: ubuntu-latest\n    steps:\n"
+            "      - uses: ./\n        with:\n"
+            "          save-cache: ${{ github.ref == 'refs/heads/main' }}\n"
+        ),
     )
 
     assert guard.check(tmp_path) == []
@@ -439,7 +441,7 @@ def test_repository_setup_soldr_steps_use_the_published_policy() -> None:
         assert step.inputs.get("save-cache") == expected, step.where
         if not step.where.startswith("actions/"):
             assert (
-                step.inputs.get("save-cache-remote") == guard.REMOTE_SAVE_CACHE_POLICY
+                step.inputs.get("save-cache-remote") in guard.VALID_REMOTE_SAVE_POLICIES
             ), step.where
 
 
@@ -449,10 +451,12 @@ def test_composite_forwards_global_policy_without_runner_override(
     action = tmp_path / ".github" / "actions" / "build-target" / "action.yml"
     action.parent.mkdir(parents=True)
     action.write_text(
-        "runs:\n  using: composite\n  steps:\n"
-        f"    - uses: zackees/setup-soldr@{CURRENT}\n      with:\n"
-        "        cook-delta: false\n        solo-toolchain-cache: false\n"
-        "        prebuild-deps: none\n        save-cache: ${{ inputs.save_cache }}\n",
+        (
+            "runs:\n  using: composite\n  steps:\n"
+            f"    - uses: zackees/setup-soldr@{CURRENT}\n      with:\n"
+            "        cook-delta: false\n        solo-toolchain-cache: false\n"
+            "        prebuild-deps: none\n        save-cache: ${{ inputs.save_cache }}\n"
+        ),
         encoding="utf-8",
     )
     assert guard.check(tmp_path) == []
@@ -526,8 +530,10 @@ def _dylint_workflow(
     _workflow(
         root,
         name,
-        f"  lint:\n    runs-on: {runs_on}\n    steps:\n"
-        f"      - uses: forge-ci/setup-soldr@{CURRENT}\n        with:\n{lines}",
+        (
+            f"  lint:\n    runs-on: {runs_on}\n    steps:\n"
+            f"      - uses: forge-ci/setup-soldr@{CURRENT}\n        with:\n{lines}"
+        ),
     )
 
 
@@ -580,7 +586,7 @@ def test_forge_routed_job_may_cook_into_node_cache(tmp_path: Path) -> None:
         "  lint:\n    runs-on: ${{ fromJSON(needs.pool-lint.outputs.runs-on) }}\n"
         "    steps:\n      - run: uv run --no-project python ci/node_cache_domain.py acquire\n"
         f"      - uses: zackees/setup-soldr@{CURRENT}\n        with:\n"
-        f"          prebuild-deps: \"{guard.FORGE_NODE_CACHE_COOK}\"\n"
+        f'          prebuild-deps: "{guard.FORGE_NODE_CACHE_COOK}"\n'
     )
     _workflow(tmp_path, "ci.yml", body)
     (step,) = guard.collect(tmp_path)

@@ -58,9 +58,12 @@ def test_native_python_job_builds_every_extension_separately() -> None:
     native = _job(WORKFLOW.read_text(encoding="utf-8"), "native-pytest")
     build = _step(native, "Build native Python test artifacts")
 
-    assert "fromJSON(inputs.priority-runner || vars.FORGE_POOL_LABELS) || 'ubuntu-latest'" in native
-    assert "forge-ci/setup-soldr@b2adb4d556f6a3d73664602d0ea29a8ccaf1da61" in native
-    assert "toolchain: nightly-2026-11-13" in native
+    assert (
+        "fromJSON(inputs.priority-runner || vars.FORGE_POOL_LABELS) || 'ubuntu-latest'"
+        in native
+    )
+    assert "forge-ci/setup-soldr@dev" in native
+    assert "toolchain: 1.100.1" in native
     expected_builds = (
         "soldr cargo build --release -p zccache --features zccache-bin --bin zccache",
         "soldr cargo build --release -p zccache-cli --features python --lib",
@@ -117,15 +120,21 @@ def test_native_python_job_runs_every_tracked_module_without_deselection() -> No
     ):
         assert group in invocation
         assert f"{source_root} uv run --no-project --python 3.13" in launch
-        assert sum(
-            line.strip().rstrip("\\").strip() == group
-            for line in pytest.splitlines()
-        ) == 1
+        assert (
+            sum(
+                line.strip().rstrip("\\").strip() == group
+                for line in pytest.splitlines()
+            )
+            == 1
+        )
     assert "--with clang-tool-chain-bins" in invocations[0]
     assert "--with clang-tool-chain-bins" not in invocations[1]
     assert "--with clang-tool-chain-bins" not in invocations[2]
     assert all(
-        any(module == group or module.startswith(f"{group}/") for group in NATIVE_TEST_GROUPS)
+        any(
+            module == group or module.startswith(f"{group}/")
+            for group in NATIVE_TEST_GROUPS
+        )
         for module in NATIVE_TEST_MODULES
     )
     assert "uv run --no-project --python 3.13" in pytest

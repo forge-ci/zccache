@@ -15,7 +15,7 @@ pub(in crate::daemon::server) fn legacy_artifact_path(
     purpose: LegacyPathPurpose,
     call_site: &'static str,
 ) -> NormalizedPath {
-    let path: NormalizedPath = artifact_dir.join(format!("{key_hex}_{index}")).into();
+    let path = NormalizedPath::new(artifact_dir).join(format!("{key_hex}_{index}"));
     crate::artifact::record_legacy_artifact_access(&path, key_hex, index, purpose, call_site);
     path
 }

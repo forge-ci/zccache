@@ -383,6 +383,12 @@ stable, version-rooted path using the daemon's own name:
 ~/.zccache/v<VERSION>/zccache-download-daemon[.exe]
 ```
 
+A process that hosts the library without being the multicall binary (the Python
+module) never copies itself. `runtime/daemon_source.rs` looks for `zccache` in
+the interpreter's script directories, beside the running executable, then on
+`PATH`. It accepts only a binary of the same version and otherwise returns an
+error, which does not open the recovery breaker (#2577).
+
 `materialize_daemon_exe` is **idempotent** (an existing dest whose size matches
 the source is reused — N concurrent same-version CLIs converge on one file, no
 repeated multi-MB copies) and **atomic** (temp-in-same-dir + `rename`; a
@@ -475,9 +481,11 @@ direct connect.
 The daemon writes an advisory `<top-level>/last-version.txt` on bind
 (diagnostics / warm-start hint, never authoritative). `zccache clear` prunes
 stale sibling `v<MAJOR.MINOR.PATCH>` dirs, **skipping** the current version and
-any version whose daemon still holds its files (a live-daemon dir's removal
-fails on Windows and is retried next prune — `clear` never nukes a running
-daemon's state).
+any version in use (#2509): a held `.writer.lock` in the store or a scope, or a
+`fetch/` or `rust-artifacts/` cache whose `.last-used` marker is under 72 hours
+old. A `fetch/` tree **without** a marker (written by an older release) is
+removed by `clear`. The daemon's retired-store sweep instead keeps such a tree
+until 30 days after it first saw it (`.fetch-first-seen`).
 
 ### Spawn single-flight & takeover
 
@@ -665,6 +673,13 @@ path when interrupted, and the next run would hand it out as a hit; debris can
 only ever sit in `tmp/`. A concurrent process that publishes the same key first
 wins, and the loser discards its own staging — the keys are equal, so the bytes
 are too.
+
+**Staging is private (zccache#2508).** Every fetch and extraction works in its
+own `.zccache-staging-*` folder and holds an OS lock on a file in it. The folder
+is removed when the run finishes; one whose lock can be taken was abandoned and
+is removed by the next run that stages beside it. Age is never consulted. The
+download engine does the same beside its destination and under its caller's
+scratch folder, which it removes only once empty.
 
 Extraction reuses the traversal-checked extractor in
 `download_client/artifact/archive.rs` (`extract_archive_at`) rather than

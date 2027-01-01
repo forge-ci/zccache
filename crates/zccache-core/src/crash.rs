@@ -45,7 +45,7 @@
 
 use super::NormalizedPath;
 use crate::blocking_sync::Mutex;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -62,11 +62,11 @@ const CRASH_DUMP_KEEP: usize = 20;
 /// A sibling of `crashes/` rather than the facade's default owner-wide root,
 /// so records follow `ZCCACHE_CACHE_DIR` exactly as the dumps they become do.
 /// Two cache dirs on one host then never drain each other's crashes.
-fn native_spool_dir() -> PathBuf {
+fn native_spool_dir() -> NormalizedPath {
     let dumps = super::config::crash_dump_dir();
-    match dumps.parent() {
+    match dumps.parent_normalized() {
         Some(state) => state.join("crash-spool"),
-        None => dumps.as_path().join("crash-spool"),
+        None => dumps.join("crash-spool"),
     }
 }
 
@@ -160,7 +160,7 @@ pub fn drain_native_crash_spool() {
         return;
     };
     for entry in entries.flatten() {
-        let record = entry.path();
+        let record = NormalizedPath::from_dir_entry(&entry);
         if record.extension().is_none_or(|ext| ext != "rpcrash") {
             continue;
         }
@@ -322,12 +322,9 @@ fn write_last_run_marker(bin_stem: &str) -> std::io::Result<()> {
     std::fs::write(last_run_marker_path(bin_stem), ts.to_string())
 }
 
-fn last_run_marker_path(bin_stem: &str) -> PathBuf {
+fn last_run_marker_path(bin_stem: &str) -> NormalizedPath {
     let cache_dir = super::config::daemon_state_dir();
-    cache_dir
-        .join(format!("last_run_{bin_stem}.txt"))
-        .as_path()
-        .to_path_buf()
+    cache_dir.join(format!("last_run_{bin_stem}.txt"))
 }
 
 fn install_panic_hook() {
@@ -386,7 +383,7 @@ fn install_signal_handler() -> Option<kernal_api::crash::CrashGuard> {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|since| u64::try_from(since.as_millis()).unwrap_or(u64::MAX))
             .unwrap_or(0),
-        cwd: std::env::current_dir()
+        cwd: NormalizedPath::current_dir()
             .map(|dir| dir.display().to_string())
             .unwrap_or_default(),
     };
@@ -411,11 +408,17 @@ fn install_signal_handler() -> Option<kernal_api::crash::CrashGuard> {
 /// watchdog independently bounds its wait for that worker, so a stuck disk
 /// cannot defer termination. Like panic dumps, persistence is best-effort.
 pub(crate) fn write_watchdog_dump(detail: &str) -> Option<NormalizedPath> {
+    write_watchdog_dump_in(&super::config::crash_dump_dir(), detail)
+}
+
+pub(crate) fn write_watchdog_dump_in(
+    crash_dir: &std::path::Path,
+    detail: &str,
+) -> Option<NormalizedPath> {
     use std::io::Write;
 
-    let crash_dir = super::config::crash_dump_dir();
-    super::config::create_dir_all_private(&crash_dir).ok()?;
-    let path = unique_dump_path(&crash_dir, "watchdog", "txt");
+    super::config::create_dir_all_private(crash_dir).ok()?;
+    let path = unique_dump_path(crash_dir, "watchdog", "txt");
     let mut file = std::fs::File::create(&path).ok()?;
     writeln!(
         file,
@@ -426,7 +429,7 @@ pub(crate) fn write_watchdog_dump(detail: &str) -> Option<NormalizedPath> {
     )
     .ok()?;
     file.sync_all().ok()?;
-    Some(NormalizedPath::from(path))
+    Some(path)
 }
 
 /// Map the platform-specific crash context to its stable filename label.
@@ -467,19 +470,20 @@ fn write_panic_dump(panic_info: &str, backtrace: &str) -> Option<NormalizedPath>
 
     std::fs::write(&path, body).ok()?;
     prune_crash_dumps(&crash_dir, CRASH_DUMP_KEEP);
-    Some(NormalizedPath::from(path))
+    Some(path)
 }
 
 /// Pick a unique `crash-<unix_ts>-<bin>-<sig>(-<seq>)?.<ext>` under `crash_dir`.
 /// Two near-simultaneous crashes can share a second-resolution timestamp;
 /// the sequence suffix breaks ties so neither overwrites the other.
-fn unique_dump_path(crash_dir: &Path, kind: &str, ext: &str) -> PathBuf {
+fn unique_dump_path(crash_dir: &Path, kind: &str, ext: &str) -> NormalizedPath {
     let _lock = DUMP_NAME_LOCK.lock_for(crate::sync::STATE_TIMEOUT);
     let ts = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
     let bin = bin_stem();
+    let crash_dir = NormalizedPath::new(crash_dir);
     let base = crash_dir.join(format!("crash-{ts}-{bin}-{kind}.{ext}"));
     if !base.exists() {
         return base;
@@ -522,9 +526,9 @@ pub fn note_previous_crashes() {
     };
 
     let mut newer = 0u32;
-    let mut latest: Option<PathBuf> = None;
+    let mut latest: Option<NormalizedPath> = None;
     for entry in entries.flatten() {
-        let path = entry.path();
+        let path = NormalizedPath::from_dir_entry(&entry);
         let ext_ok = path.extension().is_some_and(|e| e == "txt" || e == "dmp");
         if !ext_ok {
             continue;
@@ -572,7 +576,7 @@ pub fn check_previous_crashes() {
     };
 
     for entry in entries.flatten() {
-        let path = entry.path();
+        let path = NormalizedPath::from_dir_entry(&entry);
         let is_dump = path.extension().is_some_and(|e| e == "txt" || e == "dmp");
         if !is_dump {
             continue;
@@ -617,7 +621,7 @@ pub fn list_crash_dumps() -> Vec<NormalizedPath> {
     let mut dumps: Vec<NormalizedPath> = match std::fs::read_dir(&crash_dir) {
         Ok(entries) => entries
             .flatten()
-            .map(|e| NormalizedPath::from(e.path()))
+            .map(|e| NormalizedPath::from_dir_entry(&e))
             .filter(|p: &NormalizedPath| p.extension().is_some_and(|e| e == "txt" || e == "dmp"))
             .collect(),
         Err(_) => Vec::new(),
@@ -646,9 +650,9 @@ fn prune_crash_dumps(crash_dir: &Path, keep: usize) {
         return;
     };
 
-    let mut dumps: Vec<PathBuf> = entries
+    let mut dumps: Vec<NormalizedPath> = entries
         .flatten()
-        .map(|entry| entry.path())
+        .map(|entry| NormalizedPath::from_dir_entry(&entry))
         .filter(|path| {
             matches!(
                 path.extension().and_then(|e| e.to_str()),
@@ -689,7 +693,7 @@ pub fn clear_crash_dumps() -> usize {
 
     let mut count = 0;
     for entry in entries.flatten() {
-        let path = entry.path();
+        let path = NormalizedPath::from_dir_entry(&entry);
         let ext = path.extension().and_then(|e| e.to_str());
         match ext {
             Some("txt") | Some("dmp") if std::fs::remove_file(&path).is_ok() => {
@@ -866,11 +870,11 @@ mod tests {
         std::fs::write(crash_dir.join("crash-1-zccache-panic.reported"), "").unwrap();
         std::fs::write(crash_dir.join("noise.log"), "").unwrap();
 
-        let mut dumps: Vec<PathBuf> = std::fs::read_dir(crash_dir)
+        let mut dumps: Vec<NormalizedPath> = std::fs::read_dir(crash_dir)
             .unwrap()
             .flatten()
-            .map(|e| e.path())
-            .filter(|p: &PathBuf| p.extension().is_some_and(|e| e == "txt" || e == "dmp"))
+            .map(|e| NormalizedPath::from_dir_entry(&e))
+            .filter(|p: &NormalizedPath| p.extension().is_some_and(|e| e == "txt" || e == "dmp"))
             .collect();
         dumps.sort();
         assert_eq!(dumps.len(), 2, "{dumps:?}");

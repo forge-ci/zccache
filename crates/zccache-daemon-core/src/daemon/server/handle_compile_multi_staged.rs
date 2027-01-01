@@ -612,7 +612,7 @@ pub(super) async fn try_handle_staged_misses(
             publish_ns_sum =
                 publish_ns_sum.saturating_add(t_publish_unit.elapsed().as_nanos() as u64);
             if let Err(reason) = publish_result {
-                record_prepublication_salvage_success(state, miss.plan.outputs.len(), reason.id());
+                record_prepublication_salvage_success(state, miss.plan.outputs.len(), reason);
                 miss.cache_entry = None;
                 miss.graph_update = None;
             } else if let Some((scan_result, hash_map)) = miss.graph_update.take() {
@@ -637,6 +637,10 @@ pub(super) async fn try_handle_staged_misses(
             }
         }
         if let Some((key, cached)) = miss.cache_entry.take() {
+            #[expect(
+                clippy::expect_used,
+                reason = "a cacheable miss acquired its guard above"
+            )]
             insert_staged_multi_cache_visibility(
                 state,
                 _publication_guard

@@ -188,7 +188,7 @@ pub(in crate::daemon::server) fn migrate_legacy_blob_digests(
             Ok(entry) => entry,
             Err(_) => continue,
         };
-        let path = entry.path();
+        let path = NormalizedPath::from_dir_entry(&entry);
         if is_digest_migration_excluded(&path) {
             continue;
         }

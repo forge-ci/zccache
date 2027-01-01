@@ -29,8 +29,10 @@ LIVE_V3: list[tuple[str, int]] = [
         278_758_719,
     ),
     (
-        f"cook-base-v3-linux-x64-glibc-rustc1.95.0-fnone-l{LOCK}"
-        "-xcheck-linux-x86-musl-soldrv0.9.51",
+        (
+            f"cook-base-v3-linux-x64-glibc-rustc1.95.0-fnone-l{LOCK}"
+            "-xcheck-linux-x86-musl-soldrv0.9.51"
+        ),
         573_045_421,
     ),
     (
@@ -57,6 +59,8 @@ def _node(expr: str, payload: object) -> dict:
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     return json.loads(result.stdout)
 
@@ -78,8 +82,10 @@ def _plan(entries: list[tuple[str, int]]) -> dict:
     caches = _rows(entries)
     total = sum(size for _, size in entries)
     return _node(
-        "(p,i)=>p.planLockTransitionPrePrune(i.caches,"
-        f"{{linux:'{LOCK}',macos:'{LOCK}',windows:['{LOCK_CRLF}']}},i.total,i.total)",
+        (
+            "(p,i)=>p.planLockTransitionPrePrune(i.caches,"
+            f"{{linux:'{LOCK}',macos:'{LOCK}',windows:['{LOCK_CRLF}']}},i.total,i.total)"
+        ),
         {"caches": caches, "total": total},
     )
 
@@ -135,10 +141,12 @@ def test_v3_build_key_separates_suffix_lock_and_soldr_digest() -> None:
 
 def test_truly_unknown_keys_still_fail_closed() -> None:
     bad = [
-        f"cook-base-v4-linux-x64-glibc-rustc1.95.0-fnone-l{LOCK}-soldrv0.9.51",
-        # v3 layout must not accept the v2 segment order, or vice versa.
+        f"cook-base-v5-linux-x64-glibc-rustc1.95.0-fnone-l{LOCK}-soldrv0.9.51",
+        # v3/v4 layout must not accept the v2 segment order, or vice versa.
         f"cook-base-v3-linux-x64-glibc-rustc1.95.0-fnone-l{LOCK}-soldrv0.9.51-xdylint",
+        f"cook-base-v4-linux-x64-glibc-rustc1.95.0-fnone-l{LOCK}-soldrv0.9.51-xdylint",
         f"cook-base-v3-linux-x64-glibc-rustc1.95.0-fnone-l{LOCK}",
+        f"cook-base-v4-linux-x64-glibc-rustc1.95.0-fnone-l{LOCK}",
         f"setup-soldr-buildcache-v4-linux-x64-8ae7e3e10fed3308-{LOCK}-{SOLDR}",
         # v3 requires the trailing soldr digest.
         f"setup-soldr-buildcache-v3-linux-x64-8ae7e3e10fed3308-{LOCK}",
@@ -148,6 +156,44 @@ def test_truly_unknown_keys_still_fail_closed() -> None:
         assert not plan["ok"], key
         assert "unknown" in plan["reason"], plan["reason"]
         assert plan["retireFirstIds"] == [], key
+
+
+def test_v4_cook_patched_soldr_and_catalogue_keys_forecast_cleanly() -> None:
+    """Live cook-base-v4 with patched soldr + setup-soldr catalogue keys pass CACHE-026."""
+    v4_patched = (
+        f"cook-base-v4-linux-x64-glibc-rustc1.100.1-fnone-l{LOCK}"
+        "-soldr0.9.68_patch.f4e073915414"
+    )
+    v4_release = f"cook-base-v4-linux-x64-glibc-rustc1.100.1-fnone-l{LOCK}-soldr0.9.70"
+    catalogue_bundle = "setup-soldr-catalogue-v2-linux-x64-glibc-host-s0123456789abcdef"
+    catalogue_plan = (
+        "setup-soldr-catalogue-plan-v1-linux-x64-glibc-host-jfedcba9876543210"
+        "-soldr0.9.70-g1-s0123456789abcdef"
+    )
+    mini_patched = "soldr-mini-v2-linux-x64-glibc-v0.9.69_dell.5824733c2976"
+    parts = _cook(v4_patched)
+    assert parts is not None
+    assert (parts["format"], parts["rustc"], parts["lockHash"], parts["soldr"]) == (
+        4,
+        "1.100.1",
+        LOCK,
+        "0.9.68_patch.f4e073915414",
+    )
+    plan = _plan(
+        [
+            (v4_patched, 500_000_000),
+            (v4_release, 500_000_000),
+            (catalogue_bundle, 10_000_000),
+            (catalogue_plan, 1_000_000),
+            (mini_patched, 15_000_000),
+        ]
+    )
+    assert plan["ok"], plan.get("reason")
+    # 0.9.70 supersedes 0.9.68_patch.* in the same v4 cook family.
+    assert plan["retireFirstIds"] == [1]
+    rows = _rows([(v4_patched, budget.FAMILY_BUDGETS["cook-base"] + 1)])
+    errors = budget.evaluate_families(rows)
+    assert errors and "family cook-base" in errors[0]
 
 
 def test_v3_cook_supersedes_same_family_v2_even_at_older_soldr() -> None:

@@ -6,11 +6,21 @@
 
 #[cfg(any(feature = "cli", feature = "download-client"))]
 pub(crate) mod executable {
+    use std::ffi::OsStr;
+
+    use crate::core::NormalizedPath;
+
+    pub(crate) use kernal_api::platform::executable::file_name_os as native_name;
     #[cfg(feature = "cli")]
     pub(crate) use kernal_api::platform::executable::stem_matches;
-    pub(crate) use kernal_api::platform::executable::{
-        current_image, file_name_os as native_name, find_on_path,
-    };
+
+    pub(crate) fn current_image() -> std::io::Result<NormalizedPath> {
+        NormalizedPath::current_image()
+    }
+
+    pub(crate) fn find_on_path(name: &OsStr) -> Option<NormalizedPath> {
+        NormalizedPath::find_on_path(name)
+    }
 }
 
 pub(crate) mod fs {

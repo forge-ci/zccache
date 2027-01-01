@@ -3,9 +3,30 @@
 from __future__ import annotations
 
 import json
+import shlex
+from dataclasses import replace
 from pathlib import Path
 
 from ci import perf_embedded
+from ci.perf_embedded import (
+    CampaignIdentity,
+    EmbeddedSample,
+    Language,
+    Lifecycle,
+    PhaseTimes,
+    SampleDistribution,
+    SourceIdentity,
+)
+from ci.perf_local_results import PerfLayout
+from ci.perf_records import JsonObject, dump_record, parse_json_object
+
+SOURCE = SourceIdentity(
+    zccache_sha="d" * 40,
+    soldr_sha="c" * 40,
+    image_digest="sha256:" + "e" * 64,
+    host_fingerprint="f" * 64,
+    fixture_sha256="b" * 64,
+)
 
 
 def _phase(
@@ -63,7 +84,11 @@ def _result(language: str) -> dict:
         "soldr_daemon_fallback_count": 0,
         "soldr_abort_evidence": ["soldr-aborts-all.jsonl"],
         "soldr_daemon_fallback_evidence": ["soldr-daemon-fallbacks-all.jsonl"],
-        "compiler_command": ("rustc" if language == "rust" else f"/root/.soldr/bin/zccache-soldr /usr/bin/{language}"),
+        "compiler_command": (
+            "rustc"
+            if language == "rust"
+            else f"/root/.soldr/bin/zccache-soldr /usr/bin/{language}"
+        ),
         "fixture_sha256": "b" * 64,
         "embedded_zccache_observed": True,
         "soldr_sha": "c" * 40,
@@ -91,13 +116,20 @@ def _write_artifacts(results_dir: Path, result: dict) -> None:
                 path.write_text("{}", encoding="utf-8")
             else:
                 path.write_text("evidence", encoding="utf-8")
-    for relative in result["soldr_abort_evidence"] + result["soldr_daemon_fallback_evidence"]:
+    for relative in (
+        result["soldr_abort_evidence"] + result["soldr_daemon_fallback_evidence"]
+    ):
         (results_dir / relative).write_text("", encoding="utf-8")
 
 
 def test_inventory_covers_every_language_and_lifecycle() -> None:
-    assert perf_embedded.LANGUAGES == ("rust", "c", "cpp", "emscripten")
-    assert perf_embedded.LIFECYCLES == (
+    assert tuple(item.value for item in perf_embedded.LANGUAGES) == (
+        "rust",
+        "c",
+        "cpp",
+        "emscripten",
+    )
+    assert tuple(item.value for item in perf_embedded.LIFECYCLES) == (
         "daemon-start",
         "daemon-cold",
         "local-hit",
@@ -110,7 +142,7 @@ def test_complete_sample_passes_strict_validation(tmp_path: Path) -> None:
     result = _result("cpp")
     _write_artifacts(tmp_path, result)
 
-    assert perf_embedded.validate_embedded_result(result, tmp_path) == []
+    assert perf_embedded.validate_embedded_result(JsonObject(result), tmp_path) == []
 
 
 def test_native_sample_requires_soldr_zccache_wrapper(tmp_path: Path) -> None:
@@ -118,7 +150,7 @@ def test_native_sample_requires_soldr_zccache_wrapper(tmp_path: Path) -> None:
     result["compiler_command"] = "/emsdk/upstream/emscripten/em++"
     _write_artifacts(tmp_path, result)
 
-    failures = perf_embedded.validate_embedded_result(result, tmp_path)
+    failures = perf_embedded.validate_embedded_result(JsonObject(result), tmp_path)
 
     assert "compiler command bypassed zccache-soldr" in failures
 
@@ -129,7 +161,7 @@ def test_sample_rejects_fallback_and_incomplete_lifecycle(tmp_path: Path) -> Non
     result["phases"].pop("sibling-hit")
     _write_artifacts(tmp_path, result)
 
-    failures = perf_embedded.validate_embedded_result(result, tmp_path)
+    failures = perf_embedded.validate_embedded_result(JsonObject(result), tmp_path)
 
     assert any("fallback" in failure for failure in failures)
     assert any("lifecycle" in failure for failure in failures)
@@ -140,7 +172,7 @@ def test_sample_requires_embedded_zccache_observation(tmp_path: Path) -> None:
     result["embedded_zccache_observed"] = False
     _write_artifacts(tmp_path, result)
 
-    failures = perf_embedded.validate_embedded_result(result, tmp_path)
+    failures = perf_embedded.validate_embedded_result(JsonObject(result), tmp_path)
 
     assert any("embedded zccache invocation" in failure for failure in failures)
 
@@ -154,11 +186,16 @@ def test_sample_rejects_wrong_cache_semantics_and_artifact_drift(
     result["phases"]["target-noop"]["compilations"] = 1
     _write_artifacts(tmp_path, result)
 
-    failures = perf_embedded.validate_embedded_result(result, tmp_path)
+    failures = perf_embedded.validate_embedded_result(JsonObject(result), tmp_path)
 
-    assert any("local-hit did not replay every cold miss" in failure for failure in failures)
+    assert any(
+        "local-hit did not replay every cold miss" in failure for failure in failures
+    )
     assert any("artifact hashes differ" in failure for failure in failures)
-    assert any("target-noop performed compiler or cache work" in failure for failure in failures)
+    assert any(
+        "target-noop performed compiler or cache work" in failure
+        for failure in failures
+    )
 
 
 def test_sample_rejects_partial_hits_and_noop_cache_work(tmp_path: Path) -> None:
@@ -168,10 +205,15 @@ def test_sample_rejects_partial_hits_and_noop_cache_work(tmp_path: Path) -> None
     result["phases"]["target-noop"]["hits"] = 1
     _write_artifacts(tmp_path, result)
 
-    failures = perf_embedded.validate_embedded_result(result, tmp_path)
+    failures = perf_embedded.validate_embedded_result(JsonObject(result), tmp_path)
 
-    assert any("local-hit did not replay every cold miss" in failure for failure in failures)
-    assert any("target-noop performed compiler or cache work" in failure for failure in failures)
+    assert any(
+        "local-hit did not replay every cold miss" in failure for failure in failures
+    )
+    assert any(
+        "target-noop performed compiler or cache work" in failure
+        for failure in failures
+    )
 
 
 def test_repeat_summary_has_required_distribution_and_floor_dossiers(
@@ -179,35 +221,52 @@ def test_repeat_summary_has_required_distribution_and_floor_dossiers(
 ) -> None:
     samples = []
     for index, wall_ms in enumerate((100, 110, 120, 130, 140), start=1):
-        result = _result("rust")
-        result["phases"]["local-hit"]["wall_ms"] = wall_ms
-        sample_dir = tmp_path / f"sample-{index:02d}"
-        sample_dir.mkdir()
-        samples.append((sample_dir, result))
+        phases = {item: PhaseTimes(100, 40, 10) for item in Lifecycle}
+        phases[Lifecycle.LOCAL_HIT] = PhaseTimes(wall_ms, 40, 10)
+        samples.append(EmbeddedSample(tmp_path / f"sample-{index:02d}", phases))
 
-    summary = perf_embedded.build_repeat_summary("rust", tmp_path, samples)
+    summary = perf_embedded.build_repeat_summary(Language.RUST, tmp_path, samples)
 
-    distribution = summary["distributions"]["local-hit"]["wall_ms"]
-    assert distribution == {
+    assert summary.distributions[Lifecycle.LOCAL_HIT].wall_ms == SampleDistribution(
+        count=5, min=100, median=120, mad=10, max=140
+    )
+    document = json.loads(dump_record(summary))
+    assert document["language"] == "rust"
+    assert document["samples"] == [f"sample-{index:02d}" for index in range(1, 6)]
+    assert document["distributions"]["local-hit"]["wall_ms"] == {
         "count": 5,
         "min": 100,
         "median": 120,
         "mad": 10,
         "max": 140,
     }
-    assert summary["floor_dossiers"]["local-hit"]["observed_floor_ms"] == 100
+    assert set(document["floor_dossiers"]) == {item.value for item in Lifecycle}
+    assert document["floor_dossiers"]["local-hit"] == {
+        "observed_floor_ms": 100,
+        "median_ms": 120,
+        "mad_ms": 10,
+        "required_work": "soldr front door plus required cache/build-system work",
+        "acceptance": "screening distribution; profile material excess before ratcheting",
+    }
+    assert document["floor_dossiers"]["daemon-cold"]["required_work"] == (
+        "compiler plus zccache miss pipeline"
+    )
 
 
 def test_campaign_resume_identity_rejects_source_or_fixture_drift() -> None:
-    existing = {
-        "zccache_sha": "a",
-        "soldr_sha": "b",
-        "image_digest": "c",
-        "host_fingerprint": "d",
-        "fixture_sha256": "e",
-        "repeat": 5,
+    identity = CampaignIdentity(SOURCE, repeat=5, languages=[Language.RUST])
+    existing = parse_json_object(dump_record(identity))
+    assert set(existing.keys()) == {
+        "zccache_sha",
+        "soldr_sha",
+        "image_digest",
+        "host_fingerprint",
+        "fixture_sha256",
+        "repeat",
+        "languages",
     }
-    current = dict(existing, fixture_sha256="changed")
+    perf_embedded.validate_resume_identity(existing, identity)
+    current = replace(identity, source=replace(SOURCE, fixture_sha256="changed"))
 
     try:
         perf_embedded.validate_resume_identity(existing, current)
@@ -236,7 +295,7 @@ def test_completed_sample_must_match_campaign_identity(tmp_path: Path) -> None:
     }
 
     try:
-        perf_embedded.validate_completed_samples(tmp_path, campaign)
+        perf_embedded.validate_completed_samples(tmp_path, JsonObject(campaign))
     except ValueError as error:
         assert "zccache_sha drifted" in str(error)
     else:
@@ -252,7 +311,9 @@ def test_fixture_hash_changes_with_content(tmp_path: Path) -> None:
 
 
 def test_perf_local_exposes_embedded_matrix_mode() -> None:
-    orchestrator = (Path(__file__).resolve().parents[1] / "perf_local.py").read_text(encoding="utf-8")
+    orchestrator = (Path(__file__).resolve().parents[1] / "perf_local.py").read_text(
+        encoding="utf-8"
+    )
 
     assert '"--embedded-matrix"' in orchestrator
     assert "run_embedded_campaign" in orchestrator
@@ -261,9 +322,15 @@ def test_perf_local_exposes_embedded_matrix_mode() -> None:
 
 def test_embedded_runner_uses_pinned_compiler_complete_base() -> None:
     root = Path(__file__).resolve().parents[2]
-    dockerfile = (root / "ci/docker/embedded-perf.Dockerfile").read_text(encoding="utf-8")
-    entrypoint = (root / "ci/docker/embedded_perf_entrypoint.sh").read_text(encoding="utf-8")
-    scenario = (root / "perf/scenarios/embedded-lifecycle/run.sh").read_text(encoding="utf-8")
+    dockerfile = (root / "ci/docker/embedded-perf.Dockerfile").read_text(
+        encoding="utf-8"
+    )
+    entrypoint = (root / "ci/docker/embedded_perf_entrypoint.sh").read_text(
+        encoding="utf-8"
+    )
+    scenario = (root / "perf/scenarios/embedded-lifecycle/run.sh").read_text(
+        encoding="utf-8"
+    )
 
     assert "FROM zccache-standalone-perf:1" in dockerfile
     assert "soldr toolchain prepare" not in entrypoint
@@ -288,9 +355,17 @@ def test_embedded_image_rebuilds_when_prepared_parent_changes(monkeypatch) -> No
         returncode = 0
         stdout = json.dumps(labels)
 
-    monkeypatch.setattr(perf_embedded.perf_standalone, "_build_image", lambda rebuild: None)
-    monkeypatch.setattr(perf_embedded, "_image_digest", lambda image=perf_embedded.IMAGE: "sha256:" + "2" * 64)
-    monkeypatch.setattr(perf_embedded.subprocess, "run", lambda *args, **kwargs: InspectResult())
+    monkeypatch.setattr(
+        perf_embedded.perf_standalone, "_build_image", lambda rebuild: None
+    )
+    monkeypatch.setattr(
+        perf_embedded,
+        "_image_digest",
+        lambda image=perf_embedded.IMAGE: "sha256:" + "2" * 64,
+    )
+    monkeypatch.setattr(
+        perf_embedded.subprocess, "run", lambda *args, **kwargs: InspectResult()
+    )
     monkeypatch.setattr(perf_embedded.perf_local, "run", built.append)
 
     command = perf_embedded.build_images(rebuild=False)
@@ -300,24 +375,21 @@ def test_embedded_image_rebuilds_when_prepared_parent_changes(monkeypatch) -> No
 
 
 def test_runtime_is_offline_and_uses_exact_soldr_binary(tmp_path: Path) -> None:
-    layout = {"bin_soldr": tmp_path / "binaries"}
-    identity = {
-        "fixture_sha256": "a" * 64,
-        "soldr_sha": "b" * 40,
-        "zccache_sha": "c" * 40,
-        "image_digest": "sha256:" + "d" * 64,
-        "host_fingerprint": "e" * 64,
-    }
+    layout = PerfLayout(
+        soldr_src=tmp_path / "soldr-src",
+        bin_soldr=tmp_path / "binaries",
+        results=tmp_path / "all-results",
+    )
 
     command = perf_embedded._docker_command(
         layout=layout,
         results_dir=tmp_path / "results",
-        language="cpp",
-        identity=identity,
+        language=Language.CPP,
+        identity=SOURCE,
         jobs=2,
         sample_index=1,
     )
-    joined = " ".join(command)
+    joined = shlex.join(command)
 
     assert "--network none" in joined
     assert "/usr/local/bin/soldr:ro" in joined

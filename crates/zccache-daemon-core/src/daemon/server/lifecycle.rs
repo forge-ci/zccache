@@ -207,9 +207,15 @@ pub(super) fn new_shared_state(
     let cache_system = CacheSystem::new();
     let exec_store = KvStore::open(cache_dir).map_err(|error| match error {
         KvError::Io(error) => error,
-        other => std::io::Error::other(format!("cannot open exec cache: {other}")),
+        other @ (KvError::BadNamespace
+        | KvError::BadKey
+        | KvError::Corrupt(..)
+        | KvError::TooLarge(..)
+        | KvError::BlockingJoin(_)) => {
+            std::io::Error::other(format!("cannot open exec cache: {other}"))
+        }
     })?;
-    let kv_store = if cache_dir.as_path().join("kv").exists() {
+    let kv_store = if cache_dir.join("kv").exists() {
         kv_checkpoint::open_daemon_kv(cache_dir.as_path())
     } else {
         None
@@ -254,6 +260,7 @@ pub(super) fn new_shared_state(
         ),
     }
 
+    let (depfile_tmpdir, _depfile_claim) = own_depfile_dir(cache_dir, instance);
     let state = Arc::new(SharedState {
         blocking_runtime,
         endpoint: endpoint.to_string(),
@@ -293,12 +300,8 @@ pub(super) fn new_shared_state(
         cache_root_lock,
         metadata_path,
         compiler_hash_cache_path,
-        depfile_tmpdir: {
-            let dir = crate::core::config::depfile_dir_from_cache_dir(cache_dir)
-                .join(format!("{}-{instance}", std::process::id()));
-            std::fs::create_dir_all(&dir).ok();
-            dir
-        },
+        depfile_tmpdir,
+        _depfile_claim,
         fast_hit_cache: DashMap::new(),
         watcher_active: AtomicBool::new(false),
         watcher_degradations: AtomicU64::new(0),
@@ -359,6 +362,26 @@ pub(super) fn new_shared_state(
     });
     shared_tier::install(&state, crate::artifact::SharedTier::from_env());
     Ok((state, index_writer_rx))
+}
+
+/// Make this instance's depfile directory and claim it for as long as the
+/// state lives, so the stale-directory sweep leaves an idle daemon alone.
+fn own_depfile_dir(
+    cache_dir: &crate::core::NormalizedPath,
+    instance: u64,
+) -> (
+    crate::core::NormalizedPath,
+    Option<crate::core::config::DepfileDirClaim>,
+) {
+    let dir = crate::core::config::depfile_dir_from_cache_dir(cache_dir)
+        .join(format!("{}-{instance}", std::process::id()));
+    let claim = crate::core::config::claim_depfile_dir(&dir)
+        .inspect_err(|error| {
+            tracing::warn!(%error, dir = %dir.display(), "failed to claim depfile dir");
+            std::fs::create_dir_all(&dir).ok();
+        })
+        .ok();
+    (dir, claim)
 }
 
 impl DaemonServer {

@@ -24,12 +24,27 @@ __all__ = [
     "child_env",
     "delete",
     "get",
+    "is_off",
     "is_set",
+    "is_truthy",
     "require",
     "set_value",
     "snapshot",
     "unset",
 ]
+
+_TRUTHY_VALUES = frozenset({"1", "true", "yes", "on"})
+_OFF_VALUES = frozenset({"0", "false", "no", "off"})
+
+
+def is_truthy(value: str | None) -> bool:
+    """Canonical boolean truthy parser: ``1``, ``true``, ``yes``, ``on``."""
+    return (value or "").strip().lower() in _TRUTHY_VALUES
+
+
+def is_off(value: str | None) -> bool:
+    """Canonical boolean off parser: ``0``, ``false``, ``no``, ``off``."""
+    return (value or "").strip().lower() in _OFF_VALUES
 
 
 @overload
@@ -88,12 +103,17 @@ def child_env(
     *,
     values: Mapping[EnvKey, str] | None = None,
     remove: Iterable[EnvKey] = (),
+    remove_case_insensitive: Iterable[EnvKey] = (),
 ) -> dict[str, str]:
     """A child-process environment: ``base`` (default: this process's
     environment) with typed ``values`` set and typed ``remove`` keys dropped."""
     env = dict(os.environ if base is None else base)
-    for key, value in (values or {}).items():
-        env[key.value] = value
     for key in remove:
         env.pop(key.value, None)
+    drop_upper = {key.value.upper() for key in remove_case_insensitive}
+    if drop_upper:
+        for existing in [k for k in env if k.upper() in drop_upper]:
+            env.pop(existing, None)
+    for key, value in (values or {}).items():
+        env[key.value] = value
     return env

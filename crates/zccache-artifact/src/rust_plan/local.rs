@@ -7,6 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rayon::prelude::*;
 use zccache_core::{normalize_for_key, NormalizedPath};
 
+use super::bundle_lock::{abandoned_removals, lock_bundle_for_read, lock_bundle_for_write};
 use super::manifest::{
     read_bundle_manifest, safe_join, validate_manifest, write_bundle_manifest,
     RustArtifactBundleLayerKind, RustArtifactBundleManifest, RustBundledArtifact, BUNDLE_FILES_DIR,
@@ -16,7 +17,7 @@ use super::schema::{
     RUST_ARTIFACT_CACHE_SCHEMA_VERSION,
 };
 use super::selection::{resolve_cargo_artifacts, select_artifacts, SelectedArtifact};
-use super::summary::{RustPlanOperation, RustPlanSummary};
+use super::summary::{RustPlanCompatibilityStatus, RustPlanOperation, RustPlanSummary};
 use super::threads::resolve_rust_plan_tar_threads;
 
 pub fn rust_plan_cache_key(plan: &RustArtifactPlanV1) -> String {
@@ -58,7 +59,15 @@ pub fn rust_plan_identity_hash(plan: &RustArtifactPlanV1) -> String {
 /// Bundle directory for a plan cache key.
 #[must_use]
 pub fn rust_plan_bundle_dir(cache_dir: &Path, cache_key: &str) -> NormalizedPath {
-    NormalizedPath::new(cache_dir.join("rust-plan").join(cache_key))
+    NormalizedPath::new(cache_dir)
+        .join("rust-plan")
+        .join(cache_key)
+}
+
+/// Stamp `cache_dir` so `zccache clear` and the retired-store sweep of
+/// another version leave it alone (zccache#2509). Best effort.
+fn mark_in_use(cache_dir: &Path) {
+    let _ = zccache_core::config::touch_cli_cache_marker(cache_dir);
 }
 
 /// Execute local bundle save for a validated plan.
@@ -68,6 +77,7 @@ pub fn save_rust_plan_local(
 ) -> Result<RustPlanSummary, RustPlanError> {
     plan.validate()?;
     ensure_supported_cache_schema_version(plan.cache_schema_version)?;
+    mark_in_use(cache_dir);
     let cache_key = rust_plan_cache_key(plan);
     let bundle_dir = rust_plan_bundle_dir(cache_dir, &cache_key);
     let files_dir = bundle_dir.join(BUNDLE_FILES_DIR);
@@ -86,9 +96,9 @@ pub fn save_rust_plan_local(
 
     let selected = select_artifacts(plan, candidates, &mut summary);
 
-    if bundle_dir.exists() {
-        remove_bundle_dir(&bundle_dir)?;
-    }
+    remove_abandoned_removals(&bundle_dir);
+    let _writing = lock_bundle_for_write(&bundle_dir)?;
+    remove_bundle_dir(&bundle_dir)?;
     std::fs::create_dir_all(&files_dir)?;
 
     let artifacts = bundle_selected_artifacts(&selected, &files_dir)?;
@@ -202,6 +212,7 @@ pub fn restore_rust_plan_local(
 ) -> Result<RustPlanSummary, RustPlanError> {
     plan.validate()?;
     ensure_supported_cache_schema_version(plan.cache_schema_version)?;
+    mark_in_use(cache_dir);
     let cache_key = rust_plan_cache_key(plan);
     let bundle_dir = rust_plan_bundle_dir(cache_dir, &cache_key);
     let mut summary = RustPlanSummary::new(
@@ -214,6 +225,7 @@ pub fn restore_rust_plan_local(
         plan.journal_log_path.clone(),
     );
 
+    let _reading = lock_bundle_for_read(&bundle_dir)?;
     if !bundle_dir.exists() {
         summary.skip("<bundle>", "artifact_absent_from_restored_plan");
         summary.refresh_effectiveness(0);
@@ -227,6 +239,8 @@ pub fn restore_rust_plan_local(
     }
 
     let eligible = manifest.artifacts.len() as u64;
+    #[cfg(test)]
+    after_manifest_read::fire();
     restore_manifest_artifacts(plan, &bundle_dir, &manifest, &mut summary, false)?;
 
     summary.refresh_effectiveness(eligible);
@@ -240,7 +254,7 @@ fn restore_manifest_artifacts(
     summary: &mut RustPlanSummary,
     allow_overwrite_existing: bool,
 ) -> Result<(), RustPlanError> {
-    let files_dir = bundle_dir.join(BUNDLE_FILES_DIR);
+    let files_dir = NormalizedPath::new(bundle_dir).join(BUNDLE_FILES_DIR);
     for deleted_path in &manifest.deleted_paths {
         let dst = match safe_join(plan.target_dir.as_path(), deleted_path) {
             Ok(path) => path,
@@ -317,7 +331,7 @@ fn restore_manifest_artifacts(
                 }
             }
             RestoreArtifactOutcome::Error { path, error } => {
-                summary.compatibility.status = "warning".to_string();
+                summary.compatibility.status = RustPlanCompatibilityStatus::Warning;
                 summary
                     .compatibility
                     .errors
@@ -330,15 +344,12 @@ fn restore_manifest_artifacts(
 }
 
 fn restore_verify_blake3_enabled() -> bool {
-    zccache_core::config::EnvKey::ZccacheRustPlanRestoreVerifyBlake3
-        .var()
-        .ok()
-        .is_some_and(|value| {
-            matches!(
-                value.trim().to_ascii_lowercase().as_str(),
-                "1" | "true" | "yes" | "on"
-            )
-        })
+    zccache_core::config::is_truthy(
+        zccache_core::config::EnvKey::ZccacheRustPlanRestoreVerifyBlake3
+            .var()
+            .ok()
+            .as_deref(),
+    )
 }
 
 enum RestoreArtifactOutcome {
@@ -461,6 +472,8 @@ pub fn save_rust_plan_delta_local(
 ) -> Result<RustPlanSummary, RustPlanError> {
     plan.validate()?;
     ensure_supported_cache_schema_version(plan.cache_schema_version)?;
+    mark_in_use(base_cache_dir);
+    mark_in_use(delta_cache_dir);
     let cache_key = rust_plan_cache_key(plan);
     let base_bundle_dir = rust_plan_bundle_dir(base_cache_dir, &cache_key);
     let delta_bundle_dir = rust_plan_bundle_dir(delta_cache_dir, &cache_key);
@@ -475,6 +488,8 @@ pub fn save_rust_plan_delta_local(
         plan.journal_log_path.clone(),
     );
 
+    // Released before the delta's writer lock: the two may be one bundle.
+    let reading_base = lock_bundle_for_read(&base_bundle_dir)?;
     let base_manifest = if base_bundle_dir.exists() {
         let manifest = read_bundle_manifest(&base_bundle_dir)?;
         if validate_manifest(plan, &cache_key, &manifest, &mut summary)? {
@@ -496,14 +511,15 @@ pub fn save_rust_plan_delta_local(
                 .collect()
         })
         .unwrap_or_default();
+    drop(reading_base);
 
     let mut candidates = resolve_cargo_artifacts(plan)?;
     candidates.sort();
     let selected = select_artifacts(plan, candidates, &mut summary);
 
-    if delta_bundle_dir.exists() {
-        remove_bundle_dir(&delta_bundle_dir)?;
-    }
+    remove_abandoned_removals(&delta_bundle_dir);
+    let _writing = lock_bundle_for_write(&delta_bundle_dir)?;
+    remove_bundle_dir(&delta_bundle_dir)?;
     std::fs::create_dir_all(&delta_files_dir)?;
 
     let mut current_paths = BTreeSet::new();
@@ -564,6 +580,8 @@ pub fn restore_rust_plan_layered_local(
 ) -> Result<RustPlanSummary, RustPlanError> {
     plan.validate()?;
     ensure_supported_cache_schema_version(plan.cache_schema_version)?;
+    mark_in_use(base_cache_dir);
+    mark_in_use(delta_cache_dir);
     let cache_key = rust_plan_cache_key(plan);
     let base_bundle_dir = rust_plan_bundle_dir(base_cache_dir, &cache_key);
     let delta_bundle_dir = rust_plan_bundle_dir(delta_cache_dir, &cache_key);
@@ -578,6 +596,8 @@ pub fn restore_rust_plan_layered_local(
     );
 
     let mut eligible = 0_u64;
+    let _reading_base = lock_bundle_for_read(&base_bundle_dir)?;
+    let _reading_delta = lock_bundle_for_read(&delta_bundle_dir)?;
     if base_bundle_dir.exists() {
         let manifest = read_bundle_manifest(&base_bundle_dir)?;
         if validate_manifest(plan, &cache_key, &manifest, &mut summary)? {
@@ -672,7 +692,35 @@ fn make_bundle_file_writable(path: &Path) -> std::io::Result<()> {
     }
 }
 
-fn remove_bundle_dir(path: &Path) -> std::io::Result<()> {
+/// Remove a bundle, if there is one. The caller holds its writer lock. It is
+/// renamed aside first, so a killed remover leaves no half a bundle behind.
+pub(super) fn remove_bundle_dir(path: &Path) -> std::io::Result<()> {
+    let mut aside = path.as_os_str().to_os_string();
+    aside.push(".removing");
+    let aside = NormalizedPath::new(aside);
+    remove_tree(&aside)?; // left by a killed remover
+    if path.exists() {
+        std::fs::rename(path, &aside)?;
+        remove_tree(&aside)?;
+    }
+    Ok(())
+}
+
+/// Delete what killed removers left beside `bundle_dir`, under any key.
+/// Best effort: the next save tries again.
+fn remove_abandoned_removals(bundle_dir: &Path) {
+    let Some(parent) = bundle_dir.parent() else {
+        return;
+    };
+    for (leftover, _lock) in abandoned_removals(parent) {
+        let _ = remove_tree(&leftover);
+    }
+}
+
+fn remove_tree(path: &Path) -> std::io::Result<()> {
+    if !path.exists() {
+        return Ok(());
+    }
     // Windows `remove_dir_all` refuses to delete read-only files, so the tree
     // is pre-cleared of the read-only attribute before removal (historically
     // a windows-only walk). The walk is now portable: on unix `make_writable`
@@ -685,7 +733,7 @@ fn remove_bundle_dir(path: &Path) -> std::io::Result<()> {
 fn clear_readonly(path: &Path) -> std::io::Result<()> {
     for entry in std::fs::read_dir(path)? {
         let entry = entry?;
-        let child = entry.path();
+        let child = NormalizedPath::from_dir_entry(&entry);
         if entry.file_type()?.is_dir() {
             clear_readonly(&child)?;
         } else {
@@ -708,4 +756,23 @@ pub(super) fn system_time_to_unix_nanos(time: SystemTime) -> u64 {
 #[cfg(test)]
 pub(super) fn unix_nanos_to_system_time(nanos: u64) -> SystemTime {
     UNIX_EPOCH + std::time::Duration::from_nanos(nanos)
+}
+
+/// Lets a test put a saver between a restore's manifest read and its copies.
+#[cfg(test)]
+pub(super) mod after_manifest_read {
+    use std::cell::RefCell;
+
+    type Hook = Box<dyn FnOnce()>;
+    thread_local!(static HOOK: RefCell<Option<Hook>> = const { RefCell::new(None) });
+
+    pub(crate) fn set(hook: impl FnOnce() + 'static) {
+        HOOK.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
+    }
+
+    pub(crate) fn fire() {
+        if let Some(hook) = HOOK.with(|slot| slot.borrow_mut().take()) {
+            hook();
+        }
+    }
 }

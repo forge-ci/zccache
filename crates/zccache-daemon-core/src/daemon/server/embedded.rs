@@ -195,6 +195,10 @@ impl EmbeddedDaemon {
         if let Some(rx) = self.index_writer_rx.take() {
             let store = Arc::clone(&self.state.artifact_store);
             let shutdown = Arc::clone(&self.state.index_writer_shutdown);
+            #[expect(
+                clippy::expect_used,
+                reason = "startup owns the cache root lock before launching the writer"
+            )]
             let root = self
                 .state
                 .cache_root_lock
@@ -446,7 +450,27 @@ impl EmbeddedDaemon {
                 crate::compile_trace::record("embedded_outcome_error", 0, &compile_id);
                 Err(message)
             }
-            other => Err(format!("unexpected embedded compile response: {other:?}")),
+            other @ (Response::Pong
+            | Response::ShuttingDown
+            | Response::Status(_)
+            | Response::LookupResult(_)
+            | Response::StoreResult(_)
+            | Response::SessionStarted { .. }
+            | Response::SessionEnded { .. }
+            | Response::LinkResult { .. }
+            | Response::Cleared { .. }
+            | Response::SessionStatsResult { .. }
+            | Response::FingerprintCheckResult { .. }
+            | Response::FingerprintAck
+            | Response::RustArtifactList { .. }
+            | Response::GenericToolExecResult { .. }
+            | Response::Backpressure { .. }
+            | Response::ReleaseWorktreeHandlesResult { .. }
+            | Response::ExecProbeResult { .. }
+            | Response::ExecStoreAck { .. }
+            | Response::CompileProgress { .. }) => {
+                Err(format!("unexpected embedded compile response: {other:?}"))
+            }
         }
     }
 

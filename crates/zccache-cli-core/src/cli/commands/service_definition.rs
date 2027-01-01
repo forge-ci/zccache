@@ -67,7 +67,7 @@ pub(crate) struct InstalledServiceDefinition {
 fn zccache_service_definition_v2(
     daemon_binary: &Path,
 ) -> io::Result<registration_v2::ServiceDefinition> {
-    let binary = std::fs::canonicalize(daemon_binary)?;
+    let binary = NormalizedPath::canonicalize(daemon_binary)?;
     let binary_dir = binary.parent().ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -96,7 +96,7 @@ fn zccache_service_definition_v2(
 /// path, and produces the same `SHARED_BROKER` definition the daemon answers
 /// `BackendHandle` probes for.
 pub(crate) fn zccache_service_definition(daemon_binary: &Path) -> io::Result<ServiceDefinition> {
-    let binary = std::fs::canonicalize(daemon_binary)?;
+    let binary = NormalizedPath::canonicalize(daemon_binary)?;
     let binary_dir = binary.parent().ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -116,12 +116,34 @@ pub(crate) fn zccache_service_definition(daemon_binary: &Path) -> io::Result<Ser
         .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err.to_string()))
 }
 
+fn default_service_definition_dir() -> NormalizedPath {
+    NormalizedPath::from_call(service_definition_directory)
+}
+
+fn install_v1_definition_in(
+    builder: ServiceDefinitionBuilder,
+    service_root: &Path,
+) -> io::Result<NormalizedPath> {
+    NormalizedPath::from_call2(builder, service_root, ServiceDefinitionBuilder::install_in)
+        .map_err(|err| io::Error::other(err.to_string()))
+        .and_then(|path| installed_path(service_root, &path))
+}
+
+fn write_v2_definition_in(
+    service_root: &Path,
+    def: &registration_v2::ServiceDefinition,
+) -> io::Result<NormalizedPath> {
+    NormalizedPath::from_call2(service_root, def, registration_v2::write_service_definition)
+        .map_err(|err| io::Error::other(err.to_string()))
+        .and_then(|path| installed_path(service_root, &path))
+}
+
 /// Install the service definition into the default running-process
 /// service-definition directory.
 pub(crate) fn install_service_definition(
     daemon_binary: &Path,
 ) -> io::Result<InstalledServiceDefinition> {
-    install_service_definition_to_dir(service_definition_directory(), daemon_binary)
+    install_service_definition_to_dir(default_service_definition_dir(), daemon_binary)
 }
 
 /// Install the service definition into an explicit directory (used by the
@@ -131,7 +153,7 @@ pub(crate) fn install_service_definition_to_dir(
     daemon_binary: &Path,
 ) -> io::Result<InstalledServiceDefinition> {
     let service_root = service_root.as_ref();
-    let binary = std::fs::canonicalize(daemon_binary)?;
+    let binary = NormalizedPath::canonicalize(daemon_binary)?;
     let binary_dir = binary.parent().ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -143,7 +165,7 @@ pub(crate) fn install_service_definition_to_dir(
     // service-definition root. Build the definition once for the return value
     // and once through `install_in` so the persisted bytes are loader-compatible.
     let definition = zccache_service_definition(daemon_binary)?;
-    let path =
+    let builder =
         ServiceDefinitionBuilder::shared_broker(ZCCACHE_SERVICE_NAME, binary.display().to_string())
             .per_version_binary_dir(binary_dir.display().to_string())
             .min_version(crate::core::VERSION)
@@ -151,10 +173,8 @@ pub(crate) fn install_service_definition_to_dir(
             .label("vendor", "zackees")
             .label("package", "zccache")
             .label("consumer", "zccache")
-            .label("running-process-tracker", "zackees/running-process#435")
-            .install_in(service_root)
-            .map_err(|err| io::Error::other(err.to_string()))
-            .and_then(normalize_installed_path)?;
+            .label("running-process-tracker", "zackees/running-process#435");
+    let path = install_v1_definition_in(builder, service_root)?;
 
     // Dual-write: also install the v2 ServiceDefinition counterpart so a
     // v2 broker (with loader) finds zccache at the same identity. v2
@@ -162,10 +182,7 @@ pub(crate) fn install_service_definition_to_dir(
     // primary during the rollout. zccache#782 slice 25 collapses this
     // to v2-only.
     let v2_path = match zccache_service_definition_v2(daemon_binary) {
-        Ok(def_v2) => match registration_v2::write_service_definition(service_root, &def_v2)
-            .map_err(|err| io::Error::other(err.to_string()))
-            .and_then(normalize_installed_path)
-        {
+        Ok(def_v2) => match write_v2_definition_in(service_root, &def_v2) {
             Ok(path) => Some(path),
             Err(err) => {
                 tracing::warn!(
@@ -190,15 +207,13 @@ pub(crate) fn install_service_definition_to_dir(
 /// Preserve the written file's identity when lexical normalization would
 /// collapse a parent component across a symlink. Ordinary paths retain their
 /// original spelling, including aliases such as macOS's `/var`.
-fn normalize_installed_path(path: impl AsRef<Path>) -> io::Result<NormalizedPath> {
-    let path = path.as_ref();
-    if path
+fn installed_path(service_root: &Path, written: &NormalizedPath) -> io::Result<NormalizedPath> {
+    let crosses_parent = service_root
         .components()
-        .any(|part| part == std::path::Component::ParentDir)
-    {
-        std::fs::canonicalize(path).map(NormalizedPath::from)
-    } else {
-        Ok(NormalizedPath::new(path))
+        .any(|part| part == std::path::Component::ParentDir);
+    match written.file_name() {
+        Some(name) if crosses_parent => Ok(NormalizedPath::canonicalize(service_root)?.join(name)),
+        _ => Ok(written.clone()),
     }
 }
 

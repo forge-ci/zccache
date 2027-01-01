@@ -11,7 +11,9 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def _plan_cook_prune(caches: list[dict[str, object]], lock_hashes: dict[str, object]) -> dict:
+def _plan_cook_prune(
+    caches: list[dict[str, object]], lock_hashes: dict[str, object]
+) -> dict:
     script = (
         "const fs=require('node:fs');"
         "const {planCookBasePrune}=require(process.argv[1]);"
@@ -25,6 +27,8 @@ def _plan_cook_prune(caches: list[dict[str, object]], lock_hashes: dict[str, obj
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     return json.loads(result.stdout)
 
@@ -84,7 +88,11 @@ def test_cook_prune_retires_only_old_main_lock_keys() -> None:
 
     plan = _plan_cook_prune(
         caches,
-        {"linux": "2222222222222222", "macos": "2222222222222222", "windows": ["2222222222222222", "3333333333333333"]},
+        {
+            "linux": "2222222222222222",
+            "macos": "2222222222222222",
+            "windows": ["2222222222222222", "3333333333333333"],
+        },
     )
 
     assert set(plan["stale"]) == {1, 7}
@@ -109,7 +117,9 @@ def test_cook_prune_fails_closed_when_a_platform_hash_is_missing() -> None:
     assert plan["keep"] == [1]
 
 
-def test_transition_pre_prune_retires_dead_generations_first_then_forecasts_and_fails_closed() -> None:
+def test_transition_pre_prune_retires_dead_generations_first_then_forecasts_and_fails_closed() -> (
+    None
+):
     workflow = yaml.safe_load(
         (ROOT / ".github/workflows/cache-pre-prune.yml").read_text(encoding="utf-8")
     )
@@ -125,10 +135,12 @@ def test_transition_pre_prune_retires_dead_generations_first_then_forecasts_and_
     retire = script.index("plan.retireFirstIds")
     reconverge = script.index("convergeAfterDeletes(dead.map((cache) => cache.id))")
     verdict = script.index("if (!plan.ok)")
-    assert retire < script.index("deleteCache(cache, \"superseded") < reconverge < verdict
+    assert (
+        retire < script.index('deleteCache(cache, "superseded') < reconverge < verdict
+    )
     assert reconverge < script.index("plan = planFor(before)", reconverge) < verdict
     # The forecast-dependent transition deletes stay behind the fail-closed verdict.
-    assert verdict < script.index("deleteCache(cache, \"forecasted old-lock cache\")")
+    assert verdict < script.index('deleteCache(cache, "forecasted old-lock cache")')
     assert script.count("deleteActionsCacheById") == 1  # one guarded helper
     assert "convergeAfterDeletes(stale.map((cache) => cache.id))" in script
     # The planner's fixed profile allowlist, rather than row count, bounds
@@ -136,11 +148,15 @@ def test_transition_pre_prune_retires_dead_generations_first_then_forecasts_and_
     assert "plan.selectedBuildCacheIds.length > 4" not in script
 
 
-def test_debug_cook_producers_use_fnone_and_native_python_keeps_release_profile() -> None:
+def test_debug_cook_producers_use_fnone_and_native_python_keeps_release_profile() -> (
+    None
+):
     ci = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
     miss_steps = ci["jobs"]["miss-overhead"]["steps"]
     miss_setup = next(
-        step for step in miss_steps if str(step.get("uses", "")).startswith("forge-ci/setup-soldr@")
+        step
+        for step in miss_steps
+        if str(step.get("uses", "")).startswith("forge-ci/setup-soldr@")
     )
     assert miss_setup["with"]["prebuild-deps"] == "soldr-cook"
     assert miss_setup["with"]["prebuild-deps-flags"] == ""
@@ -149,7 +165,8 @@ def test_debug_cook_producers_use_fnone_and_native_python_keeps_release_profile(
         (ROOT / ".github/workflows/reflink-e2e.yml").read_text(encoding="utf-8")
     )
     reflink_setup = next(
-        step for step in reflink["jobs"]["btrfs"]["steps"]
+        step
+        for step in reflink["jobs"]["btrfs"]["steps"]
         if str(step.get("uses", "")).startswith("forge-ci/setup-soldr@")
     )
     assert reflink_setup["with"]["prebuild-deps"] == "soldr-cook"
@@ -159,27 +176,91 @@ def test_debug_cook_producers_use_fnone_and_native_python_keeps_release_profile(
         (ROOT / ".github/workflows/python-tests.yml").read_text(encoding="utf-8")
     )
     native_setup = next(
-        step for step in python["jobs"]["native-pytest"]["steps"]
+        step
+        for step in python["jobs"]["native-pytest"]["steps"]
         if str(step.get("uses", "")).startswith("forge-ci/setup-soldr@")
     )
     assert native_setup["with"]["prebuild-deps"] == "soldr-cook"
     assert native_setup["with"]["prebuild-deps-flags"] == "--release"
     planner = (ROOT / "ci/cache_cleanup_plan.js").read_text(encoding="utf-8")
-    assert r"^cook-base-v2-linux-x64-glibc-rustc1\.95\.0-f9e7e4902-l[0-9a-f]{16}-soldrv0\.9\.23$/i" not in planner
+    assert (
+        r"^cook-base-v2-linux-x64-glibc-rustc1\.95\.0-f9e7e4902-l[0-9a-f]{16}-soldrv0\.9\.23$/i"
+        not in planner
+    )
 
 
 def test_lock_transition_forecast_selects_only_measured_buildcache_fallbacks() -> None:
     caches = [
-        {"id": 1, "key": "cook-base-v2-linux-x64-glibc-rustc1.95.0-fnone-l1111111111111111-soldrv0.9.23", "ref": "refs/heads/main", "size_in_bytes": 1_700_000_000, "created_at": "2026-01-01T00:00:00Z"},
-        {"id": 2, "key": "setup-soldr-cargoregistry-v1-linux-x64-1111111111111111-aaaaaaaaaaaaaaaa", "ref": "refs/heads/main", "size_in_bytes": 1_000_000_000, "created_at": "2026-01-01T00:00:00Z"},
-        {"id": 3, "key": "setup-soldr-buildcache-v2-linux-x64-6d40444a3fc5e4d0-1111111111111111", "ref": "refs/heads/main", "size_in_bytes": 695_272_185, "created_at": "2026-01-01T00:00:00Z"},
-        {"id": 4, "key": "setup-soldr-buildcache-v2-windows-x64-0a12db972fd789a0-1111111111111111", "ref": "refs/heads/main", "size_in_bytes": 563_360_821, "created_at": "2026-01-01T00:00:00Z"},
-        {"id": 5, "key": "setup-soldr-buildcache-v2-linux-arm64-6d40444a3fc5e4d0-1111111111111111", "ref": "refs/heads/main", "size_in_bytes": 326_918_007, "created_at": "2026-01-01T00:00:00Z"},
-        {"id": 6, "key": "setup-soldr-buildcache-v2-linux-x64-67ddfadb5b3c0042-check-linux-x86-musl-1111111111111111", "ref": "refs/heads/main", "size_in_bytes": 222_818_750, "created_at": "2026-01-01T00:00:00Z"},
-        {"id": 7, "key": "setup-soldr-buildcache-v2-linux-x64-f19152cfbd9e4599-check-linux-arm-musl-1111111111111111", "ref": "refs/heads/main", "size_in_bytes": 214_577_067, "created_at": "2026-01-01T00:00:00Z"},
-        {"id": 8, "key": "setup-soldr-buildcache-v2-linux-x64-6d40444a3fc5e4d0-2222222222222222", "ref": "refs/pull/123/merge", "size_in_bytes": 695_272_185, "created_at": "2026-01-01T00:00:00Z"},
-        {"id": 9, "key": "setup-soldr-buildcache-v2-linux-x64-032744c531163905-1111111111111111", "ref": "refs/heads/main", "size_in_bytes": 366_602_514, "created_at": "2026-01-01T00:00:00Z"},
-        {"id": 10, "key": "setup-soldr-buildcache-v2-linux-x64-032744c531163905-4444444444444444", "ref": "refs/heads/main", "size_in_bytes": 366_602_514, "created_at": "2026-01-02T00:00:00Z"},
+        {
+            "id": 1,
+            "key": "cook-base-v2-linux-x64-glibc-rustc1.95.0-fnone-l1111111111111111-soldrv0.9.23",
+            "ref": "refs/heads/main",
+            "size_in_bytes": 1_700_000_000,
+            "created_at": "2026-01-01T00:00:00Z",
+        },
+        {
+            "id": 2,
+            "key": "setup-soldr-cargoregistry-v1-linux-x64-1111111111111111-aaaaaaaaaaaaaaaa",
+            "ref": "refs/heads/main",
+            "size_in_bytes": 1_000_000_000,
+            "created_at": "2026-01-01T00:00:00Z",
+        },
+        {
+            "id": 3,
+            "key": "setup-soldr-buildcache-v2-linux-x64-6d40444a3fc5e4d0-1111111111111111",
+            "ref": "refs/heads/main",
+            "size_in_bytes": 695_272_185,
+            "created_at": "2026-01-01T00:00:00Z",
+        },
+        {
+            "id": 4,
+            "key": "setup-soldr-buildcache-v2-windows-x64-0a12db972fd789a0-1111111111111111",
+            "ref": "refs/heads/main",
+            "size_in_bytes": 563_360_821,
+            "created_at": "2026-01-01T00:00:00Z",
+        },
+        {
+            "id": 5,
+            "key": "setup-soldr-buildcache-v2-linux-arm64-6d40444a3fc5e4d0-1111111111111111",
+            "ref": "refs/heads/main",
+            "size_in_bytes": 326_918_007,
+            "created_at": "2026-01-01T00:00:00Z",
+        },
+        {
+            "id": 6,
+            "key": "setup-soldr-buildcache-v2-linux-x64-67ddfadb5b3c0042-check-linux-x86-musl-1111111111111111",
+            "ref": "refs/heads/main",
+            "size_in_bytes": 222_818_750,
+            "created_at": "2026-01-01T00:00:00Z",
+        },
+        {
+            "id": 7,
+            "key": "setup-soldr-buildcache-v2-linux-x64-f19152cfbd9e4599-check-linux-arm-musl-1111111111111111",
+            "ref": "refs/heads/main",
+            "size_in_bytes": 214_577_067,
+            "created_at": "2026-01-01T00:00:00Z",
+        },
+        {
+            "id": 8,
+            "key": "setup-soldr-buildcache-v2-linux-x64-6d40444a3fc5e4d0-2222222222222222",
+            "ref": "refs/pull/123/merge",
+            "size_in_bytes": 695_272_185,
+            "created_at": "2026-01-01T00:00:00Z",
+        },
+        {
+            "id": 9,
+            "key": "setup-soldr-buildcache-v2-linux-x64-032744c531163905-1111111111111111",
+            "ref": "refs/heads/main",
+            "size_in_bytes": 366_602_514,
+            "created_at": "2026-01-01T00:00:00Z",
+        },
+        {
+            "id": 10,
+            "key": "setup-soldr-buildcache-v2-linux-x64-032744c531163905-4444444444444444",
+            "ref": "refs/heads/main",
+            "size_in_bytes": 366_602_514,
+            "created_at": "2026-01-02T00:00:00Z",
+        },
     ]
     script = (
         "const fs=require('node:fs');"
@@ -193,6 +274,8 @@ def test_lock_transition_forecast_selects_only_measured_buildcache_fallbacks() -
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     plan = json.loads(result.stdout)
 
@@ -216,6 +299,8 @@ def test_transition_forecast_ignores_required_profiles_that_no_cache_carries() -
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     plan = json.loads(result.stdout)
     assert plan["ok"] is True
@@ -228,12 +313,42 @@ def test_no_lock_change_deletes_orphaned_old_lock_build_caches() -> None:
     Old-lock build caches whose family has a current-lock generation under a new
     digest are orphans: delete them and forecast no re-seed for them."""
     caches = [
-        {"id": 1, "key": "setup-soldr-buildcache-v2-linux-x64-67ddfadb5b3c0042-check-linux-x86-musl-1111111111111111", "ref": "refs/heads/main", "size_in_bytes": 222_818_750, "created_at": "2026-01-01T00:00:00Z"},
-        {"id": 2, "key": "setup-soldr-buildcache-v2-linux-x64-f87c9084b4c91b6a-check-linux-x86-musl-2222222222222222", "ref": "refs/heads/main", "size_in_bytes": 205_000_000, "created_at": "2026-01-02T00:00:00Z"},
-        {"id": 3, "key": "setup-soldr-buildcache-v2-linux-x64-73ae636dd0fd865d-dylint-1111111111111111", "ref": "refs/heads/main", "size_in_bytes": 240_411_914, "created_at": "2026-01-01T00:00:00Z"},
-        {"id": 4, "key": "setup-soldr-buildcache-v2-linux-x64-223016ae85f4db41-dylint-2222222222222222", "ref": "refs/heads/main", "size_in_bytes": 229_000_000, "created_at": "2026-01-02T00:00:00Z"},
+        {
+            "id": 1,
+            "key": "setup-soldr-buildcache-v2-linux-x64-67ddfadb5b3c0042-check-linux-x86-musl-1111111111111111",
+            "ref": "refs/heads/main",
+            "size_in_bytes": 222_818_750,
+            "created_at": "2026-01-01T00:00:00Z",
+        },
+        {
+            "id": 2,
+            "key": "setup-soldr-buildcache-v2-linux-x64-f87c9084b4c91b6a-check-linux-x86-musl-2222222222222222",
+            "ref": "refs/heads/main",
+            "size_in_bytes": 205_000_000,
+            "created_at": "2026-01-02T00:00:00Z",
+        },
+        {
+            "id": 3,
+            "key": "setup-soldr-buildcache-v2-linux-x64-73ae636dd0fd865d-dylint-1111111111111111",
+            "ref": "refs/heads/main",
+            "size_in_bytes": 240_411_914,
+            "created_at": "2026-01-01T00:00:00Z",
+        },
+        {
+            "id": 4,
+            "key": "setup-soldr-buildcache-v2-linux-x64-223016ae85f4db41-dylint-2222222222222222",
+            "ref": "refs/heads/main",
+            "size_in_bytes": 229_000_000,
+            "created_at": "2026-01-02T00:00:00Z",
+        },
         # Old-lock with no current generation in its family: not an orphan.
-        {"id": 5, "key": "setup-soldr-buildcache-v2-linux-arm64-aaaaaaaaaaaaaaaa-solo-1111111111111111", "ref": "refs/heads/main", "size_in_bytes": 50, "created_at": "2026-01-01T00:00:00Z"},
+        {
+            "id": 5,
+            "key": "setup-soldr-buildcache-v2-linux-arm64-aaaaaaaaaaaaaaaa-solo-1111111111111111",
+            "ref": "refs/heads/main",
+            "size_in_bytes": 50,
+            "created_at": "2026-01-01T00:00:00Z",
+        },
     ]
     total = sum(cache["size_in_bytes"] for cache in caches)
     script = (
@@ -248,15 +363,22 @@ def test_no_lock_change_deletes_orphaned_old_lock_build_caches() -> None:
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     plan = json.loads(result.stdout)
     assert plan["ok"] is True
     assert plan["deleteIds"] == [1, 3]
     # Survivors, id 5's re-seed, and native-Python/Integration reserves.
-    assert plan["projectedPeakBytes"] == 205_000_000 + 229_000_000 + 50 + 50 + 1_120_000_000 + 1_200_000_000
+    assert (
+        plan["projectedPeakBytes"]
+        == 205_000_000 + 229_000_000 + 50 + 50 + 1_120_000_000 + 1_200_000_000
+    )
 
 
-def test_transition_forecast_does_not_double_reserve_existing_native_python_f9() -> None:
+def test_transition_forecast_does_not_double_reserve_existing_native_python_f9() -> (
+    None
+):
     cache = {
         "id": 1,
         "key": "cook-base-v2-linux-x64-glibc-rustc1.95.0-f9e7e4902-l27ed8f2e0ba4ca9d-soldrv0.9.23",
@@ -279,6 +401,8 @@ def test_transition_forecast_does_not_double_reserve_existing_native_python_f9()
             check=True,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
         )
         return json.loads(result.stdout)
 
@@ -287,12 +411,21 @@ def test_transition_forecast_does_not_double_reserve_existing_native_python_f9()
 
     assert with_current["ok"] is True
     assert without_current["ok"] is True
-    assert without_current["estimatedNewBytes"] - with_current["estimatedNewBytes"] == 1_120_000_000
+    assert (
+        without_current["estimatedNewBytes"] - with_current["estimatedNewBytes"]
+        == 1_120_000_000
+    )
 
 
 def test_lock_transition_forecast_fails_closed_for_unknown_buildcache_key() -> None:
     caches = [
-        {"id": 1, "key": "setup-soldr-buildcache-v3-linux-x64-unknown", "ref": "refs/heads/main", "size_in_bytes": 100, "created_at": "2026-01-01T00:00:00Z"}
+        {
+            "id": 1,
+            "key": "setup-soldr-buildcache-v3-linux-x64-unknown",
+            "ref": "refs/heads/main",
+            "size_in_bytes": 100,
+            "created_at": "2026-01-01T00:00:00Z",
+        }
     ]
     script = (
         "const fs=require('node:fs');"
@@ -306,6 +439,8 @@ def test_lock_transition_forecast_fails_closed_for_unknown_buildcache_key() -> N
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     plan = json.loads(result.stdout)
     assert plan["ok"] is False
@@ -314,9 +449,27 @@ def test_lock_transition_forecast_fails_closed_for_unknown_buildcache_key() -> N
 
 def test_lock_transition_forecast_fails_closed_above_peak_target() -> None:
     caches = [
-        {"id": 1, "key": "cook-base-v2-linux-x64-glibc-rustc1.95.0-fnone-l1111111111111111-soldrv0.9.23", "ref": "refs/heads/main", "size_in_bytes": 3_000_000_000, "created_at": "2026-01-01T00:00:00Z"},
-        {"id": 2, "key": "setup-soldr-cargoregistry-v1-linux-x64-1111111111111111-aaaaaaaaaaaaaaaa", "ref": "refs/heads/main", "size_in_bytes": 1_000_000_000, "created_at": "2026-01-01T00:00:00Z"},
-        {"id": 3, "key": "setup-soldr-buildcache-v2-linux-x64-6d40444a3fc5e4d0-1111111111111111", "ref": "refs/heads/main", "size_in_bytes": 695_272_185, "created_at": "2026-01-01T00:00:00Z"},
+        {
+            "id": 1,
+            "key": "cook-base-v2-linux-x64-glibc-rustc1.95.0-fnone-l1111111111111111-soldrv0.9.23",
+            "ref": "refs/heads/main",
+            "size_in_bytes": 3_000_000_000,
+            "created_at": "2026-01-01T00:00:00Z",
+        },
+        {
+            "id": 2,
+            "key": "setup-soldr-cargoregistry-v1-linux-x64-1111111111111111-aaaaaaaaaaaaaaaa",
+            "ref": "refs/heads/main",
+            "size_in_bytes": 1_000_000_000,
+            "created_at": "2026-01-01T00:00:00Z",
+        },
+        {
+            "id": 3,
+            "key": "setup-soldr-buildcache-v2-linux-x64-6d40444a3fc5e4d0-1111111111111111",
+            "ref": "refs/heads/main",
+            "size_in_bytes": 695_272_185,
+            "created_at": "2026-01-01T00:00:00Z",
+        },
     ]
     script = (
         "const fs=require('node:fs');"
@@ -330,6 +483,8 @@ def test_lock_transition_forecast_fails_closed_above_peak_target() -> None:
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     plan = json.loads(result.stdout)
     assert plan["ok"] is False
@@ -348,6 +503,8 @@ def test_transition_forecast_uses_maximum_live_cache_usage_view() -> None:
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     plan = json.loads(result.stdout)
     assert plan["ok"] is False
@@ -355,10 +512,24 @@ def test_transition_forecast_uses_maximum_live_cache_usage_view() -> None:
     assert plan["deleteIds"] == []
 
 
-def test_transition_forecast_keeps_case_sensitive_cook_suffix_profiles_distinct() -> None:
+def test_transition_forecast_keeps_case_sensitive_cook_suffix_profiles_distinct() -> (
+    None
+):
     caches = [
-        {"id": 1, "key": "cook-base-v2-linux-x64-glibc-rustc1.95.0-fnone-l1111111111111111-soldrv0.9.23-MyJob", "ref": "refs/heads/main", "size_in_bytes": 100, "created_at": "2026-01-01T00:00:00Z"},
-        {"id": 2, "key": "cook-base-v2-linux-x64-glibc-rustc1.95.0-fnone-l2222222222222222-soldrv0.9.23-myjob", "ref": "refs/heads/main", "size_in_bytes": 200, "created_at": "2026-01-02T00:00:00Z"},
+        {
+            "id": 1,
+            "key": "cook-base-v2-linux-x64-glibc-rustc1.95.0-fnone-l1111111111111111-soldrv0.9.23-MyJob",
+            "ref": "refs/heads/main",
+            "size_in_bytes": 100,
+            "created_at": "2026-01-01T00:00:00Z",
+        },
+        {
+            "id": 2,
+            "key": "cook-base-v2-linux-x64-glibc-rustc1.95.0-fnone-l2222222222222222-soldrv0.9.23-myjob",
+            "ref": "refs/heads/main",
+            "size_in_bytes": 200,
+            "created_at": "2026-01-02T00:00:00Z",
+        },
     ]
     script = (
         "const fs=require('node:fs');"
@@ -372,6 +543,8 @@ def test_transition_forecast_keeps_case_sensitive_cook_suffix_profiles_distinct(
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     plan = json.loads(result.stdout)
     assert plan["ok"] is True
@@ -384,8 +557,20 @@ def test_transition_forecast_keeps_case_sensitive_cook_suffix_profiles_distinct(
 
 def test_windows_lf_cache_is_stale_when_main_writers_normalize_to_crlf() -> None:
     caches = [
-        {"id": 1, "key": "cook-base-v2-windows-x64-msvc-rustc1.95.0-fnone-l1111111111111111-soldrv0.9.23", "ref": "refs/heads/main", "size_in_bytes": 100, "created_at": "2026-01-01T00:00:00Z"},
-        {"id": 3, "key": "setup-soldr-buildcache-v2-windows-x64-0a12db972fd789a0-1111111111111111", "ref": "refs/heads/main", "size_in_bytes": 300, "created_at": "2026-01-01T00:00:00Z"},
+        {
+            "id": 1,
+            "key": "cook-base-v2-windows-x64-msvc-rustc1.95.0-fnone-l1111111111111111-soldrv0.9.23",
+            "ref": "refs/heads/main",
+            "size_in_bytes": 100,
+            "created_at": "2026-01-01T00:00:00Z",
+        },
+        {
+            "id": 3,
+            "key": "setup-soldr-buildcache-v2-windows-x64-0a12db972fd789a0-1111111111111111",
+            "ref": "refs/heads/main",
+            "size_in_bytes": 300,
+            "created_at": "2026-01-01T00:00:00Z",
+        },
     ]
     script = (
         "const fs=require('node:fs');"
@@ -401,6 +586,8 @@ def test_windows_lf_cache_is_stale_when_main_writers_normalize_to_crlf() -> None
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     plans = json.loads(result.stdout)
     # The CRLF-keyed current build supersedes the LF-keyed row 3. The Windows
@@ -420,11 +607,13 @@ def test_windows_main_cache_writer_normalizes_lock_after_waiter_before_writes() 
     )
     steps = action["runs"]["steps"]
     wait_index = next(
-        i for i, step in enumerate(steps)
+        i
+        for i, step in enumerate(steps)
         if step.get("name") == "Wait for the exact-SHA cache pre-prune run"
     )
     normalize_index = next(
-        i for i, step in enumerate(steps)
+        i
+        for i, step in enumerate(steps)
         if step.get("name") == "Normalize Cargo.lock to the Windows cache identity"
     )
     normalize = steps[normalize_index]
@@ -436,7 +625,7 @@ def test_windows_main_cache_writer_normalizes_lock_after_waiter_before_writes() 
     assert "git config --local core.autocrlf true" in normalize["run"]
     assert "git checkout-index --force -- Cargo.lock" in normalize["run"]
     assert '"(?<!`r)`n"' in normalize["run"]
-    assert 'git diff --exit-code -- Cargo.lock' in normalize["run"]
+    assert "git diff --exit-code -- Cargo.lock" in normalize["run"]
 
     pre_prune = yaml.safe_load(
         (ROOT / ".github/workflows/cache-pre-prune.yml").read_text(encoding="utf-8")
@@ -445,17 +634,24 @@ def test_windows_main_cache_writer_normalizes_lock_after_waiter_before_writes() 
         (ROOT / ".github/workflows/cache-cleanup.yml").read_text(encoding="utf-8")
     )
     forecast_step = next(
-        step for step in pre_prune["jobs"]["pre-prune"]["steps"]
+        step
+        for step in pre_prune["jobs"]["pre-prune"]["steps"]
         if step.get("name") == "Forecast and retire old-lock cache generations"
     )
-    cleanup_steps = [step for job in cleanup["jobs"].values() for step in job.get("steps", [])]
+    cleanup_steps = [
+        step for job in cleanup["jobs"].values() for step in job.get("steps", [])
+    ]
     planner_step = next(
-        step for step in cleanup_steps
+        step
+        for step in cleanup_steps
         if step.get("name") == "Prune stale cache generations (keep newest per shape)"
     )
-    assert "windows: [process.env.ROOT_LOCK_HASH_CRLF]" in forecast_step["with"]["script"]
-    assert "windows: [process.env.ROOT_LOCK_HASH_CRLF]" in planner_step["with"]["script"]
-
+    assert (
+        "windows: [process.env.ROOT_LOCK_HASH_CRLF]" in forecast_step["with"]["script"]
+    )
+    assert (
+        "windows: [process.env.ROOT_LOCK_HASH_CRLF]" in planner_step["with"]["script"]
+    )
 
 
 def test_pre_prune_is_push_only_and_waiter_is_read_only_and_exact_sha() -> None:
@@ -470,7 +666,9 @@ def test_pre_prune_is_push_only_and_waiter_is_read_only_and_exact_sha() -> None:
         "contents": "read",
     }
     reusable_wait = yaml.safe_load(
-        (ROOT / ".github/workflows/wait-cache-pre-prune.yml").read_text(encoding="utf-8")
+        (ROOT / ".github/workflows/wait-cache-pre-prune.yml").read_text(
+            encoding="utf-8"
+        )
     )
     reusable_triggers = reusable_wait.get(True, reusable_wait.get("on"))
     assert set(reusable_triggers) == {"workflow_call"}
@@ -482,7 +680,8 @@ def test_pre_prune_is_push_only_and_waiter_is_read_only_and_exact_sha() -> None:
     assert "fromJSON(vars.FORGE_QUICK_LABELS)" in wait_job["runs-on"]
     assert wait_job["runs-on"].endswith("|| 'ubuntu-latest' }}")
     assert all(
-        step.get("if") == "github.event_name == 'push' && github.ref == 'refs/heads/main'"
+        step.get("if")
+        == "github.event_name == 'push' && github.ref == 'refs/heads/main'"
         for step in wait_job["steps"]
     )
     assert not any("uses" in step for step in wait_job["steps"])
@@ -499,7 +698,7 @@ def test_pre_prune_is_push_only_and_waiter_is_read_only_and_exact_sha() -> None:
     assert "cache-pre-prune.yml" in scripts
     assert "expectedSha" in scripts
     assert "head_sha" in scripts
-    assert "conclusion !== \"success\"" in scripts
+    assert 'conclusion !== "success"' in scripts
     assert "branchHead() !== expectedSha" in scripts
     assert "maxAttempts" in scripts
     assert "actions: write" not in scripts
@@ -509,7 +708,10 @@ def test_pre_prune_is_push_only_and_waiter_is_read_only_and_exact_sha() -> None:
     assert 'run.event === "push"' in barrier["with"]["script"]
     assert "MAIN_CACHE_WRITER_WORKFLOW_NAMES" in barrier["with"]["script"]
     assert "maxAttempts = 30" in barrier["with"]["script"]
-    assert 'const activeStatuses = ["queued", "in_progress", "requested", "waiting", "pending"]' in barrier["with"]["script"]
+    assert (
+        'const activeStatuses = ["queued", "in_progress", "requested", "waiting", "pending"]'
+        in barrier["with"]["script"]
+    )
     assert "if (!activeStatusSet.has(run.status))" in barrier["with"]["script"]
     assert '"completed"' not in barrier["with"]["script"]
     assert "completed runs cannot race" in barrier["with"]["script"]
@@ -525,16 +727,23 @@ def test_pre_prune_is_push_only_and_waiter_is_read_only_and_exact_sha() -> None:
     # stays within the 60m job cap; the exact-SHA waiter exits by 20m.
     assert 30 * 30 / 60 + 2 * 10 + 15 <= 60
     assert 80 * 15 / 60 <= 20
-    retire = next(step for step in pre_prune if step.get("name") == "Forecast and retire old-lock cache generations")
+    retire = next(
+        step
+        for step in pre_prune
+        if step.get("name") == "Forecast and retire old-lock cache generations"
+    )
     assert "error.status !== 404" in retire["with"]["script"]
-    assert "convergeAfterDeletes(stale.map((cache) => cache.id))" in retire["with"]["script"]
-
-
+    assert (
+        "convergeAfterDeletes(stale.map((cache) => cache.id))"
+        in retire["with"]["script"]
+    )
 
 
 def _plan_live_lock_transition() -> dict:
     fixture = json.loads(
-        (ROOT / "ci/tests/fixtures/cache_lock_transition_1758.json").read_text(encoding="utf-8")
+        (ROOT / "ci/tests/fixtures/cache_lock_transition_1758.json").read_text(
+            encoding="utf-8"
+        )
     )
     script = (
         "const fs=require('node:fs');"
@@ -549,6 +758,8 @@ def _plan_live_lock_transition() -> dict:
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     return {"plan": json.loads(result.stdout), "caches": fixture["caches"]}
 
@@ -590,6 +801,8 @@ def test_non_linux_cook_bases_are_retired_main_keys() -> None:
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     assert json.loads(result.stdout) == [True, True, False]
 
@@ -607,19 +820,25 @@ def test_cache_barrier_github_scripts_retry_transient_api_errors() -> None:
     seen = 0
     for relative in paths:
         doc = yaml.safe_load((ROOT / relative).read_text(encoding="utf-8"))
-        jobs = doc.get("jobs") or {"composite": {"steps": (doc.get("runs") or {}).get("steps", [])}}
+        jobs = doc.get("jobs") or {
+            "composite": {"steps": (doc.get("runs") or {}).get("steps", [])}
+        }
         for job in jobs.values():
             for step in job.get("steps") or []:
                 if not str(step.get("uses", "")).startswith("actions/github-script@"):
                     continue
                 seen += 1
                 options = step.get("with") or {}
-                assert int(options.get("retries", 0)) >= 3, f"{relative}: {step.get('name')}"
+                assert int(options.get("retries", 0)) >= 3, (
+                    f"{relative}: {step.get('name')}"
+                )
                 assert "retry-exempt-status-codes" not in options, relative
     assert seen >= 10
 
 
-def _barrier_skip(caches: list[dict[str, object]], usage: int, target: int | None = None) -> dict:
+def _barrier_skip(
+    caches: list[dict[str, object]], usage: int, target: int | None = None
+) -> dict:
     """Run the planner then planWriterBarrierSkip on one inventory (#1822)."""
     args = "" if target is None else f",{target}"
     script = (
@@ -636,18 +855,24 @@ def _barrier_skip(caches: list[dict[str, object]], usage: int, target: int | Non
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     return json.loads(result.stdout)
 
 
 _SHA = "a" * 40
-_CURRENT_COOK = "cook-base-v2-linux-x64-glibc-rustc1.95.0-fnone-l2222222222222222-soldrv0.9.23"
-_OLD_COOK = "cook-base-v2-linux-x64-glibc-rustc1.95.0-fnone-l1111111111111111-soldrv0.9.23"
+_CURRENT_COOK = (
+    "cook-base-v2-linux-x64-glibc-rustc1.95.0-fnone-l2222222222222222-soldrv0.9.23"
+)
+_OLD_COOK = (
+    "cook-base-v2-linux-x64-glibc-rustc1.95.0-fnone-l1111111111111111-soldrv0.9.23"
+)
 # The native-Python release cook; the planner reserves a re-seed when absent.
 _F9_COOK = _CURRENT_COOK.replace("-fnone-", "-f9e7e4902-")
 
 
-def _row(cache_id: int, key: str, size: int) -> dict[str, object]:
+def _row(cache_id: int, key: str, size: int) -> dict[str, object]:  # pyright: ignore[reportRedeclaration]
     return {
         "id": cache_id,
         "key": key,
@@ -661,7 +886,9 @@ def test_writer_barrier_is_skipped_when_no_deletes_and_reserve_fits() -> None:
     """5.8 GB + Integration's 1.2 GB + 1.6 GB in-flight fits the 9.2 GB target."""
     caches = [
         _row(1, _CURRENT_COOK, 3_000_000_000),
-        _row(2, f"zccache-Linux-X64-test-x86_64-unknown-linux-gnu-{_SHA}", 1_600_000_000),
+        _row(
+            2, f"zccache-Linux-X64-test-x86_64-unknown-linux-gnu-{_SHA}", 1_600_000_000
+        ),
         _row(3, _F9_COOK, 1_090_000_000),
     ]
     out = _barrier_skip(caches, 5_800_000_000)
@@ -691,15 +918,23 @@ def test_writer_barrier_waits_when_peak_plus_reserve_exceeds_target() -> None:
 
 
 def test_writer_barrier_waits_when_forecast_fails_closed() -> None:
-    out = _barrier_skip([_row(1, _CURRENT_COOK, 9_100_000_000)], 9_100_000_000, 9_000_000_000)
+    out = _barrier_skip(
+        [_row(1, _CURRENT_COOK, 9_100_000_000)], 9_100_000_000, 9_000_000_000
+    )
     assert out["plan"]["ok"] is False
     assert out["decision"]["skip"] is False
 
 
 def test_in_flight_reserve_counts_each_per_sha_shape_once_at_its_largest() -> None:
     caches = [
-        _row(1, f"zccache-Linux-X64-test-x86_64-unknown-linux-gnu-{_SHA}", 1_000_000_000),
-        _row(2, f"zccache-Linux-X64-test-x86_64-unknown-linux-gnu-{'b' * 40}", 1_500_000_000),
+        _row(
+            1, f"zccache-Linux-X64-test-x86_64-unknown-linux-gnu-{_SHA}", 1_000_000_000
+        ),
+        _row(
+            2,
+            f"zccache-Linux-X64-test-x86_64-unknown-linux-gnu-{'b' * 40}",
+            1_500_000_000,
+        ),
         _row(3, f"zccache-Windows-X64-test-x86_64-pc-windows-msvc-{_SHA}", 900_000_000),
         _row(4, _CURRENT_COOK, 5_000_000_000),  # lock-keyed, not a per-SHA shape
     ]
@@ -714,6 +949,8 @@ def test_in_flight_reserve_counts_each_per_sha_shape_once_at_its_largest() -> No
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     assert int(result.stdout) == 1_500_000_000 + 900_000_000
 
@@ -725,15 +962,23 @@ def test_pre_prune_workflow_forecasts_before_the_barrier_and_gates_on_skip() -> 
     wait_job = workflow["jobs"]["wait-older-writers"]
     steps = wait_job["steps"]
     ids = [step.get("id") for step in steps]
-    assert ids.index("lock-hashes") < ids.index("early-forecast") < ids.index("writer-barrier")
+    assert (
+        ids.index("lock-hashes")
+        < ids.index("early-forecast")
+        < ids.index("writer-barrier")
+    )
     barrier = steps[ids.index("writer-barrier")]
     assert barrier["if"] == "steps.early-forecast.outputs.skip != 'true'"
-    assert wait_job["outputs"]["skip_wait"] == "${{ steps.early-forecast.outputs.skip }}"
+    assert (
+        wait_job["outputs"]["skip_wait"] == "${{ steps.early-forecast.outputs.skip }}"
+    )
     prune = workflow["jobs"]["pre-prune"]
     assert "wait-older-writers" in prune["needs"]
     assert "outputs.skip_wait != 'true'" in prune["if"]
     assert "outputs.ready == 'true'" in prune["if"]
-    assert not any(s.get("id") in ("early-forecast", "writer-barrier") for s in prune["steps"])
+    assert not any(
+        s.get("id") in ("early-forecast", "writer-barrier") for s in prune["steps"]
+    )
     early = steps[ids.index("early-forecast")]["with"]["script"]
     assert "planWriterBarrierSkip" in early
     # The early step is read-only and never deletes.
@@ -744,9 +989,17 @@ def test_pre_prune_workflow_forecasts_before_the_barrier_and_gates_on_skip() -> 
 # dependencies" step) writes the soldr token without the `v` that the in-action
 # cook writes: `-soldr0.9.25` instead of `-soldrv0.9.25`. Auto-Release
 # 36690156553 failed closed on it; both spellings are one v2 layout.
-_COOK_NO_V = "cook-base-v2-linux-x64-glibc-rustc1.95.0-f6cafa616-lec2a428e3983361d-soldr0.9.25"
-_COOK_WITH_V = "cook-base-v2-linux-x64-glibc-rustc1.95.0-f6cafa616-lec2a428e3983361d-soldrv0.9.25"
-_CURRENT_LOCKS = {"linux": "ec2a428e3983361d", "macos": "ec2a428e3983361d", "windows": ["d2ef11473c3c1d13"]}
+_COOK_NO_V = (
+    "cook-base-v2-linux-x64-glibc-rustc1.95.0-f6cafa616-lec2a428e3983361d-soldr0.9.25"
+)
+_COOK_WITH_V = (
+    "cook-base-v2-linux-x64-glibc-rustc1.95.0-f6cafa616-lec2a428e3983361d-soldrv0.9.25"
+)
+_CURRENT_LOCKS = {
+    "linux": "ec2a428e3983361d",
+    "macos": "ec2a428e3983361d",
+    "windows": ["d2ef11473c3c1d13"],
+}
 
 
 def _node_json(expr: str, payload: dict) -> dict:
@@ -762,12 +1015,20 @@ def _node_json(expr: str, payload: dict) -> dict:
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     return json.loads(result.stdout)
 
 
-def _row(cache_id: int, key: str, size: int) -> dict[str, object]:
-    return {"id": cache_id, "key": key, "ref": "refs/heads/main", "size_in_bytes": size, "created_at": "2026-09-30T00:00:00Z"}
+def _row(cache_id: int, key: str, size: int) -> dict[str, object]:  # pyright: ignore[reportRedeclaration]
+    return {
+        "id": cache_id,
+        "key": key,
+        "ref": "refs/heads/main",
+        "size_in_bytes": size,
+        "created_at": "2026-09-30T00:00:00Z",
+    }
 
 
 def test_cook_key_parser_accepts_sub_action_soldr_token_without_v() -> None:
@@ -789,16 +1050,37 @@ def test_cook_key_parser_accepts_sub_action_soldr_token_without_v() -> None:
 
 def test_cook_key_parser_still_rejects_malformed_soldr_tokens() -> None:
     base = "cook-base-v2-linux-x64-glibc-rustc1.95.0-f6cafa616-lec2a428e3983361d"
-    for bad in (f"{base}-soldr", f"{base}-soldrv", f"{base}-soldrx0.9.25", f"{base}-soldr-0.9.25", f"{base}-0.9.25", f"{base}-soldrvv0.9.25"):
+    for bad in (
+        f"{base}-soldr",
+        f"{base}-soldrv",
+        f"{base}-soldrx0.9.25",
+        f"{base}-soldr-0.9.25",
+        f"{base}-0.9.25",
+        f"{base}-soldrvv0.9.25",
+    ):
         assert _node_json("m.parseCookBaseKey(d.key)", {"key": bad}) is None, bad
 
 
-def test_lock_transition_forecast_accepts_live_inventory_with_sub_action_cook_key() -> None:
+def test_lock_transition_forecast_accepts_live_inventory_with_sub_action_cook_key() -> (
+    None
+):
     caches = [
-        _row(1, "cook-base-v2-linux-x64-glibc-rustc1.95.0-fnone-lec2a428e3983361d-soldrv0.9.25", 261_662_028),
-        _row(2, "cook-base-v2-linux-x64-glibc-rustc1.95.0-f9e7e4902-lec2a428e3983361d-soldrv0.9.25", 645_526_116),
+        _row(
+            1,
+            "cook-base-v2-linux-x64-glibc-rustc1.95.0-fnone-lec2a428e3983361d-soldrv0.9.25",
+            261_662_028,
+        ),
+        _row(
+            2,
+            "cook-base-v2-linux-x64-glibc-rustc1.95.0-f9e7e4902-lec2a428e3983361d-soldrv0.9.25",
+            645_526_116,
+        ),
         _row(3, _COOK_NO_V, 279_507_264),
-        _row(4, "cook-base-v2-linux-arm64-glibc-rustc1.95.0-f6cafa616-lec2a428e3983361d-soldr0.9.25", 276_840_157),
+        _row(
+            4,
+            "cook-base-v2-linux-arm64-glibc-rustc1.95.0-f6cafa616-lec2a428e3983361d-soldr0.9.25",
+            276_840_157,
+        ),
     ]
     plan = _node_json(
         "m.planLockTransitionPrePrune(d.caches,d.hashes,5_000_000_000,5_000_000_000)",
@@ -815,7 +1097,10 @@ def test_lock_transition_forecast_accepts_live_inventory_with_sub_action_cook_ke
 def test_sub_action_cook_key_is_retired_by_lock_hash_and_kept_when_current() -> None:
     old = "cook-base-v2-linux-x64-glibc-rustc1.95.0-f6cafa616-l1111111111111111-soldr0.9.25"
     caches = [_row(1, old, 100), _row(2, _COOK_NO_V, 200)]
-    plan = _node_json("(()=>{const p=m.planCookBasePrune(d.caches,d.hashes);return {stale:p.stale.map(c=>c.id),keep:p.keep.map(c=>c.id)}})()", {"caches": caches, "hashes": _CURRENT_LOCKS})
+    plan = _node_json(
+        "(()=>{const p=m.planCookBasePrune(d.caches,d.hashes);return {stale:p.stale.map(c=>c.id),keep:p.keep.map(c=>c.id)}})()",
+        {"caches": caches, "hashes": _CURRENT_LOCKS},
+    )
     assert plan == {"stale": [1], "keep": [2]}
 
 
@@ -823,8 +1108,16 @@ def test_v_and_non_v_soldr_spellings_share_one_reseed_profile() -> None:
     # Old-lock generations of the same shape written by the two producers are
     # one slot: the forecast books the larger, not the sum.
     caches = [
-        _row(1, "cook-base-v2-linux-x64-glibc-rustc1.95.0-f6cafa616-l1111111111111111-soldr0.9.25", 300),
-        _row(2, "cook-base-v2-linux-x64-glibc-rustc1.95.0-f6cafa616-l1111111111111111-soldrv0.9.25", 500),
+        _row(
+            1,
+            "cook-base-v2-linux-x64-glibc-rustc1.95.0-f6cafa616-l1111111111111111-soldr0.9.25",
+            300,
+        ),
+        _row(
+            2,
+            "cook-base-v2-linux-x64-glibc-rustc1.95.0-f6cafa616-l1111111111111111-soldrv0.9.25",
+            500,
+        ),
     ]
     plan = _node_json(
         "m.planLockTransitionPrePrune(d.caches,d.hashes,1_000,1_000,3_000_000_000)",
@@ -845,7 +1138,8 @@ def test_barrier_never_fails_a_job_and_exports_its_cache_write_decision() -> Non
         )
     )
     wait = next(
-        step for step in action["runs"]["steps"]
+        step
+        for step in action["runs"]["steps"]
         if step.get("name") == "Wait for the exact-SHA cache pre-prune run"
     )
     script = wait["with"]["script"]

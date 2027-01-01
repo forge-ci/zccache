@@ -8,6 +8,7 @@ parses it the same way it would for real binaries.
 from __future__ import annotations
 
 import threading
+from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
@@ -22,10 +23,19 @@ from zccache.cpp_lint import (
     Summary,
     cpp_lint,
 )
+from zccache.cpp_lint import _runner
 
 
-def _consume(iterator) -> tuple[list[tuple], Summary]:
-    """Drain the iterator into (batches, final summary)."""
+@dataclass(frozen=True, slots=True)
+class _Stream:
+    """Everything one `cpp_lint` call yielded."""
+
+    batches: list[tuple]
+    summary: Summary
+
+
+def _consume(iterator) -> _Stream:
+    """Drain the iterator into its batches and final summary."""
     batches: list[tuple] = []
     summary: Summary | None = None
     for item in iterator:
@@ -34,7 +44,7 @@ def _consume(iterator) -> tuple[list[tuple], Summary]:
         else:
             batches.append(item)
     assert summary is not None
-    return batches, summary
+    return _Stream(batches=batches, summary=summary)
 
 
 def test_basic_ast_run(
@@ -52,21 +62,21 @@ def test_basic_ast_run(
         clang_query_path=stub_clang_query,
         cache_root=tmp_path / "cache",
     )
-    batches, summary = _consume(cpp_lint(li))
+    stream = _consume(cpp_lint(li))
     # One batch — one path (the TU) — one hit.
-    assert len(batches) == 1
-    assert len(batches[0]) == 1
-    item = batches[0][0]
+    assert len(stream.batches) == 1
+    assert len(stream.batches[0]) == 1
+    item = stream.batches[0][0]
     assert item.kind is ResultKind.AST
     assert item.item_name == "noexcept"
     assert item.warning is True
     assert item.error is False
     assert item.cache is CacheStatus.MISS
-    assert summary.warnings == 1
-    assert summary.errors == 0
-    assert summary.misses == 1
-    assert summary.hits == 0
-    assert summary.tus_invoked == 1
+    assert stream.summary.warnings == 1
+    assert stream.summary.errors == 0
+    assert stream.summary.misses == 1
+    assert stream.summary.hits == 0
+    assert stream.summary.tus_invoked == 1
 
 
 def test_cache_hit_on_second_run(
@@ -88,11 +98,11 @@ def test_cache_hit_on_second_run(
     # Warm.
     _consume(cpp_lint(li))
     # Replay.
-    batches, summary = _consume(cpp_lint(li))
-    assert summary.hits == 1
-    assert summary.misses == 0
-    assert summary.hit_rate == 1.0
-    assert batches[0][0].cache is CacheStatus.HIT
+    stream = _consume(cpp_lint(li))
+    assert stream.summary.hits == 1
+    assert stream.summary.misses == 0
+    assert stream.summary.hit_rate == 1.0
+    assert stream.batches[0][0].cache is CacheStatus.HIT
 
 
 def test_cached_false_forces_fresh_run(
@@ -112,11 +122,11 @@ def test_cached_false_forces_fresh_run(
         cache_root=cache_root,
     )
     _consume(cpp_lint(li))
-    batches, summary = _consume(cpp_lint(li, cached=False))
+    stream = _consume(cpp_lint(li, cached=False))
     # Cache write happened on first run; second run skips READ → MISS.
-    assert summary.hits == 0
-    assert summary.misses == 1
-    assert batches[0][0].cache is CacheStatus.MISS
+    assert stream.summary.hits == 0
+    assert stream.summary.misses == 1
+    assert stream.batches[0][0].cache is CacheStatus.MISS
 
 
 def test_iwyu_run_emits_per_action_items(
@@ -134,16 +144,16 @@ def test_iwyu_run_emits_per_action_items(
         iwyu_path=stub_iwyu,
         cache_root=tmp_path / "cache",
     )
-    batches, summary = _consume(cpp_lint(li))
+    stream = _consume(cpp_lint(li))
     # Stub emits one add + one keep for the TU.
-    all_items = [it for batch in batches for it in batch]
+    all_items = [it for batch in stream.batches for it in batch]
     kinds = {it.kind for it in all_items}
     assert kinds == {ResultKind.IWYU}
     actions = sorted({it.extra.get("action") for it in all_items})
     assert "add" in actions
     assert "keep" in actions
-    assert summary.warnings == 1   # the "add"
-    assert summary.successes == 1  # the "keep"
+    assert stream.summary.warnings == 1   # the "add"
+    assert stream.summary.successes == 1  # the "keep"
 
 
 def test_filter_ALL_BUT_ERRORS_suppresses_non_errors(
@@ -161,11 +171,11 @@ def test_filter_ALL_BUT_ERRORS_suppresses_non_errors(
         clang_query_path=stub_clang_query,
         cache_root=tmp_path / "cache",
     )
-    batches, summary = _consume(
+    stream = _consume(
         cpp_lint(li, filter_out=ResultFilter.ALL_BUT_ERRORS)
     )
-    assert batches == []  # warnings suppressed
-    assert summary.warnings == 1  # still counted in summary
+    assert stream.batches == []  # warnings suppressed
+    assert stream.summary.warnings == 1  # still counted in summary
 
 
 def test_per_path_grouping(
@@ -187,10 +197,10 @@ def test_per_path_grouping(
         clang_query_path=stub_clang_query,
         cache_root=tmp_path / "cache",
     )
-    batches, _ = _consume(cpp_lint(li))
+    stream = _consume(cpp_lint(li))
     # One TU → one path (the TU itself) → one tuple containing both items' hits.
-    assert len(batches) == 1
-    tuple_for_path = batches[0]
+    assert len(stream.batches) == 1
+    tuple_for_path = stream.batches[0]
     names = sorted(it.item_name for it in tuple_for_path)
     assert names == ["q1", "q2"]
 
@@ -213,8 +223,8 @@ def test_abort_signal_terminates_cleanly(
         cache_root=tmp_path / "cache",
         abort_signal=abort,
     )
-    _, summary = _consume(cpp_lint(li))
-    assert summary.aborted is True
+    stream = _consume(cpp_lint(li))
+    assert stream.summary.aborted is True
 
 
 def test_max_errors_triggers_abort(
@@ -244,9 +254,9 @@ def test_max_errors_triggers_abort(
         cache_root=tmp_path / "cache",
         max_errors=1,
     )
-    _, summary = _consume(cpp_lint(li))
-    assert summary.aborted is True
-    assert summary.errors >= 1
+    stream = _consume(cpp_lint(li))
+    assert stream.summary.aborted is True
+    assert stream.summary.errors >= 1
 
 
 def test_order_emits_stable_sequence(
@@ -267,8 +277,8 @@ def test_order_emits_stable_sequence(
     )
     runs = []
     for _ in range(3):
-        batches, _ = _consume(cpp_lint(li))
-        paths = [batch[0].path for batch in batches]
+        stream = _consume(cpp_lint(li))
+        paths = [batch[0].path for batch in stream.batches]
         runs.append(paths)
     # All three runs produce identical path order.
     assert runs[0] == runs[1] == runs[2]
@@ -289,7 +299,48 @@ def test_summary_includes_resolved_tool_paths(
         clang_query_path=stub_clang_query,
         cache_root=tmp_path / "cache",
     )
-    _, summary = _consume(cpp_lint(li))
-    assert "clang-query" in summary.resolved_tool_paths
-    assert summary.resolved_tool_paths["clang-query"] == str(stub_clang_query.resolve())
-    assert summary.tools_fetched == ()
+    stream = _consume(cpp_lint(li))
+    assert "clang-query" in stream.summary.resolved_tool_paths
+    assert stream.summary.resolved_tool_paths["clang-query"] == str(stub_clang_query.resolve())
+    assert stream.summary.tools_fetched == ()
+
+
+@pytest.mark.parametrize("order", [False, True])
+def test_worker_exception_reaches_the_caller(
+    tmp_path: Path,
+    stub_clang_query: Path,
+    compile_commands_for,
+    write_tu,
+    monkeypatch: pytest.MonkeyPatch,
+    order: bool,
+) -> None:
+    """#2578: a lost exception passed the lint unordered and hung it ordered."""
+    real = _runner._run_ast_sub
+
+    def fail_first_tu(sub_job, *args):
+        if sub_job.tu.name == "a.cpp":
+            raise RuntimeError("worker bug")
+        return real(sub_job, *args)
+
+    monkeypatch.setattr(_runner, "_run_ast_sub", fail_first_tu)
+    li = LintInput(
+        compile_commands=compile_commands_for([write_tu("a.cpp"), write_tu("b.cpp")]),
+        ast_queries=(AstQuery(name="noexcept", matcher_body="match decl()"),),
+        default_scope=str(tmp_path / "**"),
+        clang_query_path=stub_clang_query,
+        cache_root=tmp_path / "cache",
+        order=order,
+    )
+    raised: list[BaseException] = []
+
+    def consume() -> None:
+        try:
+            _consume(cpp_lint(li))
+        except RuntimeError as error:
+            raised.append(error)
+
+    thread = threading.Thread(target=consume, daemon=True)
+    thread.start()
+    thread.join(timeout=30)
+    assert not thread.is_alive(), "cpp_lint never returned"
+    assert [str(error) for error in raised] == ["worker bug"]

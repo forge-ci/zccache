@@ -25,12 +25,12 @@ pub(super) fn check_unit_cache(
     let source_path = if compilation.source_file.is_absolute() {
         compilation.source_file.clone()
     } else {
-        cwd_path.join(&compilation.source_file).into()
+        NormalizedPath::new(cwd_path).join(&compilation.source_file)
     };
     let output_path = if compilation.output_file.is_absolute() {
         compilation.output_file.clone()
     } else {
-        cwd_path.join(&compilation.output_file).into()
+        NormalizedPath::new(cwd_path).join(&compilation.output_file)
     };
 
     let shared_context = shared_base.is_some();
@@ -151,7 +151,7 @@ pub(super) fn check_unit_cache(
                                     let out: NormalizedPath = if i == 0 {
                                         output_path.clone()
                                     } else {
-                                        cwd_path.join(&names[i]).into()
+                                        NormalizedPath::new(cwd_path).join(&names[i])
                                     };
                                     out
                                 })
@@ -333,7 +333,7 @@ pub(super) fn check_unit_cache(
                             let out: NormalizedPath = if i == 0 {
                                 output_path.clone()
                             } else {
-                                cwd_path.join(&names[i]).into()
+                                NormalizedPath::new(cwd_path).join(&names[i])
                             };
                             out
                         })

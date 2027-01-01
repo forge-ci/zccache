@@ -54,7 +54,7 @@ pub(in crate::daemon::server) async fn extend_overlay_aliases(
     let directory = overlay_path
         .parent()
         .ok_or_else(|| fail("overlay has no parent directory".to_owned()))?;
-    let depfile = directory.join("aliases.d");
+    let depfile = NormalizedPath::new(directory).join("aliases.d");
     // Direct requests can still contain response files. Expand them before
     // stripping destinations so hidden -MJ/-MF options cannot write out.
     let expanded = crate::compiler::response_file::expand_response_files_in(args, cwd)
@@ -136,7 +136,9 @@ pub(in crate::daemon::server) async fn extend_overlay_aliases(
         let spelling = if Path::new(&token).is_absolute() {
             token
         } else {
-            cwd.join(&token).to_string_lossy().into_owned()
+            crate::core::path::with_exact_join(cwd, &token, |path| {
+                path.to_string_lossy().into_owned()
+            })
         };
         // A symlink followed by `..` has filesystem semantics that lexical
         // normalization changes. Keep compiler spellings intact for identity

@@ -23,6 +23,88 @@ pub fn arch() -> &'static str {
     kernal_api::platform::host::process_target().architecture
 }
 
+/// Typed operating-system classification for a Rust/compiler target triple.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TargetOs {
+    Windows,
+    MacOs,
+    Linux,
+    Other,
+}
+
+/// Typed target triple classification (OS + ABI/environment where relevant).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct TargetTriple {
+    pub os: TargetOs,
+    pub is_msvc: bool,
+}
+
+impl TargetTriple {
+    /// Parse OS and MSVC-ABI classification from a target triple string.
+    #[must_use]
+    pub fn parse(triple: &str) -> Self {
+        let mut os = TargetOs::Other;
+        let mut is_msvc = false;
+        let mut is_pc_vendor = false;
+        let mut is_apple = false;
+        for part in triple.split('-') {
+            match part {
+                "windows" => os = TargetOs::Windows,
+                "darwin" | "ios" | "tvos" | "watchos" | "visionos" => os = TargetOs::MacOs,
+                "apple" => is_apple = true,
+                "linux" => os = TargetOs::Linux,
+                "pc" => is_pc_vendor = true,
+                "msvc" => is_msvc = true,
+                _ => {}
+            }
+        }
+        if is_apple && os == TargetOs::Other {
+            os = TargetOs::MacOs;
+        }
+        Self {
+            os,
+            is_msvc: os == TargetOs::Windows && is_pc_vendor && is_msvc,
+        }
+    }
+
+    /// Classification for the current host process.
+    #[must_use]
+    pub fn for_host() -> Self {
+        let os = if is_windows() {
+            TargetOs::Windows
+        } else if is_macos() {
+            TargetOs::MacOs
+        } else if is_linux() {
+            TargetOs::Linux
+        } else {
+            TargetOs::Other
+        };
+        Self {
+            os,
+            is_msvc: os == TargetOs::Windows,
+        }
+    }
+
+    /// Classify an optional explicit `--target` triple, falling back to host.
+    #[must_use]
+    pub fn from_optional(triple: Option<&str>) -> Self {
+        match triple {
+            Some(value) => Self::parse(value),
+            None => Self::for_host(),
+        }
+    }
+}
+
+/// Whether rustc names a target's libraries the MSVC way because its triple
+/// ends in `-msvc`.
+///
+/// [`TargetTriple::is_msvc`] also requires Windows and the `pc` vendor; this
+/// predicate accepts every vendor (`x86_64-win7-windows-msvc`).
+#[must_use]
+pub fn triple_has_msvc_suffix(triple: &str) -> bool {
+    triple.ends_with("-msvc")
+}
+
 /// Preserve zccache's environment-first home namespace selection.
 pub fn home_dir() -> Option<NormalizedPath> {
     crate::config::EnvKey::Home
@@ -42,8 +124,8 @@ pub fn home_dir() -> Option<NormalizedPath> {
 #[must_use]
 pub fn cpu_identity_material() -> String {
     let target_os = os();
-    let (machine_id, host_label, hostname) = match target_os {
-        "linux" => (
+    let (machine_id, host_label, hostname) = match TargetTriple::for_host().os {
+        TargetOs::Linux => (
             std::fs::read_to_string("/etc/machine-id")
                 .ok()
                 .filter(|value| !value.trim().is_empty())
@@ -51,13 +133,13 @@ pub fn cpu_identity_material() -> String {
             "HOSTNAME",
             crate::config::EnvKey::Hostname.get_os(),
         ),
-        "macos" => (None, "HOSTNAME", crate::config::EnvKey::Hostname.get_os()),
-        "windows" => (
+        TargetOs::MacOs => (None, "HOSTNAME", crate::config::EnvKey::Hostname.get_os()),
+        TargetOs::Windows => (
             None,
             "COMPUTERNAME",
             crate::config::EnvKey::Computername.get_os(),
         ),
-        _ => (None, "HOSTNAME", crate::config::EnvKey::Hostname.get_os()),
+        TargetOs::Other => (None, "HOSTNAME", crate::config::EnvKey::Hostname.get_os()),
     };
     let features = kernal_api::platform::host::cpu_compatibility_features();
     cpu_identity_material_from_parts(
@@ -221,5 +303,24 @@ mod tests {
     fn cpu_identity_material_is_present_and_stable_within_a_process() {
         assert!(!cpu_identity_material().is_empty());
         assert_eq!(cpu_identity_material(), cpu_identity_material());
+    }
+
+    #[test]
+    fn target_triple_parses_os_and_msvc() {
+        let win_msvc = TargetTriple::parse("x86_64-pc-windows-msvc");
+        assert_eq!(win_msvc.os, TargetOs::Windows);
+        assert!(win_msvc.is_msvc);
+
+        let win_gnu = TargetTriple::parse("x86_64-pc-windows-gnu");
+        assert_eq!(win_gnu.os, TargetOs::Windows);
+        assert!(!win_gnu.is_msvc);
+
+        let mac = TargetTriple::parse("aarch64-apple-darwin");
+        assert_eq!(mac.os, TargetOs::MacOs);
+        assert!(!mac.is_msvc);
+
+        let linux = TargetTriple::parse("x86_64-unknown-linux-musl");
+        assert_eq!(linux.os, TargetOs::Linux);
+        assert!(!linux.is_msvc);
     }
 }

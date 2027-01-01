@@ -60,8 +60,8 @@ pub(in crate::daemon::server::handle_compile) fn preserve_staged_depfile_for_per
     let temp = tempfile::Builder::new()
         .prefix("staged-depfile-persist-")
         .tempdir_in(temp_root)?;
-    let persisted_source = temp.path().join(file_name);
+    let persisted_source = NormalizedPath::new(temp.path()).join(file_name);
     std::fs::write(&persisted_source, bytes)?;
-    *source_path = persisted_source.into();
+    *source_path = persisted_source;
     Ok(Some(temp))
 }

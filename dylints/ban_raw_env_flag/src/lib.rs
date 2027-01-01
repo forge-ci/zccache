@@ -50,27 +50,14 @@ const SPELLINGS: &[&str] = &[
     "1", "0", "true", "false", "yes", "no", "on", "off", "y", "n",
 ];
 const POLICY_OWNER: &str = "crates/zccache-core/src/config/env_policy.rs";
-/// Foreign vocabularies, plus unresolved owned grammars. Each `#2119` row must
-/// go when that research issue decides the site's grammar.
+/// Foreign vocabularies that retain tool-specific parsing rules.
 const EXEMPT_FILES: &[&str] = &[
-    // Foreign: setup-soldr's normalization for SOLDR_* (#184).
-    "crates/zccache-cli-core/src/cli/commands/util.rs",
     // Foreign: Dylint's own truthiness rule.
     "crates/zccache-daemon-core/src/daemon/server/rustc.rs",
     // Foreign: rustfmt's config grammar.
     "crates/zccache-cli-core/src/formatter.rs",
     // Foreign: the running-process broker's escape hatch.
     "crates/zccache-ipc/src/lib.rs",
-    // #2119
-    "crates/zccache-fingerprint/src/pch_inputs/mod.rs",
-    "crates/zccache-cli-core/src/download_client/artifact/mod.rs",
-    "crates/zccache-cli-core/src/cli/commands/daemon.rs",
-    "crates/zccache-daemon-core/src/daemon/process.rs",
-    "crates/zccache-artifact/src/layout.rs",
-    "crates/zccache-artifact/src/rust_plan/local.rs",
-    "crates/zccache-cli-core/src/cli/commands/wrap/env.rs",
-    "crates/zccache-daemon-core/src/daemon/server/dependency_policy.rs",
-    "crates/zccache-daemon-core/src/daemon/server/persist/fs_caps.rs",
 ];
 
 impl<'tcx> LateLintPass<'tcx> for BanRawEnvFlag {

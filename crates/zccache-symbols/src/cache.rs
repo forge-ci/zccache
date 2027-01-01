@@ -6,7 +6,7 @@
 //! portable across all OSes without symlinks, which require dev mode or admin
 //! privileges on Windows.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use zccache_core::NormalizedPath;
 
 /// Sentinel file written after a successful extract. Its presence
@@ -19,34 +19,35 @@ pub const READY_SENTINEL: &str = ".ready";
 /// given `version` + target `triple`. Does not create the directory.
 #[must_use]
 pub fn symbols_dir_for(cache_root: &Path, version: &str, triple: &str) -> NormalizedPath {
-    NormalizedPath::from(
-        cache_root
-            .join("symbols")
-            .join(format!("{version}-{triple}")),
-    )
+    NormalizedPath::new(cache_root)
+        .join("symbols")
+        .join(format!("{version}-{triple}"))
 }
 
 /// True if the directory exists and has the `.ready` sentinel, meaning a
 /// previous fetch completed atomically.
 #[must_use]
 pub fn is_ready(symbols_dir: &Path) -> bool {
-    symbols_dir.join(READY_SENTINEL).exists()
+    NormalizedPath::new(symbols_dir)
+        .join(READY_SENTINEL)
+        .exists()
 }
 
 /// Drop the `.ready` sentinel into `symbols_dir`. Caller has already
 /// extracted the archive into this directory.
 pub fn mark_ready(symbols_dir: &Path) -> std::io::Result<()> {
-    std::fs::write(symbols_dir.join(READY_SENTINEL), b"")
+    std::fs::write(NormalizedPath::new(symbols_dir).join(READY_SENTINEL), b"")
 }
 
 /// Write a `<dump>.symref` next to `dump_path` whose contents are the
 /// absolute path to the symbol directory plus a trailing newline so `cat`
 /// output stays tidy. This is the "no duplicates" half of the placement
 /// contract.
-pub fn write_symref_sidecar(dump_path: &Path, symbols_dir: &Path) -> std::io::Result<PathBuf> {
-    let mut sidecar = dump_path.as_os_str().to_owned();
-    sidecar.push(".symref");
-    let sidecar_path = PathBuf::from(sidecar);
+pub fn write_symref_sidecar(
+    dump_path: &Path,
+    symbols_dir: &Path,
+) -> std::io::Result<NormalizedPath> {
+    let sidecar_path = NormalizedPath::new(dump_path).with_appended_os_str(".symref");
     let body = format!("{}\n", symbols_dir.display());
     std::fs::write(&sidecar_path, body)?;
     Ok(sidecar_path)

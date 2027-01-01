@@ -127,7 +127,7 @@ pub fn parse_response_file_content(content: &str) -> Vec<String> {
 /// Resolves relative `@file` paths against the process's current working
 /// directory. Use [`expand_response_files_in`] to specify a custom base directory.
 pub fn expand_response_files(args: &[String]) -> Result<Vec<String>, ResponseFileError> {
-    let cwd = std::env::current_dir().map_err(|e| ResponseFileError::ReadError {
+    let cwd = NormalizedPath::current_dir().map_err(|e| ResponseFileError::ReadError {
         path: NormalizedPath::new("."),
         source: e,
     })?;
@@ -169,14 +169,14 @@ fn expand_recursive(
             let resolved = if raw_path.is_absolute() {
                 NormalizedPath::new(raw_path)
             } else {
-                base_dir.join(raw_path).into()
+                NormalizedPath::new(base_dir).join(raw_path)
             };
-            let canonical = NormalizedPath::new(resolved.canonicalize().map_err(|e| {
+            let canonical = NormalizedPath::canonicalize(&resolved).map_err(|e| {
                 ResponseFileError::ReadError {
                     path: resolved.clone(),
                     source: e,
                 }
-            })?);
+            })?;
 
             if !seen.insert(canonical.clone()) {
                 return Err(ResponseFileError::CircularReference { path: resolved });
@@ -296,7 +296,9 @@ pub fn write_response_file_if_needed(
         crate::CompilerFamily::Rustc => format_rsp_content_rustc(args),
         crate::CompilerFamily::Msvc => format_rsp_content_msvc_if_safe(args),
         _ if crate::parse_msvc::looks_like_msvc_args(args) => format_rsp_content_msvc_if_safe(args),
-        _ => format_rsp_content_if_safe(args),
+        crate::CompilerFamily::Gcc
+        | crate::CompilerFamily::Clang
+        | crate::CompilerFamily::Rustfmt => format_rsp_content_if_safe(args),
     };
     let Some(content) = content else {
         return Ok(None);

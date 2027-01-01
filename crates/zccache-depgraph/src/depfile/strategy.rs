@@ -65,7 +65,7 @@ pub fn user_depfile_destination(
         dep_flags
             .mf_path
             .clone()
-            .unwrap_or_else(|| output_file.with_extension("d").into()),
+            .unwrap_or_else(|| NormalizedPath::new(output_file).with_extension("d")),
     )
 }
 
@@ -123,11 +123,11 @@ pub fn prepare_depfile_with_mmd(
 
     // User has -MD/-MMD but no -MF: derive from output file stem.
     if dep_flags.has_md {
-        let d_path = output_file.with_extension("d");
+        let d_path = NormalizedPath::new(output_file).with_extension("d");
         return (
             Vec::new(),
             DepfileStrategy::UserDefault {
-                path: d_path.into(),
+                path: d_path,
                 augment_system_headers: dep_flags.has_mmd && !use_mmd,
             },
         );
@@ -147,8 +147,8 @@ pub fn prepare_depfile_with_mmd(
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("depfile");
-    let tmp_path = tmpdir.join(format!("{stem}_{}_{unique}.d", std::process::id()));
-    let tmp_path: NormalizedPath = tmp_path.into();
+    let tmp_path =
+        NormalizedPath::new(tmpdir).join(format!("{stem}_{}_{unique}.d", std::process::id()));
     if use_mmd {
         let extra_args = vec![
             "-MMD".to_string(),

@@ -13,6 +13,8 @@ use super::search_paths::IncludeSearchPaths;
 mod lex;
 #[cfg(test)]
 mod lex_tests;
+#[cfg(test)]
+mod symlink_tests;
 use dashmap::DashMap;
 use zccache_core::NormalizedPath;
 
@@ -196,28 +198,17 @@ pub fn resolve_include(
     match &directive.kind {
         IncludeKind::Quoted => {
             // 1. Directory of the including file.
-            let candidate = including_file_dir.join(&directive.path);
-            if candidate.is_file() {
-                return Some(normalize(&candidate));
+            if let Some(found) = existing_include(including_file_dir, &directive.path) {
+                return Some(found);
             }
             // 2. Search paths for quoted includes.
-            for dir in search.quoted_search_dirs() {
-                let candidate = dir.join(&directive.path);
-                if candidate.is_file() {
-                    return Some(normalize(&candidate));
-                }
-            }
-            None
+            search
+                .quoted_search_dirs()
+                .find_map(|dir| existing_include(dir, &directive.path))
         }
-        IncludeKind::AngleBracket => {
-            for dir in search.angle_search_dirs() {
-                let candidate = dir.join(&directive.path);
-                if candidate.is_file() {
-                    return Some(normalize(&candidate));
-                }
-            }
-            None
-        }
+        IncludeKind::AngleBracket => search
+            .angle_search_dirs()
+            .find_map(|dir| existing_include(dir, &directive.path)),
         IncludeKind::QuotedNext => resolve_include_next(
             &directive.path,
             search.quoted_search_dirs(),
@@ -254,9 +245,16 @@ fn resolve_include_next<'a>(
         })
         .map(|(index, _)| index);
     let start = current_root.map_or(0, |index| index + 1);
-    dirs.into_iter().skip(start).find_map(|dir| {
-        let candidate = dir.join(path);
-        candidate.is_file().then(|| normalize(&candidate))
+    dirs.into_iter()
+        .skip(start)
+        .find_map(|dir| existing_include(dir, path))
+}
+
+/// `dir/path` if it is a file. The join keeps the exact spelling: the compiler
+/// resolves `link/../x.h` through the link, not lexically.
+fn existing_include(dir: &Path, path: &str) -> Option<NormalizedPath> {
+    zccache_core::path::with_exact_join(dir, path, |candidate| {
+        candidate.is_file().then(|| normalize(candidate))
     })
 }
 
@@ -393,7 +391,10 @@ fn scan_one_level(
             IncludeKind::Computed(_) => {
                 saw_computed = true;
             }
-            _ => {
+            IncludeKind::Quoted
+            | IncludeKind::AngleBracket
+            | IncludeKind::QuotedNext
+            | IncludeKind::AngleBracketNext => {
                 if let Some(abs_path) = resolve_include(directive, search, file_dir) {
                     if retain(file, directive, &abs_path) && visited.insert(abs_path.clone()) {
                         local_resolved.push(abs_path.clone());
@@ -516,10 +517,8 @@ fn try_normalize(path: &Path) -> Option<NormalizedPath> {
     // Use canonicalize which resolves symlinks and produces an absolute path.
     // On Windows, canonicalize produces \\?\ extended-length paths which must
     // be stripped to match the watcher's path format for journal lookups.
-    let p = path.canonicalize().ok()?;
-    Some(NormalizedPath::new(
-        zccache_core::path::strip_verbatim_prefix(&p),
-    ))
+    let p = NormalizedPath::canonicalize(path).ok()?;
+    Some(zccache_core::path::strip_verbatim_prefix(&p))
 }
 
 #[cfg(test)]

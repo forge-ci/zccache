@@ -21,11 +21,24 @@ pub struct FileEntry {
     pub hash: String,
 }
 
+/// Verdict of the last run recorded in a cache file.
+///
+/// An unknown spelling fails to parse, so the cache file reads as corrupt and
+/// the check runs again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RunStatus {
+    /// Checked, but not yet marked.
+    Pending,
+    Success,
+    Failure,
+}
+
 /// On-disk format for `TwoLayerCache`.
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TwoLayerData {
     pub version: u32,
-    pub status: String,
+    pub status: RunStatus,
     pub timestamp_ns: u64,
     pub files: BTreeMap<String, FileEntry>,
     /// Maximum source file mtime at the time of the last check.
@@ -39,7 +52,7 @@ pub struct TwoLayerData {
 pub struct HashCacheData {
     pub version: u32,
     pub hash: String,
-    pub status: String,
+    pub status: RunStatus,
     pub timestamp_ns: u64,
     pub file_count: usize,
     /// Maximum source file mtime at the time of the last check.
@@ -49,11 +62,11 @@ pub struct HashCacheData {
 }
 
 impl TwoLayerData {
-    pub fn new(status: &str, files: BTreeMap<String, FileEntry>) -> Self {
+    pub fn new(status: RunStatus, files: BTreeMap<String, FileEntry>) -> Self {
         let max_source_mtime_ns = files.values().map(|e| e.mtime_ns).max().unwrap_or(0);
         Self {
             version: CACHE_VERSION,
-            status: status.to_string(),
+            status,
             timestamp_ns: now_ns(),
             files,
             max_source_mtime_ns,
@@ -62,11 +75,11 @@ impl TwoLayerData {
 }
 
 impl HashCacheData {
-    pub fn new(hash: String, status: &str, file_count: usize) -> Self {
+    pub fn new(hash: String, status: RunStatus, file_count: usize) -> Self {
         Self {
             version: CACHE_VERSION,
             hash,
-            status: status.to_string(),
+            status,
             timestamp_ns: now_ns(),
             file_count,
             max_source_mtime_ns: 0,
@@ -75,14 +88,14 @@ impl HashCacheData {
 
     pub fn with_max_mtime(
         hash: String,
-        status: &str,
+        status: RunStatus,
         file_count: usize,
         max_source_mtime_ns: u64,
     ) -> Self {
         Self {
             version: CACHE_VERSION,
             hash,
-            status: status.to_string(),
+            status,
             timestamp_ns: now_ns(),
             file_count,
             max_source_mtime_ns,
@@ -241,7 +254,7 @@ fn remove_cache_inner(cache_path: &Path) {
 // ── Path helpers ─────────────────────────────────────────────────
 
 fn pending_path(cache_path: &Path) -> NormalizedPath {
-    cache_path.with_extension("pending").into()
+    NormalizedPath::new(cache_path).with_extension("pending")
 }
 
 fn tmp_path(path: &Path) -> NormalizedPath {
@@ -299,12 +312,12 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let path = dir.path().join("cache.json");
 
-        let data = HashCacheData::new("abcdef".to_string(), "success", 42);
+        let data = HashCacheData::new("abcdef".to_string(), RunStatus::Success, 42);
         write_atomic(&path, &data).unwrap();
 
         let loaded: HashCacheData = read_json(&path).unwrap().unwrap();
         assert_eq!(loaded.hash, "abcdef");
-        assert_eq!(loaded.status, "success");
+        assert_eq!(loaded.status, RunStatus::Success);
         assert_eq!(loaded.file_count, 42);
         assert_eq!(loaded.version, CACHE_VERSION);
     }
@@ -323,7 +336,7 @@ mod tests {
                 hash: "aabb".to_string(),
             },
         );
-        let data = TwoLayerData::new("success", files);
+        let data = TwoLayerData::new(RunStatus::Success, files);
         write_atomic(&path, &data).unwrap();
 
         let loaded: TwoLayerData = read_json(&path).unwrap().unwrap();
@@ -355,7 +368,7 @@ mod tests {
         let cache = dir.path().join("cache.json");
         let pending = pending_path(&cache);
 
-        let data = HashCacheData::new("ff00".to_string(), "success", 5);
+        let data = HashCacheData::new("ff00".to_string(), RunStatus::Success, 5);
         write_pending(&cache, &data).unwrap();
 
         // Pending file should exist, cache file should not.
@@ -378,7 +391,7 @@ mod tests {
         let path = dir.path().join("out.json");
         let tmp = tmp_path(&path);
 
-        let data = HashCacheData::new("xx".to_string(), "success", 1);
+        let data = HashCacheData::new("xx".to_string(), RunStatus::Success, 1);
         write_atomic(&path, &data).unwrap();
 
         assert!(path.exists());
@@ -390,7 +403,7 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let cache = dir.path().join("c.json");
 
-        let data = HashCacheData::new("x".to_string(), "success", 1);
+        let data = HashCacheData::new("x".to_string(), RunStatus::Success, 1);
         write_atomic(&cache, &data).unwrap();
         write_pending(&cache, &data).unwrap();
 
@@ -442,10 +455,10 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let path = dir.path().join("over.json");
 
-        let data1 = HashCacheData::new("first".to_string(), "success", 1);
+        let data1 = HashCacheData::new("first".to_string(), RunStatus::Success, 1);
         write_atomic(&path, &data1).unwrap();
 
-        let data2 = HashCacheData::new("second".to_string(), "success", 2);
+        let data2 = HashCacheData::new("second".to_string(), RunStatus::Success, 2);
         write_atomic(&path, &data2).unwrap();
 
         let loaded: HashCacheData = read_json(&path).unwrap().unwrap();
@@ -458,7 +471,7 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let path = dir.path().join("a/b/c/deep.json");
 
-        let data = HashCacheData::new("deep".to_string(), "success", 1);
+        let data = HashCacheData::new("deep".to_string(), RunStatus::Success, 1);
         write_atomic(&path, &data).unwrap();
 
         let loaded: HashCacheData = read_json(&path).unwrap().unwrap();
@@ -551,7 +564,7 @@ mod tests {
     fn detect_pending_type_hash() {
         let dir = TempDir::new().unwrap();
         let cache = dir.path().join("fp.json");
-        let data = HashCacheData::new("abc".to_string(), "pending", 5);
+        let data = HashCacheData::new("abc".to_string(), RunStatus::Pending, 5);
         write_pending(&cache, &data).unwrap();
         assert_eq!(detect_pending_type(&cache), Some("hash"));
     }
@@ -560,7 +573,7 @@ mod tests {
     fn detect_pending_type_two_layer() {
         let dir = TempDir::new().unwrap();
         let cache = dir.path().join("fp.json");
-        let data = TwoLayerData::new("pending", BTreeMap::new());
+        let data = TwoLayerData::new(RunStatus::Pending, BTreeMap::new());
         write_pending(&cache, &data).unwrap();
         assert_eq!(detect_pending_type(&cache), Some("two-layer"));
     }
@@ -585,7 +598,7 @@ mod tests {
     fn write_atomic_produces_compact_json() {
         let dir = TempDir::new().unwrap();
         let path = dir.path().join("compact.json");
-        let data = HashCacheData::new("abc".to_string(), "success", 5);
+        let data = HashCacheData::new("abc".to_string(), RunStatus::Success, 5);
         write_atomic(&path, &data).unwrap();
         let content = std::fs::read_to_string(&path).unwrap();
         assert!(
@@ -608,5 +621,25 @@ mod tests {
         let loaded: Option<HashCacheData> = read_json(&path).unwrap();
         assert!(loaded.is_some());
         assert_eq!(loaded.unwrap().hash, "xx");
+    }
+
+    #[test]
+    fn run_status_spellings_are_stable_and_unknown_reads_as_no_cache() {
+        for (status, text) in [
+            (RunStatus::Pending, "pending"),
+            (RunStatus::Success, "success"),
+            (RunStatus::Failure, "failure"),
+        ] {
+            assert_eq!(serde_json::to_value(status).unwrap(), text);
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cache.json");
+        let mut value =
+            serde_json::to_value(HashCacheData::new("ab".to_string(), RunStatus::Success, 1))
+                .unwrap();
+        value["status"] = "future".into();
+        std::fs::write(&path, value.to_string()).unwrap();
+        assert!(read_json::<HashCacheData>(&path).unwrap().is_none());
     }
 }

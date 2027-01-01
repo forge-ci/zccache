@@ -2,12 +2,14 @@
 
 Daemon-side fingerprint watch manager: in-memory per-watch dirty state fed by FS
 watcher events (`on_batch`) and queried over IPC through `check`, plus the
-safety net that re-stats tracked files to catch watcher events the daemon never
-received (#1897).
+filtered tree walk that catches missed additions and removals (#2539). A
+check repeats the walk once if the watch changed during verification. On
+continued contention or a scan error it requests a full run with no path list.
+Pending changes accumulate until a successful mark for the checked generation.
 
-Two layers, in order: layer 1 is the cheap stat comparison (mtime, size, file
+New files are always hashed. For existing files, layer 1 is the cheap stat comparison (mtime, size, file
 identity, Unix `ctime`) that skips untouched files without reading them, and
-layer 2 re-hashes only the files layer 1 flagged, turning a stat change into
+layer 2 re-hashes the files layer 1 flagged, turning a stat change into
 either a content change or a smart touch.
 
 - `mod.rs` — `FingerprintManager`, `WatchKey`, `WatchState`, `TrackedFile`,

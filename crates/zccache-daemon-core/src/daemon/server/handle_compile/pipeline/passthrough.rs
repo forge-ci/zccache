@@ -139,8 +139,12 @@ fn remapped_in_root_out_dir(
         .filter_map(|arg| arg.strip_suffix("=."))
         .find_map(|root| Path::new(physical).strip_prefix(root).ok())
         .filter(|relative| !relative.as_os_str().is_empty())?;
-    let mapped = Path::new(".").join(relative);
-    Some((mapped.to_string_lossy().into_owned(), physical.to_owned()))
+    let mapped = format!(
+        ".{}{}",
+        std::path::MAIN_SEPARATOR,
+        relative.to_string_lossy()
+    );
+    Some((mapped, physical.to_owned()))
 }
 
 #[cfg(test)]

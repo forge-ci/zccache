@@ -3,29 +3,16 @@
 
 from __future__ import annotations
 
-import importlib.util
 import os
 import re
 import subprocess
-import sys
+import tomllib
 from pathlib import Path
 
 import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
-
-
-def _push_gate():
-    spec = importlib.util.spec_from_file_location(
-        "zccache_push_gate", ROOT / "ci" / "push_gate.py"
-    )
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    sys.path.insert(0, str(ROOT / "ci"))
-    spec.loader.exec_module(module)
-    return module
 
 
 def test_push_execs_prooft_from_one_pin() -> None:
@@ -42,54 +29,39 @@ def test_push_runs_no_tests_and_no_bypass() -> None:
         assert flag not in text, flag
 
 
-def test_lint_lane_runs_only_soldr_lint_not_ci_lint_local_gate() -> None:
-    gate = _push_gate()
-    assert gate.lint_argv() == [
-        "soldr",
-        "lint",
-        "rust",
-        "--check",
-    ]
-    source = (ROOT / "ci" / "push_gate.py").read_text(encoding="utf-8")
-    assert "local-gate" not in source or "Local-Gate:" in source
-    assert "ci-lint" not in source or "ci-lint local-gate" in source.split('"""', 2)[1]
-    text = (ROOT / "ci-attestations.yml").read_text(encoding="utf-8")
-    assert "ci/push_gate.py]" in text
-    assert "  lint:\n    stage: lint" in text
-    policy = yaml.safe_load(text)
-    assert list(policy["lanes"]) == ["lint", "py-static"]
-    assert {spec["lane"] for spec in policy["gates"].values()} == {"lint", "py-static"}
+def test_all_attestation_entrypoints_use_soldr_directly() -> None:
+    policy = yaml.safe_load((ROOT / "ci-attestations.yml").read_text(encoding="utf-8"))
+    gate = tomllib.loads((ROOT / "local-gate.toml").read_text(encoding="utf-8"))["gate"]
+    assert gate["run"] == ["soldr", "lint", "--check", "--skip", "py-policy"]
+    for lane, config in policy["lanes"].items():
+        if lane == "lint":
+            assert config["run"] == ["bash", "./lint", "--attest"]
+            wrapper = (ROOT / "lint").read_text(encoding="utf-8").split("fi", 1)[1]
+            assert "soldr lint --check" in wrapper
+            assert "python" not in wrapper
+        else:
+            assert config["run"] == [*gate["lanes"][lane]["run"], "--check"]
 
 
-def test_lint_env_strips_soldr_porcelain_for_paired_routing() -> None:
-    gate = _push_gate()
-    env = gate.LintEnv.from_environ(
-        {"SOLDR_PORCELAIN": "1", "SOLDR_REMOTE_BUILD": "1", "PATH": "/bin"}
-    ).as_dict()
-    assert "SOLDR_PORCELAIN" not in env
-    assert env["SOLDR_REMOTE_BUILD"] == "1"
-    assert env["PATH"] == "/bin"
+def test_no_test_lane_is_attested() -> None:
+    text = (ROOT / "local-gate.toml").read_text(encoding="utf-8")
+    assert "py-tests" not in text
+    assert "python/all/test" not in (ROOT / "ci-attestations.yml").read_text(
+        encoding="utf-8"
+    )
 
 
-def test_strip_ci_attestations_drops_stale_records_and_keeps_body() -> None:
-    gate = _push_gate()
-    stale = 'Ci-Attestation: {"gate":"rust/all/fmt","lane":"lint"}'
-    message = f"subject\n\nLocal-Gate: v1 tree=abc\n{stale}\n"
-    trimmed = gate.strip_ci_attestations(message)
-    assert stale not in trimmed
-    assert "Local-Gate: v1 tree=abc" in trimmed
-    assert trimmed.startswith("subject\n")
-
-
+@pytest.mark.skipif(os.name == "nt", reason="Forge uses Linux workers")
 def test_push_gate_stamps_tree_bound_local_gate_trailer_in_temp_repo(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    gate = _push_gate()
     repo = tmp_path / "repo"
     repo.mkdir()
     subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
     subprocess.run(["git", "config", "user.name", "Test"], cwd=repo, check=True)
-    subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=repo, check=True)
+    subprocess.run(
+        ["git", "config", "user.email", "test@example.com"], cwd=repo, check=True
+    )
     (repo / "README.md").write_text("hello\n", encoding="utf-8")
     subprocess.run(["git", "add", "README.md"], cwd=repo, check=True)
     subprocess.run(
@@ -104,39 +76,37 @@ def test_push_gate_stamps_tree_bound_local_gate_trailer_in_temp_repo(
         check=True,
     )
     tree = subprocess.check_output(
-        ["git", "rev-parse", "HEAD^{tree}"], cwd=repo, text=True
+        ["git", "rev-parse", "HEAD^{tree}"],
+        cwd=repo,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
     ).strip()
 
-    ran: list[tuple[list[str], dict[str, str]]] = []
-    real_run = subprocess.run
-
-    def fake_run(argv, *args, **kwargs):
-        if argv and argv[0] == "soldr":
-            ran.append((list(argv), dict(kwargs.get("env") or {})))
-            return subprocess.CompletedProcess(argv, 0)
-        return real_run(argv, *args, **kwargs)
-
-    monkeypatch.setenv("SOLDR_PORCELAIN", "1")
-    monkeypatch.setattr(gate.subprocess, "run", fake_run)
-    assert gate.main(cwd=repo) == 0
-    assert len(ran) == 1
-    assert ran[0][0] == gate.lint_argv()
-    assert "SOLDR_PORCELAIN" not in ran[0][1]
-
-    msg = subprocess.check_output(["git", "log", "-1", "--format=%B"], cwd=repo, text=True)
+    tool = tmp_path / "soldr"
+    tool.write_text(
+        '#!/bin/sh\n[ "$*" = "lint --check --skip py-policy" ] && [ -z "$ZCCACHE_LINT_SKIP_EXTRA" ]\n',
+        encoding="utf-8",
+    )
+    tool.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path), prepend=os.pathsep)
+    monkeypatch.setenv("SOLDR_REMOTE_GATE", "1")
+    monkeypatch.setenv("ZCCACHE_LINT_SKIP_EXTRA", "1")
+    subprocess.run(["bash", str(ROOT / "lint"), "--attest"], cwd=repo, check=True)
+    msg = subprocess.check_output(
+        ["git", "log", "-1", "--format=%B"],
+        cwd=repo,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
     assert "Ci-Attestation:" not in msg
     trailer = subprocess.check_output(
         ["git", "show", "-s", "--format=%(trailers:key=Local-Gate,valueonly)", "HEAD"],
         cwd=repo,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     ).strip()
     assert trailer.startswith(f"v1 tree={tree} ")
     assert "lanes=lint:run" in trailer
-
-
-def test_no_test_lane_is_attested() -> None:
-    text = (ROOT / "local-gate.toml").read_text(encoding="utf-8")
-    assert "py-tests" not in text
-    assert "python/all/test" not in (ROOT / "ci-attestations.yml").read_text(
-        encoding="utf-8"
-    )

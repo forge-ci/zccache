@@ -74,7 +74,9 @@ FIELD_RE = re.compile(
         \s*;\s*$""",
     re.VERBOSE,
 )
-ENUM_VALUE_RE = re.compile(r"^\s*(?P<name>[A-Z_][A-Z0-9_]*)\s*=\s*(?P<number>\d+)\s*;\s*$")
+ENUM_VALUE_RE = re.compile(
+    r"^\s*(?P<name>[A-Z_][A-Z0-9_]*)\s*=\s*(?P<number>\d+)\s*;\s*$"
+)
 RESERVED_NUMBERS_RE = re.compile(
     r"^\s*reserved\s+(?P<ranges>\d+(?:\s+to\s+\d+)?(?:\s*,\s*\d+(?:\s+to\s+\d+)?)*?)\s*;\s*$"
 )
@@ -93,20 +95,52 @@ class ProtoParseError(RuntimeError):
     """
 
 
-@dataclass
-class ProtoSchema:
-    """Parsed fields plus the number/name tombstones declared by a proto."""
+@dataclass(frozen=True, slots=True)
+class WireField:
+    """Name and type of one numbered field; `type_name` is `<enum>` for variants."""
 
-    fields: dict[str, dict[int, tuple[str, str]]] = field(default_factory=dict)
-    reserved_numbers: dict[str, set[int]] = field(default_factory=dict)
-    reserved_names: dict[str, set[str]] = field(default_factory=dict)
+    name: str
+    type_name: str
+
+    def __str__(self) -> str:
+        return f"({self.name!r}, {self.type_name!r})"
+
+
+@dataclass(frozen=True, slots=True)
+class MessageSchema:
+    """One message or enum: its fields by number, plus its tombstones."""
+
+    fields: dict[int, WireField] = field(default_factory=dict)
+    reserved_numbers: set[int] = field(default_factory=set)
+    reserved_names: set[str] = field(default_factory=set)
+
+
+@dataclass(frozen=True, slots=True)
+class ProtoSchema:
+    """Every message and enum by name."""
+
+    messages: dict[str, MessageSchema] = field(default_factory=dict)
+
+    def message(self, name: str) -> MessageSchema:
+        """The entry for `name`, created empty when absent."""
+        return self.messages.setdefault(name, MessageSchema())
 
     def safely_retires(self, message: str, number: int, name: str) -> bool:
         """Whether a removed snapshot field has both required tombstones."""
+        schema = self.messages.get(message)
         return (
-            number in self.reserved_numbers.get(message, set())
-            and name in self.reserved_names.get(message, set())
+            schema is not None
+            and number in schema.reserved_numbers
+            and name in schema.reserved_names
         )
+
+
+@dataclass(frozen=True, slots=True)
+class OpenBlock:
+    """A block being parsed. A oneof shares its parent message's schema."""
+
+    name: str
+    schema: MessageSchema
 
 
 def parse_proto(path: Path) -> ProtoSchema:
@@ -118,7 +152,7 @@ def parse_proto(path: Path) -> ProtoSchema:
     number space per protobuf semantics.
     """
     contents = ProtoSchema()
-    stack: list[tuple[str, dict[int, tuple[str, str]]]] = []
+    stack: list[OpenBlock] = []
 
     with path.open(encoding="utf-8") as fh:
         for lineno, raw in enumerate(fh, start=1):
@@ -130,23 +164,21 @@ def parse_proto(path: Path) -> ProtoSchema:
 
             if m := MESSAGE_INLINE_EMPTY_RE.match(line):
                 # `message Foo {}` — register the name with an empty field table.
-                contents.fields.setdefault(m.group(1), {})
+                contents.message(m.group(1))
                 continue
             if m := MESSAGE_OPEN_RE.match(line):
                 name = m.group(1)
-                table = contents.fields.setdefault(name, {})
-                stack.append((name, table))
+                stack.append(OpenBlock(name, contents.message(name)))
                 continue
             if m := ENUM_OPEN_RE.match(line):
                 name = m.group(1)
-                table = contents.fields.setdefault(name, {})
-                stack.append((name, table))
+                stack.append(OpenBlock(name, contents.message(name)))
                 continue
             if m := ONEOF_OPEN_RE.match(line):
                 # variant fields share the parent's number space
                 if not stack:
                     raise ProtoParseError(f"{path}:{lineno}: oneof outside any message")
-                stack.append((f"{stack[-1][0]}.<oneof>", stack[-1][1]))
+                stack.append(OpenBlock(f"{stack[-1].name}.<oneof>", stack[-1].schema))
                 continue
             if BLOCK_END_RE.match(line):
                 if not stack:
@@ -155,42 +187,58 @@ def parse_proto(path: Path) -> ProtoSchema:
                 continue
 
             if not stack:
-                raise ProtoParseError(f"{path}:{lineno}: unexpected line at file scope: {line!r}")
-            parent_name, table = stack[-1]
+                raise ProtoParseError(
+                    f"{path}:{lineno}: unexpected line at file scope: {line!r}"
+                )
+            parent_name = stack[-1].name
+            schema = stack[-1].schema
+            table = schema.fields
 
             if m := RESERVED_NUMBERS_RE.match(line):
                 if parent_name.endswith(".<oneof>"):
-                    raise ProtoParseError(f"{path}:{lineno}: reserved declaration inside oneof")
-                reserved = contents.reserved_numbers.setdefault(parent_name, set())
+                    raise ProtoParseError(
+                        f"{path}:{lineno}: reserved declaration inside oneof"
+                    )
+
                 for declared_range in m.group("ranges").split(","):
-                    bounds = [int(value.strip()) for value in declared_range.split("to")]
-                    reserved.update(range(bounds[0], bounds[-1] + 1))
+                    bounds = [
+                        int(value.strip()) for value in declared_range.split("to")
+                    ]
+                    schema.reserved_numbers.update(range(bounds[0], bounds[-1] + 1))
                 continue
             if m := RESERVED_NAMES_RE.match(line):
                 if parent_name.endswith(".<oneof>"):
-                    raise ProtoParseError(f"{path}:{lineno}: reserved declaration inside oneof")
-                contents.reserved_names.setdefault(parent_name, set()).update(
-                    re.findall(r'"([^"]+)"', line)
-                )
+                    raise ProtoParseError(
+                        f"{path}:{lineno}: reserved declaration inside oneof"
+                    )
+                schema.reserved_names.update(re.findall(r'"([^"]+)"', line))
                 continue
 
             if m := FIELD_RE.match(line):
                 number = int(m.group("number"))
                 name = m.group("name")
                 field_type = m.group("type")
-                if number in table and table[number] != (name, field_type):
-                    raise ProtoParseError(f"{path}:{lineno}: field number {number} reused in {parent_name}: {table[number]} vs ({name}, {field_type})")
-                table[number] = (name, field_type)
+                value = WireField(name, field_type)
+                if number in table and table[number] != value:
+                    raise ProtoParseError(
+                        f"{path}:{lineno}: field number {number} reused in {parent_name}: {table[number]} vs ({name}, {field_type})"
+                    )
+                table[number] = value
                 continue
             if m := ENUM_VALUE_RE.match(line):
                 number = int(m.group("number"))
                 name = m.group("name")
-                if number in table and table[number] != (name, "<enum>"):
-                    raise ProtoParseError(f"{path}:{lineno}: enum value {number} reused in {parent_name}: {table[number]} vs ({name}, <enum>)")
-                table[number] = (name, "<enum>")
+                value = WireField(name, "<enum>")
+                if number in table and table[number] != value:
+                    raise ProtoParseError(
+                        f"{path}:{lineno}: enum value {number} reused in {parent_name}: {table[number]} vs ({name}, <enum>)"
+                    )
+                table[number] = value
                 continue
 
-            raise ProtoParseError(f"{path}:{lineno}: unparseable line — extend the guard or simplify the proto:\n  {line!r}")
+            raise ProtoParseError(
+                f"{path}:{lineno}: unparseable line — extend the guard or simplify the proto:\n  {line!r}"
+            )
 
     if stack:
         raise ProtoParseError(f"{path}: file ended with {len(stack)} open block(s)")
@@ -201,19 +249,20 @@ def parse_proto_files(paths: Iterable[Path]) -> ProtoSchema:
     merged = ProtoSchema()
     for path in paths:
         parsed = parse_proto(path)
-        for name, table in parsed.fields.items():
-            target = merged.fields.setdefault(name, {})
-            for number, value in table.items():
+        for name, schema in parsed.messages.items():
+            merged_schema = merged.message(name)
+            target = merged_schema.fields
+            for number, value in schema.fields.items():
                 if number in target and target[number] != value:
                     raise ProtoParseError(
-                        f"{path}: {name}.{number} disagrees across proto files: "
-                        f"{target[number]} vs {value}"
+                        (
+                            f"{path}: {name}.{number} disagrees across proto files: "
+                            f"{target[number]} vs {value}"
+                        )
                     )
                 target[number] = value
-        for name, numbers in parsed.reserved_numbers.items():
-            merged.reserved_numbers.setdefault(name, set()).update(numbers)
-        for name, names in parsed.reserved_names.items():
-            merged.reserved_names.setdefault(name, set()).update(names)
+            merged_schema.reserved_numbers.update(schema.reserved_numbers)
+            merged_schema.reserved_names.update(schema.reserved_names)
     return merged
 
 
@@ -239,35 +288,45 @@ SNAPSHOT_HEADER = """\
 """
 
 
-def snapshot_lines(contents: dict[str, dict[int, tuple[str, str]]]) -> list[str]:
+def snapshot_lines(contents: ProtoSchema) -> list[str]:
     lines: list[str] = []
-    for name in sorted(contents):
-        for number in sorted(contents[name]):
-            field_name, field_type = contents[name][number]
-            lines.append(f"{name}\t{number}\t{field_name}\t{field_type}")
+    for name in sorted(contents.messages):
+        fields = contents.messages[name].fields
+        for number in sorted(fields):
+            value = fields[number]
+            lines.append(f"{name}\t{number}\t{value.name}\t{value.type_name}")
     return lines
 
 
 def write_snapshot(contents: ProtoSchema) -> None:
     """Record every live field while retaining safely retired history."""
-    snapshot = read_snapshot() if SNAPSHOT_PATH.exists() else {}
-    merged = {name: dict(fields) for name, fields in contents.fields.items()}
-    for name, fields in snapshot.items():
-        for number, field_info in fields.items():
+    snapshot = read_snapshot() if SNAPSHOT_PATH.exists() else ProtoSchema()
+    merged = ProtoSchema(
+        {
+            name: MessageSchema(dict(schema.fields))
+            for name, schema in contents.messages.items()
+        }
+    )
+    for name, schema in snapshot.messages.items():
+        for number, value in schema.fields.items():
+            # Only a declared message can retire a field, so `merged` has it.
             if (
-                number not in merged.get(name, {})
-                and contents.safely_retires(name, number, field_info[0])
+                contents.safely_retires(name, number, value.name)
+                and number not in merged.message(name).fields
             ):
-                merged.setdefault(name, {})[number] = field_info
+                merged.message(name).fields[number] = value
 
     body = SNAPSHOT_HEADER + "\n".join(snapshot_lines(merged)) + "\n"
     SNAPSHOT_PATH.write_text(body, encoding="utf-8")
 
 
-def read_snapshot() -> dict[str, dict[int, tuple[str, str]]]:
+def read_snapshot() -> ProtoSchema:
+    """The recorded fields; the snapshot file carries no tombstones."""
     if not SNAPSHOT_PATH.exists():
-        raise FileNotFoundError(f"missing wire stability snapshot at {SNAPSHOT_PATH}; run `uv run python ci/check_wire_stability.py --write-snapshot` to create the baseline.")
-    snapshot: dict[str, dict[int, tuple[str, str]]] = {}
+        raise FileNotFoundError(
+            f"missing wire stability snapshot at {SNAPSHOT_PATH}; run `uv run python ci/check_wire_stability.py --write-snapshot` to create the baseline."
+        )
+    snapshot = ProtoSchema()
     with SNAPSHOT_PATH.open(encoding="utf-8") as fh:
         for raw in fh:
             line = raw.rstrip("\n")
@@ -277,7 +336,9 @@ def read_snapshot() -> dict[str, dict[int, tuple[str, str]]]:
             if len(parts) != 4:
                 raise RuntimeError(f"malformed snapshot line: {line!r}")
             name, number_str, field_name, field_type = parts
-            snapshot.setdefault(name, {})[int(number_str)] = (field_name, field_type)
+            snapshot.message(name).fields[int(number_str)] = WireField(
+                field_name, field_type
+            )
     return snapshot
 
 
@@ -285,29 +346,34 @@ def read_snapshot() -> dict[str, dict[int, tuple[str, str]]]:
 
 
 def diff_against_snapshot(
-    snapshot: dict[str, dict[int, tuple[str, str]]],
+    snapshot: ProtoSchema,
     current: ProtoSchema,
 ) -> list[str]:
     violations: list[str] = []
-    for name in sorted(snapshot):
-        if name not in current.fields:
+    for name in sorted(snapshot.messages):
+        if name not in current.messages:
             violations.append(f"REMOVED message/enum: {name}")
             continue
-        for number in sorted(snapshot[name]):
-            snap_value = snapshot[name][number]
-            curr_value = current.fields[name].get(number)
+        snapshot_fields = snapshot.messages[name].fields
+        for number in sorted(snapshot_fields):
+            snap_value = snapshot_fields[number]
+            curr_value = current.messages[name].fields.get(number)
             if curr_value is None:
-                if not current.safely_retires(name, number, snap_value[0]):
-                    violations.append(f"REMOVED field: {name}.{number} ({snap_value[0]}: {snap_value[1]})")
+                if not current.safely_retires(name, number, snap_value.name):
+                    violations.append(
+                        f"REMOVED field: {name}.{number} ({snap_value.name}: {snap_value.type_name})"
+                    )
             elif curr_value != snap_value:
-                violations.append(f"CHANGED field: {name}.{number}: {snap_value} -> {curr_value}")
-    for name in sorted(current.fields):
-        snapshot_fields = snapshot.get(name, {})
-        for number in sorted(current.fields[name]):
-            if number not in snapshot_fields:
-                field_name, field_type = current.fields[name][number]
                 violations.append(
-                    f"UNTRACKED field: {name}.{number} ({field_name}: {field_type})"
+                    f"CHANGED field: {name}.{number}: {snap_value} -> {curr_value}"
+                )
+    for name in sorted(current.messages):
+        recorded = snapshot.messages.get(name, MessageSchema()).fields
+        live = current.messages[name].fields
+        for number in sorted(live):
+            if number not in recorded:
+                violations.append(
+                    f"UNTRACKED field: {name}.{number} ({live[number].name}: {live[number].type_name})"
                 )
     return violations
 
@@ -344,16 +410,20 @@ def main(argv: list[str] | None = None) -> int:
         for v in violations:
             print(f"  {v}", file=sys.stderr)
         print(
-            "\nThe zccache wire is a frozen contract (see docs/WIRE_STABILITY.md).\n"
-            "If this change is intentional and you understand the compatibility\n"
-            "impact, regenerate the snapshot with:\n"
-            "  uv run python ci/check_wire_stability.py --write-snapshot\n"
-            "and document the bump in the commit message.",
+            (
+                "\nThe zccache wire is a frozen contract (see docs/WIRE_STABILITY.md).\n"
+                "If this change is intentional and you understand the compatibility\n"
+                "impact, regenerate the snapshot with:\n"
+                "  uv run python ci/check_wire_stability.py --write-snapshot\n"
+                "and document the bump in the commit message."
+            ),
             file=sys.stderr,
         )
         return 1
 
-    print(f"wire stability OK: {sum(len(t) for t in current.fields.values())} fields across {len(current.fields)} message/enum types")
+    print(
+        f"wire stability OK: {sum(len(schema.fields) for schema in current.messages.values())} fields across {len(current.messages)} message/enum types"
+    )
     return 0
 
 

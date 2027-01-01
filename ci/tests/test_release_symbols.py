@@ -16,7 +16,9 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def _load():
-    spec = importlib.util.spec_from_file_location("release_symbols", ROOT / "ci" / "release_symbols.py")
+    spec = importlib.util.spec_from_file_location(
+        "release_symbols", ROOT / "ci" / "release_symbols.py"
+    )
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
@@ -35,7 +37,9 @@ def _read_tar_zst(archive: Path) -> set[str]:
 
 
 def test_sidecar_names_per_platform() -> None:
-    assert rs.sidecar_name("zccache-fp", "x86_64-unknown-linux-musl") == "zccache-fp.debug"
+    assert (
+        rs.sidecar_name("zccache-fp", "x86_64-unknown-linux-musl") == "zccache-fp.debug"
+    )
     assert rs.sidecar_name("zccache-fp", "aarch64-apple-darwin") == "zccache-fp.dSYM"
     assert rs.sidecar_name("zccache-fp", "x86_64-pc-windows-msvc") == "zccache_fp.pdb"
 
@@ -75,41 +79,77 @@ def test_package_fails_when_a_sidecar_is_missing(tmp_path: Path) -> None:
     (debug_dir / "zccache.debug").write_bytes(b"dwarf")
     with pytest.raises(rs.MissingSidecarError, match="zccache-fp.debug"):
         rs.write_symbols_archives(
-            ("zccache", "zccache-fp"), "1.0.0", "x86_64-unknown-linux-musl", debug_dir, tmp_path / "out"
+            ("zccache", "zccache-fp"),
+            "1.0.0",
+            "x86_64-unknown-linux-musl",
+            debug_dir,
+            tmp_path / "out",
         )
-    assert rs.main(
-        ["package", "--version", "1.0.0", "--target", "x86_64-unknown-linux-musl", "--debug-dir", str(debug_dir),
-         "--output-dir", str(tmp_path / "out"), "--binary", "zccache", "--binary", "zccache-fp"]
-    ) == 1
+    assert (
+        rs.main(
+            [
+                "package",
+                "--version",
+                "1.0.0",
+                "--target",
+                "x86_64-unknown-linux-musl",
+                "--debug-dir",
+                str(debug_dir),
+                "--output-dir",
+                str(tmp_path / "out"),
+                "--binary",
+                "zccache",
+                "--binary",
+                "zccache-fp",
+            ]
+        )
+        == 1
+    )
 
 
 @pytest.mark.skipif(shutil.which("zstd") is None, reason="needs zstd")
 def test_package_writes_one_archive_per_binary(tmp_path: Path) -> None:
     debug_dir = tmp_path / "staging-debug"
-    (debug_dir / "zccache.dSYM" / "Contents" / "Resources" / "DWARF").mkdir(parents=True)
-    (debug_dir / "zccache.dSYM" / "Contents" / "Resources" / "DWARF" / "zccache").write_bytes(b"dwarf")
+    (debug_dir / "zccache.dSYM" / "Contents" / "Resources" / "DWARF").mkdir(
+        parents=True
+    )
+    (
+        debug_dir / "zccache.dSYM" / "Contents" / "Resources" / "DWARF" / "zccache"
+    ).write_bytes(b"dwarf")
     (debug_dir / "zccache-fp.dSYM").mkdir()
     archives = rs.write_symbols_archives(
-        ("zccache", "zccache-fp"), "1.0.0", "aarch64-apple-darwin", debug_dir, tmp_path / "out"
+        ("zccache", "zccache-fp"),
+        "1.0.0",
+        "aarch64-apple-darwin",
+        debug_dir,
+        tmp_path / "out",
     )
     assert [a.name for a in archives] == [
         "zccache-v1.0.0-aarch64-apple-darwin-symbols.tar.zst",
         "zccache-fp-v1.0.0-aarch64-apple-darwin-symbols.tar.zst",
     ]
     members = _read_tar_zst(archives[0])
-    assert "zccache-v1.0.0-aarch64-apple-darwin-symbols/zccache.dSYM/Contents/Resources/DWARF/zccache" in members
+    assert (
+        "zccache-v1.0.0-aarch64-apple-darwin-symbols/zccache.dSYM/Contents/Resources/DWARF/zccache"
+        in members
+    )
 
 
 @pytest.mark.skipif(
-    not all(shutil.which(t) for t in ("cc", "objcopy", "strip", "readelf")), reason="needs cc and binutils"
+    not all(shutil.which(t) for t in ("cc", "objcopy", "strip", "readelf")),
+    reason="needs cc and binutils",
 )
 def test_split_moves_dwarf_into_sidecar_and_links_it(tmp_path: Path) -> None:
     source = tmp_path / "main.c"
-    source.write_text("int answer(void) { return 42; }\nint main(void) { return answer() - 42; }\n")
+    source.write_text(
+        "int answer(void) { return 42; }\nint main(void) { return answer() - 42; }\n"
+    )
     binary = tmp_path / "zccache"
     subprocess.run(["cc", "-g", "-o", str(binary), str(source)], check=True)
 
-    debug = rs.split_binary(binary, tmp_path / "staging-debug", rs.Binutils("objcopy", "strip"))
+    debug = rs.split_binary(
+        binary, tmp_path / "staging-debug", rs.Binutils("objcopy", "strip")
+    )
 
     def sections(path: Path) -> str:
         out = tmp_path / f"{path.name}.sections"
@@ -125,13 +165,17 @@ def test_split_moves_dwarf_into_sidecar_and_links_it(tmp_path: Path) -> None:
 
 
 def test_release_profile_keeps_line_tables_and_no_build_strip() -> None:
-    profile = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["profile"]["release"]
+    profile = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))[
+        "profile"
+    ]["release"]
     assert profile["debug"] in ("line-tables-only", "limited", "full", 1, 2, True)
     assert profile.get("strip", "none") in ("none", False)
 
 
 def test_build_target_action_wires_rel_009() -> None:
-    action = (ROOT / ".github" / "actions" / "build-target" / "action.yml").read_text(encoding="utf-8")
+    action = (ROOT / ".github" / "actions" / "build-target" / "action.yml").read_text(
+        encoding="utf-8"
+    )
     # Linux turns rustc's packed split off and carves DWARF after the link.
     assert 'echo "CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO=off" >> "$GITHUB_ENV"' in action
     assert "python ci/release_symbols.py split" in action
@@ -143,29 +187,41 @@ def test_build_target_action_wires_rel_009() -> None:
 
 
 def test_release_uploads_symbols_archives_into_sha256sums() -> None:
-    workflow = (ROOT / ".github" / "workflows" / "auto-release.yml").read_text(encoding="utf-8")
+    workflow = (ROOT / ".github" / "workflows" / "auto-release.yml").read_text(
+        encoding="utf-8"
+    )
     assert "*-symbols.tar.zst" in workflow
 
 
 def _matrix_block(workflow: str, target: str) -> str:
     start = workflow.index(f"- target: {target}\n")
-    ends = [i for i in (workflow.find("- target:", start + 1), workflow.find("\n\n", start)) if i >= 0]
+    ends = [
+        i
+        for i in (workflow.find("- target:", start + 1), workflow.find("\n\n", start))
+        if i >= 0
+    ]
     return workflow[start : min(ends, default=len(workflow))]
 
 
 def test_release_requires_sidecars_on_every_target() -> None:
     # #2266: aarch64-pc-windows-msvc no longer opts out of REL-009.
-    workflow = (ROOT / ".github" / "workflows" / "auto-release.yml").read_text(encoding="utf-8")
+    workflow = (ROOT / ".github" / "workflows" / "auto-release.yml").read_text(
+        encoding="utf-8"
+    )
     assert 'require_debug_sidecars: "false"' not in workflow
     assert "matrix.require_debug_sidecars" not in workflow
     assert 'require_debug_sidecars: "true"' in workflow
-    assert "require_debug_sidecars" not in _matrix_block(workflow, "aarch64-pc-windows-msvc")
+    assert "require_debug_sidecars" not in _matrix_block(
+        workflow, "aarch64-pc-windows-msvc"
+    )
 
 
 def test_legacy_debug_archive_renamed_to_symbols_archives() -> None:
     # The per-target `-debug` archive is replaced by the per-binary
     # `-symbols.tar.zst` assets; `zccache symbols install` still reads both.
-    action = (ROOT / ".github" / "actions" / "build-target" / "action.yml").read_text(encoding="utf-8")
+    action = (ROOT / ".github" / "actions" / "build-target" / "action.yml").read_text(
+        encoding="utf-8"
+    )
     assert "--debug-input-dir" not in action
 
 
@@ -198,7 +254,9 @@ def test_check_dist_rejects_wheel_carrying_sidecar(tmp_path: Path) -> None:
         archive.add(src, arcname="dirty-1.0")
     assert rs.main(["check-dist", str(clean)]) == 0
     assert rs.main(["check-dist", str(clean), str(dirty)]) == 1
-    assert rs.sidecars_in_distributions((dirty,)) == (f"{dirty}: dirty-1.0/zccache.pdb",)
+    assert rs.sidecars_in_distributions((dirty,)) == (
+        f"{dirty}: dirty-1.0/zccache.pdb",
+    )
 
 
 def test_check_dist_walks_crate_sources_skipping_target(tmp_path: Path) -> None:
@@ -212,10 +270,15 @@ def test_check_dist_walks_crate_sources_skipping_target(tmp_path: Path) -> None:
 
 
 def test_release_checks_distributions_for_sidecars() -> None:
-    workflow = (ROOT / ".github" / "workflows" / "auto-release.yml").read_text(encoding="utf-8")
+    workflow = (ROOT / ".github" / "workflows" / "auto-release.yml").read_text(
+        encoding="utf-8"
+    )
     assert "python ci/release_symbols.py check-dist dist/wheels/*.whl" in workflow
     assert "python ci/release_symbols.py check-dist dist/sdist/*.tar.gz" in workflow
-    assert "python ci/release_symbols.py check-dist crates/zccache crates/*/src" in workflow
+    assert (
+        "python ci/release_symbols.py check-dist crates/zccache crates/*/src"
+        in workflow
+    )
 
 
 def test_no_debug_sidecars_are_tracked_in_the_repository(tmp_path: Path) -> None:
@@ -223,6 +286,8 @@ def test_no_debug_sidecars_are_tracked_in_the_repository(tmp_path: Path) -> None
     # PyPI wheel/sdist; sidecars ship only as *-symbols.tar.zst assets.
     listing = tmp_path / "ls-files.txt"
     with listing.open("wb") as out:
-        subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z"], check=True, stdout=out)
+        subprocess.run(
+            ["git", "-C", str(ROOT), "ls-files", "-z"], check=True, stdout=out
+        )
     tracked = listing.read_bytes().decode().split("\0")
     assert [path for path in tracked if path and rs.is_sidecar_member(path)] == []

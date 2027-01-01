@@ -15,6 +15,11 @@
 //! drives the inner request loop only.
 
 #![allow(
+    clippy::wildcard_enum_match_arm,
+    clippy::match_wildcard_for_single_variants,
+    reason = "a wildcard in a test panics on an unexpected variant, so it cannot hide one"
+)]
+#![allow(
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,

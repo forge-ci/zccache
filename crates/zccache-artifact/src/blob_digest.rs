@@ -11,8 +11,5 @@ pub fn sidecar_path(blob: &Path) -> NormalizedPath {
         ".cowhash-{}",
         kernal_api::hash::blake3_bytes(name.as_bytes()).to_hex()
     );
-    blob.parent()
-        .unwrap_or_else(|| Path::new("."))
-        .join(sidecar)
-        .into()
+    NormalizedPath::new(blob.parent().unwrap_or_else(|| Path::new("."))).join(sidecar)
 }

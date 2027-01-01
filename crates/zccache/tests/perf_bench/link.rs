@@ -17,8 +17,7 @@ use zccache::protocol::{Request, Response};
 use super::common::{
     clean_link_outputs, clear_dir_contents, clear_zccache, dir_size_bytes, find_sccache, fmt_bytes,
     fmt_dur, fmt_ratio, median, print_trials, recv_compile_result, run_tool_timed, start_daemon,
-    start_fresh_sccache, stop_sccache, try_run_sccache_tool_timed, try_run_tool, ClientConn,
-    NUM_FILES, RUSTC_NUM_FILES, WARM_TRIALS,
+    try_run_sccache_tool_timed, try_run_tool, ClientConn, NUM_FILES, RUSTC_NUM_FILES, WARM_TRIALS,
 };
 use super::cpp_project::{generate_project, source_names};
 use super::metrics::{emit_metric, sccache_stats, MetricRow, SccacheEvidence};
@@ -133,10 +132,9 @@ pub async fn measure_ephemeral_link_scenario(
         sccache_warm_cache_bytes,
         sccache_cold_evidence,
         sccache_warm_evidence,
-    ) = if let Some(sccache_bin) = find_sccache() {
-        let sc_cache_dir = zccache::test_support::temp_cache_dir().unwrap();
-        let _cache_dir = start_fresh_sccache(&sccache_bin, sc_cache_dir.path());
-        eprintln!("  [2/3] sccache ({})", sccache_bin.display());
+    ) = if let Some(binary) = find_sccache() {
+        let sccache_bin = crate::sccache::Sccache::start(&binary).unwrap();
+        eprintln!("  [2/3] sccache ({})", binary.display());
 
         clean_link_outputs(sccache_dir, outputs);
         let mut cold_passthrough_supported = true;
@@ -158,7 +156,7 @@ pub async fn measure_ephemeral_link_scenario(
             }
         };
         eprintln!("        cold: {}", fmt_dur(cold));
-        let cold_cache_bytes = dir_size_bytes(sc_cache_dir.path());
+        let cold_cache_bytes = dir_size_bytes(sccache_bin.cache_dir());
         let cold_stats = sccache_stats(&sccache_bin);
         let cold_evidence = if cold_passthrough_supported {
             cold_stats
@@ -192,7 +190,7 @@ pub async fn measure_ephemeral_link_scenario(
             warm.push(duration);
         }
         print_trials("warm:", &warm);
-        let warm_cache_bytes = dir_size_bytes(sc_cache_dir.path());
+        let warm_cache_bytes = dir_size_bytes(sccache_bin.cache_dir());
         let warm_evidence = if passthrough_supported {
             sccache_stats(&sccache_bin).and_then(|after| {
                 cold_stats.map(|before| SccacheEvidence::from_stats(&after.delta(&before), "warm"))
@@ -200,7 +198,6 @@ pub async fn measure_ephemeral_link_scenario(
         } else {
             None
         };
-        stop_sccache(&sccache_bin);
         eprintln!();
         (
             Some(cold),
@@ -525,7 +522,7 @@ pub fn run_rust_final_link_timed(
 }
 
 pub fn try_run_sccache_rust_final_link_timed(
-    sccache: &Path,
+    sccache: &crate::sccache::Sccache,
     rustc: &Path,
     args: &[String],
     cwd: &Path,

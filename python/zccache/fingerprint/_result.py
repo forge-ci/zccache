@@ -17,9 +17,15 @@ class FingerprintResult:
     def should_skip(self, current: "FingerprintResult") -> bool:
         if self.hash != current.hash:
             return False
-        if self.status != "success":
-            return False
-        return True
+        return self.succeeded()
+
+    def succeeded(self) -> bool:
+        """Whether the recorded status is ``"success"``.
+
+        ``status`` stays free text: callers store their own values in it, and
+        hashing failures record ``"error: ..."``.
+        """
+        return self.status == "success"
 
     def get_cache_summary(self) -> str:
         if self.num_tests_run is not None and self.num_tests_passed is not None:

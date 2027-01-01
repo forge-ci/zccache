@@ -3,7 +3,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from zccache._native import NativeClient, default_endpoint as _default_endpoint
+from zccache._native import (
+    NativeClient,
+    NativeDaemonStatus,
+    NativeSessionStats,
+)
+from zccache._native import (
+    default_endpoint as _default_endpoint,
+)
 from zccache.downloader import DownloadSource, FetchResult, FetchState
 
 
@@ -53,7 +60,7 @@ class SessionStats:
     bytes_written: int
 
 
-def _coerce_status(status: object) -> DaemonStatus:
+def _coerce_status(status: NativeDaemonStatus) -> DaemonStatus:
     return DaemonStatus(
         version=status.version,
         artifact_count=status.artifact_count,
@@ -80,7 +87,7 @@ def _coerce_status(status: object) -> DaemonStatus:
     )
 
 
-def _coerce_session_stats(stats: object | None) -> SessionStats | None:
+def _coerce_session_stats(stats: NativeSessionStats | None) -> SessionStats | None:
     if stats is None:
         return None
     return SessionStats(

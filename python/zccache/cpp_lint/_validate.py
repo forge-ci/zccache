@@ -35,9 +35,7 @@ def validate(lint_input: LintInput) -> None:
             f"LintInput.compile_commands must be a Path (got {type(cc).__name__})"
         )
     if not cc.is_file():
-        raise LintInputError(
-            f"LintInput.compile_commands not found: {cc}"
-        )
+        raise LintInputError(f"LintInput.compile_commands not found: {cc}")
 
     # Validate every item's name is unique across families and that
     # each item has either its own scope or a default_scope fallback.
@@ -71,8 +69,10 @@ def _check_item_name(name: str, family: str, seen: set[str]) -> None:
         raise LintInputError(f"{family}.name is empty")
     if name in seen:
         raise LintInputError(
-            f"Duplicate item name across LintInput: {name!r} "
-            f"(names are global within a LintInput)"
+            (
+                f"Duplicate item name across LintInput: {name!r} "
+                f"(names are global within a LintInput)"
+            )
         )
     seen.add(name)
 
@@ -88,8 +88,10 @@ def _check_mapping_files(name: str, mapping_files: tuple[Path, ...]) -> None:
     for mf in mapping_files:
         if not isinstance(mf, Path):
             raise LintInputError(
-                f"IwyuItem({name!r}).mapping_files must contain Path objects "
-                f"(got {type(mf).__name__})"
+                (
+                    f"IwyuItem({name!r}).mapping_files must contain Path objects "
+                    f"(got {type(mf).__name__})"
+                )
             )
         if not mf.is_file():
             raise LintInputError(
@@ -97,11 +99,15 @@ def _check_mapping_files(name: str, mapping_files: tuple[Path, ...]) -> None:
             )
 
 
-def _check_effective_scope(name: str, item_scope: object, default_scope: object) -> None:
+def _check_effective_scope(
+    name: str, item_scope: object, default_scope: object
+) -> None:
     if item_scope is None and default_scope is None:
         raise LintInputError(
-            f"Item {name!r} has no scope: both item.scope and "
-            f"LintInput.default_scope are None"
+            (
+                f"Item {name!r} has no scope: both item.scope and "
+                f"LintInput.default_scope are None"
+            )
         )
 
 

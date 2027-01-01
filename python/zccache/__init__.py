@@ -15,6 +15,8 @@ from zccache.cpp_lint import (
     ResultItem,
     ResultKind,
     Summary,
+)
+from zccache.cpp_lint import (
     cpp_lint as cpp_lint_run,
 )
 from zccache.downloader import (

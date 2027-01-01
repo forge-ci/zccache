@@ -30,9 +30,7 @@ WORKFLOW_DIR = ROOT / ".github" / "workflows"
 
 
 def _workflows() -> list[Path]:
-    return sorted(
-        [p for p in WORKFLOW_DIR.iterdir() if p.suffix in {".yml", ".yaml"}]
-    )
+    return sorted([p for p in WORKFLOW_DIR.iterdir() if p.suffix in {".yml", ".yaml"}])
 
 
 def _load(path: Path) -> dict:
@@ -58,8 +56,8 @@ def test_every_workflow_declares_permissions() -> None:
 
     assert not missing, (
         "workflows with no explicit `permissions:` (they inherit the default "
-        "token scope):\n  " + "\n  ".join(missing)
-    )
+        "token scope):\n  "
+    ) + "\n  ".join(missing)
 
 
 def test_the_check_sees_the_workflows() -> None:

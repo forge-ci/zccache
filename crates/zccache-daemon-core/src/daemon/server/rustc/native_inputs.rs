@@ -13,7 +13,12 @@ fn native_search_dirs(parsed: &RustcParsedArgs) -> Vec<NormalizedPath> {
     parsed
         .search_paths
         .iter()
-        .filter(|path| path.kind == "native" || path.kind == "all")
+        .filter(|path| {
+            matches!(
+                path.kind,
+                crate::depgraph::RustcSearchKind::Native | crate::depgraph::RustcSearchKind::All
+            )
+        })
         .map(|path| path.path.clone())
         .collect()
 }
@@ -107,7 +112,7 @@ fn resolve_target_archive(
     if target.is_some_and(|target| target.ends_with(".json")) {
         return Err("custom target archive naming is not modeled");
     }
-    let msvc = target.map_or(host_windows, |target| target.ends_with("-msvc"));
+    let msvc = target.map_or(host_windows, zccache_core::host::triple_has_msvc_suffix);
     let path = resolve_archive(name, static_only, dirs, cwd, msvc)?;
     if target.is_none()
         && host_windows
@@ -225,7 +230,6 @@ fn add_link_arg_files(
                 continue;
             }
             require_self_contained_native(&path)?;
-            let path = NormalizedPath::new(path);
             if inputs.iter().any(|input| input.path == path) {
                 continue;
             }
@@ -352,9 +356,8 @@ fn add_transitive_archives(
         for entry in
             std::fs::read_dir(directory).map_err(|_| "unreadable native search directory")?
         {
-            let path = entry
-                .map_err(|_| "unreadable native directory entry")?
-                .path();
+            let entry = entry.map_err(|_| "unreadable native directory entry")?;
+            let path = NormalizedPath::from_dir_entry(&entry);
             if !path
                 .metadata()
                 .map_err(|_| "unreadable native archive")?
@@ -387,7 +390,7 @@ fn add_transitive_archives(
                     }
                 }
             }
-            paths.push(NormalizedPath::new(path));
+            paths.push(path);
         }
         if paths.len() > MAX_NATIVE_SEARCH_INPUTS {
             return Err("native search directory holds too many link inputs");
@@ -439,7 +442,7 @@ pub(super) async fn add_inputs_async(
         return true;
     }
     let raw = raw.to_vec();
-    let cwd = cwd.to_path_buf();
+    let cwd = NormalizedPath::new(cwd);
     match kernal_api::async_engine::launch_blocking(move || {
         let parsed = crate::depgraph::parse_rustc_args(&raw, &cwd);
         inputs(&parsed, &raw, &cwd)

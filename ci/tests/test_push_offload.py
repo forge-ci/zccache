@@ -6,14 +6,15 @@ import importlib.machinery
 import importlib.util
 import json
 import os
-from pathlib import Path
 import shutil
 import stat
 import subprocess
 import sys
+from pathlib import Path
 from types import ModuleType
 
 import pytest
+
 from ci import typed_env as _env
 from ci.env_keys import EnvKey
 
@@ -83,6 +84,15 @@ def test_remote_offload_success_hands_off_to_prooft_push(
         ["uvx", "--from", push.PROOFT, "prooft", "--push", "--no-pr", "--base", "main"]
     ]
     assert capsys.readouterr().err == ""
+    client = repo_root / ".cache" / "attest-client-ns"
+    client.write_text("1", encoding="ascii")
+    (client.parent / "attest-forge-ns").write_text("20", encoding="ascii")
+    assert push.prefer_client(repo_root, {})
+    assert not push.prefer_client(repo_root, {"SOLDR_REMOTE_GATE_HOST": "pinned"})
+    client.write_text("21", encoding="ascii")
+    assert not push.prefer_client(repo_root, {})
+    client.write_text("unknown", encoding="ascii")
+    assert not push.prefer_client(repo_root, {})
 
 
 def test_remote_offload_exit_75_falls_back_to_local_prooft_push(
@@ -313,11 +323,13 @@ def test_remote_gate_host_env_override(tmp_path: Path) -> None:
 
 def _write_fake_tool(path: Path, name: str) -> None:
     path.write_text(
-        f"#!{sys.executable}\n"
-        "import json, os, sys\n"
-        'with open(os.environ["FAKE_LOG"], "a", encoding="utf-8") as fh:\n'
-        f'    fh.write(json.dumps({{"tool": {name!r}, "argv": sys.argv[1:]}}) + "\\n")\n'
-        f'sys.exit(int(os.environ.get("FAKE_{name.upper()}_RC", "0")))\n',
+        (
+            f"#!{sys.executable}\n"
+            "import json, os, sys\n"
+            'with open(os.environ["FAKE_LOG"], "a", encoding="utf-8") as fh:\n'
+            f'    fh.write(json.dumps({{"tool": {name!r}, "argv": sys.argv[1:]}}) + "\\n")\n'
+            f'sys.exit(int(os.environ.get("FAKE_{name.upper()}_RC", "0")))\n'
+        ),
         encoding="utf-8",
     )
     path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
@@ -350,6 +362,8 @@ def test_subprocess_push_exec_contract(tmp_path: Path) -> None:
             env=_env.child_env(env),
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             check=False,
         )
         events = (
@@ -376,7 +390,9 @@ def test_subprocess_push_exec_contract(tmp_path: Path) -> None:
         str(repo_root),
         "--prooft",
     ]
-    assert events[1]["argv"][-3:] == ["prooft", "--push", "--no-pr"]
+    argv1 = events[1]["argv"]
+    assert isinstance(argv1, list)
+    assert argv1[-3:] == ["prooft", "--push", "--no-pr"]
 
     # Exit 75: prints fallback notice and runs local prooft --push.
     proc, events = run_push(["--no-pr"], {"FAKE_UV_RC": "75"})
@@ -385,7 +401,7 @@ def test_subprocess_push_exec_contract(tmp_path: Path) -> None:
     assert [e["tool"] for e in events] == ["uv", "uvx"]
 
     # Exit 1: propagates failure immediately without calling uvx/prooft.
-    proc, events = run_push([], {"FAKE_UV_RC": "1"})
+    proc, events = run_push([], {"FAKE_UV_RC": "1", "SOLDR_REMOTE_GATE_HOST": "auto"})
     assert proc.returncode == 1
     assert [e["tool"] for e in events] == ["uv"]
 
@@ -393,7 +409,9 @@ def test_subprocess_push_exec_contract(tmp_path: Path) -> None:
     proc, events = run_push(["--local", "--no-pr"], {"FAKE_UV_RC": "1"})
     assert proc.returncode == 0
     assert [e["tool"] for e in events] == ["uvx"]
-    assert events[0]["argv"][-3:] == ["prooft", "--push", "--no-pr"]
+    argv0 = events[0]["argv"]
+    assert isinstance(argv0, list)
+    assert argv0[-3:] == ["prooft", "--push", "--no-pr"]
 
     # SOLDR_REMOTE_GATE=1 recursion guard skips remote-gate.
     proc, events = run_push([], {"SOLDR_REMOTE_GATE": "1", "FAKE_UV_RC": "1"})
@@ -423,6 +441,8 @@ def _git(cwd: Path, *args: str) -> str:
         ["git", "-C", str(cwd), *args],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=True,
     ).stdout.strip()
 
@@ -492,3 +512,16 @@ def test_fresh_remote_gate_unresolvable_ref_warns_and_uses_worktree(
 
     assert push.fresh_remote_gate(worktree_gate, env) == worktree_gate
     assert "cannot resolve no-such-ref" in capsys.readouterr().err
+
+
+def test_attested_head_uses_local_prooft_verification(tmp_path: Path) -> None:
+    push = _load_push()
+    _git(tmp_path, "init", "-q")
+    _git(tmp_path, "config", "user.name", "Test")
+    _git(tmp_path, "config", "user.email", "test@example.com")
+    _git(tmp_path, "commit", "--allow-empty", "-qm", "test\n\nCi-Attestation: {}")
+    # Presence is only a routing hint. Prooft still verifies every gate.
+    assert push.prefer_client(tmp_path, {})
+    assert not push.prefer_client(tmp_path, {"SOLDR_REMOTE_GATE_HOST": "explicit"})
+    _git(tmp_path, "commit", "--allow-empty", "-qm", "new change")
+    assert not push.prefer_client(tmp_path, {})

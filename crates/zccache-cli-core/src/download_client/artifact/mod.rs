@@ -52,6 +52,33 @@ pub enum ArchiveFormat {
     SevenZip,
 }
 
+impl ArchiveFormat {
+    /// Parse a user-supplied archive format name, defaulting unknown values to `Auto`.
+    #[must_use]
+    pub fn parse_lossy(value: &str) -> Self {
+        value.parse().unwrap_or(Self::Auto)
+    }
+}
+
+impl std::str::FromStr for ArchiveFormat {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "auto" => Ok(Self::Auto),
+            "none" => Ok(Self::None),
+            "zst" => Ok(Self::Zst),
+            "zip" => Ok(Self::Zip),
+            "xz" => Ok(Self::Xz),
+            "tar.gz" | "targz" => Ok(Self::TarGz),
+            "tar.xz" | "tarxz" => Ok(Self::TarXz),
+            "tar.zst" | "tarzst" => Ok(Self::TarZst),
+            "7z" | "sevenz" => Ok(Self::SevenZip),
+            other => Err(format!("unsupported archive format: {other}")),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FetchStatus {
     Downloaded,
@@ -147,14 +174,7 @@ fn checksum_required_by_policy_with<F>(lookup: F) -> bool
 where
     F: Fn(EnvKey) -> Option<String>,
 {
-    lookup(REQUIRE_CHECKSUM_ENV).is_some_and(|value| {
-        let value = value.trim();
-        !value.is_empty()
-            && !matches!(
-                value.to_ascii_lowercase().as_str(),
-                "0" | "false" | "no" | "off" | "n"
-            )
-    })
+    zccache_core::config::env_flag_not_off(lookup(REQUIRE_CHECKSUM_ENV).as_deref())
 }
 
 impl FetchRequest {
@@ -238,7 +258,9 @@ impl DownloadClient {
                             .ok_or_else(|| "missing artifact sha256 fingerprint".to_string())?,
                     });
                 }
-                _ => {}
+                FetchStateKind::Missing
+                | FetchStateKind::ArtifactReady
+                | FetchStateKind::Invalid => {}
             }
         }
 
@@ -299,7 +321,9 @@ impl DownloadClient {
                             .ok_or_else(|| "missing artifact sha256 fingerprint".to_string())?,
                     });
                 }
-                _ => {}
+                FetchStateKind::Missing
+                | FetchStateKind::ArtifactReady
+                | FetchStateKind::Invalid => {}
             }
         }
 

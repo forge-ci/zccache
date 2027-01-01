@@ -22,7 +22,6 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
-
 from pathlib import Path
 
 if not __package__:
@@ -37,7 +36,7 @@ TOP = 10
 # Main-ref key prefix of each budgeted family (ci.yml's `[cache.family]`
 # shapes, docs/ci-toml.md "Family resolution table").
 FAMILY_PREFIXES: dict[str, tuple[str, ...]] = {
-    "cook-base": ("cook-base-v2-", "cook-base-v3-"),
+    "cook-base": ("cook-base-v2-", "cook-base-v3-", "cook-base-v4-"),
     "build-cache": ("setup-soldr-buildcache-v2-", "setup-soldr-buildcache-v3-"),
     "cargo-registry": ("setup-soldr-cargoregistry-",),
     "dylint-output": ("setup-soldr-dylint-output-v2-",),
@@ -92,8 +91,10 @@ def evaluate(usage: dict, caches: list[dict], budget: int = BUDGET_BYTES) -> lis
     largest = sorted(caches, key=lambda c: int(c.get("size_in_bytes", 0)), reverse=True)
     for entry in largest[:TOP]:
         errors.append(
-            f"  {_gb(int(entry.get('size_in_bytes', 0)))}  {entry.get('ref', '?')}  "
-            f"{entry.get('key', '?')}"
+            (
+                f"  {_gb(int(entry.get('size_in_bytes', 0)))}  {entry.get('ref', '?')}  "
+                f"{entry.get('key', '?')}"
+            )
         )
     return errors
 
@@ -123,14 +124,18 @@ def evaluate_families(caches: list[dict]) -> list[str]:
         if total <= limit:
             continue
         errors.append(
-            f"family {family} holds {_gb(total)} in {len(members[family])} main entries, over its "
-            f"{_gb(limit)} one-generation budget (a superseded generation still live?)"
+            (
+                f"family {family} holds {_gb(total)} in {len(members[family])} main entries, over its "
+                f"{_gb(limit)} one-generation budget (a superseded generation still live?)"
+            )
         )
         oldest = sorted(members[family], key=lambda c: str(c.get("created_at", "")))
         for entry in oldest[:TOP]:
             errors.append(
-                f"  {_gb(int(entry.get('size_in_bytes', 0)))}  created {entry.get('created_at', '?')}  "
-                f"{entry.get('key', '?')}"
+                (
+                    f"  {_gb(int(entry.get('size_in_bytes', 0)))}  created {entry.get('created_at', '?')}  "
+                    f"{entry.get('key', '?')}"
+                )
             )
     return errors
 
@@ -141,6 +146,8 @@ def _gh(path: str) -> object:
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     ).stdout
     return json.loads(out)
 
@@ -150,8 +157,11 @@ def main(argv: list[str]) -> int:
     if not repo:
         print("error: pass owner/repo or set GITHUB_REPOSITORY", file=sys.stderr)
         return 2
-    usage = _gh(f"repos/{repo}/actions/cache/usage")[0]
+    usage_raw = _gh(f"repos/{repo}/actions/cache/usage")
+    assert isinstance(usage_raw, list)
+    usage = usage_raw[0]
     pages = _gh(f"repos/{repo}/actions/caches?per_page=100")
+    assert isinstance(pages, list)
     caches = [c for page in pages for c in page.get("actions_caches", [])]
     errors = evaluate(usage, caches) + evaluate_families(caches)
     for line in errors:

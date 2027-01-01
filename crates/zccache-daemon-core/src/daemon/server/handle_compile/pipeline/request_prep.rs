@@ -160,14 +160,9 @@ pub(super) async fn prepare_dylint_request(
         )
         .map_err(str::to_string)?
         .ok_or_else(|| "Dylint nested invocation was not recognized".to_string())?;
-        let inner_rustc = {
-            let path = Path::new(inner_rustc);
-            if path.is_absolute() {
-                path.to_path_buf()
-            } else {
-                cwd.join(path)
-            }
-        };
+        let inner_rustc = crate::core::path::with_exact_join(cwd, inner_rustc, |path| {
+            NormalizedPath::naming_same_file(path)
+        });
         let driver_identity = state
             .compiler_hash_cache
             .get_or_hash_with_async(compiler_path, {
@@ -527,7 +522,7 @@ pub(super) async fn parse_single_compile_request(
             .err()
             .map(|reason| format!("transitive Rust library inputs: {reason}"))
         }
-        _ => None,
+        BuildContextResult::Cc { .. } => None,
     };
     if let Some(reason) = reason {
         write_session_log(&state.sessions, sid, &format!("non-cacheable: {reason}"));

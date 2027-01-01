@@ -7,8 +7,148 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use super::super::session_end_idempotent;
-use super::util::{format_duration_ms, print_json_value, resolve_endpoint, LOST_CONNECTION_MSG};
+use super::util::{format_duration_ms, print_json, resolve_endpoint, LOST_CONNECTION_MSG};
 use crate::cli::runtime::ensure_daemon;
+
+#[derive(serde::Serialize)]
+struct SessionStartedOutput<'a> {
+    session_id: &'a str,
+    started_at: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    journal_path: Option<String>,
+}
+
+/// `status` of a `session-stats --json` document.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+enum SessionStatsStatus {
+    Ok,
+    Unavailable,
+    Error,
+    NotTracked,
+}
+
+#[derive(serde::Serialize)]
+struct SessionStatsUnavailablePayload<'a> {
+    status: SessionStatsStatus,
+    session_id: &'a str,
+    reason: &'a str,
+}
+
+#[derive(serde::Serialize)]
+struct SessionStatsErrorPayload<'a> {
+    status: SessionStatsStatus,
+    session_id: &'a str,
+    error: &'a str,
+}
+
+#[derive(serde::Serialize)]
+struct SessionStatsNotTrackedPayload<'a> {
+    status: SessionStatsStatus,
+    session_id: &'a str,
+    message: &'static str,
+}
+
+#[derive(serde::Serialize)]
+struct PhaseProfileSummaryPayload<'a> {
+    hit_count: u64,
+    miss_count: u64,
+    parse_args_ns: u64,
+    build_context_ns: u64,
+    hash_source_ns: u64,
+    hash_headers_ns: u64,
+    depgraph_check_ns: u64,
+    request_cache_lookup_ns: u64,
+    cross_root_validate_ns: u64,
+    artifact_lookup_ns: u64,
+    write_output_ns: u64,
+    bookkeeping_ns: u64,
+    total_hit_ns: u64,
+    compiler_exec_ns: u64,
+    include_scan_ns: u64,
+    hash_all_ns: u64,
+    artifact_store_ns: u64,
+    total_miss_ns: u64,
+    staged: &'a crate::protocol::StagedProfileSummary,
+}
+
+impl<'a> From<&'a crate::protocol::PhaseProfileSummary> for PhaseProfileSummaryPayload<'a> {
+    fn from(p: &'a crate::protocol::PhaseProfileSummary) -> Self {
+        Self {
+            hit_count: p.hit_count,
+            miss_count: p.miss_count,
+            parse_args_ns: p.parse_args_ns,
+            build_context_ns: p.build_context_ns,
+            hash_source_ns: p.hash_source_ns,
+            hash_headers_ns: p.hash_headers_ns,
+            depgraph_check_ns: p.depgraph_check_ns,
+            request_cache_lookup_ns: p.request_cache_lookup_ns,
+            cross_root_validate_ns: p.cross_root_validate_ns,
+            artifact_lookup_ns: p.artifact_lookup_ns,
+            write_output_ns: p.write_output_ns,
+            bookkeeping_ns: p.bookkeeping_ns,
+            total_hit_ns: p.total_hit_ns,
+            compiler_exec_ns: p.compiler_exec_ns,
+            include_scan_ns: p.include_scan_ns,
+            hash_all_ns: p.hash_all_ns,
+            artifact_store_ns: p.artifact_store_ns,
+            total_miss_ns: p.total_miss_ns,
+            staged: &p.staged,
+        }
+    }
+}
+
+#[derive(serde::Serialize)]
+struct SessionStatsPayload<'a> {
+    status: SessionStatsStatus,
+    session_id: &'a str,
+    duration_ms: u64,
+    compilations: u64,
+    hits: u64,
+    misses: u64,
+    non_cacheable: u64,
+    errors: u64,
+    errors_cached: u64,
+    time_saved_ms: u64,
+    unique_sources: u64,
+    bytes_read: u64,
+    bytes_written: u64,
+    hit_rate: Option<f64>,
+    lookup_outcomes: &'a crate::protocol::LookupOutcomes,
+    phase_profile: Option<PhaseProfileSummaryPayload<'a>>,
+}
+
+impl<'a> SessionStatsPayload<'a> {
+    fn from_stats(session_id: &'a str, stats: &'a crate::protocol::SessionStats) -> Self {
+        let total = stats.hits + stats.misses;
+        let hit_rate = if total > 0 {
+            Some(stats.hits as f64 / total as f64)
+        } else {
+            None
+        };
+        Self {
+            status: SessionStatsStatus::Ok,
+            session_id,
+            duration_ms: stats.duration_ms,
+            compilations: stats.compilations,
+            hits: stats.hits,
+            misses: stats.misses,
+            non_cacheable: stats.non_cacheable,
+            errors: stats.errors,
+            errors_cached: stats.errors_cached,
+            time_saved_ms: stats.time_saved_ms,
+            unique_sources: stats.unique_sources,
+            bytes_read: stats.bytes_read,
+            bytes_written: stats.bytes_written,
+            hit_rate,
+            lookup_outcomes: &stats.lookup_outcomes,
+            phase_profile: stats
+                .phase_profile
+                .as_ref()
+                .map(PhaseProfileSummaryPayload::from),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct SessionStartPrivateOptions {
@@ -175,18 +315,13 @@ pub(crate) async fn cmd_session_start(
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap_or_default()
                 .as_secs();
-            if let Some(ref jp) = journal_path {
-                // Escape backslashes for valid JSON (Windows paths contain `\`)
-                let jp_escaped = jp.display().to_string().replace('\\', "\\\\");
-                println!(
-                    r#"{{"session_id":"{}","started_at":{},"journal_path":"{}"}}"#,
-                    session_id, started_at, jp_escaped
-                );
-            } else {
-                println!(
-                    r#"{{"session_id":"{}","started_at":{}}}"#,
-                    session_id, started_at
-                );
+            let output = SessionStartedOutput {
+                session_id: &session_id,
+                started_at,
+                journal_path: journal_path.as_ref().map(|jp| jp.display().to_string()),
+            };
+            if let Ok(line) = serde_json::to_string(&output) {
+                println!("{line}");
             }
             ExitCode::SUCCESS
         }
@@ -347,70 +482,49 @@ pub(crate) fn print_session_stats_human(
 }
 
 pub(crate) fn print_session_stats_json(session_id: &str, stats: &crate::protocol::SessionStats) {
-    print_json_value(&session_stats_json(session_id, stats));
+    print_json(&SessionStatsPayload::from_stats(session_id, stats));
 }
 
 pub(crate) fn print_session_stats_unavailable_json(session_id: &str, reason: &str) {
-    print_json_value(&session_stats_unavailable_json(session_id, reason));
+    print_json(&SessionStatsUnavailablePayload {
+        status: SessionStatsStatus::Unavailable,
+        session_id,
+        reason,
+    });
 }
 
 pub(crate) fn print_session_stats_error_json(session_id: &str, error: &str) {
-    print_json_value(&session_stats_error_json(session_id, error));
+    print_json(&SessionStatsErrorPayload {
+        status: SessionStatsStatus::Error,
+        session_id,
+        error,
+    });
 }
 
+#[cfg(test)]
 pub(crate) fn session_stats_unavailable_json(session_id: &str, reason: &str) -> serde_json::Value {
-    serde_json::json!({
-        "status": "unavailable",
-        "session_id": session_id,
-        "reason": reason,
+    serde_json::to_value(SessionStatsUnavailablePayload {
+        status: SessionStatsStatus::Unavailable,
+        session_id,
+        reason,
     })
+    .unwrap_or_default()
 }
 
 pub(crate) fn session_stats_error_json(session_id: &str, error: &str) -> serde_json::Value {
-    serde_json::json!({
-        "status": "error",
-        "session_id": session_id,
-        "error": error,
+    serde_json::to_value(SessionStatsErrorPayload {
+        status: SessionStatsStatus::Error,
+        session_id,
+        error,
     })
+    .unwrap_or_default()
 }
 
 pub(crate) fn session_stats_json(
     session_id: &str,
     stats: &crate::protocol::SessionStats,
 ) -> serde_json::Value {
-    let total = stats.hits + stats.misses;
-    let hit_rate = if total > 0 {
-        Some(stats.hits as f64 / total as f64)
-    } else {
-        None
-    };
-    // `phase_profile` reaches downstream consumers (soldr's
-    // `last-session-stats.json`, perf-harness `render_summary`) through
-    // this JSON. Emit the full struct when populated so each consumer
-    // can pick fields without a separate IPC roundtrip.
-    let phase_profile = stats
-        .phase_profile
-        .as_ref()
-        .map(phase_profile_summary_json)
-        .unwrap_or(serde_json::Value::Null);
-    serde_json::json!({
-        "status": "ok",
-        "session_id": session_id,
-        "duration_ms": stats.duration_ms,
-        "compilations": stats.compilations,
-        "hits": stats.hits,
-        "misses": stats.misses,
-        "non_cacheable": stats.non_cacheable,
-        "errors": stats.errors,
-        "errors_cached": stats.errors_cached,
-        "time_saved_ms": stats.time_saved_ms,
-        "unique_sources": stats.unique_sources,
-        "bytes_read": stats.bytes_read,
-        "bytes_written": stats.bytes_written,
-        "hit_rate": hit_rate,
-        "lookup_outcomes": &stats.lookup_outcomes,
-        "phase_profile": phase_profile,
-    })
+    serde_json::to_value(SessionStatsPayload::from_stats(session_id, stats)).unwrap_or_default()
 }
 
 const WASTED_DEPGRAPH_HIT_WARN_PCT: f64 = 10.0;
@@ -510,37 +624,14 @@ fn cold_skip_warning(
 }
 
 fn percentage(part: u64, total: u64) -> Option<f64> {
-    (total > 0).then_some(part as f64 / total as f64 * 100.0)
+    if total == 0 {
+        return None;
+    }
+    Some(part as f64 / total as f64 * 100.0)
 }
 
 fn summary_verbose_env() -> bool {
     crate::core::config::summary_verbose_enabled()
-}
-
-pub(crate) fn phase_profile_summary_json(
-    p: &crate::protocol::PhaseProfileSummary,
-) -> serde_json::Value {
-    serde_json::json!({
-        "hit_count": p.hit_count,
-        "miss_count": p.miss_count,
-        "parse_args_ns": p.parse_args_ns,
-        "build_context_ns": p.build_context_ns,
-        "hash_source_ns": p.hash_source_ns,
-        "hash_headers_ns": p.hash_headers_ns,
-        "depgraph_check_ns": p.depgraph_check_ns,
-        "request_cache_lookup_ns": p.request_cache_lookup_ns,
-        "cross_root_validate_ns": p.cross_root_validate_ns,
-        "artifact_lookup_ns": p.artifact_lookup_ns,
-        "write_output_ns": p.write_output_ns,
-        "bookkeeping_ns": p.bookkeeping_ns,
-        "total_hit_ns": p.total_hit_ns,
-        "compiler_exec_ns": p.compiler_exec_ns,
-        "include_scan_ns": p.include_scan_ns,
-        "hash_all_ns": p.hash_all_ns,
-        "artifact_store_ns": p.artifact_store_ns,
-        "total_miss_ns": p.total_miss_ns,
-        "staged": &p.staged,
-    })
 }
 
 pub(crate) async fn query_session_stats_json(
@@ -549,16 +640,13 @@ pub(crate) async fn query_session_stats_json(
 ) -> serde_json::Value {
     match query_session_stats(endpoint, session_id).await {
         Ok(Some(stats)) => session_stats_json(session_id, &stats),
-        Ok(None) => serde_json::json!({
-            "status": "not_tracked",
-            "session_id": session_id,
-            "message": "session exists but stats tracking is not enabled"
-        }),
-        Err(err) => serde_json::json!({
-            "status": "error",
-            "session_id": session_id,
-            "error": err
-        }),
+        Ok(None) => serde_json::to_value(SessionStatsNotTrackedPayload {
+            status: SessionStatsStatus::NotTracked,
+            session_id,
+            message: "session exists but stats tracking is not enabled",
+        })
+        .unwrap_or_default(),
+        Err(err) => session_stats_error_json(session_id, &err),
     }
 }
 

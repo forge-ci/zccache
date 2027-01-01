@@ -81,11 +81,19 @@ impl DaemonServer {
         if let Some(rx) = self.index_writer_rx.take() {
             let store = Arc::clone(&self.state.artifact_store);
             let shutdown = Arc::clone(&self.state.index_writer_shutdown);
+            #[expect(
+                clippy::expect_used,
+                reason = "startup owns the cache root lock before launching the writer"
+            )]
             let root = self
                 .state
                 .cache_root_lock
                 .lease_for(STATE_TIMEOUT)
                 .expect("index writer startup requires an owned cache root");
+            #[expect(
+                clippy::expect_used,
+                reason = "run is only awaited on the daemon runtime"
+            )]
             let runtime = kernal_api::async_engine::RuntimeHandle::current()
                 .expect("daemon run requires an async runtime");
             let shared = self.state.shared_publisher.get().cloned();
@@ -442,17 +450,14 @@ pub(super) fn start_watcher_tasks(
                             // codebase uses plain paths. Strip the prefix
                             // so journal/metadata lookups match.
                             let (changed, removed) = {
-                                let strip =
-                                    |paths: Vec<NormalizedPath>| -> Vec<NormalizedPath> {
-                                        paths
-                                            .into_iter()
-                                            .map(|p| {
-                                                NormalizedPath::new(
-                                            crate::platform::fs::path::strip_verbatim_prefix(&p),
-                                        )
-                                            })
-                                            .collect()
-                                    };
+                                let strip = |paths: Vec<NormalizedPath>| -> Vec<NormalizedPath> {
+                                    paths
+                                        .into_iter()
+                                        .map(|p| {
+                                            crate::platform::fs::path::strip_verbatim_prefix(&p)
+                                        })
+                                        .collect()
+                                };
                                 (strip(changed), strip(removed))
                             };
                             #[cfg(debug_assertions)]

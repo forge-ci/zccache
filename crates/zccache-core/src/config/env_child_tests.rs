@@ -21,7 +21,7 @@ fn sanitized_daemons_only_receive_their_own_configuration() {
         let vars: std::collections::BTreeMap<_, _> = cmd.get_envs().collect();
         assert_eq!(vars.len(), 1 + usize::from(crash));
         assert_eq!(
-            vars[std::ffi::OsStr::new("ZCCACHE_NEW_OPTION")],
+            vars[std::ffi::OsStr::new("ZCCACHE_NEW_OPTION")], // ci-lint: allow GEN-035 deliberately undeclared key
             Some(std::ffi::OsStr::new(""))
         );
         assert_eq!(

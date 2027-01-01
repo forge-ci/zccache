@@ -12,10 +12,6 @@ inputs:
   cache_key:
     description: Cache key suffix passed to setup-soldr.
     required: true
-  use_soldr:
-    description: Use setup-soldr for setup and caching.
-    required: false
-    default: "true"
   save_cache:
     description: Global setup-soldr save policy; false remains read-only everywhere.
     required: false
@@ -124,7 +120,7 @@ runs:
     - name: Select Rust toolchain
       shell: bash
       run: |
-        echo "RELEASE_RUST_TOOLCHAIN=${{ inputs.cross_compile == 'true' && 'nightly-2026-11-13' || (contains(inputs.target, 'pc-windows-msvc') && 'nightly-2026-11-13-x86_64-pc-windows-msvc' || 'nightly-2026-11-13') }}" >> "$GITHUB_ENV"
+        echo "RELEASE_RUST_TOOLCHAIN=${{ inputs.cross_compile == 'true' && '1.100.1' || (contains(inputs.target, 'pc-windows-msvc') && '1.100.1-x86_64-pc-windows-msvc' || '1.100.1') }}" >> "$GITHUB_ENV"
 
     - name: Install musl tools
       if: inputs.cross_compile != 'true' && inputs.target == 'x86_64-unknown-linux-musl'
@@ -215,19 +211,18 @@ runs:
         printf 'RUSTFLAGS=%s\n' "${RUSTFLAGS:+$RUSTFLAGS }-C target-feature=+crt-static" >> "$GITHUB_ENV"
 
     - name: Wait for current-main cache pre-prune
-      if: inputs.use_soldr == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+      if: github.event_name == 'push' && github.ref == 'refs/heads/main'
       uses: ./.github/actions/wait-cache-pre-prune
 
     - name: Setup soldr build cache
-      if: inputs.use_soldr == 'true'
-      uses: forge-ci/setup-soldr@b2adb4d556f6a3d73664602d0ea29a8ccaf1da61 # setup-soldr#746
+      uses: forge-ci/setup-soldr@dev # ci-lint: allow RUST-045 Track the Soldr dev channel uniformly during the cache rollout.
       with:
         job-status: ${{ job.status }} # setup-soldr#559: a failed job saves no build outputs
         cook-delta: false # per-commit delta layer off (setup-soldr#528)
         # Forward the caller's explicit global policy unchanged. Release
         # callers remain read-only on every runner; auto is action-owned.
         save-cache: ${{ inputs.save_cache }}
-        toolchain: nightly-2026-11-13
+        toolchain: 1.100.1
         cross-targets: ${{ inputs.cross_compile == 'true' && inputs.target || '' }}
         cache: true
         solo-toolchain-cache: false # #1677 retires the standalone toolchain archive.
@@ -239,7 +234,7 @@ runs:
         # warn, not error, until forge-ci/soldr#4615 is fixed: soldr archives the
         # job's session stats as `no-session` before the compile report, so a
         # build that did go through zccache reads 0/0 and blocked 1.15.27.
-        verify-compile-cache: ${{ inputs.cross_compile == 'true' && 'warn' || 'off' }}
+        verify-compile-cache: warn
 
     - name: Verify Rust host toolchain
       shell: bash
@@ -325,21 +320,10 @@ runs:
       env:
         PYO3_PYTHON: python
       run: |
-        # Native distribution builds keep the historical no-cache path. Linux
-        # cross lanes deliberately use the current-worktree bootstrap zccache;
-        # setup-soldr's post gate rejects a silently bypassed compiler cache.
-        # Zig cross builds are especially memory-heavy on the two-core hosted
-        # Linux runners. Keep one rustc child alive at a time; exit 255 means a
-        # signaled compiler child and persisted with two concurrent children.
-        # The Windows MSVC lanes showed the same signaled rustc-child exit (255) once
-        # the Zig lanes were serialized. Keep every hosted cross lane to one
-        # rustc child at a time.
         if [ "${{ inputs.cross_compile }}" = "true" ]; then
-          cargo_build=(soldr build --jobs 1 -j 1)
-        elif [ "${{ inputs.use_soldr }}" = "true" ]; then
-          cargo_build=(soldr --no-cache cargo build)
+          cargo_build=(soldr build)
         else
-          cargo_build=(rustup run "$RELEASE_RUST_TOOLCHAIN" cargo build)
+          cargo_build=(soldr cargo build)
         fi
         # #1017 Lever 1: build all three shipped binaries in ONE cargo
         # invocation with unified features. Building them separately (one
@@ -440,11 +424,9 @@ runs:
         # workflow-only build-target bug that latently broke the release path.
         # Surfaced when 1.9.1 became the first version bump after that split.
         if [ "${{ inputs.cross_compile }}" = "true" ]; then
-          cargo_build=(soldr build --jobs 1 -j 1)
-        elif [ "${{ inputs.use_soldr }}" = "true" ]; then
-          cargo_build=(soldr --no-cache cargo build)
+          cargo_build=(soldr build)
         else
-          cargo_build=(rustup run "$RELEASE_RUST_TOOLCHAIN" cargo build)
+          cargo_build=(soldr cargo build)
         fi
         "${cargo_build[@]}" --release --target ${{ inputs.target }} -p zccache-cli --features python --lib
         "${cargo_build[@]}" --release --target ${{ inputs.target }} -p zccache-watcher-py --lib
@@ -746,6 +728,7 @@ runs:
         smoke_root="${RUNNER_TEMP:-/tmp}/zccache-release-smoke-${{ inputs.target }}"
         rm -rf "$smoke_root"
         mkdir -p "$smoke_root"
+        export SOLDR_CACHE_DIR="$smoke_root"
         export ZCCACHE_CACHE_DIR="$smoke_root/cache"
         cleanup() {
           staging/zccache${{ inputs.binary_ext }} stop >/dev/null 2>&1 || true
@@ -758,7 +741,7 @@ runs:
         rustc_bin="$smoke_root/rustc"
         cat > "$rustc_bin" <<'SH'
         #!/usr/bin/env sh
-        exec env ZCCACHE_DISABLE=1 soldr rustc "$@"
+        exec soldr rustc "$@"
         SH
         chmod +x "$rustc_bin"
         probe="$(staging/zccache${{ inputs.binary_ext }} "$rustc_bin" -vV)"

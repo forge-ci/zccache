@@ -18,8 +18,8 @@ import sys
 import tempfile
 import time
 import tomllib
+from dataclasses import dataclass
 from pathlib import Path
-
 
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -28,16 +28,29 @@ from ci import typed_env as _env
 from ci.env_keys import EnvKey
 
 ROOT = Path(__file__).resolve().parent.parent
-HANG_TIMEOUT_S = 300
-LIST_TIMEOUT_S = 300
-DESCENDANT_GRACE_S = 30
+
+
+@dataclass(frozen=True)
+class NextestTimeouts:
+    hang_timeout_s: int = 300
+    list_timeout_s: int = 300
+    descendant_grace_s: int = 30
+
+
+TIMEOUTS = NextestTimeouts()
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
 def nextest(subcommand: str, features: str, *args: str) -> list[str]:
     return [
-        "soldr", "cargo", "nextest", subcommand,
-        "--workspace", "--features", features, *args,
+        "soldr",
+        "cargo",
+        "nextest",
+        subcommand,
+        "--workspace",
+        "--features",
+        features,
+        *args,
     ]
 
 
@@ -64,7 +77,7 @@ def hang_failures(output: str, returncode: int, pids: dict[str, int]) -> list[st
     for name in ("raw", "owned"):
         if name not in pids:
             failures.append(f"the planted test recorded no {name} descendant pid")
-    deadline = time.monotonic() + DESCENDANT_GRACE_S
+    deadline = time.monotonic() + TIMEOUTS.descendant_grace_s
     while any(pid_alive(pid) for pid in pids.values()) and time.monotonic() < deadline:
         time.sleep(0.1)
     failures += [
@@ -79,11 +92,15 @@ def check_hang(features: str) -> list[str]:
     with tempfile.TemporaryDirectory(prefix="zccache-plant-") as plant_dir:
         result = subprocess.run(
             nextest(
-                "run", features,
-                "--profile", "hang-proof",
-                "--run-ignored", "only",
+                "run",
+                features,
+                "--profile",
+                "hang-proof",
+                "--run-ignored",
+                "only",
                 "--no-fail-fast",
-                "-E", "test(planted_)",
+                "-E",
+                "test(planted_)",
             ),
             cwd=ROOT,
             env=_env.child_env(values={EnvKey.ZCCACHE_TEST_PLANT_DIR: plant_dir}),
@@ -92,7 +109,7 @@ def check_hang(features: str) -> list[str]:
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=HANG_TIMEOUT_S,
+            timeout=TIMEOUTS.hang_timeout_s,
             check=False,
         )
         print(result.stdout)
@@ -119,7 +136,7 @@ def check_filters(features: str) -> list[str]:
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=LIST_TIMEOUT_S,
+            timeout=TIMEOUTS.list_timeout_s,
             check=False,
         )
         if result.returncode != 0:

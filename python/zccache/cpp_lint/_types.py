@@ -11,7 +11,7 @@ import threading
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Union
+from typing import TypedDict, Union
 
 # `TextOrPath` accepts either an inline string body (matcher source code
 # or scope glob) or a path to a file containing it.
@@ -39,6 +39,35 @@ class CacheStatus(Enum):
 
     HIT = "hit"
     MISS = "miss"
+
+
+class LintErrorKind(Enum):
+    """Why a tool run failed. Internal; public results carry the string form."""
+
+    PARSE_ERROR = "PARSE_ERROR"
+    MATCHER_SYNTAX = "MATCHER_SYNTAX"
+    IWYU_CONFIG = "IWYU_CONFIG"
+    COMPILE_FLAGS = "COMPILE_FLAGS"
+    TIMEOUT = "TIMEOUT"
+    INTERNAL = "INTERNAL"
+
+    @property
+    def is_deterministic(self) -> bool:
+        """Whether an identical rerun fails the same way, so it may be cached."""
+        match self:
+            case (
+                LintErrorKind.PARSE_ERROR
+                | LintErrorKind.MATCHER_SYNTAX
+                | LintErrorKind.IWYU_CONFIG
+                | LintErrorKind.COMPILE_FLAGS
+            ):
+                return True
+            case LintErrorKind.TIMEOUT | LintErrorKind.INTERNAL:
+                return False
+
+    def to_wire(self) -> str:
+        """The string stored in `ResultItem.extra["error_kind"]` and the cache."""
+        return self.value
 
 
 class ResultFilter(Enum):
@@ -173,6 +202,22 @@ class ResultItem:
             )
 
 
+class _SummaryDocument(TypedDict):
+    """The JSON object `Summary.to_json` writes."""
+
+    hits: int
+    misses: int
+    hit_rate: float
+    successes: int
+    warnings: int
+    errors: int
+    tus_invoked: int
+    elapsed_seconds: float
+    aborted: bool
+    tools_fetched: list[str]
+    resolved_tool_paths: dict[str, str]
+
+
 @dataclass(frozen=True)
 class Summary:
     """Final item in every cpp_lint stream — cache + result counts + timing.
@@ -235,21 +280,20 @@ class Summary:
         return "\n".join(out)
 
     def to_json(self) -> str:
-        return json.dumps(
-            {
-                "hits": self.hits,
-                "misses": self.misses,
-                "hit_rate": self.hit_rate,
-                "successes": self.successes,
-                "warnings": self.warnings,
-                "errors": self.errors,
-                "tus_invoked": self.tus_invoked,
-                "elapsed_seconds": self.elapsed_seconds,
-                "aborted": self.aborted,
-                "tools_fetched": list(self.tools_fetched),
-                "resolved_tool_paths": dict(self.resolved_tool_paths),
-            }
-        )
+        document: _SummaryDocument = {
+            "hits": self.hits,
+            "misses": self.misses,
+            "hit_rate": self.hit_rate,
+            "successes": self.successes,
+            "warnings": self.warnings,
+            "errors": self.errors,
+            "tus_invoked": self.tus_invoked,
+            "elapsed_seconds": self.elapsed_seconds,
+            "aborted": self.aborted,
+            "tools_fetched": list(self.tools_fetched),
+            "resolved_tool_paths": dict(self.resolved_tool_paths),
+        }
+        return json.dumps(document)
 
     def __str__(self) -> str:  # noqa: D401 — alias to to_str
         return self.to_str()

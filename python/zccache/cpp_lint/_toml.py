@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
-from typing import Any
+from typing import TypeAlias, TypedDict, cast
 
 from zccache.cpp_lint._types import (
     AstQuery,
@@ -25,6 +25,58 @@ from zccache.cpp_lint._types import (
     LintInput,
     MissingClangPolicy,
 )
+
+ScopePayload: TypeAlias = str | list[str]
+TomlScalar: TypeAlias = str | int | float | bool
+TomlValue: TypeAlias = TomlScalar | list[TomlScalar]
+
+
+class _AstQueryRequired(TypedDict):
+    name: str
+    matcher_body: str
+
+
+class AstQueryPayload(_AstQueryRequired, total=False):
+    scope: ScopePayload
+    ignore: ScopePayload
+    cache_key_namespace: str
+
+
+class _IwyuItemRequired(TypedDict):
+    name: str
+
+
+class IwyuItemPayload(_IwyuItemRequired, total=False):
+    mapping_files: list[str]
+    pch_in_code: bool
+    extra_args: list[str]
+    auto_fix: bool
+    scope: ScopePayload
+    ignore: ScopePayload
+    cache_key_namespace: str
+
+
+class _LintInputRequired(TypedDict):
+    compile_commands: str
+
+
+class LintInputPayload(_LintInputRequired, total=False):
+    default_scope: ScopePayload
+    default_ignore: ScopePayload
+    let_bindings: ScopePayload
+    extra_clang_query_args: list[str]
+    default_mapping_files: list[str]
+    extra_iwyu_args: list[str]
+    clang_query_path: str
+    iwyu_path: str
+    fix_includes_path: str
+    allow_missing_clang: str
+    max_jobs: int
+    cache_root: str
+    max_errors: int
+    ast_queries: list[AstQueryPayload]
+    iwyu_items: list[IwyuItemPayload]
+
 
 if sys.version_info >= (3, 11):
     import tomllib as _tomllib  # type: ignore[import-not-found]
@@ -56,20 +108,21 @@ def load_lint_input_toml(text: str) -> LintInput:
     back as None (omitted from TOML), `max_jobs`/`cache_root` defaults
     apply when absent.
     """
-    data = _tomllib.loads(text)
+    data = cast("LintInputPayload", _tomllib.loads(text))
     return _payload_to_lint_input(data)
 
 
-def _lint_input_to_payload(lint_input: LintInput) -> dict[str, Any]:
-    payload: dict[str, Any] = {}
-    payload["compile_commands"] = str(lint_input.compile_commands)
-
-    payload["default_scope"] = _scope_to_payload(lint_input.default_scope)
-    payload["default_ignore"] = _scope_to_payload(lint_input.default_ignore)
-    payload["let_bindings"] = _scope_to_payload(lint_input.let_bindings)
-    payload["extra_clang_query_args"] = list(lint_input.extra_clang_query_args)
-    payload["default_mapping_files"] = [str(p) for p in lint_input.default_mapping_files]
-    payload["extra_iwyu_args"] = list(lint_input.extra_iwyu_args)
+def _lint_input_to_payload(lint_input: LintInput) -> LintInputPayload:
+    payload: LintInputPayload = {
+        "compile_commands": str(lint_input.compile_commands),
+        "default_scope": _scope_to_payload(lint_input.default_scope),
+        "default_ignore": _scope_to_payload(lint_input.default_ignore),
+        "let_bindings": _scope_to_payload(lint_input.let_bindings),
+        "extra_clang_query_args": list(lint_input.extra_clang_query_args),
+        "default_mapping_files": [str(p) for p in lint_input.default_mapping_files],
+        "extra_iwyu_args": list(lint_input.extra_iwyu_args),
+        "allow_missing_clang": lint_input.allow_missing_clang.value,
+    }
 
     if lint_input.clang_query_path is not None:
         payload["clang_query_path"] = str(lint_input.clang_query_path)
@@ -77,8 +130,6 @@ def _lint_input_to_payload(lint_input: LintInput) -> dict[str, Any]:
         payload["iwyu_path"] = str(lint_input.iwyu_path)
     if lint_input.fix_includes_path is not None:
         payload["fix_includes_path"] = str(lint_input.fix_includes_path)
-
-    payload["allow_missing_clang"] = lint_input.allow_missing_clang.value
 
     if lint_input.max_jobs is not None:
         payload["max_jobs"] = lint_input.max_jobs
@@ -99,8 +150,8 @@ def _lint_input_to_payload(lint_input: LintInput) -> dict[str, Any]:
     return payload
 
 
-def _ast_query_to_payload(q: AstQuery) -> dict[str, Any]:
-    payload: dict[str, Any] = {
+def _ast_query_to_payload(q: AstQuery) -> AstQueryPayload:
+    payload: AstQueryPayload = {
         "name": q.name,
         "matcher_body": str(q.matcher_body),
     }
@@ -113,8 +164,8 @@ def _ast_query_to_payload(q: AstQuery) -> dict[str, Any]:
     return payload
 
 
-def _iwyu_item_to_payload(r: IwyuItem) -> dict[str, Any]:
-    payload: dict[str, Any] = {
+def _iwyu_item_to_payload(r: IwyuItem) -> IwyuItemPayload:
+    payload: IwyuItemPayload = {
         "name": r.name,
         "mapping_files": [str(p) for p in r.mapping_files],
         "pch_in_code": r.pch_in_code,
@@ -130,7 +181,7 @@ def _iwyu_item_to_payload(r: IwyuItem) -> dict[str, Any]:
     return payload
 
 
-def _scope_to_payload(scope: object) -> Any:
+def _scope_to_payload(scope: object) -> ScopePayload:
     if scope is None:
         return []
     if isinstance(scope, str):
@@ -149,13 +200,13 @@ def _bytes_to_str(value: bytes) -> str:
         return value.hex()
 
 
-def _to_toml_str(payload: dict[str, Any]) -> str:
+def _to_toml_str(payload: LintInputPayload) -> str:
     if _HAS_TOMLI_W and tomli_w is not None:
         return tomli_w.dumps(payload)
     return _stdlib_toml_dumps(payload)
 
 
-def _stdlib_toml_dumps(payload: dict[str, Any]) -> str:
+def _stdlib_toml_dumps(payload: LintInputPayload) -> str:
     """Minimal TOML writer covering the shape `dump_lint_input_toml` emits.
 
     Limited to the constructs we actually use:
@@ -169,19 +220,23 @@ def _stdlib_toml_dumps(payload: dict[str, Any]) -> str:
     dep on tomli_w.
     """
     out: list[str] = []
-    array_blocks: list[tuple[str, list[dict[str, Any]]]] = []
+    # Top-level keys must precede the first `[[table]]` header.
     for key, value in payload.items():
-        if isinstance(value, list) and value and isinstance(value[0], dict):
-            array_blocks.append((key, value))
+        if not _is_table_array(value):
+            out.append(f"{_toml_key(key)} = {_toml_value(value)}")
+    for key, value in payload.items():
+        if not isinstance(value, list) or not _is_table_array(value):
             continue
-        out.append(f"{_toml_key(key)} = {_toml_value(value)}")
-    for name, items in array_blocks:
-        for item in items:
+        for item in value:
             out.append("")
-            out.append(f"[[{_toml_key(name)}]]")
+            out.append(f"[[{_toml_key(key)}]]")
             for k, v in item.items():
                 out.append(f"{_toml_key(k)} = {_toml_value(v)}")
     return "\n".join(out) + ("\n" if out else "")
+
+
+def _is_table_array(value: object) -> bool:
+    return isinstance(value, list) and bool(value) and isinstance(value[0], dict)
 
 
 def _toml_key(key: str) -> str:
@@ -191,7 +246,7 @@ def _toml_key(key: str) -> str:
     return _quote_string(key)
 
 
-def _toml_value(value: Any) -> str:
+def _toml_value(value: object) -> str:
     if value is True:
         return "true"
     if value is False:
@@ -230,13 +285,9 @@ def _quote_string(s: str) -> str:
     return "".join(out)
 
 
-def _payload_to_lint_input(data: dict[str, Any]) -> LintInput:
-    ast_queries = tuple(
-        _payload_to_ast_query(q) for q in data.get("ast_queries", [])
-    )
-    iwyu_items = tuple(
-        _payload_to_iwyu_item(r) for r in data.get("iwyu_items", [])
-    )
+def _payload_to_lint_input(data: LintInputPayload) -> LintInput:
+    ast_queries = tuple(_payload_to_ast_query(q) for q in data.get("ast_queries", []))
+    iwyu_items = tuple(_payload_to_iwyu_item(r) for r in data.get("iwyu_items", []))
 
     policy = MissingClangPolicy(data.get("allow_missing_clang", "error"))
 
@@ -262,9 +313,9 @@ def _payload_to_lint_input(data: dict[str, Any]) -> LintInput:
     )
 
 
-def _payload_to_ast_query(d: dict[str, Any]) -> AstQuery:
+def _payload_to_ast_query(d: AstQueryPayload) -> AstQuery:
     body_str = d["matcher_body"]
-    body: Any = Path(body_str) if Path(body_str).exists() else body_str
+    body: Path | str = Path(body_str) if Path(body_str).exists() else body_str
     return AstQuery(
         name=d["name"],
         matcher_body=body,
@@ -274,7 +325,7 @@ def _payload_to_ast_query(d: dict[str, Any]) -> AstQuery:
     )
 
 
-def _payload_to_iwyu_item(d: dict[str, Any]) -> IwyuItem:
+def _payload_to_iwyu_item(d: IwyuItemPayload) -> IwyuItem:
     return IwyuItem(
         name=d["name"],
         mapping_files=tuple(Path(p) for p in d.get("mapping_files", [])),
@@ -287,22 +338,24 @@ def _payload_to_iwyu_item(d: dict[str, Any]) -> IwyuItem:
     )
 
 
-def _payload_to_scope(value: Any) -> Any:
+def _payload_to_scope(value: object) -> tuple[str, ...] | str | None:
     if value is None:
         return None
     if isinstance(value, list):
         if not value:
             return None
-        return tuple(value)
+        return tuple(str(item) for item in value)
     if isinstance(value, str):
         return value
     raise TypeError(f"unsupported scope payload: {type(value).__name__}")
 
 
-def _opt_path(value: Any) -> Path | None:
+def _opt_path(value: object) -> Path | None:
     if value is None:
         return None
-    return Path(value)
+    if isinstance(value, Path):
+        return value
+    return Path(str(value))
 
 
 __all__ = ["dump_lint_input_toml", "load_lint_input_toml"]

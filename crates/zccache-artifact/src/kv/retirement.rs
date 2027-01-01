@@ -91,7 +91,10 @@ impl KvStore {
                 deferred = true;
                 break;
             }
-            detached.paths.push(entry?.path().into());
+            let entry = entry?;
+            detached
+                .paths
+                .push(zccache_core::NormalizedPath::from_dir_entry(&entry));
         }
         let mut report = detached.sweep_until(until)?;
         report.deferred |= deferred;
@@ -201,7 +204,11 @@ fn sweep_tree(path: &Path, until: Instant, report: &mut KvSweepReport) {
         };
         for entry in entries {
             match entry {
-                Ok(entry) => sweep_tree(&entry.path(), until, report),
+                Ok(entry) => sweep_tree(
+                    &zccache_core::NormalizedPath::from_dir_entry(&entry),
+                    until,
+                    report,
+                ),
                 Err(error) => fail(path, error, report),
             }
             if report.deferred {

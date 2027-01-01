@@ -10,12 +10,9 @@ use zccache_core::config::EnvKey;
 pub(crate) fn absolute_path(path: &str) -> NormalizedPath {
     let path = Path::new(path);
     if path.is_absolute() {
-        path.into()
+        NormalizedPath::new(path)
     } else {
-        std::env::current_dir()
-            .unwrap_or_default()
-            .join(path)
-            .into()
+        NormalizedPath::current_dir().unwrap_or_default().join(path)
     }
 }
 
@@ -47,12 +44,7 @@ pub(crate) fn daemon_signal_from_exit_code(code: i32) -> Option<u8> {
 /// `on` (case-insensitive) are truthy; anything else (including `None`,
 /// empty, `0`, `false`, `no`, `off`) is falsy. See zccache#184.
 pub(crate) fn flag_truthy(value: Option<&str>) -> bool {
-    let Some(raw) = value else { return false };
-    let trimmed = raw.trim();
-    matches!(trimmed, "1")
-        || trimmed.eq_ignore_ascii_case("true")
-        || trimmed.eq_ignore_ascii_case("yes")
-        || trimmed.eq_ignore_ascii_case("on")
+    zccache_core::config::is_truthy(value)
 }
 
 pub(crate) fn env_flag_truthy(key: EnvKey) -> bool {
@@ -209,7 +201,7 @@ pub(crate) fn init_tracing() {
 /// genuine daemon crash — point users at `zccache status` first.
 pub(crate) const LOST_CONNECTION_MSG: &str = "zccache[err][R]: lost connection to daemon (no response). The daemon may have crashed or been killed mid-request — run `zccache status` to check, or `zccache stop` then retry to restart it.";
 
-pub(crate) fn print_json_value(value: &serde_json::Value) {
+pub(crate) fn print_json<T: serde::Serialize>(value: &T) {
     match serde_json::to_string_pretty(value) {
         Ok(s) => println!("{s}"),
         Err(err) => {
@@ -217,4 +209,8 @@ pub(crate) fn print_json_value(value: &serde_json::Value) {
             println!(r#"{{"status":"error","error":"failed to encode JSON output"}}"#);
         }
     }
+}
+
+pub(crate) fn print_json_value(value: &serde_json::Value) {
+    print_json(value);
 }

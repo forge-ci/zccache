@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use super::super::journal_thread::{gc_journal_files, rotate_journal, JOURNAL_MAX_FILES};
-use super::super::{miss_reason, CompileJournal, JournalContext, JournalEntry};
+use super::super::{miss_reason, CompileJournal, JournalContext, JournalEntry, JournalOutcome};
 use super::wait_for_lines;
 
 // ─── Basic file writes ────────────────────────────────────────────────────
@@ -23,7 +23,7 @@ fn test_journal_file_write() {
         env: None,
         session_id: Some("session-1".to_string()),
     };
-    let entry = JournalEntry::new(ctx, "hit", 0, 5_000_000, None);
+    let entry = JournalEntry::new(ctx, JournalOutcome::Hit, 0, 5_000_000, None);
     journal.log(&entry, None);
 
     let global_path = dir.path().join("compile_journal.jsonl");
@@ -49,7 +49,7 @@ fn test_noop_journal() {
         env: None,
         session_id: None,
     };
-    let entry = JournalEntry::new(ctx, "miss", 0, 0, Some(miss_reason::UNKNOWN));
+    let entry = JournalEntry::new(ctx, JournalOutcome::Miss, 0, 0, Some(miss_reason::UNKNOWN));
     // Should not panic.
     journal.log(&entry, None);
 }
@@ -72,7 +72,13 @@ fn test_session_journal_file_write() {
         env: None,
         session_id: Some("test-session".to_string()),
     };
-    let entry = JournalEntry::new(ctx, "miss", 0, 2_000_000, Some(miss_reason::UNKNOWN));
+    let entry = JournalEntry::new(
+        ctx,
+        JournalOutcome::Miss,
+        0,
+        2_000_000,
+        Some(miss_reason::UNKNOWN),
+    );
     journal.log(&entry, Some(&session_path));
 
     let global_path = dir.path().join("compile_journal.jsonl");
@@ -107,7 +113,7 @@ fn test_close_session_releases_handle() {
         env: None,
         session_id: Some("close-test".to_string()),
     };
-    let entry = JournalEntry::new(ctx, "hit", 0, 100, None);
+    let entry = JournalEntry::new(ctx, JournalOutcome::Hit, 0, 100, None);
     journal.log(&entry, Some(&session_path));
     journal.close_session(&session_path);
 
@@ -135,7 +141,13 @@ fn test_session_multiple_entries_same_path() {
             env: None,
             session_id: Some("multi".to_string()),
         };
-        let entry = JournalEntry::new(ctx, "miss", 0, i as u128, Some(miss_reason::UNKNOWN));
+        let entry = JournalEntry::new(
+            ctx,
+            JournalOutcome::Miss,
+            0,
+            i as u128,
+            Some(miss_reason::UNKNOWN),
+        );
         journal.log(&entry, Some(&session_path));
     }
 
@@ -169,7 +181,7 @@ fn test_multiple_sessions_correct_routing() {
             env: None,
             session_id: Some(sid.to_string()),
         };
-        let entry = JournalEntry::new(ctx, "hit", 0, 0, None);
+        let entry = JournalEntry::new(ctx, JournalOutcome::Hit, 0, 0, None);
         journal.log(&entry, Some(path));
     }
 
@@ -218,7 +230,13 @@ fn test_close_session_then_reopen() {
         env: None,
         session_id: Some("reopen".to_string()),
     };
-    let entry1 = JournalEntry::new(ctx1, "miss", 0, 100, Some(miss_reason::UNKNOWN));
+    let entry1 = JournalEntry::new(
+        ctx1,
+        JournalOutcome::Miss,
+        0,
+        100,
+        Some(miss_reason::UNKNOWN),
+    );
     journal.log(&entry1, Some(&session_path));
 
     // Close session — releases file handle
@@ -232,7 +250,7 @@ fn test_close_session_then_reopen() {
         env: None,
         session_id: Some("reopen".to_string()),
     };
-    let entry2 = JournalEntry::new(ctx2, "hit", 0, 200, None);
+    let entry2 = JournalEntry::new(ctx2, JournalOutcome::Hit, 0, 200, None);
     journal.log(&entry2, Some(&session_path));
 
     wait_for_lines(&session_path, 2);
@@ -272,7 +290,7 @@ fn test_double_close_session() {
         env: None,
         session_id: Some("dc".to_string()),
     };
-    let entry = JournalEntry::new(ctx, "hit", 0, 0, None);
+    let entry = JournalEntry::new(ctx, JournalOutcome::Hit, 0, 0, None);
     journal.log(&entry, Some(&session_path));
 
     // Close twice — second close removes from empty map, must not panic
@@ -296,7 +314,7 @@ fn test_noop_log_with_session_path() {
         env: None,
         session_id: Some("x".to_string()),
     };
-    let entry = JournalEntry::new(ctx, "miss", 0, 0, Some(miss_reason::UNKNOWN));
+    let entry = JournalEntry::new(ctx, JournalOutcome::Miss, 0, 0, Some(miss_reason::UNKNOWN));
     journal.log(&entry, Some(Path::new("/nonexistent/path.jsonl")));
 }
 
@@ -315,7 +333,13 @@ fn test_multiple_entries_valid_jsonl() {
             env: None,
             session_id: None,
         };
-        let entry = JournalEntry::new(ctx, "miss", 0, i as u128 * 1000, Some(miss_reason::UNKNOWN));
+        let entry = JournalEntry::new(
+            ctx,
+            JournalOutcome::Miss,
+            0,
+            i as u128 * 1000,
+            Some(miss_reason::UNKNOWN),
+        );
         journal.log(&entry, None);
     }
 
@@ -353,7 +377,7 @@ fn test_concurrent_logging() {
                     env: None,
                     session_id: Some(format!("thread-{t}")),
                 };
-                let entry = JournalEntry::new(ctx, "hit", 0, i as u128, None);
+                let entry = JournalEntry::new(ctx, JournalOutcome::Hit, 0, i as u128, None);
                 j.log(&entry, None);
             }
         }));

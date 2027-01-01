@@ -88,7 +88,7 @@ pub fn resolve_artifact_payloads(
 
     let mut payloads = Vec::with_capacity(expected_sizes.len());
     for (index, expected_size) in expected_sizes.iter().copied().enumerate() {
-        let legacy: NormalizedPath = artifact_dir.join(format!("{key_hex}_{index}")).into();
+        let legacy = NormalizedPath::new(artifact_dir).join(format!("{key_hex}_{index}"));
         record_legacy_artifact_access(
             &legacy,
             key_hex,
@@ -138,15 +138,12 @@ pub fn record_legacy_artifact_access(
 }
 
 fn legacy_path_validation_enabled() -> bool {
-    zccache_core::config::EnvKey::ZccacheLegacyPathValidate
-        .var()
-        .ok()
-        .is_some_and(|value| {
-            matches!(
-                value.trim().to_ascii_lowercase().as_str(),
-                "1" | "true" | "yes" | "on"
-            )
-        })
+    zccache_core::config::is_truthy(
+        zccache_core::config::EnvKey::ZccacheLegacyPathValidate
+            .var()
+            .ok()
+            .as_deref(),
+    )
 }
 
 /// The staged-v2 generation currently published for one artifact key, with
@@ -175,7 +172,7 @@ fn load_published_generation(
     key_hex: &str,
 ) -> io::Result<Option<PublishedGeneration>> {
     validate_key(key_hex)?;
-    let root = artifact_dir.join(STAGED_ROOT);
+    let root = NormalizedPath::new(artifact_dir).join(STAGED_ROOT);
     let pointer = root.join(format!("{key_hex}.current"));
     let generation_hex = match fs::read_to_string(pointer) {
         Ok(value) => value.trim().to_string(),
@@ -183,7 +180,7 @@ fn load_published_generation(
         Err(error) => return Err(error),
     };
     validate_generation(&generation_hex)?;
-    let dir: NormalizedPath = root.join(key_hex).join(&generation_hex).into();
+    let dir = root.join(key_hex).join(&generation_hex);
     let manifest = load_manifest(&dir.join("manifest.bin"), key_hex, &generation_hex)?;
     if generation_digest(key_hex, &manifest.outputs) != generation_hex {
         return Err(invalid_data(
@@ -288,24 +285,25 @@ pub(crate) fn copy_artifact_generation(
     }
     let payloads = resolve_artifact_payloads(source, key, sizes, false, "snapshot::export")?
         .ok_or_else(|| invalid_data("snapshot payload is missing or invalid"))?;
-    let root = destination.join(STAGED_ROOT);
+    let root = NormalizedPath::new(destination).join(STAGED_ROOT);
     fs::create_dir_all(&root)?;
     let pending = tempfile::Builder::new()
         .prefix(".snapshot-generation-")
         .tempdir_in(&root)?;
+    let pending_dir = NormalizedPath::new(pending.path());
     let pack_mtime = if payloads
         .iter()
         .any(|p| matches!(p, ResolvedArtifactPayload::Bytes(_)))
     {
         Some(zccache_core::mtime::FileTime::from_last_modification_time(
-            &fs::metadata(source.join(format!("{key}.pack")))?,
+            &fs::metadata(NormalizedPath::new(source).join(format!("{key}.pack")))?,
         ))
     } else {
         None
     };
     let mut outputs = Vec::with_capacity(payloads.len());
     for (index, payload) in payloads.iter().enumerate() {
-        let target = pending.path().join(format!("output-{index}"));
+        let target = pending_dir.join(format!("output-{index}"));
         match payload {
             ResolvedArtifactPayload::File(path) => copy_snapshot_file(path, &target)?,
             ResolvedArtifactPayload::Bytes(bytes) => {
@@ -334,7 +332,7 @@ pub(crate) fn copy_artifact_generation(
         generation_hex: generation_hex.clone(),
         outputs,
     };
-    let mut file = fs::File::create(pending.path().join("manifest.bin"))?;
+    let mut file = fs::File::create(pending_dir.join("manifest.bin"))?;
     std::io::Write::write_all(
         &mut file,
         &bincode::serialize(&manifest).map_err(|e| invalid_data(e.to_string()))?,
@@ -363,7 +361,7 @@ fn copy_staged_generation(
         .file_name()
         .and_then(|name| name.to_str())
         .ok_or_else(|| invalid_data("staged generation has no name"))?;
-    let root = destination.join(STAGED_ROOT);
+    let root = NormalizedPath::new(destination).join(STAGED_ROOT);
     let key_dir = root.join(key);
     let target = key_dir.join(generation_name);
     fs::create_dir_all(&target)?;
@@ -431,7 +429,7 @@ fn publish_snapshot_pointer(
     generation: &str,
     sizes: &[u64],
 ) -> io::Result<()> {
-    let root = destination.join(STAGED_ROOT);
+    let root = NormalizedPath::new(destination).join(STAGED_ROOT);
     // Revalidate copied bytes; an unsupported concurrent payload mutation must
     // fail publication, never produce a ready snapshot with an invalid digest.
     let pointer = root.join(format!("{key}.current"));
@@ -449,7 +447,7 @@ fn publish_snapshot_pointer(
 /// `index.bin` is unreadable and there is no key list to iterate. A missing
 /// staged root is an empty list, not an error.
 pub fn published_staged_keys(artifact_dir: &Path) -> io::Result<Vec<String>> {
-    let root = artifact_dir.join(STAGED_ROOT);
+    let root = NormalizedPath::new(artifact_dir).join(STAGED_ROOT);
     let entries = match fs::read_dir(&root) {
         Ok(entries) => entries,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -550,7 +548,7 @@ fn generation_digest(key_hex: &str, outputs: &[StagedOutput]) -> String {
 }
 
 fn load_pack(artifact_dir: &Path, key_hex: &str) -> io::Result<Option<Vec<u8>>> {
-    match fs::read(artifact_dir.join(format!("{key_hex}.pack"))) {
+    match fs::read(NormalizedPath::new(artifact_dir).join(format!("{key_hex}.pack"))) {
         Ok(bytes) => Ok(Some(bytes)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),
@@ -654,12 +652,13 @@ pub mod fixtures {
     };
     use std::fs;
     use std::path::Path;
+    use zccache_core::NormalizedPath;
 
     /// Seed the existing pack encoding for shared layout-conformance tests.
     pub fn seed_pack(artifact_dir: &Path, key: &str, payloads: &[&[u8]]) {
         fs::create_dir_all(artifact_dir).expect("create pack fixture directory");
         fs::write(
-            artifact_dir.join(format!("{key}.pack")),
+            NormalizedPath::new(artifact_dir).join(format!("{key}.pack")),
             build_pack(payloads),
         )
         .expect("write pack fixture");
@@ -702,10 +701,8 @@ pub mod fixtures {
             })
             .collect();
         let generation_hex = generation_digest(key_hex, &outputs);
-        let generation_dir = artifact_dir
-            .join(STAGED_ROOT)
-            .join(key_hex)
-            .join(&generation_hex);
+        let staged_root = NormalizedPath::new(artifact_dir).join(STAGED_ROOT);
+        let generation_dir = staged_root.join(key_hex).join(&generation_hex);
         fs::create_dir_all(&generation_dir).expect("create staged generation dir");
         for (index, payload) in payloads.iter().enumerate() {
             fs::write(generation_dir.join(format!("output-{index}")), payload)
@@ -723,9 +720,7 @@ pub mod fixtures {
         )
         .expect("write staged manifest");
         fs::write(
-            artifact_dir
-                .join(STAGED_ROOT)
-                .join(format!("{key_hex}.current")),
+            staged_root.join(format!("{key_hex}.current")),
             &generation_hex,
         )
         .expect("write staged pointer");

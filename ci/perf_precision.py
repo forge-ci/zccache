@@ -3,14 +3,75 @@
 from __future__ import annotations
 
 import json
-from typing import Any
+from dataclasses import dataclass, replace
 
 from ci import benchmark_metrics, perf_floor
+from ci.benchmark_records import Mode, TableRow
 
 
-def apply_metric_precision(
-    rows: list[dict[str, Any]], text: str
-) -> list[dict[str, Any]]:
+@dataclass(frozen=True, slots=True)
+class WarmRecord:
+    """Nanosecond durations of one warm record; None where a field is unusable."""
+
+    row: perf_floor.RowKey
+    bare_ns: int | None
+    sccache_ns: int | None
+    zccache_ns: int | None
+
+
+def _usable_ns(value: object) -> int | None:
+    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+        return value
+    return None
+
+
+def parse_warm_record(line: str) -> WarmRecord | None:
+    """The warm metric record on a log line, if it carries a readable one."""
+    _, marker, encoded = line.partition(benchmark_metrics.RECORD_PREFIX)
+    if not marker:
+        return None
+    try:
+        record: object = json.loads(encoded)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(record, dict) or record.get("mode") != Mode.WARM.value:
+        return None
+    return WarmRecord(
+        row=perf_floor.RowKey(
+            str(record.get("benchmark")), str(record.get("scenario"))
+        ),
+        bare_ns=_usable_ns(record.get("bare_duration_ns")),
+        sccache_ns=_usable_ns(record.get("sccache_duration_ns")),
+        zccache_ns=_usable_ns(record.get("zccache_duration_ns")),
+    )
+
+
+def _refined(row: TableRow, record: WarmRecord | None) -> TableRow:
+    if (
+        record is None
+        or record.zccache_ns is None
+        or row.mode is not Mode.WARM
+        or perf_floor.warm_hit_budget_seconds(row.benchmark, row.scenario) is None
+    ):
+        return row
+    zccache_ns = record.zccache_ns
+    refined = replace(row, zccache_seconds=zccache_ns / 1e9)
+    if record.bare_ns is not None:
+        refined = replace(
+            refined,
+            bare_seconds=record.bare_ns / 1e9,
+            zccache_vs_bare_ratio=round(record.bare_ns / zccache_ns, 3),
+        )
+    if record.sccache_ns is not None:
+        refined = replace(
+            refined,
+            sccache_seconds=record.sccache_ns / 1e9,
+            zccache_vs_sccache_ratio=round(record.sccache_ns / zccache_ns, 3),
+        )
+    return refined
+
+
+def apply_metric_precision(rows: list[TableRow], text: str) -> list[TableRow]:
     """Replace display-rounded timings of budget-gated warm rows with the ns record.
 
     The benchmark table prints durations as `{:.3}s`, i.e. whole milliseconds,
@@ -22,36 +83,13 @@ def apply_metric_precision(
     recompute the ratios from them. Rows without a usable record keep their
     table values for compatibility with older benchmark binaries.
     """
-    records: dict[tuple[str, str], dict[str, Any]] = {}
-    for line in text.splitlines():
-        _, marker, encoded = line.partition(benchmark_metrics.RECORD_PREFIX)
-        if not marker:
-            continue
-        try:
-            record = json.loads(encoded)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(record, dict) and record.get("mode") == "warm":
-            records[(str(record.get("benchmark")), str(record.get("scenario")))] = record
-    for row in rows:
-        key = (str(row.get("benchmark")), str(row.get("scenario")))
-        record = records.get(key)
-        if (
-            record is None
-            or row.get("mode") != "warm"
-            or perf_floor.warm_hit_budget_seconds(*key) is None
-        ):
-            continue
-        zccache_ns = record.get("zccache_duration_ns")
-        if not isinstance(zccache_ns, int) or isinstance(zccache_ns, bool) or zccache_ns <= 0:
-            continue
-        row["zccache_seconds"] = zccache_ns / 1e9
-        for label, ns_field, seconds_field, ratio_field in (
-            ("bare", "bare_duration_ns", "bare_seconds", "zccache_vs_bare_ratio"),
-            ("sccache", "sccache_duration_ns", "sccache_seconds", "zccache_vs_sccache_ratio"),
-        ):
-            baseline_ns = record.get(ns_field)
-            if isinstance(baseline_ns, int) and not isinstance(baseline_ns, bool) and baseline_ns > 0:
-                row[seconds_field] = baseline_ns / 1e9
-                row[ratio_field] = round(baseline_ns / zccache_ns, 3)
-    return rows
+    # The last record of a row wins.
+    records = {
+        record.row: record
+        for line in text.splitlines()
+        if (record := parse_warm_record(line)) is not None
+    }
+    return [
+        _refined(row, records.get(perf_floor.RowKey(row.benchmark, row.scenario)))
+        for row in rows
+    ]

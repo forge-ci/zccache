@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 
 from ci import benchmark_stats, perf_floor, perf_guard, perf_precision
+from ci.perf_floor import CheckKey, RowKey
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -138,7 +139,9 @@ def _fmt_ratio(baseline_ns: int, ns: int) -> str:
     return f"**{ratio:.0f}x faster**" if ratio >= 10 else f"**{ratio:.1f}x faster**"
 
 
-def _log(kind: str, bare_ns: int, sccache_ns: int, zccache_ns: int, *, metric=True) -> str:
+def _log(
+    kind: str, bare_ns: int, sccache_ns: int, zccache_ns: int, *, metric=True
+) -> str:
     cfg = KINDS[kind]
     label = cfg["bare_label"]
     text = f"""
@@ -171,7 +174,9 @@ def _statuses(kind: str, log: str, *, ratchet: bool = True):
         require_coverage=False,
         apply_warm_ratchet=ratchet,
     )
-    return {s.baseline: s for s in report.statuses if s.scenario == cfg["scenario"]}
+    return {
+        s.baseline.value: s for s in report.statuses if s.scenario == cfg["scenario"]
+    }
 
 
 def _sample_id(sample) -> str:
@@ -223,7 +228,9 @@ def test_reported_failure_run_now_passes_end_to_end() -> None:
     for kind in ("archive", "rsp"):
         sample = next(s for s in KINDS[kind]["samples"] if s[:2] == (36735417112, 1))
         _run, _att, bare, sccache, zccache = sample
-        for baseline, status in _statuses(kind, _log(kind, bare, sccache, zccache)).items():
+        for baseline, status in _statuses(
+            kind, _log(kind, bare, sccache, zccache)
+        ).items():
             assert status.passed, (kind, baseline)
 
 
@@ -240,7 +247,9 @@ def test_table_only_fallback_passes_the_observed_band() -> None:
 
 
 @pytest.mark.parametrize(("kind", "sample"), _sample_params(KINDS))
-def test_injected_1ms_per_hit_regression_fails_every_changed_row(kind: str, sample) -> None:
+def test_injected_1ms_per_hit_regression_fails_every_changed_row(
+    kind: str, sample
+) -> None:
     bare, sccache, zccache = _regress(kind, sample)
     statuses = _statuses(kind, _log(kind, bare, sccache, zccache))
     assert set(statuses) == {"bare", "sccache"}
@@ -248,13 +257,17 @@ def test_injected_1ms_per_hit_regression_fails_every_changed_row(kind: str, samp
 
 
 @pytest.mark.parametrize(("kind", "sample"), _sample_params(BUDGET_KINDS))
-def test_injected_regression_fails_in_the_table_only_fallback(kind: str, sample) -> None:
+def test_injected_regression_fails_in_the_table_only_fallback(
+    kind: str, sample
+) -> None:
     bare, sccache, zccache = _regress(kind, sample)
     log = _log(kind, bare, sccache, zccache, metric=False)
     assert not any(s.passed for s in _statuses(kind, log).values())
 
 
-def test_regression_would_have_slipped_through_a_ratio_floor_on_a_slow_baseline() -> None:
+def test_regression_would_have_slipped_through_a_ratio_floor_on_a_slow_baseline() -> (
+    None
+):
     # Why a ratio is the wrong statistic here: +1 ms on a 62 ms baseline is
     # still ~40x, and a 0.9 ms hit against the same baseline is ~69x. Both are
     # far above the old floors' noise band, so only the hit time separates them.
@@ -267,7 +280,12 @@ def test_regression_would_have_slipped_through_a_ratio_floor_on_a_slow_baseline(
 
 
 def test_budget_boundary_uses_the_nanosecond_record() -> None:
-    budget_ns = round(perf_floor.WARM_HIT_BUDGET_SECONDS[("cpp-driver-link", "Driver link, Warm")] * 1e9)
+    budget_ns = round(
+        perf_floor.WARM_HIT_BUDGET_SECONDS[
+            RowKey("cpp-driver-link", "Driver link, Warm")
+        ]
+        * 1e9
+    )
     inside = _statuses("driver", _log("driver", 60_000_000, 64_000_000, budget_ns))
     outside = _statuses("driver", _log("driver", 60_000_000, 64_000_000, budget_ns + 1))
     assert all(s.passed for s in inside.values())
@@ -289,8 +307,8 @@ def test_budget_headroom_over_the_observed_max_and_below_the_1768_regression() -
 
 def test_budget_rows_have_no_ratio_floor_and_every_other_row_keeps_one() -> None:
     budget_rows = {
-        (benchmark, scenario, baseline)
-        for benchmark, scenario in perf_floor.WARM_HIT_BUDGET_SECONDS
+        CheckKey(row.benchmark, row.scenario, baseline)
+        for row in perf_floor.WARM_HIT_BUDGET_SECONDS
         for baseline in ("bare", "sccache")
     }
     assert budget_rows.isdisjoint(perf_floor.WARM_RATIO_FLOORS)
@@ -298,7 +316,9 @@ def test_budget_rows_have_no_ratio_floor_and_every_other_row_keeps_one() -> None
 
 
 def test_budget_only_applies_under_the_warm_ratchet() -> None:
-    statuses = _statuses("archive", _log("archive", 38_000_000, 37_000_000, 5_000_000), ratchet=False)
+    statuses = _statuses(
+        "archive", _log("archive", 38_000_000, 37_000_000, 5_000_000), ratchet=False
+    )
     assert all(s.hit_budget_seconds is None for s in statuses.values())
 
 
@@ -313,8 +333,10 @@ def test_failure_message_names_the_budget_and_the_overshoot() -> None:
     message = perf_guard.format_final_status(report)
     assert "expected zccache hit <= 0.9ms" in message
     assert "actual 1.3ms" in message
-    payload = perf_guard.format_report_json(report, 1.5, 1.5)
-    assert {s["hit_budget_seconds"] for s in payload["statuses"] if s["mode"] == "warm"} == {0.0009}
+    payload = json.loads(perf_guard.format_report_json(report, 1.5, 1.5))
+    assert {
+        s["hit_budget_seconds"] for s in payload["statuses"] if s["mode"] == "warm"
+    } == {0.0009}
 
 
 def test_metric_precision_leaves_ratio_gated_rows_alone() -> None:
@@ -322,15 +344,17 @@ def test_metric_precision_leaves_ratio_gated_rows_alone() -> None:
     parsed = benchmark_stats.parse_benchmark_log(log)
     assert perf_precision.apply_metric_precision(parsed, log) == parsed
     (row,) = parsed
-    assert row["zccache_seconds"] == 0.011  # the table's whole-millisecond value
+    assert row.zccache_seconds == 0.011  # the table's whole-millisecond value
 
 
 def test_metric_precision_ignores_malformed_records() -> None:
     log = _log("archive", 38_000_000, 37_000_000, 330_000, metric=False)
     log += "ZCCACHE_BENCH_METRIC_V1 {not json\n"
     log += 'ZCCACHE_BENCH_METRIC_V1 {"benchmark":"c-static-library-link","scenario":"Static archive, Warm","mode":"warm","zccache_duration_ns":true}\n'
-    rows = perf_precision.apply_metric_precision(benchmark_stats.parse_benchmark_log(log), log)
-    assert rows[0]["zccache_seconds"] != 1e-9
+    rows = perf_precision.apply_metric_precision(
+        benchmark_stats.parse_benchmark_log(log), log
+    )
+    assert rows[0].zccache_seconds != 1e-9
 
 
 # --- floors that stay ratios are derived from the samples, not picked
@@ -340,7 +364,7 @@ def _guard_visible_best_ratios(kind: str, field: str) -> list[float]:
     best: dict[int, float] = {}
     for run, _att, bare, sccache, zccache in KINDS[kind]["samples"]:
         (row,) = perf_guard.parse_attempt_log(_log(kind, bare, sccache, zccache))
-        best[run] = max(best.get(run, 0.0), row[field])
+        best[run] = max(best.get(run, 0.0), getattr(row, field))
     return list(best.values())
 
 
@@ -348,19 +372,26 @@ def _guard_visible_best_ratios(kind: str, field: str) -> list[float]:
     ("baseline", "field"),
     [("bare", "zccache_vs_bare_ratio"), ("sccache", "zccache_vs_sccache_ratio")],
 )
-def test_rsp_multi_file_floor_is_min_per_run_best_over_1_2(baseline: str, field: str) -> None:
+def test_rsp_multi_file_floor_is_min_per_run_best_over_1_2(
+    baseline: str, field: str
+) -> None:
     # The #1805 rule (`min / 1.2`), over the per-run best of the attempts (the
     # statistic the gate passes on), across both hosted runner classes.
     best = _guard_visible_best_ratios("rsp", field)
     assert len(best) == 15
-    floor = perf_floor.warm_ratio_floor("cpp-response-file", "Multi-file RSP, Warm", baseline)
+    floor = perf_floor.warm_ratio_floor(
+        "cpp-response-file", "Multi-file RSP, Warm", baseline
+    )
     assert floor == pytest.approx(min(best) / 1.2, abs=0.05)
 
 
 def test_provenance_record_matches_the_samples() -> None:
-    history = json.loads((ROOT / "ci" / "perf_threshold_history.json").read_text("utf-8"))
+    history = json.loads(
+        (ROOT / "ci" / "perf_threshold_history.json").read_text("utf-8")
+    )
     (record,) = [
-        e for e in history
+        e
+        for e in history
         if e.get("kind") == "warm-floor-provenance" and e.get("issue") == 1807
     ]
     assert record["issue"] == 1807

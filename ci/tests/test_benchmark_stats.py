@@ -1,10 +1,21 @@
 import json
 import re
+from dataclasses import replace
 
 import pytest
 
-from ci import benchmark_stats
-
+from ci import benchmark_metrics, benchmark_stats
+from ci.benchmark_records import (
+    BenchmarkMetadata,
+    Mode,
+    RunnerMetadata,
+    ScaleReference,
+    ScaleSource,
+    Series,
+    SeriesSeconds,
+    TableRow,
+    VersionsMetadata,
+)
 
 SAMPLE_LOG = """
 ## C Benchmark: 50 .c files, 5 warm trials
@@ -93,26 +104,74 @@ SAMPLE_LOG = """
 """
 
 
-def sample_payload():
-    rows = benchmark_stats.parse_benchmark_log(SAMPLE_LOG)
-    return benchmark_stats.build_payload(
-        rows,
-        {
-            "generated_at": "2026-05-13T00:00:00+00:00",
-            "repository": "zackees/zccache",
-            "git_sha": "abcdef1234567890",
-            "git_ref": "main",
-            "run_url": "https://example.invalid/run",
-            "runner": {"platform": "test", "os": "test", "arch": "x64", "cpu_count": 1},
-            "versions": {"soldr": None, "rustc": None, "clang": None, "sccache": None},
-            "benchmark_command": "soldr --no-cache cargo test ...",
-            "pages_url": "https://zackees.github.io/zccache/",
-            "raw_image_base_url": benchmark_stats.DEFAULT_RAW_IMAGE_BASE_URL,
-            "raw_image_urls": {
+def published(row: TableRow) -> benchmark_metrics.BenchmarkResult:
+    """The publisher row for a parsed table row (missing durations become 0)."""
+
+    def ns(seconds: float | None) -> int:
+        return round((seconds or 0) * 1_000_000_000)
+
+    return benchmark_metrics.BenchmarkResult(
+        benchmark=row.benchmark,
+        benchmark_label=row.benchmark_label,
+        language=row.language,
+        # Markdown tables carry no scenario id; charts fall back to the name.
+        scenario_id="",
+        scenario=row.scenario,
+        mode=row.mode,
+        methodology="fixture",
+        test_name="fixture",
+        trial_count=1,
+        bare_label=row.bare_label,
+        bare_duration_ns=ns(row.bare_seconds),
+        sccache_duration_ns=ns(row.sccache_seconds),
+        zccache_duration_ns=ns(row.zccache_seconds),
+        bare_seconds=row.bare_seconds or 0.0,
+        sccache_seconds=row.sccache_seconds,
+        zccache_seconds=row.zccache_seconds or 0.0,
+        bare_cache_bytes=row.bare_cache_bytes,
+        sccache_cache_bytes=row.sccache_cache_bytes,
+        zccache_cache_bytes=row.zccache_cache_bytes,
+        cache_bytes_reported=row.cache_bytes_reported,
+        sccache_evidence=benchmark_metrics.SccacheEvidence(
+            status=benchmark_metrics.SccacheStatus.UNVERIFIED,
+            hits=None,
+            misses=None,
+            non_cacheable=None,
+            cache_location=None,
+        ),
+        zccache_vs_sccache_ratio=row.zccache_vs_sccache_ratio,
+        zccache_vs_bare_ratio=row.zccache_vs_bare_ratio or 0.0,
+        vs_sccache_text=row.vs_sccache_text,
+        vs_bare_text=row.vs_bare_text,
+    )
+
+
+def sample_results() -> list[benchmark_metrics.BenchmarkResult]:
+    return [published(row) for row in benchmark_stats.parse_benchmark_log(SAMPLE_LOG)]
+
+
+def sample_report(
+    results: list[benchmark_metrics.BenchmarkResult] | None = None,
+) -> benchmark_metrics.BenchmarkReport:
+    return benchmark_metrics.make_report(
+        sample_results() if results is None else results,
+        BenchmarkMetadata(
+            generated_at="2026-05-13T00:00:00+00:00",
+            repository="zackees/zccache",
+            git_sha="abcdef1234567890",
+            git_ref="main",
+            run_url="https://example.invalid/run",
+            runner=RunnerMetadata(platform="test", os="test", arch="x64", cpu_count=1),
+            versions=VersionsMetadata(soldr=None, rustc=None, clang=None, sccache=None),
+            benchmark_command="soldr --no-cache cargo test ...",
+            pages_url="https://zackees.github.io/zccache/",
+            materialization_mode=None,
+            raw_image_base_url=benchmark_stats.DEFAULT_RAW_IMAGE_BASE_URL,
+            raw_image_urls={
                 language: f"{benchmark_stats.DEFAULT_RAW_IMAGE_BASE_URL}/{image_file}"
                 for language, image_file in benchmark_stats.LANGUAGE_IMAGE_FILES.items()
             },
-        },
+        ),
     )
 
 
@@ -139,7 +198,7 @@ def test_parse_benchmark_log_extracts_all_tables():
     rows = benchmark_stats.parse_benchmark_log(SAMPLE_LOG)
 
     assert len(rows) == 24
-    assert {row["benchmark"] for row in rows} == {
+    assert {row.benchmark for row in rows} == {
         "c-inline",
         "c-static-library-link",
         "cpp-driver-link",
@@ -154,65 +213,70 @@ def test_parse_benchmark_log_extracts_all_tables():
         "rust-sibling-remap",
     }
 
-    c_warm = [row for row in rows if row["benchmark"] == "c-inline" and row["mode"] == "warm"][0]
-    assert c_warm["language"] == "c"
-    assert c_warm["zccache_vs_bare_ratio"] == 60.0
+    c_warm = [
+        row for row in rows if row.benchmark == "c-inline" and row.mode == Mode.WARM
+    ][0]
+    assert c_warm.language == "c"
+    assert c_warm.zccache_vs_bare_ratio == 60.0
 
-    c_link = [row for row in rows if row["benchmark"] == "c-static-library-link"]
-    assert [row["mode"] for row in c_link] == ["cold", "warm"]
-    assert c_link[1]["bare_label"] == "Bare ar"
-    assert c_link[1]["zccache_seconds"] == 0.04
+    c_link = [row for row in rows if row.benchmark == "c-static-library-link"]
+    assert [row.mode for row in c_link] == [Mode.COLD, Mode.WARM]
+    assert c_link[1].bare_label == "Bare ar"
+    assert c_link[1].zccache_seconds == 0.04
 
-    rust_warm = [row for row in rows if row["scenario"] == "Build, Warm"][0]
-    assert rust_warm["language"] == "rust"
-    assert rust_warm["zccache_seconds"] == 0.123
-    assert rust_warm["zccache_vs_sccache_ratio"] == 66.959
+    rust_warm = [row for row in rows if row.scenario == "Build, Warm"][0]
+    assert rust_warm.language == "rust"
+    assert rust_warm.zccache_seconds == 0.123
+    assert rust_warm.zccache_vs_sccache_ratio == 66.959
 
-    cpp_remaps = [row for row in rows if row["benchmark"] == "cpp-sibling-remap"]
-    assert [row["scenario"] for row in cpp_remaps] == [
+    cpp_remaps = [row for row in rows if row.benchmark == "cpp-sibling-remap"]
+    assert [row.scenario for row in cpp_remaps] == [
         "Sibling-workspace no __FILE__, Warm",
         "Sibling-workspace with __FILE__, Warm",
     ]
-    assert all(row["mode"] == "warm" for row in cpp_remaps)
-    assert all(row["language"] == "c++" for row in cpp_remaps)
-    assert [row["zccache_vs_sccache_ratio"] for row in cpp_remaps] == [1.0, 30.808]
+    assert all(row.mode == Mode.WARM for row in cpp_remaps)
+    assert all(row.language == "c++" for row in cpp_remaps)
+    assert [row.zccache_vs_sccache_ratio for row in cpp_remaps] == [1.0, 30.808]
 
-    cpp_link = [row for row in rows if row["benchmark"] == "cpp-driver-link"]
-    assert [row["scenario"] for row in cpp_link] == ["Driver link, Cold", "Driver link, Warm"]
-    assert cpp_link[1]["bare_label"] == "Bare clang++"
-
-    rust_remap = [row for row in rows if row["benchmark"] == "rust-sibling-remap"][0]
-    assert rust_remap["mode"] == "warm"
-    assert rust_remap["language"] == "rust"
-    assert rust_remap["zccache_seconds"] == 0.127
-
-    em_warm = [row for row in rows if row["benchmark"] == "emscripten" and row["mode"] == "warm"][
-        0
+    cpp_link = [row for row in rows if row.benchmark == "cpp-driver-link"]
+    assert [row.scenario for row in cpp_link] == [
+        "Driver link, Cold",
+        "Driver link, Warm",
     ]
-    assert em_warm["language"] == "emscripten"
-    assert em_warm["bare_label"] == "Bare em++"
-    assert em_warm["zccache_seconds"] == 0.061
+    assert cpp_link[1].bare_label == "Bare clang++"
 
-    em_remap = [row for row in rows if row["benchmark"] == "emscripten-sibling-remap"][0]
-    assert em_remap["mode"] == "warm"
-    assert em_remap["language"] == "emscripten"
-    assert em_remap["zccache_seconds"] == 0.063
+    rust_remap = [row for row in rows if row.benchmark == "rust-sibling-remap"][0]
+    assert rust_remap.mode == Mode.WARM
+    assert rust_remap.language == "rust"
+    assert rust_remap.zccache_seconds == 0.127
 
-    em_link = [row for row in rows if row["benchmark"] == "emscripten-link"]
-    assert [row["scenario"] for row in em_link] == [
+    em_warm = [
+        row for row in rows if row.benchmark == "emscripten" and row.mode == Mode.WARM
+    ][0]
+    assert em_warm.language == "emscripten"
+    assert em_warm.bare_label == "Bare em++"
+    assert em_warm.zccache_seconds == 0.061
+
+    em_remap = [row for row in rows if row.benchmark == "emscripten-sibling-remap"][0]
+    assert em_remap.mode == Mode.WARM
+    assert em_remap.language == "emscripten"
+    assert em_remap.zccache_seconds == 0.063
+
+    em_link = [row for row in rows if row.benchmark == "emscripten-link"]
+    assert [row.scenario for row in em_link] == [
         "HTML link, Cold",
         "HTML link, Warm",
         "Wasm link, Cold",
         "Wasm link, Warm",
     ]
 
-    rust_link = [row for row in rows if row["benchmark"] == "rust-workspace-link"]
-    assert [row["mode"] for row in rust_link] == ["cold", "warm"]
-    assert rust_link[1]["scenario"] == "Workspace staticlib link, Warm"
-    assert all(isinstance(row["bare_cache_bytes"], int) for row in rows)
-    assert all(isinstance(row["sccache_cache_bytes"], int) for row in rows)
-    assert all(isinstance(row["zccache_cache_bytes"], int) for row in rows)
-    assert all(row["cache_bytes_reported"] is False for row in rows)
+    rust_link = [row for row in rows if row.benchmark == "rust-workspace-link"]
+    assert [row.mode for row in rust_link] == [Mode.COLD, Mode.WARM]
+    assert rust_link[1].scenario == "Workspace staticlib link, Warm"
+    assert all(isinstance(row.bare_cache_bytes, int) for row in rows)
+    assert all(isinstance(row.sccache_cache_bytes, int) for row in rows)
+    assert all(isinstance(row.zccache_cache_bytes, int) for row in rows)
+    assert all(row.cache_bytes_reported is False for row in rows)
 
 
 def test_parse_benchmark_log_extracts_cache_bytes_from_new_table_shape():
@@ -226,24 +290,25 @@ def test_parse_benchmark_log_extracts_cache_bytes_from_new_table_shape():
 
     row = benchmark_stats.parse_benchmark_log(log)[0]
 
-    assert row["bare_cache_bytes"] == 0
-    assert row["sccache_cache_bytes"] == 12800
-    assert row["zccache_cache_bytes"] == 2 * 1024 * 1024
-    assert row["cache_bytes_reported"] is True
-    assert row["zccache_vs_sccache_ratio"] == 1.6
-    assert row["zccache_vs_bare_ratio"] == 1.5
+    assert row.bare_cache_bytes == 0
+    assert row.sccache_cache_bytes == 12800
+    assert row.zccache_cache_bytes == 2 * 1024 * 1024
+    assert row.cache_bytes_reported is True
+    assert row.zccache_vs_sccache_ratio == 1.6
+    assert row.zccache_vs_bare_ratio == 1.5
 
 
 def test_write_outputs_appends_history_with_cache_fields(tmp_path):
-    payload = sample_payload()
-    payload["results"][0]["sccache_cache_bytes"] = 123
-    payload["results"][0]["zccache_cache_bytes"] = 456
+    first, *rest = sample_results()
+    first = replace(first, sccache_cache_bytes=123, zccache_cache_bytes=456)
 
-    benchmark_stats.write_outputs(payload, tmp_path)
+    benchmark_stats.write_outputs(sample_report([first, *rest]), tmp_path)
 
     rows = [
         json.loads(line)
-        for line in (tmp_path / "history.jsonl").read_text(encoding="utf-8").splitlines()
+        for line in (tmp_path / "history.jsonl")
+        .read_text(encoding="utf-8")
+        .splitlines()
     ]
     assert len(rows) == 1
     assert rows[0]["sha"] == "abcdef1234567890"
@@ -285,7 +350,6 @@ def test_benchmark_env_enables_rust_miss_profile(tmp_path, monkeypatch):
 def test_benchmark_command_targets_existing_workspace_package():
     assert benchmark_stats.BENCHMARK_BASE_COMMAND == [
         "soldr",
-        "--no-cache",
         "cargo",
         "test",
         "--release",
@@ -348,9 +412,9 @@ def test_zero_duration_cells_are_invalid_not_inflated():
 
     row = benchmark_stats.parse_benchmark_log(log)[0]
 
-    assert row["zccache_seconds"] is None
-    assert row["zccache_vs_bare_ratio"] is None
-    assert row["zccache_vs_sccache_ratio"] is None
+    assert row.zccache_seconds is None
+    assert row.zccache_vs_bare_ratio is None
+    assert row.zccache_vs_sccache_ratio is None
     assert benchmark_stats._duration_seconds("0.0ms") is None
     assert benchmark_stats._duration_seconds("0.000s") is None
 
@@ -367,9 +431,9 @@ def test_warm_display_rounded_zero_duration_uses_reported_ratios():
     row = benchmark_stats.parse_benchmark_log(log)[0]
 
     expected_duration = round(((0.046 / 94.0) + (0.042 / 87.0)) / 2.0, 6)
-    assert row["zccache_seconds"] == pytest.approx(expected_duration)
-    assert row["zccache_vs_sccache_ratio"] == 94.0
-    assert row["zccache_vs_bare_ratio"] == 87.0
+    assert row.zccache_seconds == pytest.approx(expected_duration)
+    assert row.zccache_vs_sccache_ratio == 94.0
+    assert row.zccache_vs_bare_ratio == 87.0
 
 
 def test_absurd_warm_display_rounded_zero_stays_invalid():
@@ -383,13 +447,13 @@ def test_absurd_warm_display_rounded_zero_stays_invalid():
 
     row = benchmark_stats.parse_benchmark_log(log)[0]
 
-    assert row["zccache_seconds"] is None
-    assert row["zccache_vs_bare_ratio"] is None
-    assert row["zccache_vs_sccache_ratio"] is None
+    assert row.zccache_seconds is None
+    assert row.zccache_vs_bare_ratio is None
+    assert row.zccache_vs_sccache_ratio is None
 
 
 def test_group_results_by_language_returns_expected_buckets():
-    rows = benchmark_stats.parse_benchmark_log(SAMPLE_LOG)
+    rows = sample_results()
 
     groups = benchmark_stats.group_results_by_language(rows)
 
@@ -404,9 +468,7 @@ def test_group_results_by_language_returns_expected_buckets():
 
 
 def test_render_html_links_json_stats_and_language_images_only():
-    payload = sample_payload()
-
-    html = benchmark_stats.render_html(payload)
+    html = benchmark_stats.render_html(sample_report())
     jpg_references = re.findall(r'(?:href|src)="([^"]+\.jpg)"', html)
 
     assert 'href="latest.json"' in html
@@ -416,50 +478,27 @@ def test_render_html_links_json_stats_and_language_images_only():
 
 
 def test_image_rows_cover_c_cpp_and_rust_stats():
-    rows = benchmark_stats.parse_benchmark_log(SAMPLE_LOG)
-    image_rows = benchmark_stats.build_image_rows(rows)
+    image_rows = benchmark_stats.build_combined_image_rows(sample_results())
 
-    assert {row["language"] for row in image_rows} == {
-        "C",
-        "C++",
-        "Emscripten",
-        "Rust",
+    assert {row.language for row in image_rows} == {"c", "c++", "emscripten", "rust"}
+    headings = {(row.compact_label, row.compact_scenario) for row in image_rows}
+    assert headings >= {
+        ("inline args", "Single-file"),
+        ("response files", "Single-file RSP"),
+        ("rustc", "Build"),
+        ("static-library link", "Static archive"),
+        ("driver link", "Driver link"),
+        ("link", "Wasm link"),
+        ("workspace link", "Workspace staticlib link"),
     }
-    assert any("C inline args - Single-file, Warm" == row["scenario"] for row in image_rows)
-    assert any(
-        row["compact_label"] == "inline args"
-        and row["compact_scenario"] == "Single-file"
-        for row in image_rows
-    )
-    assert any(
-        "C++ response files - Single-file RSP, Cold" == row["scenario"]
-        for row in image_rows
-    )
-    assert any(
-        row["compact_label"] == "response files"
-        and row["compact_scenario"] == "Single-file RSP"
-        for row in image_rows
-    )
-    assert any("Rust rustc - Build, Warm" == row["scenario"] for row in image_rows)
-    assert any(
-        "C static-library link - Static archive, Warm" == row["scenario"]
-        for row in image_rows
-    )
-    assert any("C++ driver link - Driver link, Warm" == row["scenario"] for row in image_rows)
-    assert any("Emscripten link - Wasm link, Warm" == row["scenario"] for row in image_rows)
-    assert any(
-        "Rust workspace link - Workspace staticlib link, Warm" == row["scenario"]
-        for row in image_rows
-    )
 
 
 def test_write_outputs_creates_timestamped_benchmark_image(tmp_path):
     pytest.importorskip("PIL")
-    payload = sample_payload()
     stale_combined_image = tmp_path / "benchmark.jpg"
     stale_combined_image.write_text("stale", encoding="utf-8")
 
-    benchmark_stats.write_outputs(payload, tmp_path)
+    benchmark_stats.write_outputs(sample_report(), tmp_path)
 
     assert (tmp_path / "latest.json").is_file()
     assert (tmp_path / "index.html").is_file()
@@ -495,9 +534,8 @@ def test_render_language_jpg_draws_combined_cold_warm_overlay(tmp_path, monkeypa
 
     monkeypatch.setattr(ImageDraw.ImageDraw, "text", recording_text)
 
-    payload = sample_payload()
     out_path = tmp_path / "benchmark-cpp.jpg"
-    benchmark_stats.render_language_jpg(payload, "c++", out_path)
+    benchmark_stats.render_language_jpg(sample_report(), "c++", out_path)
 
     assert out_path.stat().st_size > 0
     joined = "\n".join(captured_text)
@@ -527,11 +565,10 @@ def test_warm_only_chart_does_not_invent_cold_labels(tmp_path, monkeypatch):
         return original_text(self, xy, value, *args, **kwargs)
 
     monkeypatch.setattr(ImageDraw.ImageDraw, "text", recording_text)
-    payload = sample_payload()
-    payload["results"] = [
-        row for row in payload["results"] if row["benchmark"] == "rust-sibling-remap"
-    ]
-    benchmark_stats.render_language_jpg(payload, "rust", tmp_path / "rust.jpg")
+    report = sample_report(
+        [row for row in sample_results() if row.benchmark == "rust-sibling-remap"]
+    )
+    benchmark_stats.render_language_jpg(report, "rust", tmp_path / "rust.jpg")
 
     assert "cold n/a" not in captured_text
     assert any(text.startswith("warm ") for text in captured_text)
@@ -550,14 +587,16 @@ def test_chart_retains_cold_and_warm_cache_snapshots(tmp_path, monkeypatch):
         return original_text(self, xy, value, *args, **kwargs)
 
     monkeypatch.setattr(ImageDraw.ImageDraw, "text", recording_text)
-    payload = sample_payload()
-    payload["results"] = [
-        row for row in payload["results"] if row["benchmark"] == "rust-workspace-link"
+    cold, warm = [
+        row for row in sample_results() if row.benchmark == "rust-workspace-link"
     ]
-    cold, warm = payload["results"]
-    cold["zccache_cache_bytes"] = 29_884_416
-    warm["zccache_cache_bytes"] = 24_431_821
-    benchmark_stats.render_language_jpg(payload, "rust", tmp_path / "rust.jpg")
+    report = sample_report(
+        [
+            replace(cold, zccache_cache_bytes=29_884_416),
+            replace(warm, zccache_cache_bytes=24_431_821),
+        ]
+    )
+    benchmark_stats.render_language_jpg(report, "rust", tmp_path / "rust.jpg")
 
     assert any("28.5 MiB" in text and "cold" in text for text in captured_text)
     assert any("23.3 MiB" in text and "warm" in text for text in captured_text)
@@ -579,15 +618,19 @@ def test_chart_value_labels_do_not_overlap(tmp_path, monkeypatch):
         return original_text(self, xy, value, *args, **kwargs)
 
     monkeypatch.setattr(ImageDraw.ImageDraw, "text", recording_text)
-    benchmark_stats.render_language_jpg(sample_payload(), "rust", tmp_path / "rust.jpg")
+    benchmark_stats.render_language_jpg(sample_report(), "rust", tmp_path / "rust.jpg")
     for index, (left_text, left) in enumerate(boxes):
         for right_text, right in boxes[index + 1 :]:
             if left[0] < right[2] and right[0] < left[2]:
                 gap = max(left[1] - right[3], right[1] - left[3])
-                assert gap >= 40, f"crowded labels: {left_text!r} and {right_text!r} ({gap}px)"
+                assert gap >= 40, (
+                    f"crowded labels: {left_text!r} and {right_text!r} ({gap}px)"
+                )
 
 
-def test_all_four_final_resolution_images_keep_text_inside_canvas(tmp_path, monkeypatch):
+def test_all_four_final_resolution_images_keep_text_inside_canvas(
+    tmp_path, monkeypatch
+):
     """#1754: layout golden for each language, including long and warm-only rows."""
     pytest.importorskip("PIL")
     from PIL import Image, ImageDraw
@@ -600,11 +643,11 @@ def test_all_four_final_resolution_images_keep_text_inside_canvas(tmp_path, monk
         return original_text(self, xy, value, *args, **kwargs)
 
     monkeypatch.setattr(ImageDraw.ImageDraw, "text", recording_text)
-    payload = sample_payload()
+    report = sample_report()
     for language, filename in benchmark_stats.LANGUAGE_IMAGE_FILES.items():
         text_boxes.clear()
         path = tmp_path / filename
-        benchmark_stats.render_language_jpg(payload, language, path)
+        benchmark_stats.render_language_jpg(report, language, path)
         with Image.open(path) as image:
             width, height = image.size
         assert width == 900
@@ -628,9 +671,7 @@ def test_strip_mode_suffix_handles_cold_warm_and_canonical_forms():
     # Mixed case still strips.
     assert f("Build, cold") == "Build"
     # Names that embed __FILE__ should keep their internals.
-    assert (
-        f("Sibling-workspace no __FILE__, Warm") == "Sibling-workspace no __FILE__"
-    )
+    assert f("Sibling-workspace no __FILE__, Warm") == "Sibling-workspace no __FILE__"
     # No marker -> unchanged.
     assert f("Already-canonical scenario") == "Already-canonical scenario"
     # Empty -> empty.
@@ -638,106 +679,111 @@ def test_strip_mode_suffix_handles_cold_warm_and_canonical_forms():
 
 
 def test_build_combined_image_rows_merges_cold_and_warm_into_one_entry():
-    rows = benchmark_stats.parse_benchmark_log(SAMPLE_LOG)
+    rows = sample_results()
     combined = benchmark_stats.build_combined_image_rows(rows)
 
-    by_key = {(c["benchmark"], c["scenario_root"]): c for c in combined}
+    by_key = {(c.benchmark, c.scenario_root): c for c in combined}
 
     # rustc Build merges its Cold and Warm rows into a single entry.
     rustc_build = by_key[("rust", "Build")]
-    assert rustc_build["cold"]["bare"] == 8.165
-    assert rustc_build["cold"]["sccache"] == 9.634
-    assert rustc_build["cold"]["zccache"] == 41.624
-    assert rustc_build["warm"]["bare"] == 7.018
-    assert rustc_build["warm"]["sccache"] == 8.236
-    assert rustc_build["warm"]["zccache"] == 0.123
+    assert rustc_build.cold.bare == 8.165
+    assert rustc_build.cold.sccache == 9.634
+    assert rustc_build.cold.zccache == 41.624
+    assert rustc_build.warm.bare == 7.018
+    assert rustc_build.warm.sccache == 8.236
+    assert rustc_build.warm.zccache == 0.123
     # Warm-only scenario should have None for all cold series.
     sibling = by_key[("rust-sibling-remap", "Sibling-workspace")]
-    assert set(sibling["cold"].values()) == {None}
-    assert sibling["warm"]["zccache"] == 0.127
+    assert sibling.cold == SeriesSeconds()
+    assert sibling.warm.zccache == 0.127
     # bare_label propagates so the per-row label renders the actual compiler.
-    assert rustc_build["bare_label"] == "Bare rustc"
+    assert rustc_build.bare_label == "Bare rustc"
     # No duplicate keys per (benchmark, scenario root).
-    keys = [(c["benchmark"], c["scenario_root"]) for c in combined]
+    keys = [(c.benchmark, c.scenario_root) for c in combined]
     assert len(keys) == len(set(keys))
 
 
 def test_normalization_reference_prefers_cold_max_then_warm_then_fallback():
-    combined = {
-        "cold": {"bare": 2.0, "sccache": 3.0, "zccache": 1.0},
-        "warm": {"bare": 0.5, "sccache": 0.4, "zccache": 0.01},
-    }
-    assert benchmark_stats._normalization_reference(combined) == (3.0, "cold")
+    reference = benchmark_stats._normalization_reference
+    assert reference(
+        SeriesSeconds(bare=2.0, sccache=3.0, zccache=1.0),
+        SeriesSeconds(bare=0.5, sccache=0.4, zccache=0.01),
+    ) == ScaleReference(3.0, ScaleSource.COLD)
 
-    warm_only = {
-        "cold": {"bare": None, "sccache": None, "zccache": None},
-        "warm": {"bare": 1.0, "sccache": 1.5, "zccache": 0.05},
-    }
-    assert benchmark_stats._normalization_reference(warm_only) == (1.5, "warm")
+    assert reference(
+        SeriesSeconds(), SeriesSeconds(bare=1.0, sccache=1.5, zccache=0.05)
+    ) == ScaleReference(1.5, ScaleSource.WARM)
 
-    empty = {
-        "cold": {"bare": None, "sccache": None, "zccache": None},
-        "warm": {"bare": None, "sccache": None, "zccache": None},
-    }
-    assert benchmark_stats._normalization_reference(empty) == (1.0, "none")
+    assert reference(SeriesSeconds(), SeriesSeconds()) == ScaleReference(
+        1.0, ScaleSource.NONE
+    )
 
     # Zero/negative cold values are filtered out, not used as a divisor.
-    only_zero_cold = {
-        "cold": {"bare": 0.0, "sccache": -1.0, "zccache": None},
-        "warm": {"bare": 0.5, "sccache": None, "zccache": None},
-    }
-    assert benchmark_stats._normalization_reference(only_zero_cold) == (0.5, "warm")
+    assert reference(
+        SeriesSeconds(bare=0.0, sccache=-1.0), SeriesSeconds(bare=0.5)
+    ) == ScaleReference(0.5, ScaleSource.WARM)
+
+
+def test_scale_note_names_the_mode_behind_the_100_percent_mark():
+    note = benchmark_stats._scale_note
+    assert note(ScaleReference(3.0, ScaleSource.COLD)) == "100% = cold max 3.000s"
+    assert (
+        note(ScaleReference(1.5, ScaleSource.WARM))
+        == "100% = warm max 1.500s (no cold data)"
+    )
+    assert note(ScaleReference(1.0, ScaleSource.NONE)) == "no data"
 
 
 def test_warm_violations_flags_cache_regression_beyond_margin():
-    combined = {
-        "cold": {"bare": 1.000, "sccache": 1.000, "zccache": 1.000},
+    flags = benchmark_stats._warm_violations(
+        SeriesSeconds(bare=1.000, sccache=1.000, zccache=1.000),
         # bare: under 10% slower -> NOT flagged (noise floor).
         # sccache: 50% slower -> flagged.
         # zccache: faster -> NOT flagged.
-        "warm": {"bare": 1.050, "sccache": 1.500, "zccache": 0.050},
-    }
-    flags = benchmark_stats._warm_violations(combined)
-    assert "sccache" in flags
-    assert "bare" not in flags
-    assert "zccache" not in flags
-    assert "1.500s" in flags["sccache"]
-    assert "1.000s" in flags["sccache"]
+        SeriesSeconds(bare=1.050, sccache=1.500, zccache=0.050),
+    )
+    assert flags == {Series.SCCACHE: "warm 1.500s > cold 1.000s"}
 
 
 def test_warm_violations_skips_missing_or_zero_values():
-    combined = {
-        "cold": {"bare": None, "sccache": 1.0, "zccache": 1.0},
-        "warm": {"bare": 5.0, "sccache": None, "zccache": 0.0},
-    }
     # No pair has both cold > 0 and warm > 0, so no violations.
-    assert benchmark_stats._warm_violations(combined) == {}
+    assert (
+        benchmark_stats._warm_violations(
+            SeriesSeconds(sccache=1.0, zccache=1.0),
+            SeriesSeconds(bare=5.0, zccache=0.0),
+        )
+        == {}
+    )
 
 
 def test_render_language_jpg_survives_pathological_inputs(tmp_path):
     """A scenario row missing every duration must still draw without crashing."""
     pytest.importorskip("PIL")
 
-    payload = sample_payload()
-    payload["results"].append(
-        {
-            "benchmark": "c-degenerate",
-            "benchmark_label": "C degenerate",
-            "language": "c",
-            "scenario": "All-missing, Warm",
-            "mode": "warm",
-            "bare_label": "Bare clang",
-            "bare_seconds": None,
-            "sccache_seconds": None,
-            "zccache_seconds": None,
-            "zccache_vs_sccache_ratio": None,
-            "zccache_vs_bare_ratio": None,
-            "vs_sccache_text": "n/a",
-            "vs_bare_text": "n/a",
-        }
+    degenerate = published(
+        TableRow(
+            benchmark="c-degenerate",
+            benchmark_label="C degenerate",
+            language="c",
+            scenario="All-missing, Warm",
+            mode=Mode.WARM,
+            bare_label="Bare clang",
+            bare_seconds=None,
+            sccache_seconds=None,
+            zccache_seconds=None,
+            bare_cache_bytes=0,
+            sccache_cache_bytes=0,
+            zccache_cache_bytes=0,
+            cache_bytes_reported=False,
+            zccache_vs_sccache_ratio=None,
+            zccache_vs_bare_ratio=None,
+            vs_sccache_text="n/a",
+            vs_bare_text="n/a",
+        )
     )
+    report = sample_report([*sample_results(), degenerate])
     out_path = tmp_path / "benchmark-c.jpg"
-    benchmark_stats.render_language_jpg(payload, "c", out_path)
+    benchmark_stats.render_language_jpg(report, "c", out_path)
     assert out_path.stat().st_size > 0
 
 
@@ -745,11 +791,10 @@ def test_render_language_jpg_handles_no_data_for_language(tmp_path):
     """Empty language slice draws the placeholder, not a crash."""
     pytest.importorskip("PIL")
 
-    payload = sample_payload()
-    payload["results"] = [row for row in payload["results"] if row["language"] != "c"]
+    report = sample_report([row for row in sample_results() if row.language != "c"])
 
     out_path = tmp_path / "benchmark-c-empty.jpg"
-    benchmark_stats.render_language_jpg(payload, "c", out_path)
+    benchmark_stats.render_language_jpg(report, "c", out_path)
     assert out_path.stat().st_size > 0
 
 
@@ -777,23 +822,18 @@ def test_ratio_tone_and_color_classify_faster_slower_and_neutral():
     assert benchmark_stats.ratio_color(None) == benchmark_stats.RATIO_COLORS["neutral"]
 
 
-def test_percent_delta_format_covers_faster_slower_and_missing():
-    assert benchmark_stats._format_percent_delta(1.25) == "25.0% faster"
-    assert benchmark_stats._format_percent_delta(0.8) == "25.0% slower"
-    assert benchmark_stats._format_percent_delta(1.0) == "0.0%"
-    assert benchmark_stats._format_percent_delta(None) == "n/a"
-
-
-def test_benchmarks_run_and_publish_an_explicit_materialization_chain(tmp_path, monkeypatch):
+def test_benchmarks_run_and_publish_an_explicit_materialization_chain(
+    tmp_path, monkeypatch
+):
     # #1792: the published numbers name the delivery chain they measured.
     env = benchmark_stats.benchmark_env(tmp_path)
     assert env["ZCCACHE_MODE"] == "REFLINK_OR_LINK_OR_COPY"
     assert benchmark_stats.BENCHMARK_MATERIALIZATION_MODE == "REFLINK_OR_LINK_OR_COPY"
     label = benchmark_stats.materialization_label(
-        {"materialization_mode": benchmark_stats.BENCHMARK_MATERIALIZATION_MODE}
+        benchmark_stats.PUBLISHED_MATERIALIZATION
     )
     assert label == "ZCCACHE_MODE=REFLINK_OR_LINK_OR_COPY"
-    assert "pre-#1792" in benchmark_stats.materialization_label({})
+    assert "pre-#1792" in benchmark_stats.materialization_label(None)
 
 
 def test_perf_guard_gates_the_same_materialization_chain(tmp_path):

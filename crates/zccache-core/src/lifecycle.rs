@@ -114,7 +114,7 @@
 //! authoritative `reason` / `cause` strings the schema commits to.
 
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::NormalizedPath;
@@ -414,6 +414,32 @@ pub const CAUSE_REPLACED_BY_OTHER_VERSION: &str = "replaced-by-other-version";
 /// Outbound version is left unset by default — the CLI doesn't know
 /// the killed daemon's version, but the operator can correlate
 /// `outbound_pid` against the matching `spawn` line a few rows up.
+#[derive(serde::Serialize)]
+struct DaemonDiedEvent<'a> {
+    endpoint: &'a str,
+    reason: &'static str,
+    replaced_by_pid: u32,
+    replaced_by_version: &'a str,
+    client_pid: u32,
+}
+
+#[derive(serde::Serialize)]
+struct PipeHandoverEvent<'a> {
+    endpoint: &'a str,
+    inbound_pid: u32,
+    inbound_version: &'a str,
+    outbound_pid: u32,
+    reason: &'static str,
+    client_pid: u32,
+}
+
+/// Typed client identity metadata attached to lifecycle events (#755).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ClientMeta {
+    pub client_version: String,
+    pub client_binary_path: String,
+}
+
 pub fn emit_takeover_lifecycle_events(
     killed_pid: u32,
     new_pid: u32,
@@ -425,35 +451,48 @@ pub fn emit_takeover_lifecycle_events(
     // so the row reads as the outgoing daemon's record, not the
     // CLI's. The writer's own PID is still observable via
     // `client_pid` (see the `client_meta` field below).
-    write_event(
+    write_typed_event_with_pid(
         EVENT_DAEMON_DIED,
-        serde_json::json!({
-            "pid": killed_pid,
-            "endpoint": endpoint,
-            "reason": REASON_TAKEOVER,
-            "replaced_by_pid": new_pid,
-            "replaced_by_version": new_version,
+        killed_pid,
+        &DaemonDiedEvent {
+            endpoint,
+            reason: REASON_TAKEOVER,
+            replaced_by_pid: new_pid,
+            replaced_by_version: new_version,
             // Surface who actually wrote this row so operators can
             // distinguish "daemon self-reported death" from
             // "CLI inferred death" without inspecting source.
-            "client_pid": std::process::id(),
-        }),
+            client_pid: std::process::id(),
+        },
     );
     // Incoming daemon's pipe takeover. Same emitter, but the envelope
     // PID is overridden to the incoming daemon's PID so a grep on
     // `pid == new_pid` picks up the matching spawn + handover pair.
-    write_event(
+    write_typed_event_with_pid(
         EVENT_PIPE_HANDOVER,
-        serde_json::json!({
-            "pid": new_pid,
-            "endpoint": endpoint,
-            "inbound_pid": new_pid,
-            "inbound_version": new_version,
-            "outbound_pid": killed_pid,
-            "reason": REASON_PREVIOUS_DIED,
-            "client_pid": std::process::id(),
-        }),
+        new_pid,
+        &PipeHandoverEvent {
+            endpoint,
+            inbound_pid: new_pid,
+            inbound_version: new_version,
+            outbound_pid: killed_pid,
+            reason: REASON_PREVIOUS_DIED,
+            client_pid: std::process::id(),
+        },
     );
+}
+
+/// Typed `{client_version, client_binary_path}` for the binary writing an event.
+#[must_use]
+pub fn client_meta_typed(client_version: &str) -> ClientMeta {
+    let binary_path = NormalizedPath::current_image()
+        .ok()
+        .and_then(|p| p.to_str().map(str::to_string))
+        .unwrap_or_else(|| "<unknown>".to_string());
+    ClientMeta {
+        client_version: client_version.to_string(),
+        client_binary_path: binary_path,
+    }
 }
 
 /// `{client_version, client_binary_path}` — the zccache binary that
@@ -470,14 +509,7 @@ pub fn emit_takeover_lifecycle_events(
 /// back to `"<unknown>"` so the field is always present.
 #[must_use]
 pub fn client_meta(client_version: &str) -> serde_json::Value {
-    let binary_path = kernal_api::platform::executable::current_image()
-        .ok()
-        .and_then(|p| p.to_str().map(str::to_string))
-        .unwrap_or_else(|| "<unknown>".to_string());
-    serde_json::json!({
-        "client_version": client_version,
-        "client_binary_path": binary_path,
-    })
+    serde_json::to_value(client_meta_typed(client_version)).unwrap_or_default()
 }
 
 /// Soft cap on the live `daemon-lifecycle.log` size. When the file
@@ -518,6 +550,46 @@ pub fn is_live_lifecycle_log_name(name: &str) -> bool {
 ///
 /// `extra` carries event-specific fields (endpoint, idle_secs,
 /// reason, etc.). The function adds the standard envelope: `ts_ms`
+#[derive(serde::Serialize)]
+struct LifecycleEnvelope<'a, T: serde::Serialize> {
+    ts_ms: u64,
+    event: &'a str,
+    pid: u32,
+    daemon_namespace: String,
+    #[serde(flatten)]
+    extra: &'a T,
+}
+
+/// Append a JSONL line describing a daemon lifecycle event from a typed payload.
+pub fn write_typed_event<T: serde::Serialize>(event_name: &str, extra: &T) {
+    write_typed_event_with_pid(event_name, std::process::id(), extra);
+}
+
+/// Append a JSONL line describing a daemon lifecycle event with an explicit envelope PID.
+pub fn write_typed_event_with_pid<T: serde::Serialize>(event_name: &str, pid: u32, extra: &T) {
+    if let Err(e) = try_write_typed_to_path(log_file_path().as_path(), event_name, pid, extra) {
+        tracing::warn!(event = event_name, "failed to write lifecycle event: {e}");
+    }
+}
+
+/// Write a typed event beneath an explicitly selected daemon-state root.
+pub fn write_typed_event_in_cache_root<T: serde::Serialize>(
+    cache_root: &Path,
+    event_name: &str,
+    extra: &T,
+) {
+    let log_path = NormalizedPath::new(cache_root)
+        .join("logs")
+        .join(live_log_filename());
+    if let Err(e) = try_write_typed_to_path(&log_path, event_name, std::process::id(), extra) {
+        tracing::warn!(
+            event = event_name,
+            cache_root = %cache_root.display(),
+            "failed to write lifecycle event: {e}"
+        );
+    }
+}
+
 /// (epoch milliseconds), `event` (the name), and `pid` (the current
 /// process). On any failure it logs at `tracing::warn` and returns —
 /// lifecycle logging is best-effort.
@@ -564,7 +636,9 @@ pub fn write_event_to_named_log(file_name: &str, event_name: &str, extra: serde_
 /// entry point so cache-root audits inspect the same root that produced the
 /// artifact or failure.
 pub fn write_event_in_cache_root(cache_root: &Path, event_name: &str, extra: serde_json::Value) {
-    let log_path = cache_root.join("logs").join(live_log_filename());
+    let log_path = NormalizedPath::new(cache_root)
+        .join("logs")
+        .join(live_log_filename());
     if let Err(e) = try_write_to_path(&log_path, event_name, &extra) {
         tracing::warn!(
             event = event_name,
@@ -572,6 +646,34 @@ pub fn write_event_in_cache_root(cache_root: &Path, event_name: &str, extra: ser
             "failed to write lifecycle event: {e}"
         );
     }
+}
+
+fn try_write_typed_to_path<T: serde::Serialize>(
+    log_path: &Path,
+    event_name: &str,
+    pid: u32,
+    extra: &T,
+) -> std::io::Result<()> {
+    if let Some(parent) = log_path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+
+    let _ = rotate_if_oversized(log_path);
+
+    let envelope = LifecycleEnvelope {
+        ts_ms: now_ms(),
+        event: event_name,
+        pid,
+        daemon_namespace: super::config::daemon_namespace_label(),
+        extra,
+    };
+    let mut line = serde_json::to_string(&envelope)?;
+    line.push('\n');
+
+    let mut file = open_append(log_path)?;
+    file.write_all(line.as_bytes())?;
+    file.flush()?;
+    Ok(())
 }
 
 fn try_write_to_path(
@@ -655,16 +757,8 @@ fn rotate_if_oversized(log_path: &std::path::Path) -> std::io::Result<()> {
     std::fs::rename(log_path, &archive)
 }
 
-fn archive_path(log_path: &std::path::Path) -> PathBuf {
-    let mut name = log_path
-        .file_name()
-        .map(|n| n.to_os_string())
-        .unwrap_or_default();
-    name.push(".1");
-    log_path
-        .parent()
-        .map(|p| p.join(&name))
-        .unwrap_or_else(|| PathBuf::from(name))
+fn archive_path(log_path: &std::path::Path) -> NormalizedPath {
+    NormalizedPath::new(log_path).with_appended_os_str(".1")
 }
 
 fn now_ms() -> u64 {

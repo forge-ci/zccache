@@ -4,7 +4,7 @@
 import json
 import re
 import sys
-
+from dataclasses import dataclass
 
 RUST_TOOLS = {
     "cargo",
@@ -383,6 +383,74 @@ def _split_heredocs(command):
     return "\n".join(kept), bodies
 
 
+def _closing_paren(text, start):
+    """Index of the `)` closing the `(` before `start`, or None."""
+    depth = 1
+    quote = None
+    for index in range(start, len(text)):
+        ch = text[index]
+        if quote is not None:
+            if ch == quote:
+                quote = None
+        elif ch in {"'", '"'}:
+            quote = ch
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return index
+    return None
+
+
+@dataclass(frozen=True)
+class SplitCommand:
+    """A command with its substitutions blanked, and what each one runs."""
+
+    outer: str
+    substitutions: list[str]
+
+
+def _split_substitutions(command):
+    """Separate the command substitutions of `command` from the rest.
+
+    The shell runs `$(...)` and backticks as commands of their own. Their words
+    must not be read as the outer command's: in `X=$(uv python find 3.13) make`
+    the program is `make`, not `python`. Single-quoted text is literal.
+    """
+    outer = []
+    bodies = []
+    quote = None
+    i = 0
+    while i < len(command):
+        ch = command[i]
+        if ch == "\\" and quote != "'":
+            outer.append(command[i : i + 2])
+            i += 2
+            continue
+        if quote != "'":
+            end = None
+            body_start = i + 1
+            if command.startswith("$(", i) and not command.startswith("$((", i):
+                body_start = i + 2
+                end = _closing_paren(command, body_start)
+            elif ch == "`":
+                end = command.find("`", body_start)
+                end = None if end == -1 else end
+            if end is not None:
+                bodies.append(command[body_start:end])
+                outer.append("$SUBSTITUTION")
+                i = end + 1
+                continue
+        if quote is None and ch in {"'", '"'}:
+            quote = ch
+        elif ch == quote:
+            quote = None
+        outer.append(ch)
+        i += 1
+    return SplitCommand("".join(outer), bodies)
+
+
 def check_command(command):
     """Return (tool, reason) if forbidden, otherwise None.
 
@@ -405,7 +473,13 @@ def check_command(command):
             if result:
                 return result
 
-    segments = _split_shell_segments(command)
+    split = _split_substitutions(command)
+    for body in split.substitutions:
+        result = check_command(body)
+        if result:
+            return result
+
+    segments = _split_shell_segments(split.outer)
 
     for seg in segments:
         seg = seg.strip()
@@ -427,8 +501,10 @@ def check_command(command):
         if first in LEGACY_RUST_TRAMPOLINES:
             return (
                 first,
-                f"Use `soldr {first[1:]} ...` instead of legacy `{words[0]}`. "
-                "The root Rust trampolines have been removed.",
+                (
+                    f"Use `soldr {first[1:]} ...` instead of legacy `{words[0]}`. "
+                    "The root Rust trampolines have been removed."
+                ),
             )
 
         if first == "uv" and len(words) > 1 and words[1] == "run":
@@ -439,14 +515,18 @@ def check_command(command):
             if tool_bare in LEGACY_RUST_TRAMPOLINES:
                 return (
                     tool_bare,
-                    f"Use `soldr {tool_bare[1:]} ...` instead of legacy `{tool}`. "
-                    "The root Rust trampolines have been removed.",
+                    (
+                        f"Use `soldr {tool_bare[1:]} ...` instead of legacy `{tool}`. "
+                        "The root Rust trampolines have been removed."
+                    ),
                 )
             if tool_bare in RUST_TOOLS:
                 return (
                     tool_bare,
-                    f"Use `soldr {tool_bare} ...` instead of `uv run {tool} ...`. "
-                    "`uv run <rust-tool>` bypasses soldr's toolchain selection.",
+                    (
+                        f"Use `soldr {tool_bare} ...` instead of `uv run {tool} ...`. "
+                        "`uv run <rust-tool>` bypasses soldr's toolchain selection."
+                    ),
                 )
             # `uv run python tests/foo.py` — Python is the executor and a
             # forbidden path is in the args. Block.
@@ -469,8 +549,10 @@ def check_command(command):
         if first in RUST_TOOLS:
             return (
                 first,
-                f"Use `soldr {first} ...` instead of bare `{first}`. "
-                "soldr resolves the pinned rustup-managed toolchain.",
+                (
+                    f"Use `soldr {first} ...` instead of bare `{first}`. "
+                    "soldr resolves the pinned rustup-managed toolchain."
+                ),
             )
 
         if first in PYTHON_TOOLS:
@@ -482,8 +564,10 @@ def check_command(command):
                 )
                 return (
                     first,
-                    f"Use `{suggestion}` instead of bare `{first}`. "
-                    "All pip operations must go through uv.",
+                    (
+                        f"Use `{suggestion}` instead of bare `{first}`. "
+                        "All pip operations must go through uv."
+                    ),
                 )
             # `python tests/foo.py` — give the specific test-file message
             # rather than the generic "use uv run". Both block, the
@@ -493,8 +577,10 @@ def check_command(command):
                 return ("python", DENY_PYTHON_IN_CODE)
             return (
                 first,
-                f"Use `uv run ...` instead of bare `{first}`. "
-                "All Python must be executed through uv.",
+                (
+                    f"Use `uv run ...` instead of bare `{first}`. "
+                    "All Python must be executed through uv."
+                ),
             )
 
     return None

@@ -2,13 +2,40 @@
 
 use super::*;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum NonDeterminismHint {
+    MsvcLibBrepro,
+    ArDeterministic,
+    MsvcLinkDeterministic,
+    DsymutilDebugInfo,
+    LdBuildIdSha1,
+}
+
+impl NonDeterminismHint {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::MsvcLibBrepro => "/BREPRO",
+            Self::ArDeterministic => "D",
+            Self::MsvcLinkDeterministic => "/DETERMINISTIC",
+            Self::DsymutilDebugInfo => "deterministic input debug information",
+            Self::LdBuildIdSha1 => "--build-id=sha1 (avoid --build-id=uuid)",
+        }
+    }
+}
+
+impl std::fmt::Display for NonDeterminismHint {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 pub(super) struct ParsedLinkTool {
     pub(super) input_files: Vec<NormalizedPath>,
     pub(super) output_file: NormalizedPath,
     pub(super) secondary_outputs: Vec<NormalizedPath>,
     pub(super) cache_relevant_flags: Vec<String>,
     pub(super) non_deterministic: bool,
-    pub(super) non_determinism_hint: String,
+    pub(super) non_determinism_hint: NonDeterminismHint,
     /// Pure archivers only bundle declared inputs; they do not deploy sibling
     /// runtime files, so link side-effect scans are unnecessary.
     pub(super) is_archive: bool,
@@ -32,9 +59,12 @@ pub(super) fn parse_link_tool(tool: &Path, args: &[String]) -> ParseLinkToolOutc
             ParseLinkToolOutcome::Cacheable(ParsedLinkTool {
                 non_determinism_hint: match parsed.family {
                     crate::compiler::parse_archiver::ArchiverFamily::MsvcLib => {
-                        "/BREPRO".to_string()
+                        NonDeterminismHint::MsvcLibBrepro
                     }
-                    _ => "D".to_string(),
+                    crate::compiler::parse_archiver::ArchiverFamily::Ar
+                    | crate::compiler::parse_archiver::ArchiverFamily::LlvmAr => {
+                        NonDeterminismHint::ArDeterministic
+                    }
                 },
                 input_files: parsed.input_files,
                 output_file: parsed.output_file,
@@ -52,12 +82,16 @@ pub(super) fn parse_link_tool(tool: &Path, args: &[String]) -> ParseLinkToolOutc
                 ParseLinkToolOutcome::Cacheable(ParsedLinkTool {
                     non_determinism_hint: match parsed.family {
                         crate::compiler::parse_linker::LinkerFamily::MsvcLink => {
-                            "/DETERMINISTIC".to_string()
+                            NonDeterminismHint::MsvcLinkDeterministic
                         }
                         crate::compiler::parse_linker::LinkerFamily::Dsymutil => {
-                            "deterministic input debug information".to_string()
+                            NonDeterminismHint::DsymutilDebugInfo
                         }
-                        _ => "--build-id=sha1 (avoid --build-id=uuid)".to_string(),
+                        crate::compiler::parse_linker::LinkerFamily::Ld
+                        | crate::compiler::parse_linker::LinkerFamily::Lld
+                        | crate::compiler::parse_linker::LinkerFamily::CompilerDriver => {
+                            NonDeterminismHint::LdBuildIdSha1
+                        }
                     },
                     input_files: parsed.input_files,
                     output_file: parsed.output_file,
@@ -213,11 +247,11 @@ pub(super) struct LinkPathRemapKeyPlan {
     pub(super) root_specific: bool,
 }
 
-pub(super) fn link_path_to_absolute(path: &Path, cwd: &Path) -> PathBuf {
+pub(super) fn link_path_to_absolute(path: &Path, cwd: &Path) -> NormalizedPath {
     if path.is_absolute() {
-        path.to_path_buf()
+        NormalizedPath::new(path)
     } else {
-        cwd.join(path)
+        NormalizedPath::new(cwd).join(path)
     }
 }
 
@@ -334,7 +368,7 @@ pub(super) fn resolve_link_library(
         for name in &candidate_names {
             let candidate = abs_dir.join(name);
             if candidate.is_file() {
-                return Some(candidate.into());
+                return Some(candidate);
             }
         }
     }
@@ -371,7 +405,7 @@ pub(super) fn build_link_path_remap_key_plan(
             Some(path) => {
                 let abs_path = link_path_to_absolute(path.as_path(), cwd);
                 if path_is_under_root(&abs_path, root) {
-                    extra_input_files.push(abs_path.into());
+                    extra_input_files.push(abs_path);
                 } else if root_local_search {
                     root_specific = true;
                 }

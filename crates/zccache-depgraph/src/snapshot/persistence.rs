@@ -182,7 +182,10 @@ pub fn save_to_file_with(
         .blocking_acquire_for(zccache_core::sync::STATE_TIMEOUT);
     // GC removals must join the per-entry commit before a checkpoint is reported durable.
     graph.trim(opts.ttl);
-    if path.with_extension("entries").exists() {
+    if zccache_core::NormalizedPath::new(path)
+        .with_extension("entries")
+        .exists()
+    {
         if opts.fail_injection || take_injected_failure(path) {
             return Err(SnapshotError::Io(std::io::Error::other(
                 "injected depgraph save failure",
@@ -221,7 +224,7 @@ pub fn save_to_file_with(
     };
 
     // Atomic write: write to .tmp, then rename.
-    let tmp_path = path.with_extension("bin.tmp");
+    let tmp_path = zccache_core::NormalizedPath::new(path).with_extension("bin.tmp");
     if let Some(parent) = path.parent() {
         if let Err(error) = std::fs::create_dir_all(parent) {
             restore_pending();
@@ -353,7 +356,10 @@ impl DepGraphLoadOutcome {
     pub fn into_graph(self) -> Option<DepGraph> {
         match self {
             Self::Loaded { graph } => Some(graph),
-            _ => None,
+            Self::Missing
+            | Self::VersionMismatch { .. }
+            | Self::Corrupt { .. }
+            | Self::IoError { .. } => None,
         }
     }
 

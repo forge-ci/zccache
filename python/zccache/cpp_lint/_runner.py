@@ -33,11 +33,12 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from heapq import heappop, heappush
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Callable, Iterable, Iterator, TypeAlias
 
 from zccache._env import EnvKey
 from zccache.cpp_lint._cache import (
-    DETERMINISTIC_ERROR_KINDS,
+    CachedFailure,
+    CachedSuccess,
     CacheKey,
     LintCache,
     hash_bytes,
@@ -45,22 +46,26 @@ from zccache.cpp_lint._cache import (
     hash_strings,
 )
 from zccache.cpp_lint._clang_query import (
+    ClangQueryRawHit,
+    ClangQueryRun,
     build_combined_script,
     run_clang_query,
 )
 from zccache.cpp_lint._compile_commands import CompileEntry, parse_compile_commands
-from zccache.cpp_lint._iwyu import apply_iwyu_fixes, run_iwyu
+from zccache.cpp_lint._iwyu import IwyuRun, apply_iwyu_fixes, run_iwyu
 from zccache.cpp_lint._listorpath import resolve_to_lines
 from zccache.cpp_lint._tools import (
     TOOL_CLANG_QUERY,
     TOOL_FIX_INCLUDES,
     TOOL_IWYU,
+    ToolResolution,
     resolve_tools,
 )
 from zccache.cpp_lint._types import (
     AstQuery,
     CacheStatus,
     IwyuItem,
+    LintErrorKind,
     LintInput,
     ResultFilter,
     ResultItem,
@@ -83,8 +88,8 @@ def _default_cache_root() -> Path:
 class _SubJob:
     """One AST-combo or one IwyuItem run for a particular TU."""
 
-    family: str                         # "ast" | "iwyu"
-    tu_seq: int                         # which _TUWork this belongs to
+    family: ResultKind
+    tu_seq: int  # which _TUWork this belongs to
     tu: Path
     compile_args: tuple[str, ...]
     item_names: tuple[str, ...]
@@ -106,6 +111,26 @@ class _TUWork:
     saw_miss: bool = False
 
 
+_SubJobDone: TypeAlias = Callable[[_TUWork, list[ResultItem], bool], None]
+
+
+@dataclass(frozen=True, slots=True)
+class _JobPlan:
+    """Every sub-job to dispatch, plus the per-TU barriers keyed by `tu_seq`."""
+
+    sub_jobs: tuple[_SubJob, ...]
+    tu_works: dict[int, _TUWork]
+
+
+@dataclass(frozen=True, slots=True)
+class _ItemCounts:
+    """How many ResultItems of each severity a tuple holds."""
+
+    successes: int
+    warnings: int
+    errors: int
+
+
 @dataclass
 class _ReadyBatch:
     """A TU's worth of results, grouped by path, ready to emit as tuples."""
@@ -114,6 +139,10 @@ class _ReadyBatch:
     tu: Path
     cache_status: CacheStatus  # HIT if every sub-job hit cache; else MISS
     grouped: tuple[tuple[ResultItem, ...], ...]  # one tuple per source path
+
+    def __lt__(self, other: _ReadyBatch) -> bool:
+        """Heap order for deterministic emission: by TU sequence."""
+        return self.seq < other.seq
 
 
 # ----- Public entry point -----
@@ -144,11 +173,9 @@ def cpp_lint(
     cache = LintCache(lint_input.cache_root or _default_cache_root())
 
     compile_entries = parse_compile_commands(lint_input.compile_commands)
-    entries_by_path: dict[str, CompileEntry] = {
-        str(e.file): e for e in compile_entries
-    }
+    entries_by_path: dict[str, CompileEntry] = {str(e.file): e for e in compile_entries}
     active_tus = _active_tus(lint_input, entries_by_path.values())
-    sub_jobs, tu_works = _build_jobs(lint_input, active_tus)
+    plan = _build_jobs(lint_input, active_tus)
 
     max_jobs = lint_input.max_jobs or max(1, (os.cpu_count() or 1))
 
@@ -193,11 +220,11 @@ def cpp_lint(
     try:
         # Dispatch all sub-jobs. Each sub-job notifies its parent _TUWork
         # via _on_sub_done; per-TU emission only fires when pending=0.
-        for sj in sub_jobs:
+        for sj in plan.sub_jobs:
             if aborted_flag.is_set():
                 # Compensate the per-TU pending counter for the sub-jobs
                 # we never schedule, so the partial barrier still trips.
-                work = tu_works[sj.tu_seq]
+                work = plan.tu_works[sj.tu_seq]
                 with work.lock:
                     work.pending -= 1
                     completed = work.pending == 0
@@ -209,22 +236,33 @@ def cpp_lint(
                                 seq=work.seq,
                                 tu=work.tu,
                                 cache_status=(
-                                    CacheStatus.MISS if work.saw_miss else CacheStatus.HIT
+                                    CacheStatus.MISS
+                                    if work.saw_miss
+                                    else CacheStatus.HIT
                                 ),
                                 grouped=grouped,
                             )
                         )
                 continue
-            work = tu_works[sj.tu_seq]
+            work = plan.tu_works[sj.tu_seq]
             fut = executor.submit(
-                _run_sub_job, sj, work, lint_input, tool_res, cache, cached, _on_sub_done
+                _run_sub_job,
+                sj,
+                work,
+                lint_input,
+                tool_res,
+                cache,
+                cached,
+                _on_sub_done,
             )
             futures.append(fut)
 
         next_emit_seq = 0
-        heap: list[tuple[int, _ReadyBatch]] = []
+        heap: list[_ReadyBatch] = []
         while True:
-            ready_batches = _drain_ready(ready_pool, ready_lock, lint_input.order, next_emit_seq, heap)
+            ready_batches = _drain_ready(
+                ready_pool, ready_lock, lint_input.order, next_emit_seq, heap
+            )
             for batch in ready_batches:
                 if lint_input.order:
                     next_emit_seq = batch.seq + 1
@@ -235,18 +273,25 @@ def cpp_lint(
                 tus_invoked.add(str(batch.tu))
                 for path_tuple in batch.grouped:
                     counts = _classify_items(path_tuple)
-                    successes += counts["successes"]
-                    warnings += counts["warnings"]
-                    errors += counts["errors"]
-                    if lint_input.max_errors is not None and counts["errors"]:
-                        error_count += counts["errors"]
+                    successes += counts.successes
+                    warnings += counts.warnings
+                    errors += counts.errors
+                    if lint_input.max_errors is not None and counts.errors:
+                        error_count += counts.errors
                         if error_count >= lint_input.max_errors:
                             aborted_flag.set()
                     filtered = _filter_items(path_tuple, filter_out)
                     if filtered:
                         yield filtered
-            done = sum(1 for f in futures if f.done())
-            if done >= len(futures) and not ready_pool and not heap:
+            finished = [f for f in futures if f.done()]
+            failed = next((f for f in finished if f.exception() is not None), None)
+            if failed is not None:
+                # The failed sub-job never reported to its TU's barrier, so the
+                # results are incomplete (and ordered emission would wait for
+                # that TU forever). Drop the queued work and raise (#2578).
+                executor.shutdown(wait=False, cancel_futures=True)
+                failed.result()
+            if len(finished) >= len(futures) and not ready_pool and not heap:
                 break
             time.sleep(0.005)
     finally:
@@ -289,15 +334,17 @@ def _spawn_abort_watcher(
 
 
 def _active_tus(
-    lint_input: LintInput, entries: Any
-) -> dict[str, CompileEntry]:
+    lint_input: LintInput, entries: Iterable[CompileEntry]
+) -> tuple[CompileEntry, ...]:
+    """The entries at least one item applies to, sorted by TU path."""
     default_scope = resolve_to_lines(lint_input.default_scope)
     default_ignore = resolve_to_lines(lint_input.default_ignore)
-    out: dict[str, CompileEntry] = {}
-    for entry in entries:
-        if _any_item_applies(entry, lint_input, default_scope, default_ignore):
-            out[str(entry.file)] = entry
-    return out
+    active = (
+        entry
+        for entry in entries
+        if _any_item_applies(entry, lint_input, default_scope, default_ignore)
+    )
+    return tuple(sorted(active, key=lambda entry: str(entry.file)))
 
 
 def _any_item_applies(
@@ -319,9 +366,7 @@ def _any_item_applies(
     return False
 
 
-def _scope_matches(
-    file: Path, scope: tuple[str, ...], ignore: tuple[str, ...]
-) -> bool:
+def _scope_matches(file: Path, scope: tuple[str, ...], ignore: tuple[str, ...]) -> bool:
     s_file = str(file).replace("\\", "/")
     if not scope:
         included = True
@@ -345,16 +390,16 @@ def _glob_match(path: str, pattern: str) -> bool:
 
 def _build_jobs(
     lint_input: LintInput,
-    active_tus: dict[str, CompileEntry],
-) -> tuple[list[_SubJob], dict[int, _TUWork]]:
-    """Return (flat list of sub-jobs, map[tu_seq → _TUWork barrier])."""
+    active_tus: tuple[CompileEntry, ...],
+) -> _JobPlan:
+    """Split each active TU into its AST and IWYU sub-jobs."""
     default_scope = resolve_to_lines(lint_input.default_scope)
     default_ignore = resolve_to_lines(lint_input.default_ignore)
 
     sub_jobs: list[_SubJob] = []
     tu_works: dict[int, _TUWork] = {}
 
-    for tu_seq, (tu_path, entry) in enumerate(sorted(active_tus.items())):
+    for tu_seq, entry in enumerate(active_tus):
         applicable_ast = tuple(
             q
             for q in lint_input.ast_queries
@@ -381,7 +426,7 @@ def _build_jobs(
         if applicable_ast:
             sub_jobs.append(
                 _SubJob(
-                    family="ast",
+                    family=ResultKind.AST,
                     tu_seq=tu_seq,
                     tu=entry.file,
                     compile_args=entry.arguments,
@@ -398,7 +443,7 @@ def _build_jobs(
             ignore = resolve_to_lines(r.ignore) or default_ignore
             sub_jobs.append(
                 _SubJob(
-                    family="iwyu",
+                    family=ResultKind.IWYU,
                     tu_seq=tu_seq,
                     tu=entry.file,
                     compile_args=entry.arguments,
@@ -407,7 +452,7 @@ def _build_jobs(
                     iwyu_item=r,
                 )
             )
-    return sub_jobs, tu_works
+    return _JobPlan(sub_jobs=tuple(sub_jobs), tu_works=tu_works)
 
 
 def _tu_fingerprint(entry: CompileEntry) -> bytes:
@@ -465,10 +510,10 @@ def _run_sub_job(
     sj: _SubJob,
     work: _TUWork,
     lint_input: LintInput,
-    tool_res: Any,
+    tool_res: ToolResolution,
     cache: LintCache,
     cached: bool,
-    callback: Any,
+    callback: _SubJobDone,
 ) -> None:
     """Execute one sub-job and notify its parent _TUWork barrier."""
     items: list[ResultItem]
@@ -476,25 +521,57 @@ def _run_sub_job(
     if cached:
         all_hit = True
         cached_items: list[ResultItem] = []
-        for item_name, key in zip(sj.item_names, sj.cache_keys):
-            payload = cache.get(key)
-            if payload is None:
+        for key in sj.cache_keys:
+            replayed = cache.load_items(key, tu=str(sj.tu))
+            if replayed is None:
                 all_hit = False
                 break
-            cached_items.extend(_payload_to_items(payload, sj, item_name, CacheStatus.HIT))
+            cached_items.extend(replayed)
         if all_hit:
             callback(work, cached_items, False)
             return
     saw_miss = True
-    if sj.family == "ast":
-        items = _run_ast_sub(sj, lint_input, tool_res, cache)
-    else:
-        items = _run_iwyu_sub(sj, lint_input, tool_res, cache)
+    match sj.family:
+        case ResultKind.AST:
+            items = _run_ast_sub(sj, lint_input, tool_res, cache)
+        case ResultKind.IWYU:
+            items = _run_iwyu_sub(sj, lint_input, tool_res, cache)
     callback(work, items, saw_miss)
 
 
+def _report_failure(
+    sj: _SubJob,
+    run: ClangQueryRun | IwyuRun,
+    error_kind: LintErrorKind,
+    cache: LintCache,
+) -> list[ResultItem]:
+    """One error result per item of a failed run, cached when deterministic."""
+    items: list[ResultItem] = []
+    for item_name, key in zip(sj.item_names, sj.cache_keys):
+        err = ResultItem(
+            path=str(sj.tu),
+            kind=sj.family,
+            cache=CacheStatus.MISS,
+            message=run.error_message,
+            item_name=item_name,
+            error=True,
+            tu=str(sj.tu),
+            extra={
+                "exit_code": str(run.exit_code),
+                "error_kind": error_kind.to_wire(),
+            },
+        )
+        items.append(err)
+        if error_kind.is_deterministic:
+            cache.store(
+                key,
+                CachedFailure(item=err, exit_code=run.exit_code, error_kind=error_kind),
+            )
+    return items
+
+
 def _run_ast_sub(
-    sj: _SubJob, lint_input: LintInput, tool_res: Any, cache: LintCache
+    sj: _SubJob, lint_input: LintInput, tool_res: ToolResolution, cache: LintCache
 ) -> list[ResultItem]:
     script = build_combined_script(
         queries=sj.ast_queries,
@@ -508,25 +585,13 @@ def _run_ast_sub(
         script=script,
         extra_args=lint_input.extra_clang_query_args,
     )
-    items: list[ResultItem] = []
     if run.error_kind is not None:
-        for item_name, key in zip(sj.item_names, sj.cache_keys):
-            err = ResultItem(
-                path=str(sj.tu),
-                kind=ResultKind.AST,
-                cache=CacheStatus.MISS,
-                message=run.error_message,
-                item_name=item_name,
-                error=True,
-                tu=str(sj.tu),
-                extra={"exit_code": str(run.exit_code), "error_kind": run.error_kind},
-            )
-            items.append(err)
-            if run.error_kind in DETERMINISTIC_ERROR_KINDS:
-                cache.put(key, _item_to_failure_payload(err))
-        return items
+        return _report_failure(sj, run, run.error_kind, cache)
 
-    hits_by_name: dict[str, list[Any]] = {name: [] for name in sj.item_names}
+    items: list[ResultItem] = []
+    hits_by_name: dict[str, list[ClangQueryRawHit]] = {
+        name: [] for name in sj.item_names
+    }
     for hit in run.hits:
         bucket = hits_by_name.get(hit.bind_name)
         if bucket is None:
@@ -551,12 +616,12 @@ def _run_ast_sub(
                 )
             )
         items.extend(item_results)
-        cache.put(key, _items_to_success_payload(item_results))
+        cache.store(key, CachedSuccess(items=tuple(item_results)))
     return items
 
 
 def _run_iwyu_sub(
-    sj: _SubJob, lint_input: LintInput, tool_res: Any, cache: LintCache
+    sj: _SubJob, lint_input: LintInput, tool_res: ToolResolution, cache: LintCache
 ) -> list[ResultItem]:
     r = sj.iwyu_item
     assert r is not None
@@ -569,25 +634,12 @@ def _run_iwyu_sub(
         default_mapping_files=lint_input.default_mapping_files,
         extra_iwyu_args=lint_input.extra_iwyu_args,
     )
+    if run.error_kind is not None:
+        return _report_failure(sj, run, run.error_kind, cache)
+
     items: list[ResultItem] = []
     item_name = r.name
     key = sj.cache_keys[0]
-
-    if run.error_kind is not None:
-        err = ResultItem(
-            path=str(sj.tu),
-            kind=ResultKind.IWYU,
-            cache=CacheStatus.MISS,
-            message=run.error_message,
-            item_name=item_name,
-            error=True,
-            tu=str(sj.tu),
-            extra={"exit_code": str(run.exit_code), "error_kind": run.error_kind},
-        )
-        items.append(err)
-        if run.error_kind in DETERMINISTIC_ERROR_KINDS:
-            cache.put(key, _item_to_failure_payload(err))
-        return items
 
     fixed_files: tuple[str, ...] = ()
     if r.auto_fix and TOOL_FIX_INCLUDES in tool_res.paths:
@@ -595,12 +647,11 @@ def _run_iwyu_sub(
         fixed_files = apply_iwyu_fixes(fix_path, run)
 
     for r_item in run.items:
-        warning = r_item.action != "keep"
         extra: dict[str, str] = {
-            "action": r_item.action,
+            "action": r_item.action.to_wire(),
             "include": r_item.spelling,
         }
-        if r.auto_fix and r_item.path in fixed_files and r_item.action in ("add", "remove"):
+        if r.auto_fix and r_item.path in fixed_files and r_item.action.is_change:
             extra["fix_applied"] = "true"
         items.append(
             ResultItem(
@@ -609,82 +660,13 @@ def _run_iwyu_sub(
                 cache=CacheStatus.MISS,
                 message=r_item.reason,
                 item_name=item_name,
-                warning=warning,
+                warning=r_item.action.is_change,
                 tu=str(sj.tu),
                 extra=extra,
             )
         )
-    cache.put(key, _items_to_success_payload(items))
+    cache.store(key, CachedSuccess(items=tuple(items)))
     return items
-
-
-def _items_to_success_payload(items: list[ResultItem]) -> dict[str, Any]:
-    return {
-        "kind": "success",
-        "items": [
-            {
-                "path": it.path,
-                "kind_family": it.kind.value,
-                "message": it.message,
-                "item_name": it.item_name,
-                "error": it.error,
-                "warning": it.warning,
-                "line": it.line,
-                "column": it.column,
-                "extra": dict(it.extra),
-            }
-            for it in items
-        ],
-    }
-
-
-def _item_to_failure_payload(it: ResultItem) -> dict[str, Any]:
-    return {
-        "kind": "failure",
-        "path": it.path,
-        "kind_family": it.kind.value,
-        "item_name": it.item_name,
-        "message": it.message,
-        "exit_code": int(it.extra.get("exit_code", "-1")),
-        "error_kind": it.extra.get("error_kind", "INTERNAL"),
-        "extra": dict(it.extra),
-    }
-
-
-def _payload_to_items(
-    payload: dict[str, Any], sj: _SubJob, item_name: str, cache_status: CacheStatus
-) -> list[ResultItem]:
-    if payload.get("kind") == "failure":
-        return [
-            ResultItem(
-                path=payload["path"],
-                kind=ResultKind(payload["kind_family"]),
-                cache=cache_status,
-                message=payload["message"],
-                item_name=payload["item_name"],
-                error=True,
-                tu=str(sj.tu),
-                extra=dict(payload.get("extra", {})),
-            )
-        ]
-    out: list[ResultItem] = []
-    for entry in payload.get("items", []):
-        out.append(
-            ResultItem(
-                path=entry["path"],
-                kind=ResultKind(entry["kind_family"]),
-                cache=cache_status,
-                message=entry["message"],
-                item_name=entry["item_name"],
-                error=bool(entry.get("error", False)),
-                warning=bool(entry.get("warning", False)),
-                line=int(entry.get("line", 0)),
-                column=int(entry.get("column", 0)),
-                tu=str(sj.tu),
-                extra=dict(entry.get("extra", {})),
-            )
-        )
-    return out
 
 
 def _group_by_path(items: list[ResultItem]) -> tuple[tuple[ResultItem, ...], ...]:
@@ -706,7 +688,7 @@ def _filter_items(
     return items  # pragma: no cover
 
 
-def _classify_items(items: tuple[ResultItem, ...]) -> dict[str, int]:
+def _classify_items(items: tuple[ResultItem, ...]) -> _ItemCounts:
     successes = warnings = errors = 0
     for it in items:
         if it.error:
@@ -715,7 +697,7 @@ def _classify_items(items: tuple[ResultItem, ...]) -> dict[str, int]:
             warnings += 1
         else:
             successes += 1
-    return {"successes": successes, "warnings": warnings, "errors": errors}
+    return _ItemCounts(successes=successes, warnings=warnings, errors=errors)
 
 
 def _drain_ready(
@@ -723,7 +705,7 @@ def _drain_ready(
     lock: threading.Lock,
     ordered: bool,
     next_seq: int,
-    heap: list[tuple[int, _ReadyBatch]],
+    heap: list[_ReadyBatch],
 ) -> list[_ReadyBatch]:
     emit: list[_ReadyBatch] = []
     with lock:
@@ -732,10 +714,10 @@ def _drain_ready(
             pool.clear()
             return emit
         for batch in pool:
-            heappush(heap, (batch.seq, batch))
+            heappush(heap, batch)
         pool.clear()
-        while heap and heap[0][0] == next_seq:
-            emit.append(heappop(heap)[1])
+        while heap and heap[0].seq == next_seq:
+            emit.append(heappop(heap))
             next_seq += 1
     return emit
 

@@ -71,7 +71,10 @@ pub(in crate::daemon::server) const fn for_non_rustc_outputs(
 ) -> MaterializationMode {
     match mode {
         MaterializationMode::Auto => MaterializationMode::ReflinkOrLinkOrCopy,
-        other => other,
+        other @ (MaterializationMode::ReflinkOrLinkOrCopy
+        | MaterializationMode::Link
+        | MaterializationMode::Copy
+        | MaterializationMode::Reflink) => other,
     }
 }
 
@@ -89,7 +92,9 @@ pub(in crate::daemon::server) const fn for_rustc_outputs(
         MaterializationMode::Link | MaterializationMode::ReflinkOrLinkOrCopy => {
             MaterializationMode::Auto
         }
-        other => other,
+        other @ (MaterializationMode::Auto
+        | MaterializationMode::Copy
+        | MaterializationMode::Reflink) => other,
     }
 }
 

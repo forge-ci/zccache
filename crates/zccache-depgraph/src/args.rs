@@ -444,7 +444,7 @@ fn resolve_path(path: &str, cwd: &Path) -> NormalizedPath {
     if p.is_absolute() {
         NormalizedPath::new(p)
     } else {
-        NormalizedPath::new(cwd.join(p))
+        NormalizedPath::new(cwd).join(p)
     }
 }
 
@@ -474,9 +474,9 @@ fn profile_input_files(path: &str, cwd: &Path) -> Vec<NormalizedPath> {
             return;
         };
         for entry in entries.flatten() {
-            let path = entry.path();
+            let path = NormalizedPath::from_dir_entry(&entry);
             if path.is_file() {
-                files.push(NormalizedPath::new(path));
+                files.push(path);
             } else if path.is_dir() {
                 visit(&path, files);
             }

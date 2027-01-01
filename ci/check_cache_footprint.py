@@ -50,11 +50,17 @@ from __future__ import annotations
 
 import re
 import sys
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TypeAlias
+from typing import TypeAlias, TypedDict
 
 import yaml
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from ci import typed_env as _env
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -63,24 +69,32 @@ ACTIONS = ("forge-ci/setup-soldr", "zackees/setup-soldr")
 
 # Suffixes allowed to differ from the rest of their OS x cook shape, with why.
 JUSTIFIED_SUFFIXES: dict[str, str] = {
-    "integration": "full-workspace feature profile publishes its isolated compile store; "
-    "measured 1.06 GB compressed locally; 1.2 GB reserved within the 4.1 GB family cap",
-    "dylint": "materializes the nightly dylint toolchain, driver and tools "
-    "(dylint-cache) and disables the cargo-registry cache",
-    "check-<label>": "cross-target check: its closure is built for "
-    "`cross-targets`, not the host",
+    "integration": (
+        "full-workspace feature profile publishes its isolated compile store; "
+        "measured 1.06 GB compressed locally; 1.2 GB reserved within the 4.1 GB family cap"
+    ),
+    "dylint": (
+        "materializes the nightly dylint toolchain, driver and tools "
+        "(dylint-cache) and disables the cargo-registry cache"
+    ),
+    "check-<label>": (
+        "cross-target check: its closure is built for `cross-targets`, not the host"
+    ),
     # #1867: ci-check.yml's Linux x64 Test compiles into an isolated store and
     # publishes it back (publish-isolated-build-cache). A shared key is saved
     # by whichever job finishes first and never holds the test profile.
-    "${{ inputs.os == 'ubuntu-latest' && 'test' || '' }}": "Linux x64 Test "
-    "saves its isolated test-profile store; current archive ~317 MB compressed (2026-10-03 inventory)",
+    "${{ inputs.os == 'ubuntu-latest' && 'test' || '' }}": (
+        "Linux x64 Test "
+        "saves its isolated test-profile store; current archive ~317 MB compressed (2026-10-03 inventory)"
+    ),
 }
 
 # setup-soldr refs whose main action honors `save-cache: auto|true|false`
 # with `auto` (the default) skipping durable saves on pull_request
 # (zackees/setup-soldr#527).  Add the new ref on each pin bump.
 SAVE_CACHE_REFS: dict[str, str] = {
-    "b2adb4d556f6a3d73664602d0ea29a8ccaf1da61": "setup-soldr with default soldr v0.9.69, patched 0.9.70 on Linux x64 and a saving catalogue cache (#852/#805)",
+    "dev": "setup-soldr development channel (save-cache-remote and cook-delta supported)",
+    "5ec869715f2363846d7b35e6ed4340f6cb4caa5d": "setup-soldr v0 with default soldr 0.9.70 (#860), empty cross-prepare fix (#792), and isolated verdict dirs (#859)",
     "8b802fd904bd0881985af22e9d19239249f3145e": "setup-soldr with authenticated release asset download and nightly cache key (#789/#698)",
     "77d2e8cf4712f3191eec44130e6d1e484980ea07": "setup-soldr with patched soldr default and job-env override (#770/#774)",
     "301830f80e2e1868eb6e70f5dcdffdce861c9144": "setup-soldr with mount-aware quarantine and bounded cleanup (#756)",
@@ -100,7 +114,8 @@ SAVE_CACHE_REFS: dict[str, str] = {
 # setup-soldr refs whose main action honors `cook-delta: true|false`
 # (zackees/setup-soldr#528).  Add the new ref on each pin bump.
 COOK_DELTA_REFS: dict[str, str] = {
-    "b2adb4d556f6a3d73664602d0ea29a8ccaf1da61": "setup-soldr with default soldr v0.9.69, patched 0.9.70 on Linux x64 and a saving catalogue cache (#852/#805)",
+    "dev": "setup-soldr development channel (save-cache-remote and cook-delta supported)",
+    "5ec869715f2363846d7b35e6ed4340f6cb4caa5d": "setup-soldr v0 with default soldr 0.9.70 (#860), empty cross-prepare fix (#792), and isolated verdict dirs (#859)",
     "8b802fd904bd0881985af22e9d19239249f3145e": "setup-soldr with authenticated release asset download and nightly cache key (#789/#698)",
     "77d2e8cf4712f3191eec44130e6d1e484980ea07": "setup-soldr with patched soldr default and job-env override (#770/#774)",
     "301830f80e2e1868eb6e70f5dcdffdce861c9144": "setup-soldr with mount-aware quarantine and bounded cleanup (#756)",
@@ -137,9 +152,25 @@ MAIN_PUSH_ONLY_SAVE = (
 # local cache disable. Explicit global false remains read-only everywhere.
 SAVE_CACHE_POLICY = "auto"
 REMOTE_SAVE_CACHE_POLICY = MAIN_PUSH_ONLY_SAVE
+TYPED_PLAN_CI_MODE_SAVE = (
+    "${{ fromJSON(needs.ci-mode.outputs.plan || '{}').is_main_push "
+    "&& env.ZCCACHE_CACHE_WRITES == 'true' && 'auto' || 'false' }}"
+)
+TYPED_PLAN_JOB_SAVE = (
+    "${{ fromJSON(needs.plan.outputs.plan || '{}').is_main_push "
+    "&& env.ZCCACHE_CACHE_WRITES == 'true' && 'auto' || 'false' }}"
+)
+VALID_REMOTE_SAVE_POLICIES: frozenset[str] = frozenset(
+    {
+        REMOTE_SAVE_CACHE_POLICY,
+        TYPED_PLAN_CI_MODE_SAVE,
+        TYPED_PLAN_JOB_SAVE,
+    }
+)
 COMPOSITE_SAVE_CACHE_POLICY = "${{ inputs.save_cache }}"
 REMOTE_SAVE_CACHE_REFS: dict[str, str] = {
-    "b2adb4d556f6a3d73664602d0ea29a8ccaf1da61": "setup-soldr with default soldr v0.9.69, patched 0.9.70 on Linux x64 and a saving catalogue cache (#852/#805)",
+    "dev": "setup-soldr development channel (save-cache-remote and cook-delta supported)",
+    "5ec869715f2363846d7b35e6ed4340f6cb4caa5d": "setup-soldr v0 with default soldr 0.9.70 (#860), empty cross-prepare fix (#792), and isolated verdict dirs (#859)",
     "8b802fd904bd0881985af22e9d19239249f3145e": "setup-soldr with authenticated release asset download and nightly cache key (#789/#698)",
     "77d2e8cf4712f3191eec44130e6d1e484980ea07": "setup-soldr with patched soldr default and job-env override (#770/#774)",
     "301830f80e2e1868eb6e70f5dcdffdce861c9144": "setup-soldr with mount-aware quarantine and bounded cleanup (#756)",
@@ -296,8 +327,10 @@ def _save_policy_errors() -> list[str]:
         )
         if actual != case.expected:
             errors.append(
-                f"REMOTE_SAVE_CACHE_POLICY evaluates to {actual!r} for {case.event} "
-                f"{case.ref} (ZCCACHE_CACHE_WRITES={case.writes!r}); expected {case.expected!r}"
+                (
+                    f"REMOTE_SAVE_CACHE_POLICY evaluates to {actual!r} for {case.event} "
+                    f"{case.ref} (ZCCACHE_CACHE_WRITES={case.writes!r}); expected {case.expected!r}"
+                )
             )
     return errors
 
@@ -325,7 +358,10 @@ COOK_OFF_CALLS = {
 # but only while the slot is held. On the hosted fallback the slot is never
 # acquired and the expression resolves to the measured #1677 policy, `none`.
 FORGE_LEASE_RUNS_ON = re.compile(
-    r"\$\{\{\s*fromJSON\(needs\.pool-[\w-]+\.outputs\.runs-on\)\s*\}\}"
+    (
+        r"\$\{\{\s*fromJSON\(needs\.pool-[\w-]+\.outputs\.runs-on"
+        r"(?:\s*\|\|\s*'\"ubuntu-[\w.-]+\"')?\)\s*\}\}"
+    )
 )
 FORGE_NODE_CACHE_ACQUIRE = "ci/node_cache_domain.py acquire"
 FORGE_NODE_CACHE_COOK = (
@@ -376,53 +412,86 @@ OS_EXPR = re.compile(r"\$\{\{\s*(inputs|matrix)\.(os|label)\s*\}\}")
 ANY_OS = "*"
 
 
+class StepYaml(TypedDict, total=False):
+    uses: str
+    run: str
+    with_: dict[str, YamlValue]
+
+
+class MatrixYaml(TypedDict, total=False):
+    include: list[dict[str, YamlValue]]
+
+
+class StrategyYaml(TypedDict, total=False):
+    matrix: Mapping[str, YamlValue]
+
+
+class JobYaml(TypedDict, total=False):
+    strategy: StrategyYaml
+    steps: list[Mapping[str, YamlValue]]
+
+
 @dataclass(frozen=True)
 class Step:
     where: str
     ref: str
-    inputs: dict[str, YamlValue]
+    inputs: Mapping[str, YamlValue]
     oses: frozenset[str]
     pr_reachable: bool
     main_action: bool = True
     forge_routed: bool = False
 
 
-def _triggers(doc: dict) -> set[str]:
+def _triggers(doc: Mapping[object, YamlValue]) -> set[str]:
     on = doc.get(True, doc.get("on"))
     if isinstance(on, str):
         return {on}
     if isinstance(on, list):
-        return set(on)
-    return set(on or {})
+        return {str(item) for item in on}
+    if isinstance(on, dict):
+        return {str(key) for key in on}
+    return set()
 
 
-def _oses(job: dict) -> frozenset[str]:
+def _oses(job: Mapping[str, YamlValue]) -> frozenset[str]:
     runs_on = str(job.get("runs-on", ""))
     match = re.fullmatch(r"\$\{\{\s*matrix\.(\w+)\s*\}\}", runs_on)
     if match:
-        matrix = (job.get("strategy") or {}).get("matrix") or {}
-        values = list(matrix.get(match.group(1)) or [])
-        values += [
-            i[match.group(1)]
-            for i in matrix.get("include") or []
-            if match.group(1) in i
-        ]
+        strategy = job.get("strategy")
+        matrix = strategy.get("matrix") if isinstance(strategy, dict) else None
+        matrix_map = matrix if isinstance(matrix, dict) else {}
+        raw_values = matrix_map.get(match.group(1))
+        values: list[YamlValue] = (
+            list(raw_values) if isinstance(raw_values, list) else []
+        )
+        raw_include = matrix_map.get("include")
+        if isinstance(raw_include, list):
+            for entry in raw_include:
+                if isinstance(entry, dict) and match.group(1) in entry:
+                    values.append(entry[match.group(1)])
         return frozenset(str(v) for v in values) or frozenset({ANY_OS})
-    # FORGE_POOL_LABELS and select-pool are the repository's Linux x64 Dell pool.
+    # FORGE_POOL_LABELS and ci-mode are the repository's Linux x64 Dell pool.
     dell_labels = (
         "vars.FORGE_POOL_LABELS",
-        "needs.select-pool.outputs.priority || vars.FORGE_POOL_LABELS",
+        "needs.ci-mode.outputs.queue-priority || vars.FORGE_POOL_LABELS",
         "inputs.priority-runner || vars.FORGE_POOL_LABELS",
     )
-    if runs_on.endswith(tuple(
-        f"fromJSON({labels}) || '{hosted}' }}}}"
-        for labels in dell_labels
-        for hosted in ("ubuntu-latest", "ubuntu-24.04")
-    )) or runs_on in (
-        "${{ fromJSON(needs.select-pool.outputs.runs-on) }}",
-        # zccache#2360: leased Linux x64 Dell selectors with a Linux hosted fallback.
-        "${{ fromJSON(needs.pool-lint.outputs.runs-on) }}",
-        "${{ fromJSON(needs.pool-dylint-libraries.outputs.runs-on) }}",
+    if (
+        runs_on.endswith(
+            tuple(
+                f"fromJSON({labels}) || '{hosted}' }}}}"
+                for labels in dell_labels
+                for hosted in ("ubuntu-latest", "ubuntu-24.04")
+            )
+        )
+        or runs_on
+        in (
+            "${{ fromJSON(needs.select-pool.outputs.runs-on) }}",
+            # zccache#2360: leased Linux x64 Dell selectors with a Linux hosted fallback.
+            "${{ fromJSON(needs.pool-lint.outputs.runs-on) }}",
+            "${{ fromJSON(needs.pool-dylint-libraries.outputs.runs-on) }}",
+        )
+        or FORGE_LEASE_RUNS_ON.fullmatch(runs_on.strip()) is not None
     ):
         return frozenset({"ubuntu-latest"})
     if "${{" in runs_on:
@@ -430,13 +499,16 @@ def _oses(job: dict) -> frozenset[str]:
     return frozenset({runs_on})
 
 
-def _forge_routed(job: dict) -> bool:
+def _forge_routed(job: Mapping[str, YamlValue]) -> bool:
     """A Signal-leased forge-ci job that holds the persistent node cache slot."""
     if not FORGE_LEASE_RUNS_ON.fullmatch(str(job.get("runs-on", "")).strip()):
         return False
+    raw_steps = job.get("steps")
+    if not isinstance(raw_steps, list):
+        return False
     return any(
-        FORGE_NODE_CACHE_ACQUIRE in str(step.get("run", ""))
-        for step in job.get("steps") or []
+        isinstance(step, dict) and FORGE_NODE_CACHE_ACQUIRE in str(step.get("run", ""))
+        for step in raw_steps
     )
 
 
@@ -448,7 +520,9 @@ def _matches_action(uses: str, subpath: str = "") -> str | None:
     return None
 
 
-def _step(where: str, step: dict, oses: frozenset[str], pr: bool) -> Step | None:
+def _step(
+    where: str, step: Mapping[str, YamlValue], oses: frozenset[str], pr: bool
+) -> Step | None:
     uses = str(step.get("uses", ""))
     matched = next((action for action in ACTIONS if uses.startswith(action)), None)
     if matched is None:
@@ -457,7 +531,9 @@ def _step(where: str, step: dict, oses: frozenset[str], pr: bool) -> Step | None
     ref = ref.split("#", 1)[0].strip()
     if name != matched:  # sub-actions share the pin check only
         return Step(where, ref, {"cache": False}, frozenset(), False, False)
-    return Step(where, ref, dict(step.get("with") or {}), oses, pr)
+    raw_with = step.get("with")
+    inputs: dict[str, YamlValue] = dict(raw_with) if isinstance(raw_with, dict) else {}
+    return Step(where, ref, inputs, oses, pr)
 
 
 def collect(root: Path) -> list[Step]:
@@ -492,7 +568,7 @@ def collect(root: Path) -> list[Step]:
 
 
 def _cache_on(step: Step) -> bool:
-    return str(step.inputs.get("cache", True)).lower() not in {"false", "0"}
+    return not _env.is_off(str(step.inputs.get("cache", True)))
 
 
 def _normal_suffix(step: Step) -> str:
@@ -519,7 +595,7 @@ def _cannot_save_on_pr(step: Step) -> bool:
         return True
     return value in {
         "false",
-        _normal_expression(MAIN_PUSH_ONLY_SAVE),
+        *(_normal_expression(policy) for policy in VALID_REMOTE_SAVE_POLICIES),
         (
             "${{github.event_name=='push'&&github.ref=='refs/heads/main'"
             "&&env.ZCCACHE_CACHE_WRITES=='true'}}"
@@ -557,8 +633,10 @@ def _local_action_errors(root: Path) -> list[str]:
                 )
                 if not _cannot_save_on_pr(step):
                     errors.append(
-                        f"{step.where} local action can save caches on pull_request; "
-                        "set save-cache: false or gate saves to refs/heads/main"
+                        (
+                            f"{step.where} local action can save caches on pull_request; "
+                            "set save-cache: false or gate saves to refs/heads/main"
+                        )
                     )
     return errors
 
@@ -598,16 +676,20 @@ def _fs_matrix_windows_profile_errors(root: Path) -> list[str]:
     for key, expected in expected_windows.items():
         if windows_with.get(key) != expected:
             errors.append(
-                f"fs-matrix.yml:matrix Windows setup must keep {key}={expected!r}; "
-                "cook bases are Linux-only (#1758) and this lane saves no build-cache"
+                (
+                    f"fs-matrix.yml:matrix Windows setup must keep {key}={expected!r}; "
+                    "cook bases are Linux-only (#1758) and this lane saves no build-cache"
+                )
             )
     if (
         windows_with.get("save-cache") != SAVE_CACHE_POLICY
         or windows_with.get("save-cache-remote") != expected_save
     ):
         errors.append(
-            "fs-matrix.yml:matrix Windows setup must retain the main-push-only "
-            "remote policy (REMOTE_SAVE_CACHE_POLICY) with global auto"
+            (
+                "fs-matrix.yml:matrix Windows setup must retain the main-push-only "
+                "remote policy (REMOTE_SAVE_CACHE_POLICY) with global auto"
+            )
         )
 
     other_with = other[0].get("with") or {}
@@ -616,8 +698,10 @@ def _fs_matrix_windows_profile_errors(root: Path) -> list[str]:
         expected_other_build
     ):
         errors.append(
-            "fs-matrix.yml:matrix non-Windows setup must preserve the measured "
-            "Linux build-cache and macOS no-build-cache policy"
+            (
+                "fs-matrix.yml:matrix non-Windows setup must preserve the measured "
+                "Linux build-cache and macOS no-build-cache policy"
+            )
         )
     return errors
 
@@ -644,9 +728,11 @@ def _non_linux_cook_errors(steps: list[Step]) -> list[str]:
         if value == "none" or value in allowed:
             continue
         errors.append(
-            f"{step.where} can run on a non-Linux runner and cooks dependencies; "
-            "cook bases are Linux-only (#1758): set prebuild-deps: none or "
-            f"{LINUX_ONLY_COOK % 'matrix.os'!r}"
+            (
+                f"{step.where} can run on a non-Linux runner and cooks dependencies; "
+                "cook bases are Linux-only (#1758): set prebuild-deps: none or "
+                f"{LINUX_ONLY_COOK % 'matrix.os'!r}"
+            )
         )
     return errors
 
@@ -665,8 +751,10 @@ def _remote_save_policy_errors(steps: list[Step]) -> list[str]:
             )
         if value == _normal_expression(MAIN_PUSH_ONLY_SAVE):
             errors.append(
-                f"{step.where} uses the bare main-push-only save-cache rule; use "
-                "SAVE_CACHE_POLICY=auto and move the permission to save-cache-remote"
+                (
+                    f"{step.where} uses the bare main-push-only save-cache rule; use "
+                    "SAVE_CACHE_POLICY=auto and move the permission to save-cache-remote"
+                )
             )
         if value != "false" and remote and step.ref not in REMOTE_SAVE_CACHE_REFS:
             errors.append(
@@ -716,15 +804,21 @@ def _cook_subaction_errors(root: Path) -> list[str]:
                 seen.add(where)
                 if where not in COOK_SUBACTION_BUDGETS:
                     errors.append(
-                        f"{where}#{index} is a setup-soldr/cook cache family with no "
-                        "budget; measure it and add it to COOK_SUBACTION_BUDGETS (#1850)"
+                        (
+                            f"{where}#{index} is a setup-soldr/cook cache family with no "
+                            "budget; measure it and add it to COOK_SUBACTION_BUDGETS (#1850)"
+                        )
                     )
-                if _normal_expression(raw.get("if", "")) != _normal_expression(
-                    COOK_SUBACTION_LINUX_ONLY_IF
-                ):
+                linux_only = COOK_SUBACTION_LINUX_ONLY_IF
+                if _normal_expression(raw.get("if", "")) not in {
+                    _normal_expression(linux_only),
+                    _normal_expression(f"{linux_only} && env.FORGE_NODE_CACHE != '1'"),
+                }:
                     errors.append(
-                        f"{where}#{index} must be gated on {COOK_SUBACTION_LINUX_ONLY_IF!r}: "
-                        "cook bases are Linux-only (#1758)"
+                        (
+                            f"{where}#{index} must be gated on {COOK_SUBACTION_LINUX_ONLY_IF!r}: "
+                            "cook bases are Linux-only (#1758)"
+                        )
                     )
                 inputs = raw.get("with") or {}
                 if str(inputs.get("cook-delta", "")).strip().lower() != "false":
@@ -742,8 +836,10 @@ def _cook_subaction_errors(root: Path) -> list[str]:
     total = sum(COOK_SUBACTION_BUDGETS.values())
     if total > COOK_SUBACTION_TOTAL_BUDGET_BYTES:
         errors.append(
-            f"setup-soldr/cook budgets total {total} B, over the "
-            f"{COOK_SUBACTION_TOTAL_BUDGET_BYTES} B COOK_SUBACTION_TOTAL_BUDGET_BYTES"
+            (
+                f"setup-soldr/cook budgets total {total} B, over the "
+                f"{COOK_SUBACTION_TOTAL_BUDGET_BYTES} B COOK_SUBACTION_TOTAL_BUDGET_BYTES"
+            )
         )
     return errors
 
@@ -771,14 +867,18 @@ def _dylint_output_errors(root: Path) -> list[str]:
                 seen.add(where)
                 if where not in DYLINT_OUTPUT_BUDGETS:
                     errors.append(
-                        f"{where}#{index} writes a lock-keyed dylint-output cache family "
-                        "with no budget; measure it and add it to DYLINT_OUTPUT_BUDGETS "
-                        "(#1858)"
+                        (
+                            f"{where}#{index} writes a lock-keyed dylint-output cache family "
+                            "with no budget; measure it and add it to DYLINT_OUTPUT_BUDGETS "
+                            "(#1858)"
+                        )
                     )
                 if not all(os.startswith("ubuntu") for os in _oses(job)):
                     errors.append(
-                        f"{where}#{index} must run on Linux: the dylint-output family is "
-                        "budgeted for linux-x64 only (#1858)"
+                        (
+                            f"{where}#{index} must run on Linux: the dylint-output family is "
+                            "budgeted for linux-x64 only (#1858)"
+                        )
                     )
     if root.resolve() == ROOT:
         for where in sorted(set(DYLINT_OUTPUT_BUDGETS) - seen):
@@ -788,8 +888,10 @@ def _dylint_output_errors(root: Path) -> list[str]:
     total = sum(DYLINT_OUTPUT_BUDGETS.values())
     if total > DYLINT_OUTPUT_TOTAL_BUDGET_BYTES:
         errors.append(
-            f"dylint-output budgets total {total} B, over the "
-            f"{DYLINT_OUTPUT_TOTAL_BUDGET_BYTES} B DYLINT_OUTPUT_TOTAL_BUDGET_BYTES"
+            (
+                f"dylint-output budgets total {total} B, over the "
+                f"{DYLINT_OUTPUT_TOTAL_BUDGET_BYTES} B DYLINT_OUTPUT_TOTAL_BUDGET_BYTES"
+            )
         )
     return errors
 
@@ -826,8 +928,10 @@ def check(root: Path = ROOT) -> list[str]:
         )
         if solo_toolchain_cache != "false":
             errors.append(
-                f"{step.where} must set solo-toolchain-cache: false; "
-                "the standalone toolchain archives are retired by #1677"
+                (
+                    f"{step.where} must set solo-toolchain-cache: false; "
+                    "the standalone toolchain archives are retired by #1677"
+                )
             )
 
     by_location = {step.where: step for step in steps if step.main_action}
@@ -868,8 +972,10 @@ def check(root: Path = ROOT) -> list[str]:
         linux_wrapper.inputs.get("build-cache", "true")
     ) != _normal_expression(LINUX_WRAPPER_BUILD_CACHE):
         errors.append(
-            "wrapper-e2e.yml:wrapper-e2e#1 must disable Linux build-cache "
-            "while retaining the Windows wrapper cache"
+            (
+                "wrapper-e2e.yml:wrapper-e2e#1 must disable Linux build-cache "
+                "while retaining the Windows wrapper cache"
+            )
         )
     # Match the job's setup-soldr step by job prefix, not step position:
     # inserting an unrelated step before it must not disarm this check.
@@ -885,8 +991,10 @@ def check(root: Path = ROOT) -> list[str]:
         windows_test.inputs.get("build-cache", "true")
     ) != _normal_expression(WINDOWS_TEST_BUILD_CACHE):
         errors.append(
-            "ci-check.yml:test#1 must keep Linux and Windows Test build-cache "
-            "and disable only macOS"
+            (
+                "ci-check.yml:test#1 must keep Linux and Windows Test build-cache "
+                "and disable only macOS"
+            )
         )
 
     for target, (os_context, label) in MACOS_BUILD_CACHE_JOBS.items():
@@ -908,8 +1016,10 @@ def check(root: Path = ROOT) -> list[str]:
                 continue
             if actual != expected:
                 errors.append(
-                    f"{step.where} must disable build-cache on macos-15 "
-                    f"({label}; expected ${{{{ {os_context} != 'macos-15' }}}})"
+                    (
+                        f"{step.where} must disable build-cache on macos-15 "
+                        f"({label}; expected ${{{{ {os_context} != 'macos-15' }}}})"
+                    )
                 )
 
     for i, a in enumerate(cached):
@@ -924,8 +1034,10 @@ def check(root: Path = ROOT) -> list[str]:
             if all(s in JUSTIFIED_SUFFIXES for s in (sa, sb) if s):
                 continue
             errors.append(
-                f"{a.where} (cache-key-suffix {sa!r}) and {b.where} ({sb!r}) cook the same "
-                "OS x feature shape; share one suffix or justify it in JUSTIFIED_SUFFIXES"
+                (
+                    f"{a.where} (cache-key-suffix {sa!r}) and {b.where} ({sb!r}) cook the same "
+                    "OS x feature shape; share one suffix or justify it in JUSTIFIED_SUFFIXES"
+                )
             )
 
     for s in cached:
@@ -935,13 +1047,17 @@ def check(root: Path = ROOT) -> list[str]:
         if str(s.inputs.get("save-cache", "")).strip().lower() == "true":
             if job not in JUSTIFIED_PR_SAVES:
                 errors.append(
-                    f"{s.where} sets save-cache: true on a pull_request-reachable "
-                    "workflow; justify it in JUSTIFIED_PR_SAVES"
+                    (
+                        f"{s.where} sets save-cache: true on a pull_request-reachable "
+                        "workflow; justify it in JUSTIFIED_PR_SAVES"
+                    )
                 )
             continue
         errors.append(
-            f"{s.where} can save caches on pull_request; pin setup-soldr "
-            "v0.9.78+ (SAVE_CACHE_REFS) with save-cache: auto"
+            (
+                f"{s.where} can save caches on pull_request; pin setup-soldr "
+                "v0.9.78+ (SAVE_CACHE_REFS) with save-cache: auto"
+            )
         )
     for s in cached:
         if not s.main_action:
@@ -952,14 +1068,18 @@ def check(root: Path = ROOT) -> list[str]:
         value = str(s.inputs.get("cook-delta", "")).strip().lower()
         if value != "false":
             errors.append(
-                f"{s.where} does not set cook-delta: false; the per-commit "
-                "cook-delta layer is disabled (setup-soldr#528) unless justified "
-                "in JUSTIFIED_COOK_DELTA"
+                (
+                    f"{s.where} does not set cook-delta: false; the per-commit "
+                    "cook-delta layer is disabled (setup-soldr#528) unless justified "
+                    "in JUSTIFIED_COOK_DELTA"
+                )
             )
         elif s.ref not in COOK_DELTA_REFS:
             errors.append(
-                f"{s.where} sets cook-delta: false on setup-soldr {s.ref}, which "
-                "does not honor it; pin a ref listed in COOK_DELTA_REFS"
+                (
+                    f"{s.where} sets cook-delta: false on setup-soldr {s.ref}, which "
+                    "does not honor it; pin a ref listed in COOK_DELTA_REFS"
+                )
             )
     return errors
 

@@ -53,6 +53,8 @@ def _run(tmp_path: Path, step: dict, stubs: dict[str, str], env: dict[str, str])
         ),
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=30,
         check=False,
     )
@@ -91,7 +93,7 @@ def test_cleanup_barrier_is_bounded_when_the_api_hangs(tmp_path: Path) -> None:
 
 def test_cleanup_barrier_is_bounded_when_every_call_is_slow(tmp_path: Path) -> None:
     """Each call succeeds just before its timeout and main never settles."""
-    active = f"p\\tCI\\tin_progress\\tnone\\t0"
+    active = "p\\tCI\\tin_progress\\tnone\\t0"
     stubs = {
         "gh": f'case "$2" in */branches/main) echo {SHA};; *) printf "{active}\\n";; esac',
         "sleep": 'echo "wait $1" >> "$LOG"',
@@ -171,5 +173,7 @@ def test_cleanup_barrier_producers_match_the_planner() -> None:
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     ).stdout
     assert _barrier_step()["env"]["PRODUCERS"].split("\n") == [*planner.split("\n"), ""]

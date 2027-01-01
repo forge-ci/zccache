@@ -42,17 +42,17 @@ does not execute wall-clock benchmarks; it only runs deterministic tests and
 platform correctness checks.
 """
 
-from __future__ import annotations
-
 import argparse
-import json
 import re
+import shlex
 import shutil
 import statistics
 import subprocess
 import sys
 import tomllib
+from dataclasses import dataclass
 from pathlib import Path
+
 from ci import typed_env as _env
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -83,13 +83,7 @@ VOLUME_TARGET_ZCCACHE = "zccache-perf-target-zccache"
 VOLUME_CARGO_HOME_SOLDR = "zccache-perf-cargo-home-soldr"
 VOLUME_CARGO_HOME_ZCCACHE = "zccache-perf-cargo-home-zccache"
 
-# Issue #477: persistent volume for rustup state (toolchain + installed
-# components). The base zccache-builder image only includes `cargo`; the
-# `fmt` / `clippy` subcommands need `rustfmt` + `clippy-driver` which live
-# in `$RUSTUP_HOME/toolchains/.../bin/`. With this volume mounted at
-# `/root/.rustup`, the one-time `rustup component add` is cached across
-# every subsequent invocation — measured at one ~6 s install on first
-# call, ~50 ms (cached) on every call after.
+# Persist the pinned toolchain and components across development containers.
 VOLUME_RUST_STATE = "zccache-perf-rust-state"
 MANAGED_VOLUMES = (
     VOLUME_TARGET_SOLDR,
@@ -100,9 +94,16 @@ MANAGED_VOLUMES = (
 )
 LABEL_PREFIX = "io.zccache.perf-local"
 BUILDER_NAME = "zccache-perf-local"
-VOLUME_BUDGET_BYTES = 80 * (1 << 30)
-MAX_MANAGED_IMAGES = 6
-MAX_BUILDKIT_RECORDS = 100
+
+
+@dataclass(frozen=True)
+class DockerLimits:
+    volume_budget_bytes: int = 80 * (1 << 30)
+    max_managed_images: int = 6
+    max_buildkit_records: int = 100
+
+
+DOCKER_LIMITS = DockerLimits()
 
 VALID_SCENARIOS = (
     "build-then-check",
@@ -112,12 +113,6 @@ VALID_SCENARIOS = (
     "restore-no-clean-warm",
 )
 VALID_FIXTURES = ("medium", "sqlite-link")
-ROLLOUT_SCENARIOS = (
-    "cold-tar-untar-warm",
-    "worktree-share",
-    "touch-no-change",
-    "restore-no-clean-warm",
-)
 DEFAULT_SCENARIO = "cold-tar-untar-warm"
 DEFAULT_FIXTURE = "medium"
 
@@ -125,9 +120,37 @@ DEFAULT_FIXTURE = "medium"
 if __package__:
     from . import perf_local_pins
     from . import perf_local_results as _results
+    from .perf_local_results import (
+        ROLLOUT_SCENARIOS,
+        PerfLayout,
+        Scenario,
+        SoldrBuildIdentity,
+        parse_locked_packages,
+    )
+    from .perf_records import dump_record, parse_json_object, to_json
 else:
-    import perf_local_pins
-    import perf_local_results as _results
+    try:
+        from ci import perf_local_pins
+        from ci import perf_local_results as _results
+        from ci.perf_local_results import (
+            ROLLOUT_SCENARIOS,
+            PerfLayout,
+            Scenario,
+            SoldrBuildIdentity,
+            parse_locked_packages,
+        )
+        from ci.perf_records import dump_record, parse_json_object, to_json
+    except ImportError:
+        import perf_local_pins
+        import perf_local_results as _results
+        from perf_local_results import (
+            ROLLOUT_SCENARIOS,
+            PerfLayout,
+            Scenario,
+            SoldrBuildIdentity,
+            parse_locked_packages,
+        )
+        from perf_records import dump_record, parse_json_object, to_json
 
 
 def __getattr__(name: str):
@@ -140,7 +163,7 @@ def __getattr__(name: str):
 
 def run(cmd: list[str], *, check: bool = True) -> subprocess.CompletedProcess[bytes]:
     """Run a command, mirroring stdout/stderr to this process."""
-    print(f"$ {' '.join(cmd)}", file=sys.stderr, flush=True)
+    print(f"$ {shlex.join(cmd)}", file=sys.stderr, flush=True)
     return subprocess.run(cmd, check=check)
 
 
@@ -152,6 +175,8 @@ def docker_available() -> bool:
             ["docker", "info"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=10,
             check=False,
         )
@@ -166,6 +191,8 @@ def image_exists(tag: str) -> bool:
         ["docker", "images", "-q", tag],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
     )
     return result.returncode == 0 and bool(result.stdout.strip())
@@ -220,9 +247,18 @@ def image_prune_command(*, fast: bool = False) -> list[str]:
 
 def managed_image_count() -> int:
     result = subprocess.run(
-        ["docker", "image", "ls", "-q", "--filter", f"label={LABEL_PREFIX}.managed=true"],
+        [
+            "docker",
+            "image",
+            "ls",
+            "-q",
+            "--filter",
+            f"label={LABEL_PREFIX}.managed=true",
+        ],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
     )
     return len(set(result.stdout.split())) if result.returncode == 0 else 0
@@ -233,6 +269,8 @@ def buildkit_record_count() -> int:
         ["docker", "buildx", "du", "--builder", BUILDER_NAME, "--format", "{{json .}}"],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
     )
     return len(result.stdout.splitlines()) if result.returncode == 0 else 0
@@ -250,7 +288,12 @@ def _builder_exists() -> bool:
 
 
 def _ensure_builder() -> bool:
-    if subprocess.run(["docker", "buildx", "version"], capture_output=True, check=False).returncode != 0:
+    if (
+        subprocess.run(
+            ["docker", "buildx", "version"], capture_output=True, check=False
+        ).returncode
+        != 0
+    ):
         return False
     if _builder_exists():
         return True
@@ -268,14 +311,18 @@ def incremental_docker_gc() -> None:
     """Prune only old zccache-owned artifacts during ordinary harness use."""
     if _builder_exists():
         result = subprocess.run(
-            buildkit_prune_command(fast=buildkit_record_count() > MAX_BUILDKIT_RECORDS),
+            buildkit_prune_command(
+                fast=buildkit_record_count() > DOCKER_LIMITS.max_buildkit_records
+            ),
             capture_output=True,
             check=False,
         )
         if result.returncode != 0:
             print("[perf-local] warning: BuildKit GC failed", file=sys.stderr)
     result = subprocess.run(
-        image_prune_command(fast=managed_image_count() > MAX_MANAGED_IMAGES),
+        image_prune_command(
+            fast=managed_image_count() > DOCKER_LIMITS.max_managed_images
+        ),
         capture_output=True,
         check=False,
     )
@@ -289,7 +336,7 @@ def prepare_docker_storage() -> None:
 
 
 def volumes_over_budget(usage_bytes: int) -> bool:
-    return usage_bytes > VOLUME_BUDGET_BYTES
+    return usage_bytes > DOCKER_LIMITS.volume_budget_bytes
 
 
 def volume_usage_command() -> list[str]:
@@ -315,23 +362,39 @@ def enforce_volume_budget() -> None:
             ["docker", "ps", "-q", "--filter", f"volume={volume}"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             check=False,
         )
         if active.returncode != 0 or active.stdout.strip():
             return
-    result = subprocess.run(volume_usage_command(), capture_output=True, text=True, check=False)
+    result = subprocess.run(
+        volume_usage_command(),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
     if result.returncode != 0:
-        print("[perf-local] warning: unable to measure Docker volume usage", file=sys.stderr)
+        print(
+            "[perf-local] warning: unable to measure Docker volume usage",
+            file=sys.stderr,
+        )
         return
     try:
         usage = int(result.stdout.strip()) * 1024
     except ValueError:
-        print("[perf-local] warning: invalid Docker volume usage result", file=sys.stderr)
+        print(
+            "[perf-local] warning: invalid Docker volume usage result", file=sys.stderr
+        )
         return
     if not volumes_over_budget(usage):
         return
     print("[perf-local] incremental gc: warm volumes exceed 80 GiB; rotating them")
-    removed = subprocess.run(["docker", "volume", "rm", "--force", *MANAGED_VOLUMES], check=False)
+    removed = subprocess.run(
+        ["docker", "volume", "rm", "--force", *MANAGED_VOLUMES], check=False
+    )
     if removed.returncode != 0:
         raise RuntimeError("unable to rotate over-budget zccache Docker volumes")
     ensure_managed_volumes()
@@ -343,11 +406,20 @@ def enforce_volume_budget() -> None:
 
 def build_image(tag: str, dockerfile: Path, context: Path, *, force: bool) -> None:
     if not force and image_exists(tag):
-        print(f"[perf-local] image {tag} already built, skipping (use --rebuild-images to force)")
+        print(
+            f"[perf-local] image {tag} already built, skipping (use --rebuild-images to force)"
+        )
         return
     print(f"[perf-local] building image {tag} from {dockerfile.relative_to(REPO_ROOT)}")
     if _ensure_builder():
-        build_command = ["docker", "buildx", "build", "--builder", BUILDER_NAME, "--load"]
+        build_command = [
+            "docker",
+            "buildx",
+            "build",
+            "--builder",
+            BUILDER_NAME,
+            "--load",
+        ]
     else:
         build_command = ["docker", "build"]
     run(
@@ -365,7 +437,9 @@ def build_image(tag: str, dockerfile: Path, context: Path, *, force: bool) -> No
 
 
 def build_all_images(*, force: bool) -> None:
-    build_image(IMAGE_SOLDR, DOCKER_DIR / "soldr-builder.Dockerfile", DOCKER_DIR, force=force)
+    build_image(
+        IMAGE_SOLDR, DOCKER_DIR / "soldr-builder.Dockerfile", DOCKER_DIR, force=force
+    )
     build_image(
         IMAGE_ZCCACHE,
         DOCKER_DIR / "zccache-builder.Dockerfile",
@@ -385,6 +459,8 @@ def git_head(repo: Path) -> str:
         ["git", "-C", str(repo), "rev-parse", "HEAD"],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=True,
     ).stdout.strip()
 
@@ -396,6 +472,8 @@ def git_is_dirty(repo: Path) -> bool:
             ["git", "-C", str(repo), "status", "--porcelain"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             check=True,
         ).stdout.strip()
     )
@@ -412,6 +490,8 @@ def git_is_worktree_root(repo: Path) -> bool:
         ["git", "-C", str(repo), "rev-parse", "--show-toplevel"],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     if result.returncode != 0:
         return False
@@ -455,7 +535,9 @@ def align_soldr_zccache_requirement(soldr_src: Path, version: str) -> int:
     return rewritten
 
 
-def pin_soldr_zccache_source(soldr_src: Path, *, initialize_submodules: bool = True) -> None:
+def pin_soldr_zccache_source(
+    soldr_src: Path, *, initialize_submodules: bool = True
+) -> None:
     """Build soldr with the zccache checkout under test embedded in it.
 
     Older soldr refs consume zccache as a git submodule. Materialize and pin
@@ -464,7 +546,9 @@ def pin_soldr_zccache_source(soldr_src: Path, *, initialize_submodules: bool = T
     read-only checkout mounted by ``run_soldr_builder``.
     """
     if git_is_dirty(REPO_ROOT):
-        raise RuntimeError("the zccache checkout is dirty; commit or stash changes before running perf_local.py so embedded source cannot differ from the requested run")
+        raise RuntimeError(
+            "the zccache checkout is dirty; commit or stash changes before running perf_local.py so embedded source cannot differ from the requested run"
+        )
     gitmodules = soldr_src / ".gitmodules"
     if not gitmodules.is_file() or "_vender/zccache" not in gitmodules.read_text(
         encoding="utf-8"
@@ -472,7 +556,9 @@ def pin_soldr_zccache_source(soldr_src: Path, *, initialize_submodules: bool = T
         config_path = soldr_src / ".cargo" / "config.toml"
         config_path.parent.mkdir(parents=True, exist_ok=True)
         marker = "# perf-local exact zccache source"
-        existing = config_path.read_text(encoding="utf-8") if config_path.is_file() else ""
+        existing = (
+            config_path.read_text(encoding="utf-8") if config_path.is_file() else ""
+        )
         existing = existing.split(marker, 1)[0].rstrip()
         override = (
             f"{marker}\n"
@@ -483,8 +569,10 @@ def pin_soldr_zccache_source(soldr_src: Path, *, initialize_submodules: bool = T
         version = zccache_checkout_version()
         aligned = align_soldr_zccache_requirement(soldr_src, version)
         print(
-            "[perf-local] soldr registry dependency patched to the local zccache checkout "
-            f"(zccache ={version} in {aligned} manifest(s))"
+            (
+                "[perf-local] soldr registry dependency patched to the local zccache checkout "
+                f"(zccache ={version} in {aligned} manifest(s))"
+            )
         )
         for change in perf_local_pins.align_soldr_exact_pins(
             soldr_src, perf_local_pins.exact_workspace_pins(REPO_ROOT)
@@ -508,14 +596,18 @@ def pin_soldr_zccache_source(soldr_src: Path, *, initialize_submodules: bool = T
     if not git_is_worktree_root(vendored):
         raise RuntimeError(f"soldr zccache submodule was not initialized at {vendored}")
     if git_head(vendored) == zccache_sha:
-        print(f"[perf-local] embedded zccache already at {zccache_sha[:12]}, skipping source mutation")
+        print(
+            f"[perf-local] embedded zccache already at {zccache_sha[:12]}, skipping source mutation"
+        )
         return
     # Fetch locally so unpublished commits can be measured before push.
     run(["git", "-C", str(vendored), "fetch", str(REPO_ROOT), zccache_sha])
     run(["git", "-C", str(vendored), "checkout", "--detach", zccache_sha])
     actual_sha = git_head(vendored)
     if actual_sha != zccache_sha:
-        raise RuntimeError(f"failed to pin soldr's embedded zccache: expected {zccache_sha}, found {actual_sha}")
+        raise RuntimeError(
+            f"failed to pin soldr's embedded zccache: expected {zccache_sha}, found {actual_sha}"
+        )
 
 
 def ensure_soldr_source(soldr_ref: str = SOLDR_REF) -> Path:
@@ -533,13 +625,17 @@ def ensure_soldr_source(soldr_ref: str = SOLDR_REF) -> Path:
             ["git", "-C", str(src), "rev-parse", "FETCH_HEAD"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             check=True,
         ).stdout.strip()
         source_changed = git_head(src) != requested_sha
         if source_changed:
             run(["git", "-C", str(src), "reset", "--hard", requested_sha])
         else:
-            print(f"[perf-local] soldr source already at {requested_sha[:12]}, skipping reset")
+            print(
+                f"[perf-local] soldr source already at {requested_sha[:12]}, skipping reset"
+            )
     else:
         src.mkdir(parents=True, exist_ok=True)
         print(f"[perf-local] cloning soldr@{soldr_ref} -> {src}")
@@ -562,18 +658,18 @@ def ensure_soldr_source(soldr_ref: str = SOLDR_REF) -> Path:
     return src
 
 
-def ensure_volume_dirs() -> dict[str, Path]:
+def ensure_volume_dirs() -> PerfLayout:
     """Create the host-side `.perf-local/` directories (binaries + soldr-src
     + results). Build state — /target and CARGO_HOME — lives in named
     Docker volumes (see `VOLUME_*` constants) instead of host bind mounts;
     we keep host directories only for things that need to be visible from
     the host file system."""
-    layout = {
-        "soldr_src": PERF_LOCAL / "soldr-src",
-        "bin_soldr": PERF_LOCAL / "binaries" / "soldr",
-        "results": PERF_LOCAL / "results",
-    }
-    for path in layout.values():
+    layout = PerfLayout(
+        soldr_src=PERF_LOCAL / "soldr-src",
+        bin_soldr=PERF_LOCAL / "binaries" / "soldr",
+        results=PERF_LOCAL / "results",
+    )
+    for path in (layout.soldr_src, layout.bin_soldr, layout.results):
         path.mkdir(parents=True, exist_ok=True)
     return layout
 
@@ -590,35 +686,45 @@ def host_volume(host: Path, container: str, mode: str = "") -> str:
     return s
 
 
-def soldr_build_identity(layout: dict[str, Path]) -> dict[str, object]:
+def soldr_build_identity(layout: PerfLayout) -> SoldrBuildIdentity:
     """Identity of every input that can affect the published soldr binary."""
     image = subprocess.run(
         ["docker", "image", "inspect", "--format", "{{.Id}}", IMAGE_SOLDR],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=True,
     ).stdout.strip()
-    return {
-        "schema_version": 1,
-        "soldr_sha": git_head(layout["soldr_src"]),
-        "zccache_sha": git_head(REPO_ROOT),
-        "builder_image_id": image,
-    }
+    return SoldrBuildIdentity(
+        schema_version=1,
+        soldr_sha=git_head(layout.soldr_src),
+        zccache_sha=git_head(REPO_ROOT),
+        builder_image_id=image,
+    )
 
 
-def run_soldr_builder(layout: dict[str, Path], *, force: bool = False) -> None:
+def _stamp_matches(stamp: Path, identity: SoldrBuildIdentity) -> bool:
+    try:
+        recorded = parse_json_object(stamp.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return to_json(recorded) == to_json(identity)
+
+
+def run_soldr_builder(layout: PerfLayout, *, force: bool = False) -> None:
     identity = soldr_build_identity(layout)
-    binary = layout["bin_soldr"] / "soldr"
-    stamp = layout["bin_soldr"] / "build-identity.json"
-    if not force and binary.is_file() and stamp.is_file():
-        try:
-            previous_identity = json.loads(stamp.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            previous_identity = None
-        if previous_identity == identity:
-            print("[perf-local] soldr binary inputs unchanged, skipping builder")
-            return
-    print(f"[perf-local] building soldr binary -> {layout['bin_soldr']}")
+    binary = layout.bin_soldr / "soldr"
+    stamp = layout.bin_soldr / "build-identity.json"
+    if (
+        not force
+        and binary.is_file()
+        and stamp.is_file()
+        and _stamp_matches(stamp, identity)
+    ):
+        print("[perf-local] soldr binary inputs unchanged, skipping builder")
+        return
+    print(f"[perf-local] building soldr binary -> {layout.bin_soldr}")
     run(
         [
             "docker",
@@ -635,7 +741,7 @@ def run_soldr_builder(layout: dict[str, Path], *, force: bool = False) -> None:
             # Safe because `soldr-src` is a harness-managed scratch clone, not a
             # user checkout: `ensure_soldr_source` hard-resets it whenever the
             # requested soldr ref moves, so a rewritten lock never accumulates.
-            host_volume(layout["soldr_src"], "/src"),
+            host_volume(layout.soldr_src, "/src"),
             "-v",
             host_volume(REPO_ROOT, "/zccache-src", "ro"),
             "-v",
@@ -643,26 +749,28 @@ def run_soldr_builder(layout: dict[str, Path], *, force: bool = False) -> None:
             "-v",
             f"{VOLUME_CARGO_HOME_SOLDR}:/cargo-home",
             "-v",
-            host_volume(layout["bin_soldr"], "/out"),
+            host_volume(layout.bin_soldr, "/out"),
             IMAGE_SOLDR,
         ]
     )
     if not binary.is_file():
         raise FileNotFoundError(f"soldr builder succeeded without publishing {binary}")
-    lock = tomllib.loads((layout["soldr_src"] / "Cargo.lock").read_text(encoding="utf-8"))
-    resolved = [package for package in lock["package"] if package["name"] == "zccache"]
-    if len(resolved) != 1 or "source" in resolved[0]:
+    packages = parse_locked_packages(
+        (layout.soldr_src / "Cargo.lock").read_text(encoding="utf-8")
+    )
+    resolved = [package for package in packages if package.name == "zccache"]
+    if len(resolved) != 1 or resolved[0].source is not None:
         raise RuntimeError(
             "soldr builder did not resolve zccache from the mounted checkout under test"
         )
     stamp_tmp = stamp.with_suffix(".json.tmp")
-    stamp_tmp.write_text(json.dumps(identity, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    stamp_tmp.write_text(dump_record(identity), encoding="utf-8")
     stamp_tmp.replace(stamp)
 
 
 def run_scenario(
-    layout: dict[str, Path],
-    scenario: str,
+    layout: PerfLayout,
+    scenario: Scenario,
     fixture: str,
     jobs: int,
     results_dir: Path | None = None,
@@ -688,6 +796,7 @@ def remove_previous_results(results_dir: Path) -> None:
         image_runner=IMAGE_RUNNER,
     )
 
+
 def build_zccache_docker_cmd(
     *,
     src_mode: str = "ro",
@@ -708,9 +817,7 @@ def build_zccache_docker_cmd(
     Exactly one of `entrypoint` / `bash_script` should drive the command:
     - `entrypoint="cargo"` (or any binary) + `cargo_args=...` → runs that
       entry directly.
-    - `bash_script="rustup ... && cargo ..."` → runs the script via
-      `/bin/bash -c`. Use this when chaining `rustup component add`
-      ahead of the real command.
+    - A bash_script runs through /bin/bash -c.
 
     `src_mode="rw"` enables write-back to the host repo (for `cargo fmt`
     auto-format). Default `"ro"` matches the existing safe pattern.
@@ -733,7 +840,11 @@ def build_zccache_docker_cmd(
     if bash_script is not None:
         cmd += ["--entrypoint", "/bin/bash", IMAGE_ZCCACHE, "-c", bash_script]
     else:
-        cmd += ["--entrypoint", entrypoint or "cargo", IMAGE_ZCCACHE]
+        executable = entrypoint or "cargo"
+        if executable == "cargo":
+            cmd += ["--entrypoint", "soldr", IMAGE_ZCCACHE, "cargo"]
+        else:
+            cmd += ["--entrypoint", executable, IMAGE_ZCCACHE]
         if cargo_args:
             cmd += cargo_args
     return cmd
@@ -749,7 +860,7 @@ def run_zccache_docker_cmd(cmd: list[str]) -> int:
             file=sys.stderr,
         )
         return 2
-    print(f"$ {' '.join(cmd)}", file=sys.stderr, flush=True)
+    print(f"$ {shlex.join(cmd)}", file=sys.stderr, flush=True)
     env = _env.snapshot()
     env.setdefault("MSYS_NO_PATHCONV", "1")
     return subprocess.run(cmd, check=False, env=_env.child_env(env)).returncode
@@ -774,23 +885,15 @@ def run_cargo_in_container(cargo_args: list[str]) -> int:
     return run_zccache_docker_cmd(cmd)
 
 
-# Issue #477: one-line bash that ensures rustfmt + clippy components are
-# installed inside the rustup-state volume. Cached after the first run
-# (the volume persists across container instances). The components are
-# installed for the toolchain pinned in `rust-toolchain.toml` (or the
-# default if no pin file is found at /src).
-_ENSURE_RUSTFMT_CLIPPY = "rustup component add rustfmt clippy >/dev/null 2>&1 || rustup component add rustfmt clippy"
-
-
 def run_fmt(args: list[str]) -> int:
     """`cargo fmt --all -- --check` by default. Pass `--fix` (or
     `--write`) to drop the `--check` so rustfmt rewrites files in
     place; this requires the `/src` mount to be read-write."""
     fix = any(a in ("--fix", "--write") for a in args)
-    cargo_cmd = "cargo fmt --all" if fix else "cargo fmt --all -- --check"
+    cargo_cmd = "soldr cargo fmt --all" if fix else "soldr cargo fmt --all -- --check"
     cmd = build_zccache_docker_cmd(
         src_mode="rw" if fix else "ro",
-        bash_script=f"{_ENSURE_RUSTFMT_CLIPPY} && {cargo_cmd}",
+        bash_script=cargo_cmd,
     )
     return run_zccache_docker_cmd(cmd)
 
@@ -808,7 +911,7 @@ def run_clippy(args: list[str]) -> int:
         cargo_args += ["-p", "zccache", "--lib", "--tests"]
     if not has_separator:
         cargo_args += ["--", "-D", "warnings"]
-    script = f"{_ENSURE_RUSTFMT_CLIPPY} && cargo {' '.join(_results._shell_quote(a) for a in cargo_args)}"
+    script = f"soldr cargo {' '.join(_results._shell_quote(a) for a in cargo_args)}"
     cmd = build_zccache_docker_cmd(bash_script=script)
     return run_zccache_docker_cmd(cmd)
 
@@ -837,7 +940,7 @@ def run_shell(args: list[str]) -> int:
     )
     # Skip the image_exists check — the user gets a clean docker error
     # if the image isn't built yet, which is the right signal here.
-    print(f"$ {' '.join(cmd)}", file=sys.stderr, flush=True)
+    print(f"$ {shlex.join(cmd)}", file=sys.stderr, flush=True)
     env = _env.snapshot()
     env.setdefault("MSYS_NO_PATHCONV", "1")
     return subprocess.run(cmd, check=False, env=_env.child_env(env)).returncode
@@ -846,53 +949,74 @@ def run_shell(args: list[str]) -> int:
 def run_exec(args: list[str]) -> int:
     """Run a checked-in bash recipe in the warmed Linux builder container."""
     if len(args) != 1 or not args[0].startswith("/src/"):
-        print("usage: perf_local.py exec /src/ci/local_pre_pr_steps/<suite>.sh", file=sys.stderr)
+        print(
+            "usage: perf_local.py exec /src/ci/local_pre_pr_steps/<suite>.sh",
+            file=sys.stderr,
+        )
         return 2
     cmd = build_zccache_docker_cmd(bash_script=f"bash {_results._shell_quote(args[0])}")
     return run_zccache_docker_cmd(cmd)
 
 
-def run_rollout_matrix(layout: dict[str, Path], jobs: int, repeat: int) -> int:
+def run_rollout_matrix(layout: PerfLayout, jobs: int, repeat: int) -> int:
     """Run and hard-gate both fixtures across all rollout scenarios."""
     failed_cells: list[str] = []
     for fixture in VALID_FIXTURES:
         for scenario in ROLLOUT_SCENARIOS:
-            cell = f"{fixture}/{scenario}"
-            base_dir = layout["results"] / fixture / scenario
+            cell = f"{fixture}/{scenario.to_wire()}"
+            base_dir = layout.results / fixture / scenario.to_wire()
             if repeat > 1 and base_dir.exists():
                 shutil.rmtree(base_dir)
-            samples: list[tuple[Path, dict]] = []
+            samples: list[_results.RolloutSample] = []
             cell_failed = False
             for sample_number in range(1, repeat + 1):
-                sample_dir = base_dir if repeat == 1 else base_dir / f"sample-{sample_number:02d}"
+                sample_dir = (
+                    base_dir
+                    if repeat == 1
+                    else base_dir / f"sample-{sample_number:02d}"
+                )
                 try:
-                    results_dir = run_scenario(layout, scenario, fixture, jobs, sample_dir)
+                    results_dir = run_scenario(
+                        layout, scenario, fixture, jobs, sample_dir
+                    )
                 except subprocess.CalledProcessError as error:
-                    print(f"[perf-local] FAIL {cell} sample {sample_number}: scenario exited {error.returncode}")
+                    print(
+                        f"[perf-local] FAIL {cell} sample {sample_number}: scenario exited {error.returncode}"
+                    )
                     cell_failed = True
                     break
                 _results.render_summary(results_dir, scenario, fixture)
-                failures = _results.evaluate_rollout_result(results_dir, scenario, fixture)
+                failures = _results.evaluate_rollout_result(
+                    results_dir, scenario, fixture
+                )
                 if failures:
                     cell_failed = True
                     for failure in failures:
-                        print(f"[perf-local] HARD-GATE FAIL {cell} sample {sample_number}: {failure}")
+                        print(
+                            f"[perf-local] HARD-GATE FAIL {cell} sample {sample_number}: {failure}"
+                        )
                     break
-                result = json.loads((results_dir / "result.json").read_text(encoding="utf-8"))
-                samples.append((results_dir, result))
+                samples.append(_results.read_rollout_sample(results_dir, scenario))
             if not cell_failed:
                 if repeat > 1:
                     _results._write_repeat_summary(base_dir, samples, scenario, fixture)
-                warm = [int(result["b_ms" if scenario == "worktree-share" else "warm_ms"]) for _, result in samples]
-                print(f"[perf-local] HARD-GATE PASS {cell} ({repeat} sample(s), warm median={statistics.median(warm):.0f}ms)")
+                warm = [sample.warm_ms for sample in samples]
+                print(
+                    f"[perf-local] HARD-GATE PASS {cell} ({repeat} sample(s), warm median={statistics.median(warm):.0f}ms)"
+                )
             else:
                 failed_cells.append(cell)
 
     print()
     if failed_cells:
-        print(f"[perf-local] MATRIX FAIL: {len(failed_cells)}/{len(VALID_FIXTURES) * len(ROLLOUT_SCENARIOS)} cells failed: " + ", ".join(failed_cells))
+        print(
+            f"[perf-local] MATRIX FAIL: {len(failed_cells)}/{len(VALID_FIXTURES) * len(ROLLOUT_SCENARIOS)} cells failed: "
+            + ", ".join(failed_cells)
+        )
         return 1
-    print(f"[perf-local] MATRIX PASS: all {len(VALID_FIXTURES) * len(ROLLOUT_SCENARIOS)} cells passed")
+    print(
+        f"[perf-local] MATRIX PASS: all {len(VALID_FIXTURES) * len(ROLLOUT_SCENARIOS)} cells passed"
+    )
     return 0
 
 
@@ -959,7 +1083,9 @@ def main() -> int:
     parser.add_argument(
         "--soldr-ref",
         default=SOLDR_REF,
-        help=(f"Soldr branch, tag, or commit to build before embedding this zccache checkout (default: {SOLDR_REF})."),
+        help=(
+            f"Soldr branch, tag, or commit to build before embedding this zccache checkout (default: {SOLDR_REF})."
+        ),
     )
     parser.add_argument(
         "--jobs",
@@ -1022,7 +1148,7 @@ def main() -> int:
         # root, first on sys.path. Prefer this checkout over any older installed
         # `ci` package before importing the sibling campaign module.
         sys.path.insert(0, str(REPO_ROOT))
-        from ci.perf_embedded import run_embedded_campaign
+        from ci.perf_embedded import Language, run_embedded_campaign
 
         output = run_embedded_campaign(
             layout,
@@ -1030,13 +1156,14 @@ def main() -> int:
             repeat=args.repeat,
             rebuild_images=args.rebuild_images,
             resume=args.resume,
-            language=args.language,
+            language=Language(args.language) if args.language else None,
         )
         print(f"[perf-local] embedded campaign complete: {output}")
         return 0
 
-    results_dir = run_scenario(layout, args.scenario, args.fixture, args.jobs)
-    return _results.render_summary(results_dir, args.scenario, args.fixture)
+    scenario = Scenario(args.scenario)
+    results_dir = run_scenario(layout, scenario, args.fixture, args.jobs)
+    return _results.render_summary(results_dir, scenario, args.fixture)
 
 
 if __name__ == "__main__":

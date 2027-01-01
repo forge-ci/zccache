@@ -38,7 +38,7 @@ pub(in crate::daemon::server) fn classify_staged_multi_invocation(
         let absolute: NormalizedPath = if output.is_absolute() {
             output.clone()
         } else {
-            cwd.join(output).into()
+            NormalizedPath::new(cwd).join(output)
         };
         if absolute.file_name().is_none() {
             return StagedPlanOutcome::Error(StagedPlanError {
@@ -182,7 +182,7 @@ pub(in crate::daemon::server) fn explicit_staged_side_outputs(
             values.push(if path.is_absolute() {
                 path.into()
             } else {
-                cwd.join(path).into()
+                NormalizedPath::new(cwd).join(path)
             });
         }
         index += 1;
@@ -266,7 +266,7 @@ impl StagedMultiUnitPlan {
         let requested = if requested_output.is_absolute() {
             requested_output.clone()
         } else {
-            cwd.join(requested_output).into()
+            NormalizedPath::new(cwd).join(requested_output)
         };
         let Some(filename) = requested.file_name() else {
             return StagedPlanOutcome::Error(StagedPlanError {
@@ -277,13 +277,11 @@ impl StagedMultiUnitPlan {
                 ),
             });
         };
-        let root: NormalizedPath = staging_dir
-            .join(format!(
-                ".multi-{}-{}",
-                std::process::id(),
-                MULTI_PLAN_COUNTER.fetch_add(1, Ordering::Relaxed)
-            ))
-            .into();
+        let root = NormalizedPath::new(staging_dir).join(format!(
+            ".multi-{}-{}",
+            std::process::id(),
+            MULTI_PLAN_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
         if let Err(source) = std::fs::create_dir_all(&root) {
             return StagedPlanOutcome::Error(StagedPlanError {
                 reason: StagedPlanReason::StagingDirectoryCreate,
@@ -330,7 +328,7 @@ impl StagedMultiUnitPlan {
         }];
         if user_depfile {
             outputs.push(StagedOutputPlan {
-                requested: outputs[0].requested.with_extension("d").into(),
+                requested: outputs[0].requested.with_extension("d"),
                 staged: depfile.clone(),
                 role: StagedOutputRole::Depfile,
             });

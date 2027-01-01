@@ -349,7 +349,7 @@ async fn send_terminal(
             .send(&Response::DownloadCancelled { status })
             .await
             .map_err(|e| e.to_string()),
-        _ => conn
+        DownloadPhase::Pending | DownloadPhase::Downloading | DownloadPhase::Finalizing => conn
             .send(&Response::DownloadStatusResult { status })
             .await
             .map_err(|e| e.to_string()),

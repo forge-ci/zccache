@@ -18,10 +18,9 @@ import argparse
 import json
 import re
 import sys
+from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
-
-from pathlib import Path
 
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -71,7 +70,7 @@ def api(path: str, method: str = "GET") -> dict:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
     repo = _env.require(EnvKey.GITHUB_REPOSITORY)
@@ -80,8 +79,10 @@ def main(argv: list[str] | None = None) -> int:
     runs: list[dict] = []
     for status in LIVE:
         listing = api(
-            f"repos/{repo}/actions/workflows/{workflow}/runs"
-            f"?event=merge_group&status={status}&per_page=100"
+            (
+                f"repos/{repo}/actions/workflows/{workflow}/runs"
+                f"?event=merge_group&status={status}&per_page=100"
+            )
         )
         runs += listing["workflow_runs"]
     stale = superseded(runs, current)

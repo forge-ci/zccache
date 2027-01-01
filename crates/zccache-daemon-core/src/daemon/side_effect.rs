@@ -100,7 +100,7 @@ pub fn snapshot_directory_excluding(
             continue;
         }
         if entry.metadata()?.is_file() {
-            let path = entry.path();
+            let path = NormalizedPath::from_dir_entry(&entry);
             snap.entries
                 .insert(entry.file_name(), stable_file_entry(&path)?);
         }
@@ -130,7 +130,7 @@ pub fn detect_side_effects(
         if !entry.metadata()?.is_file() {
             continue;
         }
-        let path = entry.path();
+        let path = NormalizedPath::from_dir_entry(&entry);
         let current = stable_file_entry(&path)?;
 
         // Strong content identity catches same-size changes on filesystems
@@ -154,7 +154,7 @@ pub fn detect_side_effects(
         }
 
         results.push(SideEffectFile {
-            path: path.into(),
+            path,
             file_name: name,
             content_hash: current.content_hash,
         });

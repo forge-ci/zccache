@@ -2,18 +2,29 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 import sys
 import tomllib
-
+from dataclasses import dataclass
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 INVENTORY = ROOT / "docs" / "architecture" / "kernal-api-migration.toml"
-BACKENDS = {"tokio", "tokio-util", "running-process", "interprocess", "crash-handler", "memmap2", "fs2", "blake3", "libc", "windows-sys"}
+BACKENDS = {
+    "tokio",
+    "tokio-util",
+    "running-process",
+    "interprocess",
+    "crash-handler",
+    "memmap2",
+    "fs2",
+    "blake3",
+    "libc",
+    "windows-sys",
+}
 VALID_DISPOSITIONS = {"reuse", "extend", "move", "retain"}
 VALID_BASELINE_STATUSES = {"captured"}
 CAPTURE_PROVENANCE_FIELDS = {"capture", "captured_at", "host", "revision", "toolchain"}
-COMPILER_TOOLCHAIN_PREFIX = "r" "ustc "
+COMPILER_TOOLCHAIN_PREFIX = "rustc "
 REQUIRED_BASELINE_ARTIFACTS = {
     "clean-build-timing.html",
     "incremental-build-timing.html",
@@ -46,12 +57,50 @@ def _crate_key(name: str) -> str:
     return name.replace("_", "-").lower()
 
 
-def _dependency_tables(manifest: dict) -> list[tuple[str, dict]]:
-    tables = [(kind, manifest.get(kind, {})) for kind in DEPENDENCY_TABLES]
+@dataclass(frozen=True, slots=True)
+class DeclaredDependency:
+    """One manifest entry: its table, key, and the package a rename resolves to."""
+
+    table: str
+    key: str
+    package: str
+
+
+@dataclass(frozen=True, slots=True, order=True)
+class BackendUse:
+    manifest: str
+    backend: str
+
+
+@dataclass(frozen=True, slots=True)
+class BackendMapping:
+    """The inventory entry (1-based) that first claimed a `BackendUse`."""
+
+    disposition: str | None
+    entry: int
+
+
+def parse_declared_dependencies(manifest_path: Path) -> list[DeclaredDependency]:
+    """Every dependency of every table in one manifest."""
+    manifest = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
+    tables = {kind: manifest.get(kind, {}) for kind in DEPENDENCY_TABLES}
     for target, spec in manifest.get("target", {}).items():
-        tables += [(f"target.{target}.{kind}", spec.get(kind, {})) for kind in DEPENDENCY_TABLES]
-    tables.append(("workspace.dependencies", manifest.get("workspace", {}).get("dependencies", {})))
-    return tables
+        for kind in DEPENDENCY_TABLES:
+            tables[f"target.{target}.{kind}"] = spec.get(kind, {})
+    tables["workspace.dependencies"] = manifest.get("workspace", {}).get(
+        "dependencies", {}
+    )
+    return [
+        DeclaredDependency(
+            table=table,
+            key=key,
+            package=_crate_key(
+                spec.get("package", key) if isinstance(spec, dict) else key
+            ),
+        )
+        for table, entries in tables.items()
+        for key, spec in entries.items()
+    ]
 
 
 def workspace_manifests(root: Path) -> list[Path]:
@@ -59,10 +108,16 @@ def workspace_manifests(root: Path) -> list[Path]:
     root_manifest = root / "Cargo.toml"
     if not root_manifest.is_file():
         return []
-    workspace = tomllib.loads(root_manifest.read_text(encoding="utf-8")).get("workspace", {})
+    workspace = tomllib.loads(root_manifest.read_text(encoding="utf-8")).get(
+        "workspace", {}
+    )
     manifests = {root_manifest}
     for pattern in workspace.get("members", []):
-        manifests |= {member / "Cargo.toml" for member in root.glob(pattern) if (member / "Cargo.toml").is_file()}
+        manifests |= {
+            member / "Cargo.toml"
+            for member in root.glob(pattern)
+            if (member / "Cargo.toml").is_file()
+        }
     return sorted(manifests)
 
 
@@ -72,17 +127,16 @@ def forbidden_direct_dependencies(root: Path) -> list[str]:
     errors: list[str] = []
     for manifest in workspace_manifests(root):
         relative = manifest.relative_to(root).as_posix()
-        parsed = tomllib.loads(manifest.read_text(encoding="utf-8"))
-        for table_name, table in _dependency_tables(parsed):
-            for key, spec in table.items():
-                package = _crate_key(spec.get("package", key) if isinstance(spec, dict) else key)
-                if package in FORBIDDEN_DIRECT_DEPENDENCIES:
-                    errors.append(
-                        f"forbidden direct dependency: {relative}: [{table_name}] {key} -> {package} {reason}"
-                    )
+        for declared in parse_declared_dependencies(manifest):
+            if declared.package in FORBIDDEN_DIRECT_DEPENDENCIES:
+                errors.append(
+                    f"forbidden direct dependency: {relative}: [{declared.table}] {declared.key} -> {declared.package} {reason}"
+                )
     lockfile = root / "Cargo.lock"
     if lockfile.is_file():
-        for package in tomllib.loads(lockfile.read_text(encoding="utf-8")).get("package", []):
+        for package in tomllib.loads(lockfile.read_text(encoding="utf-8")).get(
+            "package", []
+        ):
             # Registry and git packages carry a `source`; only workspace
             # packages are ours, so kernal-api's own dependency is fine.
             if "source" in package:
@@ -128,7 +182,9 @@ def check(root: Path = ROOT) -> list[str]:
     result_files = set(baseline.get("result_files", []))
     missing_artifacts = sorted(REQUIRED_BASELINE_ARTIFACTS - result_files)
     if missing_artifacts:
-        errors.append(f"baseline lacks result filenames: {', '.join(missing_artifacts)}")
+        errors.append(
+            f"baseline lacks result filenames: {', '.join(missing_artifacts)}"
+        )
     if baseline_status == "captured":
         for field in sorted(CAPTURE_PROVENANCE_FIELDS):
             if not baseline.get(field):
@@ -141,10 +197,14 @@ def check(root: Path = ROOT) -> list[str]:
             else:
                 for artifact in sorted(REQUIRED_BASELINE_ARTIFACTS):
                     if not (capture_root / artifact).is_file():
-                        errors.append(f"baseline capture artifact missing: {capture}: {artifact}")
+                        errors.append(
+                            f"baseline capture artifact missing: {capture}: {artifact}"
+                        )
                 capture_readme = capture_root / "README.md"
                 if not capture_readme.is_file():
-                    errors.append(f"baseline capture provenance missing: {capture}: README.md")
+                    errors.append(
+                        f"baseline capture provenance missing: {capture}: README.md"
+                    )
                 else:
                     provenance = capture_readme.read_text(encoding="utf-8")
                     for field, label in (
@@ -153,20 +213,24 @@ def check(root: Path = ROOT) -> list[str]:
                         ("revision", "Revision"),
                         ("toolchain", "Toolchain"),
                     ):
-                        actual = evidence_label_value(provenance, label)
-                        if field == "toolchain" and actual is not None:
+                        actual_value = evidence_label_value(provenance, label)
+                        if field == "toolchain" and actual_value is not None:
                             # Captures preserve the compiler command spelling. The
                             # inventory omits only this exact documented prefix.
-                            actual = actual.removeprefix(COMPILER_TOOLCHAIN_PREFIX)
-                        if actual != baseline[field]:
+                            actual_value = actual_value.removeprefix(
+                                COMPILER_TOOLCHAIN_PREFIX
+                            )
+                        if actual_value != baseline[field]:
                             errors.append(
                                 f"baseline capture provenance mismatch: {capture}: {field}"
                             )
                     if "Status: captured" not in provenance:
                         errors.append(f"baseline capture status missing: {capture}")
-    expected: set[tuple[str, str]] = set()
-    backend_mappings: dict[tuple[str, str], tuple[str | None, int]] = {}
-    for dependency_index, dependency in enumerate(data.get("backend_dependency", []), start=1):
+    expected: set[BackendUse] = set()
+    backend_mappings: dict[BackendUse, BackendMapping] = {}
+    for dependency_index, dependency in enumerate(
+        data.get("backend_dependency", []), start=1
+    ):
         name, disposition = dependency.get("name"), dependency.get("disposition")
         if name not in BACKENDS:
             errors.append(f"unknown backend dependency: {name!r}")
@@ -175,32 +239,41 @@ def check(root: Path = ROOT) -> list[str]:
         if not dependency.get("kernel_capability"):
             errors.append(f"backend mapping lacks capability: {name}")
         for manifest in dependency.get("manifests", []):
-            key = (manifest, name)
+            key = BackendUse(manifest, name)
             previous = backend_mappings.get(key)
             if previous is not None:
-                previous_disposition, previous_index = previous
-                if previous_disposition != disposition:
+                if previous.disposition != disposition:
                     errors.append(
-                        "duplicate backend dependency mapping has conflicting dispositions: "
-                        f"{manifest}: {name} (entries {previous_index} and {dependency_index}: "
-                        f"{previous_disposition!r} vs {disposition!r})"
+                        (
+                            "duplicate backend dependency mapping has conflicting dispositions: "
+                            f"{manifest}: {name} (entries {previous.entry} and {dependency_index}: "
+                            f"{previous.disposition!r} vs {disposition!r})"
+                        )
                     )
                 else:
                     errors.append(
-                        f"duplicate backend dependency mapping: {manifest}: {name} "
-                        f"(entries {previous_index} and {dependency_index})"
+                        (
+                            f"duplicate backend dependency mapping: {manifest}: {name} "
+                            f"(entries {previous.entry} and {dependency_index})"
+                        )
                     )
             else:
-                backend_mappings[key] = (disposition, dependency_index)
+                backend_mappings[key] = BackendMapping(disposition, dependency_index)
             expected.add(key)
-    actual: set[tuple[str, str]] = set()
+    actual: set[BackendUse] = set()
     for manifest in sorted((root / "crates").glob("*/Cargo.toml")):
         relative = manifest.relative_to(root).as_posix()
-        actual |= {(relative, name) for name in production_dependencies(manifest)}
-    for manifest, name in sorted(actual - expected):
-        errors.append(f"unmapped production backend dependency: {manifest}: {name}")
-    for manifest, name in sorted(expected - actual):
-        errors.append(f"stale backend dependency mapping: {manifest}: {name}")
+        actual |= {
+            BackendUse(relative, name) for name in production_dependencies(manifest)
+        }
+    for use in sorted(actual - expected):
+        errors.append(
+            f"unmapped production backend dependency: {use.manifest}: {use.backend}"
+        )
+    for use in sorted(expected - actual):
+        errors.append(
+            f"stale backend dependency mapping: {use.manifest}: {use.backend}"
+        )
 
     for entry in data.get("characterization", []):
         contract, tests = entry.get("contract", "<unnamed>"), entry.get("tests", [])

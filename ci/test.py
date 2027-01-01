@@ -69,7 +69,9 @@ def test_support_features(cargo_args: list[str]) -> list[str]:
     so a crate whose unit tests use its own `test-support` feature fails to
     compile. Explicit feature flags from the caller win.
     """
-    if any(a in ("--all-features", "-F") or a.startswith("--features") for a in cargo_args):
+    if any(
+        a in ("--all-features", "-F") or a.startswith("--features") for a in cargo_args
+    ):
         return []
     packages = [
         cargo_args[i + 1]
@@ -106,7 +108,7 @@ def main():
     if "--" in args:
         sep = args.index("--")
         cargo_args = args[:sep]
-        test_args = args[sep + 1:]
+        test_args = args[sep + 1 :]
     else:
         cargo_args = args
         test_args = []
@@ -131,11 +133,6 @@ def main():
             "--skip",
             "_stress",
         ]
-    if not any(
-        arg == "--test-threads" or arg.startswith("--test-threads=")
-        for arg in test_args
-    ):
-        cmd += ["--test-threads=1"]
     cmd += test_args
 
     result = subprocess.run(

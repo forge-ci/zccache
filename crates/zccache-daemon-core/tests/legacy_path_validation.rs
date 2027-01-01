@@ -4,6 +4,11 @@
 //! the host clang and ar. `./test --integration` runs ignored integration
 //! coverage in the Linux validation image.
 
+#![allow(
+    clippy::wildcard_enum_match_arm,
+    clippy::match_wildcard_for_single_variants,
+    reason = "a wildcard in a test panics on an unexpected variant, so it cannot hide one"
+)]
 #![cfg(unix)]
 #![allow(
     clippy::expect_used,

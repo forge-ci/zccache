@@ -1,6 +1,6 @@
-import pytest
-
 from pathlib import Path
+
+import pytest
 
 from ci import check_kernal_api_baseline
 
@@ -20,13 +20,15 @@ def write_captured_baseline(
     capture.mkdir(parents=True)
     for artifact in check_kernal_api_baseline.REQUIRED_BASELINE_ARTIFACTS:
         (capture / artifact).write_text("captured\n", encoding="utf-8")
-    compiler_prefix = "r" "ustc "
+    compiler_prefix = "rustc "
     (capture / "README.md").write_text(
-        "Status: captured\n"
-        "Captured at: captured-at\n"
-        "Host: captured-host\n"
-        f"Revision: {evidence_revision}\n"
-        f"Toolchain: {compiler_prefix}{evidence_toolchain}\n",
+        (
+            "Status: captured\n"
+            "Captured at: captured-at\n"
+            "Host: captured-host\n"
+            f"Revision: {evidence_revision}\n"
+            f"Toolchain: {compiler_prefix}{evidence_toolchain}\n"
+        ),
         encoding="utf-8",
     )
     inventory = root / "docs/architecture/kernal-api-migration.toml"
@@ -70,7 +72,10 @@ result_files = ["clean-build-timing.html", "incremental-build-timing.html", "dup
     )
     (root / "crates").mkdir(exist_ok=True)
 
-    assert any("baseline report missing" in error for error in check_kernal_api_baseline.check(root))
+    assert any(
+        "baseline report missing" in error
+        for error in check_kernal_api_baseline.check(root)
+    )
 
 
 def test_check_rejects_a_captured_baseline_missing_an_artifact(tmp_path: Path) -> None:
@@ -115,12 +120,12 @@ def test_historical_platform_records_do_not_affect_current_dependency_inventory(
     inventory = tmp_path / "docs/architecture/kernal-api-migration.toml"
     inventory.write_text(
         inventory.read_text(encoding="utf-8")
-        + '''\n[[platform_group]]
+        + """\n[[platform_group]]
 source = "crates/zccache-platform/src/platform/host.rs"
 items = ["host_fact"]
 disposition = "extend"
 kernel_capability = "historical evidence only"
-''',
+""",
         encoding="utf-8",
     )
 
@@ -135,7 +140,7 @@ def test_check_rejects_duplicate_backend_dependency_mappings(tmp_path: Path) -> 
     inventory = root / "docs/architecture/kernal-api-migration.toml"
     inventory.parent.mkdir(parents=True)
     inventory.write_text(
-        '''[[backend_dependency]]
+        """[[backend_dependency]]
 name = "tokio"
 disposition = "extend"
 kernel_capability = "runtime"
@@ -146,7 +151,7 @@ name = "tokio"
 disposition = "extend"
 kernel_capability = "runtime"
 manifests = ["crates/example/Cargo.toml"]
-''',
+""",
         encoding="utf-8",
     )
 
@@ -164,7 +169,7 @@ def test_check_rejects_conflicting_backend_dependency_mappings(tmp_path: Path) -
     inventory = root / "docs/architecture/kernal-api-migration.toml"
     inventory.parent.mkdir(parents=True)
     inventory.write_text(
-        '''[[backend_dependency]]
+        """[[backend_dependency]]
 name = "tokio"
 disposition = "extend"
 kernel_capability = "runtime"
@@ -175,7 +180,7 @@ name = "tokio"
 disposition = "reuse"
 kernel_capability = "runtime"
 manifests = ["crates/example/Cargo.toml"]
-''',
+""",
         encoding="utf-8",
     )
 
@@ -202,7 +207,8 @@ def test_check_rejects_evidence_toolchain_mismatch(tmp_path: Path) -> None:
     )
 
     assert any(
-        "baseline capture provenance mismatch" in error and error.endswith(": toolchain")
+        "baseline capture provenance mismatch" in error
+        and error.endswith(": toolchain")
         for error in check_kernal_api_baseline.check(tmp_path)
     )
 
@@ -216,7 +222,9 @@ def test_check_accepts_the_documented_compiler_prefix(tmp_path: Path) -> None:
     )
 
 
-def write_workspace(root: Path, member_manifest: str, *, workspace_extra: str = "") -> None:
+def write_workspace(
+    root: Path, member_manifest: str, *, workspace_extra: str = ""
+) -> None:
     (root / "Cargo.toml").write_text(
         f'[workspace]\nmembers = ["crates/*"]\n{workspace_extra}',
         encoding="utf-8",
@@ -274,8 +282,10 @@ dependencies = [
     errors = check_kernal_api_baseline.forbidden_direct_dependencies(tmp_path)
 
     assert errors == [
-        "forbidden direct dependency: Cargo.lock: member -> running-process "
-        "(reach it only through kernal-api, #1518)"
+        (
+            "forbidden direct dependency: Cargo.lock: member -> running-process "
+            "(reach it only through kernal-api, #1518)"
+        )
     ]
 
 

@@ -203,7 +203,7 @@ pub async fn zccache_compile_multi(
 // ── sccache benchmark (subprocess) ──────────────────────────────────────
 
 pub fn sccache_compile_single(
-    sccache: &Path,
+    sccache: &crate::sccache::Sccache,
     compiler: &str,
     cwd: &Path,
     sources: &[String],
@@ -211,7 +211,8 @@ pub fn sccache_compile_single(
     clean_objects(cwd);
     let start = Instant::now();
     for src in sources {
-        let status = std::process::Command::new(sccache)
+        let status = sccache
+            .command()
             .args([
                 compiler,
                 "-c",
@@ -233,13 +234,13 @@ pub fn sccache_compile_single(
 }
 
 pub fn sccache_compile_multi(
-    sccache: &Path,
+    sccache: &crate::sccache::Sccache,
     compiler: &str,
     cwd: &Path,
     sources: &[String],
 ) -> Duration {
     clean_objects(cwd);
-    let mut cmd = std::process::Command::new(sccache);
+    let mut cmd = sccache.command();
     cmd.arg(compiler).arg("-c");
     for src in sources {
         cmd.arg(src);
@@ -262,7 +263,7 @@ pub fn sccache_compile_multi(
 /// cold baselines in that same invocation shape (#1437); the existing batched
 /// multi helper below remains the historical warm baseline.
 pub fn sccache_compile_multi_cold_per_tu(
-    sccache: &Path,
+    sccache: &crate::sccache::Sccache,
     compiler: &str,
     cwd: &Path,
     sources: &[String],
@@ -270,7 +271,8 @@ pub fn sccache_compile_multi_cold_per_tu(
     clean_objects(cwd);
     let start = Instant::now();
     for src in sources {
-        let status = std::process::Command::new(sccache)
+        let status = sccache
+            .command()
             .arg(compiler)
             .args(multi_cold_per_tu_args(src))
             .current_dir(cwd)

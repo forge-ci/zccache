@@ -7,9 +7,9 @@ use super::manifest::{
 };
 use super::schema::{
     ensure_supported_cache_schema_version, RustArtifactClass, RustArtifactPlanV1,
-    RustPlanArtifactOwner, RustPlanArtifactOwnerKind, RustPlanError, RustPlanInputs, RustPlanMode,
-    RustPlanOwnershipMode, RustPlanPackages, RustToolchainIdentity,
-    RUST_ARTIFACT_PLAN_SCHEMA_VERSION,
+    RustPlanArtifactOwner, RustPlanArtifactOwnerKind, RustPlanCacheProfile, RustPlanError,
+    RustPlanInputs, RustPlanMode, RustPlanOwnershipMode, RustPlanOwnershipPolicy, RustPlanPackages,
+    RustToolchainIdentity, RUST_ARTIFACT_PLAN_SCHEMA_VERSION,
 };
 
 pub(super) mod rust_plan_proto {
@@ -321,7 +321,11 @@ pub(super) fn plan_to_proto(plan: &RustArtifactPlanV1) -> rust_plan_proto::RustA
             selected_package_ids: plan.packages.selected_package_ids.clone(),
             workspace_package_ids: plan.packages.workspace_package_ids.clone(),
             excluded_path_package_ids: plan.packages.excluded_path_package_ids.clone(),
-            ownership_policy: plan.packages.ownership_policy.clone().unwrap_or_default(),
+            ownership_policy: plan
+                .packages
+                .ownership_policy
+                .map(|policy| policy.as_str().to_string())
+                .unwrap_or_default(),
             ownership_mode: ownership_mode_to_proto(plan.packages.ownership_mode),
             artifact_owners: plan
                 .packages
@@ -343,7 +347,10 @@ pub(super) fn plan_to_proto(plan: &RustArtifactPlanV1) -> rust_plan_proto::RustA
             .collect(),
         cache_schema_version: plan.cache_schema_version,
         journal_log_path: optional_normalized_path_to_proto(&plan.journal_log_path),
-        cache_profile: plan.cache_profile.clone().unwrap_or_default(),
+        cache_profile: plan
+            .cache_profile
+            .map(|profile| profile.as_str().to_string())
+            .unwrap_or_default(),
         dropped_artifact_classes: plan
             .dropped_artifact_classes
             .iter()
@@ -398,7 +405,10 @@ pub(super) fn plan_from_proto(
             selected_package_ids: packages.selected_package_ids,
             workspace_package_ids: packages.workspace_package_ids,
             excluded_path_package_ids: packages.excluded_path_package_ids,
-            ownership_policy: optional_string_from_proto(packages.ownership_policy),
+            ownership_policy: optional_string_from_proto(packages.ownership_policy)
+                .as_deref()
+                .map(RustPlanOwnershipPolicy::from_wire)
+                .transpose()?,
             ownership_mode: ownership_mode_from_proto(packages.ownership_mode)?,
             artifact_owners: packages
                 .artifact_owners
@@ -420,7 +430,10 @@ pub(super) fn plan_from_proto(
             .collect::<Result<Vec<_>, RustPlanError>>()?,
         cache_schema_version: proto.cache_schema_version,
         journal_log_path: optional_normalized_path_from_proto(proto.journal_log_path),
-        cache_profile: optional_string_from_proto(proto.cache_profile),
+        cache_profile: optional_string_from_proto(proto.cache_profile)
+            .as_deref()
+            .map(RustPlanCacheProfile::from_wire)
+            .transpose()?,
         dropped_artifact_classes: proto
             .dropped_artifact_classes
             .into_iter()

@@ -92,11 +92,10 @@ impl StagingRoot {
             .unwrap_or_default()
             .as_nanos();
         let parent = configured_parent
-            .map(|root| root.join(CONFIGURED_STAGING_CHILD))
-            .unwrap_or_else(|| cache_dir.join("staging"));
+            .map(|root| NormalizedPath::new(root).join(CONFIGURED_STAGING_CHILD))
+            .unwrap_or_else(|| NormalizedPath::new(cache_dir).join("staging"));
         let path = parent.join(format!("{}-{instance}-{nonce}", std::process::id()));
         std::fs::create_dir_all(&path)?;
-        let path = NormalizedPath::from(path);
         // Start the sweeper before holding the root lock: spawning is not
         // part of the lock's critical section. Until `Drop` sends the stop
         // message, the sweeper never removes the root itself.
@@ -142,8 +141,8 @@ impl StagingRoot {
         };
         let mut removed = 0;
         for entry in std::fs::read_dir(parent)?.flatten() {
-            let path = entry.path();
-            if !path.is_dir() || path == self.path.as_path() {
+            let path = NormalizedPath::from_dir_entry(&entry);
+            if !path.is_dir() || path == self.path {
                 continue;
             }
             // Deliberately NOT `create(true)` (soldr#1250). Creating the lock
@@ -222,7 +221,7 @@ fn staging_tree_is_quiet_for(root: &Path, quiet: std::time::Duration) -> bool {
         let Ok(entry) = entry else {
             return false;
         };
-        let path = entry.path();
+        let path = NormalizedPath::from_dir_entry(&entry);
         let quiet_entry = match entry.file_type() {
             Ok(kind) if kind.is_dir() => staging_tree_is_quiet_for(&path, quiet),
             Ok(_) => staging_dir_is_older_than(&path, quiet),
@@ -246,7 +245,7 @@ pub(super) fn detach_private_root(root: &Path) {
     let (Some(parent), Some(name)) = (root.parent(), root.file_name()) else {
         return;
     };
-    let trash = parent.join(PRIVATE_TRASH);
+    let trash = NormalizedPath::new(parent).join(PRIVATE_TRASH);
     match std::fs::create_dir(&trash) {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
@@ -292,12 +291,13 @@ fn spawn_private_trash_sweeper(root: NormalizedPath) -> std::io::Result<PrivateT
 
 /// Reclaim retired private plan roots. Runs only on the sweeper thread.
 fn sweep_private_trash(root: &Path) {
-    let Ok(entries) = std::fs::read_dir(root.join(PRIVATE_TRASH)) else {
+    let Ok(entries) = std::fs::read_dir(NormalizedPath::new(root).join(PRIVATE_TRASH)) else {
         return;
     };
     for entry in entries.flatten() {
-        if let Err(error) = std::fs::remove_dir_all(entry.path()) {
-            tracing::debug!(%error, path = %entry.path().display(), "private trash retained for retry");
+        let entry_path = NormalizedPath::from_dir_entry(&entry);
+        if let Err(error) = std::fs::remove_dir_all(&entry_path) {
+            tracing::debug!(%error, path = %entry_path.display(), "private trash retained for retry");
         }
     }
 }

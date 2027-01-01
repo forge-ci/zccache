@@ -1,5 +1,6 @@
 //! Plan-driven Rust target artifact save/restore.
 
+mod bundle_lock;
 #[cfg(feature = "gha")]
 mod gha;
 mod local;
@@ -24,13 +25,14 @@ pub use local::{
 pub use manifest::{RustArtifactBundleLayerKind, RustArtifactBundleManifest, RustBundledArtifact};
 pub use schema::{
     RustArtifactClass, RustArtifactPlanV1, RustPlanArtifactOwner, RustPlanArtifactOwnerKind,
-    RustPlanError, RustPlanInputs, RustPlanMode, RustPlanOwnershipMode, RustPlanPackages,
-    RustToolchainIdentity, RUST_ARTIFACT_CACHE_SCHEMA_VERSION, RUST_ARTIFACT_PLAN_SCHEMA_VERSION,
+    RustPlanCacheProfile, RustPlanError, RustPlanInputs, RustPlanMode, RustPlanOwnershipMode,
+    RustPlanOwnershipPolicy, RustPlanPackages, RustToolchainIdentity,
+    RUST_ARTIFACT_CACHE_SCHEMA_VERSION, RUST_ARTIFACT_PLAN_SCHEMA_VERSION,
     THIN_V3_OWNERSHIP_POLICY_ID,
 };
 pub use summary::{
-    RustPlanArtifactEffectiveness, RustPlanCompatibility, RustPlanOperation, RustPlanSkippedSample,
-    RustPlanSummary,
+    RustPlanArtifactEffectiveness, RustPlanBackend, RustPlanCompatibility,
+    RustPlanCompatibilityStatus, RustPlanOperation, RustPlanSkippedSample, RustPlanSummary,
 };
 #[cfg(feature = "cli")]
 pub use targz::{tar_gz_decode, tar_gz_encode};

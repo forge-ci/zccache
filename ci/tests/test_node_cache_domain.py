@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 _spec = importlib.util.spec_from_file_location(
     "node_cache_domain", ROOT / "ci" / "node_cache_domain.py"
 )
+assert _spec is not None and _spec.loader is not None
 ncd = importlib.util.module_from_spec(_spec)
 sys.modules["node_cache_domain"] = ncd
 _spec.loader.exec_module(ncd)
@@ -35,7 +36,9 @@ def _slot_env(tmp_path: Path) -> dict[str, str]:
 
 def test_copy_names_its_source() -> None:
     head = (ROOT / "ci" / "node_cache_domain.py").read_text(encoding="utf-8")[:400]
-    assert "DOCUMENTED COPY of forge-ci/soldr .github/scripts/node_cache_domain.py" in head
+    assert (
+        "DOCUMENTED COPY of forge-ci/soldr .github/scripts/node_cache_domain.py" in head
+    )
 
 
 def test_acquire_select_release_uses_persistent_slot(tmp_path: Path) -> None:
@@ -44,7 +47,12 @@ def test_acquire_select_release_uses_persistent_slot(tmp_path: Path) -> None:
     workspace = tmp_path / "ws"
     workspace.mkdir()
     slot = ncd.acquire(env, TARGET, temp, workspace)
-    assert slot == (tmp_path / "mounts" / "ZCCACHE_CACHE_DIR").resolve() / "soldr-host-ci" / TARGET
+    assert (
+        slot
+        == (tmp_path / "mounts" / "ZCCACHE_CACHE_DIR").resolve()
+        / "soldr-host-ci"
+        / TARGET
+    )
     ncd.select(env, TARGET, temp)
     written = Path(env["GITHUB_ENV"]).read_text(encoding="utf-8")
     assert "FORGE_NODE_CACHE_HELD=1" in written
@@ -62,7 +70,9 @@ def test_without_node_cache_falls_back_to_actions_cache(tmp_path: Path) -> None:
 
 
 def _steps(job: str) -> list[dict]:
-    wf = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
+    wf = yaml.safe_load(
+        (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    )
     return wf["jobs"][job]["steps"]
 
 

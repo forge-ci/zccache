@@ -68,8 +68,15 @@ enum EnsureDaemonError {
     /// The record proves the instance, but it would not die.
     #[error("download daemon process {pid} is not accepting connections and could not be stopped: {reason}")]
     StopFailed { pid: u32, reason: String },
+    /// The host environment forbids spawning a standalone download daemon.
     #[error("{0}")]
-    Other(String),
+    SpawnDisabled(String),
+    /// Spawning the download daemon process failed.
+    #[error("{0}")]
+    SpawnFailed(String),
+    /// The download daemon process started but never accepted connections.
+    #[error("download daemon started but did not accept connections after 10s")]
+    StartTimeout,
 }
 
 /// Stop the instance behind an unreachable endpoint, only if its record proves it.
@@ -79,7 +86,7 @@ enum EnsureDaemonError {
 /// successor could already own.
 fn stop_unreachable_instance(endpoint: &str, pid: u32) -> Result<(), EnsureDaemonError> {
     if crate::core::config::daemon_spawn_disabled() {
-        return Err(EnsureDaemonError::Other(
+        return Err(EnsureDaemonError::SpawnDisabled(
             crate::core::config::no_spawn_error("zccache-download-daemon"),
         ));
     }
@@ -144,31 +151,30 @@ fn find_daemon_binary() -> Result<Option<NormalizedPath>, String> {
                         dest.display()
                     )
                 })?;
-            return Ok(deployed.map(Into::into));
+            return Ok(deployed);
         }
 
-        if let Some(dir) = exe.parent() {
+        if let Some(dir) = exe.parent_normalized() {
             let candidate = dir.join(&name);
             if candidate.exists() {
-                return Ok(Some(candidate.into()));
+                return Ok(Some(candidate));
             }
         }
     }
 
-    Ok(crate::platform::executable::find_on_path(&name).map(Into::into))
+    Ok(crate::platform::executable::find_on_path(&name))
 }
 
 #[cfg(feature = "cli")]
 fn is_multicall_host(exe: &Path) -> bool {
-    crate::platform::executable::stem_matches(exe.as_os_str(), "zccache")
-        || crate::platform::executable::stem_matches(exe.as_os_str(), "zccache-daemon")
+    crate::cli::multicall::is_multicall_image(exe)
 }
 
 #[cfg(feature = "cli")]
 fn materialize_multicall_download_daemon(
     exe: &Path,
     dest: &Path,
-) -> Result<Option<std::path::PathBuf>, std::io::Error> {
+) -> Result<Option<NormalizedPath>, std::io::Error> {
     if !is_multicall_host(exe) {
         return Ok(None);
     }
@@ -320,20 +326,18 @@ async fn ensure_daemon_with(
     // Issue #982: refuse before binary resolution so the guard's message
     // wins over "cannot find zccache-download-daemon binary".
     if crate::core::config::daemon_spawn_disabled() {
-        return Err(EnsureDaemonError::Other(
+        return Err(EnsureDaemonError::SpawnDisabled(
             crate::core::config::no_spawn_error("zccache-download-daemon"),
         ));
     }
-    spawn().map_err(EnsureDaemonError::Other)?;
+    spawn().map_err(EnsureDaemonError::SpawnFailed)?;
     for _ in 0..100 {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         if connect_client(endpoint).await.is_ok() {
             return Ok(());
         }
     }
-    Err(EnsureDaemonError::Other(
-        "download daemon started but did not accept connections after 10s".to_string(),
-    ))
+    Err(EnsureDaemonError::StartTimeout)
 }
 
 #[cfg(all(test, feature = "cli", feature = "download-daemon"))]
@@ -610,7 +614,9 @@ async fn send_download_command(
         Request::DownloadStatus => "status",
         Request::DownloadWait { .. } => "wait",
         Request::DownloadCancel => "cancel",
-        _ => "download",
+        Request::Ping | Request::Status | Request::Shutdown | Request::DownloadAttach { .. } => {
+            "download"
+        }
     };
     conn.send(&request)
         .await

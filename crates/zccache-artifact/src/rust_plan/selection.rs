@@ -7,8 +7,8 @@ use std::path::{Component, Path};
 use zccache_core::NormalizedPath;
 
 use super::schema::{
-    RustArtifactClass, RustArtifactPlanV1, RustPlanArtifactOwnerKind, RustPlanError, RustPlanMode,
-    RustPlanOwnershipMode, RustPlanPackages,
+    RustArtifactClass, RustArtifactPlanV1, RustPlanArtifactOwnerKind, RustPlanCacheProfile,
+    RustPlanError, RustPlanMode, RustPlanOwnershipMode, RustPlanPackages,
 };
 use super::summary::RustPlanSummary;
 
@@ -29,7 +29,7 @@ pub(super) fn select_artifacts(
     let dropped: BTreeSet<RustArtifactClass> =
         plan.dropped_artifact_classes.iter().copied().collect();
     let excluded_names = excluded_package_names(&plan.packages);
-    let thin_v2 = plan.cache_profile.as_deref() == Some("thin-v2");
+    let thin_v2 = plan.cache_profile == Some(RustPlanCacheProfile::ThinV2);
     let hydrated = thin_v2 && plan.cargo_artifacts_complete;
     let mut selected = Vec::new();
 
@@ -313,7 +313,7 @@ pub(super) fn collect_files(
     entries.sort_by_key(|entry| entry.file_name());
 
     for entry in entries {
-        let path = NormalizedPath::new(entry.path());
+        let path = NormalizedPath::from_dir_entry(&entry);
         let file_type = entry.file_type()?;
         if file_type.is_dir() {
             collect_files(path.as_path(), files)?;
@@ -369,7 +369,9 @@ fn relative_path_string(path: &Path) -> String {
         .filter_map(|component| match component {
             Component::Normal(part) => Some(part.to_string_lossy().into_owned()),
             Component::CurDir => None,
-            _ => Some(component.as_os_str().to_string_lossy().into_owned()),
+            Component::Prefix(_) | Component::RootDir | Component::ParentDir => {
+                Some(component.as_os_str().to_string_lossy().into_owned())
+            }
         })
         .collect::<Vec<_>>()
         .join("/")

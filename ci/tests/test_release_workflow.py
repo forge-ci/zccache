@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 import csv
 import io
 import os
@@ -123,8 +124,12 @@ def test_can_smoke_install_wheel_on_host_accepts_pure_python_wheel(
 def test_check_crates_versions_reports_all_existing_crates(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(release_workflow, "RUST_PUBLISH_ORDER", ["zccache-a", "zccache-b"])
-    monkeypatch.setattr(release_workflow, "crate_version_exists", lambda _name, _version: True)
+    monkeypatch.setattr(
+        release_workflow, "RUST_PUBLISH_ORDER", ["zccache-a", "zccache-b"]
+    )
+    monkeypatch.setattr(
+        release_workflow, "crate_version_exists", lambda _name, _version: True
+    )
 
     assert release_workflow.check_crates_versions("1.2.3") == {
         "zccache-a",
@@ -136,12 +141,16 @@ def test_command_check_registries_writes_registry_completion_outputs(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    monkeypatch.setattr(release_workflow, "RUST_PUBLISH_ORDER", ["zccache-a", "zccache-b"])
-    monkeypatch.setattr(release_workflow, "crate_version_exists", lambda _name, _version: True)
+    monkeypatch.setattr(
+        release_workflow, "RUST_PUBLISH_ORDER", ["zccache-a", "zccache-b"]
+    )
+    monkeypatch.setattr(
+        release_workflow, "crate_version_exists", lambda _name, _version: True
+    )
     monkeypatch.setattr(
         release_workflow,
         "read_project_meta",
-        lambda: ("zccache", "1.2.3", "", ">=3.9", ""),
+        lambda: release_workflow.ProjectMeta("zccache", "1.2.3", "", ">=3.9", ""),
     )
     expected_wheels = release_workflow.expected_pypi_filenames("zccache", "1.2.3")
     monkeypatch.setattr(
@@ -152,11 +161,10 @@ def test_command_check_registries_writes_registry_completion_outputs(
     output_path = tmp_path / "github-output"
     monkeypatch.setenv("GITHUB_OUTPUT", str(output_path))
 
-    release_workflow.command_check_registries(None)  # type: ignore[arg-type]
+    release_workflow.command_check_registries(argparse.Namespace())
 
     assert output_path.read_text(encoding="utf-8") == (
-        "pypi_complete=true\n"
-        "crates_complete=true\n"
+        "pypi_complete=true\ncrates_complete=true\n"
     )
 
 
@@ -167,7 +175,12 @@ def _release_workflow_job(job: str) -> str:
     dependency for CI tests, and the surrounding tests parse workflows the
     same way.
     """
-    path = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "auto-release.yml"
+    path = (
+        Path(__file__).resolve().parents[2]
+        / ".github"
+        / "workflows"
+        / "auto-release.yml"
+    )
     text = path.read_text(encoding="utf-8")
     marker = f"\n  {job}:\n"
     start = text.index(marker) + 1
@@ -176,13 +189,13 @@ def _release_workflow_job(job: str) -> str:
     return text[start:end]
 
 
-def test_release_bootstrap_uses_soldr_without_a_compiler_wrapper() -> None:
+def test_release_bootstrap_uses_managed_compiler_cache() -> None:
     job = _release_workflow_job("bootstrap-zccache")
     assert "uses: forge-ci/setup-soldr@" in job
     assert "dtolnay/rust-toolchain" not in job
     assert 'cache: "false"' in job
-    assert 'ZCCACHE_DISABLE: "1"' in job
-    assert "unset RUSTC_WRAPPER RUSTC_WORKSPACE_WRAPPER" in job
+    assert "ZCCACHE_DISABLE" not in job
+    assert "unset RUSTC_WRAPPER" not in job
     assert "soldr cargo build --release --target x86_64-unknown-linux-gnu" in job
     assert "CARGO: cargo" not in job
 
@@ -198,8 +211,10 @@ def test_release_metadata_uses_soldr(monkeypatch: pytest.MonkeyPatch) -> None:
         return subprocess.CompletedProcess(cmd, 0, stdout='{"packages": []}')
 
     monkeypatch.setattr(release_checks.subprocess, "run", run)
-    assert release_checks.read_workspace_metadata() == {"packages": []}
-    assert commands == [["/managed/soldr", "cargo", "metadata", "--no-deps", "--format-version", "1"]]
+    assert release_checks.read_workspace_metadata() == []
+    assert commands == [
+        ["/managed/soldr", "cargo", "metadata", "--no-deps", "--format-version", "1"]
+    ]
     assert "uses: forge-ci/setup-soldr@" in _release_workflow_job("preflight")
 
 
@@ -207,11 +222,15 @@ def test_release_crate_commands_use_soldr(monkeypatch: pytest.MonkeyPatch) -> No
     commands: list[list[str]] = []
     monkeypatch.setattr(release_workflow, "validate_release_metadata", lambda: None)
     monkeypatch.setattr(release_workflow, "stamp_internal_dependency_versions", list)
-    monkeypatch.setattr(release_workflow, "prepare_zccache_crate_for_publish", lambda _root: None)
+    monkeypatch.setattr(
+        release_workflow, "prepare_zccache_crate_for_publish", lambda _root: None
+    )
     monkeypatch.setattr(release_workflow, "RUST_PUBLISH_ORDER", ["crate-a", "crate-b"])
     monkeypatch.setattr(release_workflow, "verify_crate_visible", lambda *_args: None)
     monkeypatch.setattr("ci.soldr.soldr_executable", lambda: "/managed/soldr")
-    monkeypatch.setattr(release_workflow, "run", lambda cmd, **_kwargs: commands.append(cmd))
+    monkeypatch.setattr(
+        release_workflow, "run", lambda cmd, **_kwargs: commands.append(cmd)
+    )
 
     release_workflow.publish_rust_crates("1.2.3", {"crate-a"})
 
@@ -302,16 +321,19 @@ def test_no_job_depends_on_the_ungated_wheel_smoke() -> None:
     )
 
 
-@pytest.mark.parametrize("stdout,returncode,exists", [
-    ('{"message":"Not Found","status":"404"}', 1, "false"),
-    ("", 0, "false"),
-    (" \n\t", 0, "false"),
-    ("gh: Not Found (HTTP 404)", 1, "false"),
-    ("not json", 0, "false"),
-    ("[]", 0, "false"),
-    ('{"published_at":"2026-11-05T00:00:00Z"}', 0, "true"),
-    ('{"published_at":null}', 0, "false"),
-])
+@pytest.mark.parametrize(
+    "stdout,returncode,exists",
+    [
+        ('{"message":"Not Found","status":"404"}', 1, "false"),
+        ("", 0, "false"),
+        (" \n\t", 0, "false"),
+        ("gh: Not Found (HTTP 404)", 1, "false"),
+        ("not json", 0, "false"),
+        ("[]", 0, "false"),
+        ('{"published_at":"2026-11-05T00:00:00Z"}', 0, "true"),
+        ('{"published_at":null}', 0, "false"),
+    ],
+)
 def test_resolve_release_lookup(monkeypatch, tmp_path, stdout, returncode, exists):
     monkeypatch.setattr(release_workflow, "read_workspace_version", lambda: "1.2.3")
     monkeypatch.setenv("GITHUB_EVENT_NAME", "workflow_dispatch")
@@ -349,3 +371,46 @@ def test_resolve_release_rejects_mismatched_tag(monkeypatch, tmp_path, capsys):
         args.func(args)
     assert "does not match workspace version 1.2.3" in capsys.readouterr().err
     assert not output.exists()
+
+
+def test_built_wheel_installs_only_the_zccache_package(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#2579: `python/tests` used to install as a top-level `tests` package."""
+    binaries = tmp_path / "dist" / "linux-x86_64"
+    binaries.mkdir(parents=True)
+    (binaries / "zccache").write_bytes(b"#!/bin/sh\n")
+    for name in (
+        "zccache/__init__.py",
+        "zccache/cpp_lint/__init__.py",
+        "zccache/__pycache__/__init__.cpython-313.pyc",
+        "tests/test_public_api.py",
+    ):
+        path = tmp_path / "python" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"")
+    monkeypatch.setattr(release_workflow, "ROOT", tmp_path)
+    monkeypatch.setattr(release_workflow, "DIST_DIR", tmp_path / "dist")
+    monkeypatch.setattr(release_workflow, "WHEEL_DIR", tmp_path / "wheels")
+    monkeypatch.setattr(
+        release_workflow, "assert_installed_wheel_scripts_executable", lambda _: None
+    )
+
+    wheel = release_workflow.build_wheel(
+        release_workflow.ProjectMeta("zccache", "1.2.3", "", ">=3.10", ""),
+        "linux-x86_64",
+        ["manylinux_2_17_x86_64"],
+    )
+
+    assert wheel is not None
+    with zipfile.ZipFile(wheel) as archive:
+        names = archive.namelist()
+    assert {name.split("/")[0] for name in names} == {
+        "zccache",
+        "zccache-1.2.3.data",
+        "zccache-1.2.3.dist-info",
+    }
+    assert [name for name in names if name.startswith("zccache/")] == [
+        "zccache/__init__.py",
+        "zccache/cpp_lint/__init__.py",
+    ]

@@ -29,12 +29,22 @@ TEST_BINARY_HEADROOM = 900_000_000
 # Superseded by a newer same-lock generation. Digests: build cache and
 # registry share setup-soldr's toolchain-signature digest.
 OLD_DIGESTS = (
-    "85229e05b0612895", "6fef49df0527cdf1", "223016ae85f4db41", "f87c9084b4c91b6a",
-    "27deaf711481c4fc", "9de1f1526ac8e278", "4962042243664ed1",
+    "85229e05b0612895",
+    "6fef49df0527cdf1",
+    "223016ae85f4db41",
+    "f87c9084b4c91b6a",
+    "27deaf711481c4fc",
+    "9de1f1526ac8e278",
+    "4962042243664ed1",
 )
 NEW_DIGESTS = (
-    "63942eb6ab326045", "95bc1f3919e1cef0", "e2094a1a77f011b7", "572e8c4d0b3f2eaf",
-    "abc663cb3d42e76b", "50a8d2a0b0bf0d35", "dea222baf8ddd2a5",
+    "63942eb6ab326045",
+    "95bc1f3919e1cef0",
+    "e2094a1a77f011b7",
+    "572e8c4d0b3f2eaf",
+    "abc663cb3d42e76b",
+    "50a8d2a0b0bf0d35",
+    "dea222baf8ddd2a5",
 )
 
 
@@ -51,6 +61,8 @@ def _node(function: str, payload: dict) -> dict:
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     return json.loads(result.stdout)
 
@@ -62,8 +74,10 @@ def _live() -> list[dict]:
 def _pre_prune(caches: list[dict]) -> dict:
     total = sum(int(c["size_in_bytes"]) for c in caches)
     return _node(
-        "(p,i)=>p.planLockTransitionPrePrune(i.caches,"
-        f"{{linux:'{LOCK}',macos:'{LOCK}',windows:['{LOCK_CRLF}']}},i.total,i.total)",
+        (
+            "(p,i)=>p.planLockTransitionPrePrune(i.caches,"
+            f"{{linux:'{LOCK}',macos:'{LOCK}',windows:['{LOCK_CRLF}']}},i.total,i.total)"
+        ),
         {"caches": caches, "total": total},
     )
 
@@ -93,14 +107,18 @@ def test_live_inventory_fits_after_retire_first_with_test_binary_headroom() -> N
     retired = set(_pre_prune(caches)["retireFirstIds"])
     plan = _pre_prune([c for c in caches if c["id"] not in retired])
     assert plan["ok"] is True, plan.get("reason")
-    assert plan["projectedPeakBytes"] + TEST_BINARY_HEADROOM <= TARGET, plan["projectedPeakBytes"]
+    assert plan["projectedPeakBytes"] + TEST_BINARY_HEADROOM <= TARGET, plan[
+        "projectedPeakBytes"
+    ]
 
 
 def test_cleanup_count_prune_retires_the_same_generations() -> None:
     caches = _live()
     result = _node(
-        "(p,i)=>p.planCountPrune(i.caches,1,"
-        f"{{linux:'{LOCK}',macos:'{LOCK}',windows:['{LOCK_CRLF}']}}).stale.map((c)=>c.key)",
+        (
+            "(p,i)=>p.planCountPrune(i.caches,1,"
+            f"{{linux:'{LOCK}',macos:'{LOCK}',windows:['{LOCK_CRLF}']}}).stale.map((c)=>c.key)"
+        ),
         {"caches": caches},
     )
     expected = {c["key"] for c in caches if _is_old(c["key"])}
@@ -109,8 +127,14 @@ def test_cleanup_count_prune_retires_the_same_generations() -> None:
 
 
 def _row(i: int, key: str, created: str) -> dict:
-    return {"id": i, "key": key, "ref": "refs/heads/main", "size_in_bytes": 100,
-            "created_at": created, "last_accessed_at": created}
+    return {
+        "id": i,
+        "key": key,
+        "ref": "refs/heads/main",
+        "size_in_bytes": 100,
+        "created_at": created,
+        "last_accessed_at": created,
+    }
 
 
 def _bc(i: int, digest: str, created: str, suffix: str = "") -> dict:
@@ -154,11 +178,18 @@ def test_previous_generation_retires_once_its_family_is_reseeded() -> None:
         _registry(4, "a" * 16, "2026-09-30T14:00:00Z"),
         _registry(5, "e" * 16, "2026-09-30T14:00:00Z"),
         _registry(6, "b" * 16, "2026-10-02T20:58:00Z"),
-        _row(7, f"setup-soldr-cargoregistry-v1-macos-arm64-{LOCK}-{'a' * 16}", "2026-09-30T14:00:00Z"),
+        _row(
+            7,
+            f"setup-soldr-cargoregistry-v1-macos-arm64-{LOCK}-{'a' * 16}",
+            "2026-09-30T14:00:00Z",
+        ),
     ]
     assert _pre_prune(caches)["retireFirstIds"] == [1, 4, 5, 90]
 
 
 def test_no_soldr_mini_means_no_generation_rule() -> None:
-    caches = [_bc(1, "a" * 16, "2026-09-30T14:00:00Z"), _bc(2, "b" * 16, "2026-10-02T20:57:00Z")]
+    caches = [
+        _bc(1, "a" * 16, "2026-09-30T14:00:00Z"),
+        _bc(2, "b" * 16, "2026-10-02T20:57:00Z"),
+    ]
     assert _pre_prune(caches)["retireFirstIds"] == []

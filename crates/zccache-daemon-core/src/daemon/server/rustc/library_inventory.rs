@@ -76,13 +76,14 @@ pub(super) fn directory(
         if index >= MAX_FILES {
             return Ok(None);
         }
-        let candidate = entry.map_err(|_| "unreadable Rust search entry")?.path();
+        let entry = entry.map_err(|_| "unreadable Rust search entry")?;
+        let candidate = NormalizedPath::from_dir_entry(&entry);
         if !self::candidate(&candidate) {
             continue;
         }
         // Retain names even when a symlink currently resolves to a directory:
         // its target can become a file without changing this directory's stamp.
-        paths.push(candidate.into());
+        paths.push(candidate);
     }
     let after = MetadataCache::stat_file(path).map_err(|_| "Rust search directory disappeared")?;
     if !stamp.same_stamp(&after) {

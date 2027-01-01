@@ -24,9 +24,15 @@ class FingerprintResult:
         """
         if self.hash != current.hash:
             return False
-        if self.status != "success":
-            return False
-        return True
+        return self.succeeded()
+
+    def succeeded(self) -> bool:
+        """Whether the recorded status is ``"success"``.
+
+        ``status`` stays free text: callers store their own values in it, and
+        hashing failures record ``"error: ..."``.
+        """
+        return self.status == "success"
 
     def get_cache_summary(self) -> str:
         """Human-readable summary of cached test results."""

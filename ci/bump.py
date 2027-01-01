@@ -22,41 +22,50 @@ from __future__ import annotations
 
 import re
 import sys
+from enum import Enum
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 CARGO_TOML = ROOT / "Cargo.toml"
 
-VERSION_RE = re.compile(
-    r'(\[workspace\.package\]\s*\nversion\s*=\s*")([^"]+)(")'
-)
+VERSION_RE = re.compile(r'(\[workspace\.package\]\s*\nversion\s*=\s*")([^"]+)(")')
+
+
+class BumpPart(Enum):
+    PATCH = "patch"
+    MINOR = "minor"
+    MAJOR = "major"
 
 
 def read_version() -> str:
     match = VERSION_RE.search(CARGO_TOML.read_text())
     if not match:
-        print("ERROR: Could not find [workspace.package] version in Cargo.toml", file=sys.stderr)
+        print(
+            "ERROR: Could not find [workspace.package] version in Cargo.toml",
+            file=sys.stderr,
+        )
         sys.exit(1)
     return match.group(2)
 
 
-def bump(current: str, part: str) -> str:
+def bump(current: str, part: BumpPart) -> str:
     parts = list(map(int, current.split(".")))
     if len(parts) != 3:
-        print(f"ERROR: Current version {current!r} is not semver (major.minor.patch)", file=sys.stderr)
+        print(
+            f"ERROR: Current version {current!r} is not semver (major.minor.patch)",
+            file=sys.stderr,
+        )
         sys.exit(1)
-    if part == "patch":
-        parts[2] += 1
-    elif part == "minor":
-        parts[1] += 1
-        parts[2] = 0
-    elif part == "major":
-        parts[0] += 1
-        parts[1] = 0
-        parts[2] = 0
-    else:
-        print(f"ERROR: Unknown bump type {part!r}", file=sys.stderr)
-        sys.exit(1)
+    match part:
+        case BumpPart.PATCH:
+            parts[2] += 1
+        case BumpPart.MINOR:
+            parts[1] += 1
+            parts[2] = 0
+        case BumpPart.MAJOR:
+            parts[0] += 1
+            parts[1] = 0
+            parts[2] = 0
     return ".".join(map(str, parts))
 
 
@@ -65,7 +74,9 @@ def write_version(new_version: str) -> None:
     # Update [workspace.package] version
     text, count = VERSION_RE.subn(rf"\g<1>{new_version}\3", text)
     if count != 1:
-        print("ERROR: Failed to update workspace version in Cargo.toml", file=sys.stderr)
+        print(
+            "ERROR: Failed to update workspace version in Cargo.toml", file=sys.stderr
+        )
         sys.exit(1)
     CARGO_TOML.write_text(text)
 
@@ -78,8 +89,8 @@ def main() -> None:
     arg = sys.argv[1]
     current = read_version()
 
-    if arg in ("patch", "minor", "major"):
-        new_version = bump(current, arg)
+    if arg in {part.value for part in BumpPart}:
+        new_version = bump(current, BumpPart(arg))
     elif re.fullmatch(r"\d+\.\d+\.\d+", arg):
         new_version = arg
     else:

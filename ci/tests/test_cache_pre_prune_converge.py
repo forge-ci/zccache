@@ -21,6 +21,7 @@ ROOT = Path(__file__).resolve().parents[2]
 _spec = importlib.util.spec_from_file_location(
     "live_9490", ROOT / "ci/tests/test_cache_pre_prune_live_9490.py"
 )
+assert _spec is not None and _spec.loader is not None
 live = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(live)
 
@@ -124,11 +125,15 @@ def _run(**scenario: object) -> dict:
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     return json.loads(result.stdout)
 
 
-def test_pre_prune_completes_when_the_usage_api_lags_far_behind_our_own_deletes() -> None:
+def test_pre_prune_completes_when_the_usage_api_lags_far_behind_our_own_deletes() -> (
+    None
+):
     """RED before #1854: usage never catches up within the 40-poll window."""
     out = _run(usageLagPolls=10_000)
     assert out["error"] is None, out
@@ -148,7 +153,9 @@ def test_a_deleted_id_that_reappears_once_is_waited_out() -> None:
     assert out["verified"] is True
 
 
-def test_listing_that_never_settles_still_fails_closed_before_transition_deletes() -> None:
+def test_listing_that_never_settles_still_fails_closed_before_transition_deletes() -> (
+    None
+):
     """Mid-flight inventory must not drive the forecast-dependent deletes."""
     out = _run(usageLagPolls=10_000, alwaysChanging=True)
     assert out["error"] is not None and "did not converge" in out["error"]

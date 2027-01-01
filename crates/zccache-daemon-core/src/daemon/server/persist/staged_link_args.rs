@@ -107,7 +107,7 @@ pub(super) fn absolute(path: &Path, cwd: &Path) -> NormalizedPath {
     if path.is_absolute() {
         path.into()
     } else {
-        cwd.join(path).into()
+        NormalizedPath::new(cwd).join(path)
     }
 }
 

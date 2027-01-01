@@ -16,6 +16,11 @@ pub mod namespace;
 pub mod paths;
 pub mod resolve;
 pub mod retired_store;
+pub(crate) mod store_reclaim;
+pub use store_reclaim::{
+    is_reclaim_leftover_name, retained_cache_dirs, touch_cli_cache_marker,
+    touch_fetch_activity_marker, FETCH_LAST_USED_MARKER_FILE,
+};
 pub mod scope;
 mod test_harness_admission;
 
@@ -73,7 +78,10 @@ pub const COLOCATE_ENV: &str = "ZCCACHE_COLOCATE";
 // stable by re-exporting from each submodule here.
 // ---------------------------------------------------------------------------
 
-pub use cleanup::{cleanup_legacy_temp_root_state, cleanup_stale_depfile_dirs};
+pub use cleanup::{
+    claim_depfile_dir, cleanup_legacy_temp_root_state, cleanup_stale_depfile_dirs,
+    cleanup_stale_depfile_dirs_in, DepfileDirClaim,
+};
 pub use env_child::{ui_build_env, DaemonConfig, DeclaredInputs};
 pub use env_key::{snapshot_vars, snapshot_vars_os, CommandEnvExt, EnvKey, SpawnSpecEnvExt};
 #[cfg(test)]
@@ -82,12 +90,12 @@ pub(crate) use env_policy::lock_watchdog_disabled_by;
 pub use env_policy::owned_env_flag_enabled;
 pub use env_policy::{
     cache_test_binaries_enabled, colocate_requested, daemon_spawn_disabled, diag_cwd_enabled,
-    link_retry_disabled, lock_watchdog_enabled, mtime_floor_disable_requested,
-    native_crash_capture_enabled, no_spawn_error, owned_flag_enabled, pack_artifacts_enabled,
-    probe_bypass_enabled, quiet_enabled, summary_verbose_enabled, zccache_disabled,
-    EnvironmentVariableDeclaration, EnvironmentVariableKind, PathSetting, CACHE_TEST_BINS_ENV,
-    ENVIRONMENT_VARIABLES, LOCK_WATCHDOG_ENV, NATIVE_CRASH_CAPTURE_ENV, NO_SPAWN_ENV,
-    SOLDR_LOCK_WATCHDOG_ENV,
+    env_flag_not_off, is_empty_or_off, is_off, is_truthy, link_retry_disabled,
+    lock_watchdog_enabled, mtime_floor_disable_requested, native_crash_capture_enabled,
+    no_spawn_error, owned_flag_enabled, pack_artifacts_enabled, probe_bypass_enabled,
+    quiet_enabled, summary_verbose_enabled, zccache_disabled, EnvironmentVariableDeclaration,
+    EnvironmentVariableKind, PathSetting, CACHE_TEST_BINS_ENV, ENVIRONMENT_VARIABLES,
+    LOCK_WATCHDOG_ENV, NATIVE_CRASH_CAPTURE_ENV, NO_SPAWN_ENV, SOLDR_LOCK_WATCHDOG_ENV,
 };
 pub use materialization_mode::{
     materialization_mode_from_client_env, materialization_mode_from_env,

@@ -57,7 +57,7 @@ const COMPILE_PROGRESS_INTERVAL_ENV: &str = "ZCCACHE_COMPILE_PROGRESS_INTERVAL_M
 
 pub(in crate::daemon::server) struct PendingJournalContext {
     context: JournalContext,
-    attributed_miss_reason: Option<&'static str>,
+    attributed_miss_reason: Option<crate::daemon::compile_journal::MissReason>,
     context_key: Option<String>,
     child_memory: crate::daemon::compile_journal::ChildMemory,
     passthrough_reason: Option<String>,
@@ -73,7 +73,8 @@ impl PendingJournalContext {
     ) -> Self {
         Self {
             context,
-            attributed_miss_reason,
+            attributed_miss_reason: attributed_miss_reason
+                .map(crate::daemon::compile_journal::MissReason::from),
             context_key,
             child_memory,
             passthrough_reason,
@@ -463,7 +464,9 @@ pub(super) async fn handle_connection(
             let miss_reason = compile_miss_reason(
                 &ctx,
                 outcome,
-                attributed_miss_reason.or(miss_reason),
+                attributed_miss_reason
+                    .map(crate::daemon::compile_journal::MissReason::as_str)
+                    .or(miss_reason),
                 latency_ns,
                 state.cache_dir.as_path(),
             );

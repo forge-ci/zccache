@@ -17,10 +17,10 @@ Lanes (GATE-007: each is cached on its own input set):
   job runs exactly `ci/local_gate.py --lane lint` and nothing else
   (GATE-001), so this list is the single source of truth for it.
 - `docs`: rustdoc with warnings denied (ci.yml `docs`).
-- `rust-lint`: `soldr lint rust --check` on the host -- fmt, Clippy, Dylint
-  and the Cargo.toml `[workspace.metadata.soldr.lint]` extras. It covers
-  ci.yml's `dylint` and `dylint-product` jobs and clippy.yml's `clippy` job.
-  Lint never runs under bosn.
+- `rust-lint`: `soldr lint --check` on the host -- fmt, pinned Python lint,
+  and the Cargo.toml `[workspace.metadata.soldr.lint]` extras (Clippy, 3-OS
+  product Dylint, fixture proof, rustdoc, static policy checks). It covers
+  ci.yml's `lint` job. Lint never runs under bosn.
 - `dylint-libraries`: build the standalone lint libraries and their tests.
 - `test-compile`: compile hosted Rust test selections without executing tests.
 - `linux-check`: check workspace compilation with default features on the
@@ -44,33 +44,49 @@ import hashlib
 import os
 import platform
 import re
+import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
+import tomllib
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
-
-import tomllib
-
-import sys
 
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from ci import typed_env as _env
+from ci.env_keys import EnvKey
 
 ROOT = Path(__file__).resolve().parent.parent
 # Workflow checkouts use the same pin (guarded by ci/tests/test_local_gate.py).
 CI_LINT_REF = tomllib.loads((ROOT / "ci.toml").read_text(encoding="utf-8"))[
     "linter"
 ].split("@", 1)[1]
-LANES = ("py-static", "lint", "docs", "rust-lint", "dylint-libraries", "linux-check", "test-compile")
+LANES = (
+    "py-static",
+    "lint",
+    "docs",
+    "rust-lint",
+    "dylint-libraries",
+    "linux-check",
+    "test-compile",
+)
 PY = ("uv", "run", "--no-project", "--python", "3.13")
+
+
+@dataclass(frozen=True, slots=True)
+class EnvSetting:
+    key: EnvKey
+    value: str
+
+
 # ci.yml's and integration.yml's workflow-level env: warnings are errors. It
 # also replaces .cargo/config.toml's build.rustflags, exactly as on CI.
-RUST_ENV = (("RUSTFLAGS", "-D warnings"),)
+RUST_ENV = (EnvSetting(EnvKey.RUSTFLAGS, "-D warnings"),)
 REPO_TARGET_NAME = "zccache"
 # integration.yml's ZCCACHE_INTEGRATION_FEATURES, guarded by test_local_gate.py.
 INTEGRATION_FEATURES = (
@@ -98,48 +114,164 @@ def compile_checks() -> list[Check]:
     cargo = ("soldr", "cargo")
     test_profile = (*cargo, "check", "--profile", "test")
     commands = [
-        ("Integration test targets", (*test_profile, "--workspace", "--all-targets",
-                                     "--target", "x86_64-unknown-linux-gnu",
-                                     "--features", INTEGRATION_FEATURES)),
-        ("Integration CI binary", (*cargo, "check", "-p", "zccache",
-                                   "--features", "ci-bin", "--bin", "zccache-ci")),
+        (
+            "Integration test targets",
+            (
+                *test_profile,
+                "--workspace",
+                "--all-targets",
+                "--target",
+                "x86_64-unknown-linux-gnu",
+                "--features",
+                INTEGRATION_FEATURES,
+            ),
+        ),
+        (
+            "Integration CI binary",
+            (
+                *cargo,
+                "check",
+                "-p",
+                "zccache",
+                "--features",
+                "ci-bin",
+                "--bin",
+                "zccache-ci",
+            ),
+        ),
         *(
-            (f"Unit and coverage test targets ({target})",
-             (*test_profile, "--workspace", "--lib", "--bins", "--target", target))
+            (
+                f"Unit and coverage test targets ({target})",
+                (*test_profile, "--workspace", "--lib", "--bins", "--target", target),
+            )
             for target in UNIT_CROSS_TARGETS
         ),
         *(
-            (f"Linux cache_rust tests ({features or 'default'})",
-             (*test_profile, "-p", "zccache", "--test", "cache_rust",
-              *(("--features", features) if features else ())))
+            (
+                f"Linux integration tests ({features or 'default'})",
+                (
+                    *test_profile,
+                    "-p",
+                    "zccache",
+                    "--test",
+                    "integration",
+                    *(("--features", features) if features else ()),
+                ),
+            )
             for features in ("", "zccache-bin", "test-support")
         ),
-        ("Linux fetch-lock tests", (*test_profile, "-p", "zccache-cli-core",
-                                    "--lib", "--features", "download-client")),
-        ("Windows named-pipe tests", (*test_profile, "-p", "zccache-cli-core",
-                                      "--lib", "--features", "cli",
-                                      "--target", "x86_64-pc-windows-msvc")),
-        ("Windows native cache tests", (*test_profile, "-p", "zccache",
-                                        "--test", "cache_native", "--features", "test-support",
-                                        "--target", "x86_64-pc-windows-msvc")),
-        ("Windows cache_rust tests", (*test_profile, "-p", "zccache",
-                                     "--test", "cache_rust", "--features", "zccache-bin",
-                                     "--target", "x86_64-pc-windows-msvc")),
-        ("Legacy path tests", (*test_profile, "-p", "zccache-daemon-core",
-                               "--test", "legacy_path_validation")),
-        ("Daemon materialization tests", (*test_profile, "-p", "zccache-daemon-core",
-                                           "--lib", "--features", "test-support")),
+        (
+            "Linux fetch-lock tests",
+            (
+                *test_profile,
+                "-p",
+                "zccache-cli-core",
+                "--lib",
+                "--features",
+                "download-client",
+            ),
+        ),
+        (
+            "Windows named-pipe tests",
+            (
+                *test_profile,
+                "-p",
+                "zccache-cli-core",
+                "--lib",
+                "--features",
+                "cli",
+                "--target",
+                "x86_64-pc-windows-msvc",
+            ),
+        ),
+        (
+            "Windows integration tests (test-support)",
+            (
+                *test_profile,
+                "-p",
+                "zccache",
+                "--test",
+                "integration",
+                "--features",
+                "test-support",
+                "--target",
+                "x86_64-pc-windows-msvc",
+            ),
+        ),
+        (
+            "Windows integration tests (zccache-bin)",
+            (
+                *test_profile,
+                "-p",
+                "zccache",
+                "--test",
+                "integration",
+                "--features",
+                "zccache-bin",
+                "--target",
+                "x86_64-pc-windows-msvc",
+            ),
+        ),
+        (
+            "Legacy path tests",
+            (
+                *test_profile,
+                "-p",
+                "zccache-daemon-core",
+                "--test",
+                "legacy_path_validation",
+            ),
+        ),
+        (
+            "Daemon materialization tests",
+            (
+                *test_profile,
+                "-p",
+                "zccache-daemon-core",
+                "--lib",
+                "--features",
+                "test-support",
+            ),
+        ),
         *(
-            (f"Materialization tests ({package})", (*test_profile, "-p", package, "--lib"))
+            (
+                f"Materialization tests ({package})",
+                (*test_profile, "-p", package, "--lib"),
+            )
             for package in ("zccache-core", "zccache-artifact")
         ),
-        ("Python test CLI", (*cargo, "check", "--release", "-p", "zccache",
-                             "--features", "zccache-bin", "--bin", "zccache")),
-        ("Python CLI extension", (*cargo, "check", "--release", "-p", "zccache-cli",
-                                   "--features", "python", "--lib")),
+        (
+            "Python test CLI",
+            (
+                *cargo,
+                "check",
+                "--release",
+                "-p",
+                "zccache",
+                "--features",
+                "zccache-bin",
+                "--bin",
+                "zccache",
+            ),
+        ),
+        (
+            "Python CLI extension",
+            (
+                *cargo,
+                "check",
+                "--release",
+                "-p",
+                "zccache-cli",
+                "--features",
+                "python",
+                "--lib",
+            ),
+        ),
         *(
-            (f"Python extension ({package})",
-             (*cargo, "check", "--release", "-p", package, "--lib"))
+            (
+                f"Python extension ({package})",
+                (*cargo, "check", "--release", "-p", package, "--lib"),
+            )
             for package in ("zccache-watcher-py", "zccache-fingerprint-py")
         ),
     ]
@@ -172,7 +304,7 @@ class Check:
     name: str
     argv: tuple[str, ...]
     lane: str
-    env: tuple[tuple[str, str], ...] = ()
+    env: tuple[EnvSetting, ...] = ()
     # Run after every parallel check, alone: it saturates every core.
     exclusive: bool = False
 
@@ -180,28 +312,38 @@ class Check:
 def checks() -> list[Check]:
     py_static = [
         Check(
-            "Strict benchmark metric type check (basedpyright)",
-            ("uvx", "--from", "basedpyright", "basedpyright"),
+            "Python static lint (soldr lint python)",
+            ("soldr", "lint", "python"),
             "py-static",
         ),
         Check(
-            "Python import sorting (ruff check -I)",
-            ("uvx", "ruff", "check", "--select", "I", "ci/benchmark_metrics.py"),
-            "py-static",
-        ),
-        Check(
-            "Python formatting (ruff format --check)",
-            ("uvx", "ruff", "format", "--check", "ci/benchmark_metrics.py"),
+            "Python type check (pyrighter)",
+            (
+                "uv",
+                "run",
+                "--no-project",
+                "--python",
+                "3.13",
+                "--with",
+                "pytest>=8.0",
+                "--with",
+                "PyYAML",
+                "--with",
+                "types-PyYAML",
+                "--with",
+                "pillow",
+                "--with",
+                "https://github.com/forge-ci/pyrighter/releases/download/v0.4.0/pyrighter-0.4.0-py3-none-any.whl",
+                "pyrighter",
+                "--threads",
+                "4",
+                "--baselinemode",
+                "lock",
+            ),
             "py-static",
         ),
     ]
     lint = [
-        Check(
-            "rustfmt",
-            ("soldr", "cargo", "fmt", "--all", "--", "--check"),
-            "lint",
-            RUST_ENV,
-        ),
         # A workspace build unifies features, which hides a module gated on the
         # wrong feature; only a build of this feature alone can catch it (#2107).
         Check(
@@ -240,6 +382,16 @@ def checks() -> list[Check]:
             "lint",
         ),
         Check(
+            "EnvKey & docs/env.json registry sync (GEN-035)",
+            ("uv", "run", "--no-project", "python", "ci/gen_env_keys_py.py", "--check"),
+            "lint",
+        ),
+        Check(
+            "Anti-stringly & boolean env parser guard (STR-06 / ENV-05)",
+            ("uv", "run", "--no-project", "python", "ci/lint_stringly.py"),
+            "lint",
+        ),
+        Check(
             "kernal-api migration inventory",
             ("uv", "run", "--no-project", "python", "ci/check_kernal_api_baseline.py"),
             "lint",
@@ -266,20 +418,19 @@ def checks() -> list[Check]:
             "rustdoc",
             ("soldr", "cargo", "doc", "--workspace", "--no-deps"),
             "docs",
-            (*RUST_ENV, ("RUSTDOCFLAGS", "-D warnings")),
+            (*RUST_ENV, EnvSetting(EnvKey.RUSTDOCFLAGS, "-D warnings")),
             exclusive=True,
         ),
     ]
-    # Lint never runs under bosn. `soldr lint` runs fmt, Clippy and the host
-    # Dylint pass, then the Cargo.toml extras: clippy.yml's hosted features
-    # and spawn ownership, the cross-OS and
-    # product-feature Dylint passes and the per-OS selection proof. `--lib
-    # --bins` is the Dylint scope ci.lint has always used (#1740); Clippy
-    # keeps `--all-targets`.
+    # Lint never runs under bosn. `soldr lint` is the sole Rust + Python lint
+    # engine (forge-ci/ci.yml#775): it runs fmt, pinned Python lint (ruff +
+    # pyrighter), and Cargo.toml's `[workspace.metadata.soldr.lint].extra`
+    # (static policy checks, docs, hosted+product Clippy, 3-OS product Dylint,
+    # and Dylint fixture proof).
     rust_lint = [
         Check(
-            "soldr lint (fmt and repo lint extras)",
-            ("soldr", "lint", "rust", "--check"),
+            "soldr lint (Rust + Python + repo lint extras)",
+            ("soldr", "lint", "--check"),
             "rust-lint",
             exclusive=True,
         ),
@@ -308,14 +459,35 @@ def checks() -> list[Check]:
         ),
     ]
     static = [
-        Check("Format Dylint libraries",
-              (*PY, "python", "-m", "ci.lint", "--dylint-libraries-format"), "lint"),
+        Check(
+            "Format Dylint libraries",
+            (*PY, "python", "-m", "ci.lint", "--dylint-libraries-format"),
+            "lint",
+        ),
         Check("Wire stability", (*PY, "python", "ci/check_wire_stability.py"), "lint"),
-        Check("Feature matrix",
-              (*PY, "--with", "pyyaml", "python", "ci/render_feature_matrix.py", "--check"),
-              "lint"),
+        Check(
+            "Feature matrix",
+            (
+                *PY,
+                "--with",
+                "pyyaml",
+                "python",
+                "ci/render_feature_matrix.py",
+                "--check",
+            ),
+            "lint",
+        ),
     ]
-    return py_static + lint + static + rust + rust_lint + [dylint_libraries] + linux_checks + compile_checks()
+    return (
+        py_static
+        + lint
+        + static
+        + rust
+        + rust_lint
+        + [dylint_libraries]
+        + linux_checks
+        + compile_checks()
+    )
 
 
 @dataclass(frozen=True)
@@ -357,8 +529,10 @@ def _run(check: Check) -> Result:
     if tool is None:
         return Result(check, 127, 0.0, f"{check.argv[0]}: not found on PATH")
     target = shared_target_dir(check.lane)
-    extra = {**dict(check.env), **({"CARGO_TARGET_DIR": target} if target else {})}
-    env = {**_env.snapshot(), **extra} if extra else None
+    values = {setting.key: setting.value for setting in check.env}
+    if target:
+        values[EnvKey.CARGO_TARGET_DIR] = target
+    env = _env.child_env(values=values) if values else None
     proc = run_captured(list(check.argv), env)
     return Result(check, proc.returncode, time.monotonic() - start, proc.output)
 
@@ -399,9 +573,9 @@ def main(argv: list[str] | None = None) -> int:
     ]
     if args.list:
         for check in selected:
-            env = " ".join(f"{k}={v!r}" for k, v in check.env)
+            env = " ".join(f"{s.key.value}={s.value!r}" for s in check.env)
             print(
-                f"[{check.lane}] {check.name}: {env + ' ' if env else ''}{' '.join(check.argv)}"
+                f"[{check.lane}] {check.name}: {env + ' ' if env else ''}{shlex.join(check.argv)}"
             )
         return 0
 
@@ -421,7 +595,7 @@ def main(argv: list[str] | None = None) -> int:
     failed = [r for r in results if r.code != 0]
     for result in failed:
         print(f"\n===== FAIL: {result.check.name} (exit {result.code}) =====")
-        print(f"$ {' '.join(result.check.argv)}")
+        print(f"$ {shlex.join(result.check.argv)}")
         print(result.output.rstrip()[-20000:])
         # The tail can miss the cause (nextest prints a failing test's output
         # where it fails, not at the end), so keep the whole log.

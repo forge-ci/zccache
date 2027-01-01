@@ -44,6 +44,7 @@ exclude = [
     "dylints/ban_raw_network_access",
     "dylints/ban_resident_artifact_publication",
     "dylints/ban_db_open_in_loop",
+    "dylints/ban_stringly_types",
 ]
 
 [workspace.package]
@@ -99,7 +100,7 @@ sevenz-rust = { package = "sevenz-rust2", version = "0.22.2" }
 # Exact pin: kernal-api is below 1.0, so every consumer pins the same published
 # release (kernal-api COMPATIBILITY.md). 0.1.26 adds automatic APE loading
 # for compiler spawns; no local path or patch override remains.
-kernal-api = { version = "=0.1.48", default-features = false }
+kernal-api = { version = "=0.1.50", default-features = false }
 zccache = { path = "crates/zccache" }
 zccache-artifact = { path = "crates/zccache-artifact" }
 zccache-audit = { path = "crates/zccache-audit" }
@@ -123,8 +124,6 @@ zccache-cli = { path = "crates/zccache-cli" }
 zccache-fingerprint = { path = "crates/zccache-fingerprint" }
 
 [workspace.metadata.soldr]
-# No `allow_features` here: soldr passes it as a nightly-only flag, which fails
-# CI's `msrv` job. That job's stable compiler already rejects `#![feature(...)]`.
 targets = [
     "x86_64-unknown-linux-gnu",
     "aarch64-unknown-linux-gnu",
@@ -138,24 +137,67 @@ targets = [
 [workspace.metadata.dylint]
 libraries = [{ path = "dylints/*" }]
 
-# `soldr lint` is the single local, push-time attestation, and CI lint engine
-# (forge-ci/soldr#4531, forge-ci/ci.yml#594/#622, zccache#2433), running on the
-# host (never under bosn). The built-in `fmt` step checks workspace formatting;
+# `soldr lint` is the sole local, push-time attestation, and CI lint engine
+# for BOTH Rust and Python (forge-ci/soldr#4531, forge-ci/ci.yml#594/#622/#775,
+# zccache#2433), running on the host (never under bosn). Warm lint target is
+# < 120s (~12s target), backed locally by client-side `zccache fp` caching in
+# `ci/lint.py` (< 1s on unchanged trees).
+# Built-in `fmt` checks workspace Rust formatting and `python` runs pinned
+# Ruff (`format --check`, `check --extend-select I`) while `basedpyright` is
+# disabled in favor of pinned `pyrighter` in `extra` (forge-ci/pyrighter#8/#14);
 # built-in default-feature `clippy` and host-only `dylint` are omitted because
 # `ci.lint --ci-extras` runs their strict additive supersets once each in
-# parallel: hosted+product Clippy (`--all-targets` + spawn ownership), all-3-OS
-# product-feature Dylint (Linux/Windows/macOS; additive superset of default
-# features since no product feature is negated by `#[cfg(not(feature = ...))]`),
-# per-OS Dylint fixture proof, rustdoc, and static/Python/policy checks.
+# parallel: hosted+product Clippy (`--all-targets` + spawn ownership),
+# all-platform product-feature Dylint (Linux/Windows/macOS; additive superset of
+# default features since no product feature is negated by
+# `#[cfg(not(feature = ...))]`), per-OS Dylint fixture proof, rustdoc, and
+# static policy checks.
 [workspace.metadata.soldr.lint]
-steps = ["fmt"]
+steps = ["fmt", "python", "shell"]
 dylint_targets = ["lib", "bins"]
 extra = [
+    # Replace Soldr 0.9.71's zero-baseline py-policy invocation with the
+    # same scanner and a per-file ratchet measured on 347a6d3b.
+    [
+        "uvx", "--from", "git+https://github.com/forge-ci/ci.yml@e6f98059226188eb5f8f4773bb7c8c0d25891f6e",
+        "--with", "pyyaml", "ci-lint", "py", "lint", "--root", ".", "--baseline", "ci/py-lint-baseline.json",
+    ],
+    # GEN-035 (#2565): every `ZCCACHE_*` key in workflows, shell, Python and
+    # Rust must be declared in docs/env.json (`[env]` in ci.toml).
+    [
+        "uvx", "--from", "git+https://github.com/forge-ci/ci.yml@e6f98059226188eb5f8f4773bb7c8c0d25891f6e",
+        "--with", "pyyaml", "ci-lint", "env-registry",
+    ],
+    [
+        "uv",
+        "run",
+        "--no-project",
+        "--python",
+        "3.13",
+        "--with",
+        "pytest>=8.0",
+        "--with",
+        "PyYAML",
+        "--with",
+        "types-PyYAML",
+        "--with",
+        "pillow",
+        "--with",
+        "https://github.com/forge-ci/pyrighter/releases/download/v0.4.0/pyrighter-0.4.0-py3-none-any.whl",
+        "pyrighter",
+        "--threads",
+        "4",
+        "--baselinemode",
+        "lock",
+    ],
     ["uv", "run", "--no-project", "python", "ci/check_dylint_wiring.py"],
     ["uv", "run", "--no-project", "--python", "3.13", "python", "-m", "ci.lint", "--ci-extras"],
 ]
 
-# The MSRV is older than rust-toolchain.toml's nightly; CI's `msrv` job proves it. Lint configuration is also
+[workspace.metadata.soldr.lint.python.basedpyright]
+mode = "off"
+
+# The workspace MSRV tracks rust-toolchain.toml. Lint configuration is also
 # enforced via CI clippy flags.
 #
 # Test ergonomics live in workspace-root `clippy.toml`
@@ -167,6 +209,11 @@ unwrap_used        = "deny"
 unwrap_in_result   = "deny"
 panic_in_result_fn = "deny"
 expect_used        = "deny"
+# TYPE-003 (forge-ci/ci.yml#646, #2562): list every variant, so adding one is a
+# compile error at each match instead of falling into `_`. Test roots opt out:
+# their wildcard arms panic, which already reports a new variant.
+wildcard_enum_match_arm            = "deny"
+match_wildcard_for_single_variants = "deny"
 
 # Keep just enough debug info for readable stack traces (function names +
 # source-line numbers) while dropping the DWARF variable/type tables that
@@ -180,6 +227,47 @@ expect_used        = "deny"
 # that pipeline.
 [profile.dev]
 debug = "line-tables-only"
+
+# CMP-04 (forge-ci/ci.yml#757): optimize hot compression, hashing, regex,
+# wire-encoding, and KV storage dependencies in dev & test profiles without
+# altering `[profile.{dev,test}.package."*"]` (preserving RUST-035 alignment).
+[profile.dev.package.fjall]
+opt-level = 2
+[profile.dev.package.sha2]
+opt-level = 3
+[profile.dev.package.twox-hash]
+opt-level = 3
+[profile.dev.package.flate2]
+opt-level = 2
+[profile.dev.package.ruzstd]
+opt-level = 2
+[profile.dev.package.lzma-rs]
+opt-level = 2
+[profile.dev.package.regex]
+opt-level = 2
+[profile.dev.package.prost]
+opt-level = 2
+[profile.dev.package.bincode]
+opt-level = 2
+
+[profile.test.package.fjall]
+opt-level = 2
+[profile.test.package.sha2]
+opt-level = 3
+[profile.test.package.twox-hash]
+opt-level = 3
+[profile.test.package.flate2]
+opt-level = 2
+[profile.test.package.ruzstd]
+opt-level = 2
+[profile.test.package.lzma-rs]
+opt-level = 2
+[profile.test.package.regex]
+opt-level = 2
+[profile.test.package.prost]
+opt-level = 2
+[profile.test.package.bincode]
+opt-level = 2
 
 # Release builds keep only `file:line` debug info — enough for a panic
 # backtrace or a profiler to attribute a sample to source, and nothing

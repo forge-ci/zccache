@@ -516,7 +516,6 @@ measure::fail_if_infrastructure_invalid() {
 # string. A `scenario` key is always included.
 measure::emit_summary_json() {
     local scenario="$1"; shift
-    local first=1
     printf '{"scenario":"%s"' "${scenario}"
     for kv in "$@"; do
         local key="${kv%%=*}"
@@ -538,7 +537,6 @@ measure::emit_summary_json() {
             escaped="${escaped//\"/\\\"}"
             printf '"%s":"%s"' "${key}" "${escaped}"
         fi
-        first=0
     done
     printf '}\n'
 }
@@ -617,6 +615,6 @@ measure::reset_cache_dir() {
         SOLDR_CACHE_DIR="${cache_root}" soldr cache shutdown \
             --shutdown-timeout-seconds 15 --json >/dev/null 2>&1 || true
     fi
-    rm -rf "${cache_root}/cache" "${cache_root}/bin" 2>/dev/null || true
+    rm -rf "${cache_root:?}/cache" "${cache_root:?}/bin" 2>/dev/null || true
     mkdir -p "${cache_root}"
 }
