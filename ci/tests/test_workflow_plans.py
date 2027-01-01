@@ -144,7 +144,7 @@ def test_ci_plan_decisions_and_cli(tmp_path: Path) -> None:
     assert closed.run_dylint_libraries is False
     assert closed.run_ci_summary is False
 
-    # Main push skips lint unless [ci-full] is in commit message; enables janitor + main push saves.
+    # Main push always lints: it is the backstop that makes attested PR/queue skips safe.
     main_push = mod.compute_ci_plan(
         mod.CiPlanInput(
             event=mod.CiEventKind.PUSH,
@@ -157,7 +157,7 @@ def test_ci_plan_decisions_and_cli(tmp_path: Path) -> None:
         )
     )
     assert main_push.is_main_push is True
-    assert main_push.run_lint is False
+    assert main_push.run_lint is True
     assert main_push.run_cache_janitor is True
 
     main_full = mod.compute_ci_plan(
@@ -172,6 +172,20 @@ def test_ci_plan_decisions_and_cli(tmp_path: Path) -> None:
         )
     )
     assert main_full.run_lint is True
+
+    # A verified, stale or forged attestation can never skip lint on main.
+    main_attested = mod.compute_ci_plan(
+        mod.CiPlanInput(
+            event=mod.CiEventKind.PUSH,
+            ref="refs/heads/main",
+            pr_action=mod.PullRequestAction.OTHER,
+            head_repo="",
+            repository="forge-ci/zccache",
+            head_commit_message="Merge pull request #123",
+            skip_lint=True,
+        )
+    )
+    assert main_attested.run_lint is True
 
     # CLI writes valid JSON to GITHUB_OUTPUT.
     out = tmp_path / "ci_out.txt"
@@ -309,6 +323,7 @@ def test_release_plan_and_gates_cli(tmp_path: Path) -> None:
                 "macos-release-gate": {"result": "success"},
                 "windows-release-gate": {"result": "success"},
                 "windows-arm-release-gate": {"result": "success"},
+                "lint-release-gate": {"result": "success"},
                 "build-sdist": {"result": "skipped"},
             }
         )
@@ -323,6 +338,7 @@ def test_release_plan_and_gates_cli(tmp_path: Path) -> None:
                 "macos-release-gate": {"result": "success"},
                 "windows-release-gate": {"result": "success"},
                 "windows-arm-release-gate": {"result": "success"},
+                "lint-release-gate": {"result": "success"},
                 "build-sdist": {"result": "success"},
             }
         )
