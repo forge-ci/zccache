@@ -489,7 +489,7 @@ def test_hoist_crate_root_limits_rejects_what_it_cannot_move(
 
 def test_hoist_crate_root_limits_accepts_lint_attributes(tmp_path: Path) -> None:
     text = (
-        '#![cfg_attr(\n    test,\n    allow(\n        dead_code,\n'
+        "#![cfg_attr(\n    test,\n    allow(\n        dead_code,\n"
         '        reason = "a feature (of tests)"\n    )\n)]\n'
         '#![cfg_attr(feature = "python", allow(unused))]\n'
         "#![deny(clippy::disallowed_methods)]\nmod a;\n"
