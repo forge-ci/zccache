@@ -5,10 +5,16 @@ use std::path::Path;
 use std::process::ExitCode;
 use zccache::core::NormalizedPath;
 
+use clap::builder::{OsStringValueParser, TypedValueParser};
 use clap::{Parser, Subcommand, ValueEnum};
 use zccache::fingerprint::{
     walk_files, walk_files_glob, FingerprintError, HashCache, TwoLayerCache,
 };
+
+/// `NormalizedPath`'s own conversion is lexical, so `link/../x` would be `x`.
+fn user_path() -> impl TypedValueParser<Value = NormalizedPath> {
+    OsStringValueParser::new().map(NormalizedPath::from_user_path)
+}
 
 /// Fingerprint-based file change detection for CI and tooling.
 ///
@@ -18,7 +24,7 @@ use zccache::fingerprint::{
 #[command(name = "zccache-fp", version, about)]
 struct Cli {
     /// Path to the cache file (e.g., .cache/lint.json).
-    #[arg(long)]
+    #[arg(long, value_parser = user_path())]
     cache_file: NormalizedPath,
 
     /// Cache algorithm to use.
@@ -46,7 +52,7 @@ enum Commands {
     /// Exit 1 = skip (no changes detected).
     Check {
         /// Root directory to scan (defaults to current directory).
-        #[arg(long, default_value = ".")]
+        #[arg(long, default_value = ".", value_parser = user_path())]
         root: NormalizedPath,
 
         /// File extensions to include (without dot, repeatable).

@@ -2,18 +2,19 @@
 //!
 //! Anything here is `pub(crate)` and called from multiple `cli::*` modules.
 
+use crate::core::path::with_exact_join;
 use crate::core::NormalizedPath;
 use std::path::Path;
 use std::process::ExitCode;
 use zccache_core::config::EnvKey;
 
 pub(crate) fn absolute_path(path: &str) -> NormalizedPath {
-    let path = Path::new(path);
-    if path.is_absolute() {
-        NormalizedPath::new(path)
+    let base = if Path::new(path).is_absolute() {
+        NormalizedPath::default()
     } else {
-        NormalizedPath::current_dir().unwrap_or_default().join(path)
-    }
+        NormalizedPath::current_dir().unwrap_or_default()
+    };
+    with_exact_join(base, path, |path| NormalizedPath::from_user_path(path))
 }
 
 /// Convert an i32 exit code to ExitCode without silent truncation.

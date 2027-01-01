@@ -7,6 +7,7 @@
 //! module.
 
 use crate::core::NormalizedPath;
+use clap::builder::{OsStringValueParser, TypedValueParser};
 use clap::{Parser, Subcommand};
 
 mod subcommands;
@@ -16,6 +17,20 @@ pub(crate) use subcommands::{
     DefenderExclusionsCommands, FpCommands, GhaCacheCommands, KvCommands, MesonCommands,
     RustPlanBackendArg, RustPlanCommands, SymbolsCommands,
 };
+
+/// Parses a path argument into the file the OS would reach.
+///
+/// `NormalizedPath`'s own conversion is lexical, so `link/../x` would become
+/// `x`. Every `NormalizedPath` argument must use this.
+pub(crate) fn user_path() -> impl TypedValueParser<Value = NormalizedPath> {
+    OsStringValueParser::new().try_map(|raw| {
+        if raw.is_empty() {
+            Err("a path must not be empty")
+        } else {
+            Ok(NormalizedPath::from_user_path(raw))
+        }
+    })
+}
 
 /// Environment-variable reference appended to the top-level `--help` output.
 /// Surfaced here so settings that are only readable from `std::env` (i.e. not
@@ -334,10 +349,11 @@ pub(crate) enum Commands {
         #[arg(long = "part-url")]
         part_urls: Vec<String>,
         /// Optional archive/cache path. If omitted, zccache chooses a deterministic cache path.
-        archive_path: Option<String>,
+        #[arg(value_parser = user_path())]
+        archive_path: Option<NormalizedPath>,
         /// Optional destination to expand or unarchive into.
-        #[arg(long = "unarchive")]
-        unarchive_path: Option<String>,
+        #[arg(long = "unarchive", value_parser = user_path())]
+        unarchive_path: Option<NormalizedPath>,
         /// Optional expected SHA-256 of the downloaded artifact.
         #[arg(long = "sha256")]
         expected_sha256: Option<String>,
@@ -391,7 +407,7 @@ pub(crate) enum Commands {
     #[command(name = "snapshot-bytes")]
     SnapshotBytes {
         /// Directory to walk.
-        #[arg(long)]
+        #[arg(long, value_parser = user_path())]
         target: NormalizedPath,
         /// Skip `incremental/` directories during the walk.
         #[arg(long)]
@@ -409,17 +425,17 @@ pub(crate) enum Commands {
     #[command(name = "snapshot-fp-record")]
     SnapshotFpRecord {
         /// Cargo target directory (default: ./target).
-        #[arg(long, default_value = "target")]
+        #[arg(long, default_value = "target", value_parser = user_path())]
         target_dir: NormalizedPath,
         /// Workspace root (paths in the manifest are stored relative to this).
         /// Defaults to the current working directory.
-        #[arg(long)]
+        #[arg(long, value_parser = user_path())]
         workspace_root: Option<NormalizedPath>,
         /// Build profile under target/ to walk (default: debug).
         #[arg(long, default_value = "debug")]
         profile: String,
         /// Manifest output path (default: `<target>/.zccache-fp-manifest.json`).
-        #[arg(long)]
+        #[arg(long, value_parser = user_path())]
         manifest_path: Option<NormalizedPath>,
     },
     /// Post-restore: read the manifest and bump only the dep-info mtimes of
@@ -428,13 +444,13 @@ pub(crate) enum Commands {
     /// `source.mtime > dep_info.mtime → rebuild` check fires for them.
     #[command(name = "snapshot-fp-validate")]
     SnapshotFpValidate {
-        #[arg(long, default_value = "target")]
+        #[arg(long, default_value = "target", value_parser = user_path())]
         target_dir: NormalizedPath,
-        #[arg(long)]
+        #[arg(long, value_parser = user_path())]
         workspace_root: Option<NormalizedPath>,
         #[arg(long, default_value = "debug")]
         profile: String,
-        #[arg(long)]
+        #[arg(long, value_parser = user_path())]
         manifest_path: Option<NormalizedPath>,
         /// How far in the future (seconds) to stamp clean crates' dep-info
         /// files. Default 60 matches the existing post-restore touch step
@@ -448,15 +464,16 @@ pub(crate) enum Commands {
     #[command(name = "snapshot")]
     Snapshot {
         /// Workspace root to walk.
-        #[arg(long)]
+        #[arg(long, value_parser = user_path())]
         workspace: NormalizedPath,
         /// Manifest output path (JSON).
-        #[arg(long)]
+        #[arg(long, value_parser = user_path())]
         out: NormalizedPath,
         /// Build-output directory to exclude (repeatable). Matched by resolved
         /// path, not by name; relative paths resolve against --workspace.
+        // Kept as typed: only the walk knows the directory it resolves against.
         #[arg(long = "exclude", value_name = "PATH")]
-        exclude: Vec<NormalizedPath>,
+        exclude: Vec<std::ffi::OsString>,
     },
     /// Restore recorded mtimes only onto files whose size and BLAKE3 still
     /// match the manifest (#1595). Changed, missing or unverifiable files keep
@@ -464,10 +481,10 @@ pub(crate) enum Commands {
     #[command(name = "replay")]
     Replay {
         /// Workspace root the manifest's relative paths resolve against.
-        #[arg(long)]
+        #[arg(long, value_parser = user_path())]
         workspace: NormalizedPath,
         /// Manifest input path (JSON), written by `zccache snapshot`.
-        #[arg(long)]
+        #[arg(long, value_parser = user_path())]
         manifest: NormalizedPath,
         /// Emit the counts as a JSON object on stdout.
         #[arg(long)]
@@ -668,7 +685,7 @@ pub(crate) enum Commands {
     #[command(name = "release-handles")]
     ReleaseHandles {
         /// Path under which all daemon-held session handles should be released.
-        #[arg(long)]
+        #[arg(long, value_parser = user_path())]
         path: NormalizedPath,
         /// Emit a JSON summary instead of the plain text summary.
         #[arg(long)]

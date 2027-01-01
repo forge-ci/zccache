@@ -40,7 +40,7 @@ pub(crate) async fn cmd_gha_save(key: &str, path: &str) -> ExitCode {
         return ExitCode::FAILURE;
     }
 
-    let data = match tar_gz_encode_async(NormalizedPath::new(src)).await {
+    let data = match tar_gz_encode_async(NormalizedPath::from_user_path(src)).await {
         Ok(d) => d,
         Err(e) => {
             eprintln!("zccache gha-cache save: failed to create archive: {e}");
@@ -97,7 +97,7 @@ pub(crate) async fn cmd_gha_restore(key: &str, path: &str) -> ExitCode {
     }
 
     let restored_bytes = data.len();
-    match tar_gz_decode_async(data, NormalizedPath::new(dest)).await {
+    match tar_gz_decode_async(data, NormalizedPath::from_user_path(dest)).await {
         Ok(()) => {
             eprintln!(
                 "zccache gha-cache restore: restored {} bytes for key '{key}' to {path}",

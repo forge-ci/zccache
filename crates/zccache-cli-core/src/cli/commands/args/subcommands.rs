@@ -5,6 +5,7 @@
 //! cap. The public path (`cli::commands::args::<Name>`) is preserved via
 //! re-exports in `args/mod.rs`.
 
+use super::user_path;
 use crate::core::NormalizedPath;
 use clap::{Subcommand, ValueEnum};
 
@@ -95,10 +96,10 @@ pub(crate) enum CacheCommands {
 #[derive(Debug, clap::Args)]
 pub(crate) struct CacheSnapshotArgs {
     /// Source store for export; new private store for import.
-    #[arg(long, value_name = "DIR")]
+    #[arg(long, value_name = "DIR", value_parser = user_path())]
     pub(crate) root: NormalizedPath,
     /// New snapshot for export; completed snapshot for import.
-    #[arg(long, value_name = "DIR")]
+    #[arg(long, value_name = "DIR", value_parser = user_path())]
     pub(crate) snapshot: NormalizedPath,
     /// Expected compiler/target/ABI/profile compatibility identity (64 hex).
     #[arg(long, value_name = "HASH")]
@@ -191,7 +192,7 @@ pub(crate) enum SymbolsCommands {
         target: Option<String>,
         /// Install into this directory instead of the directory containing
         /// the running zccache executable.
-        #[arg(long)]
+        #[arg(long, value_parser = user_path())]
         prefix: Option<NormalizedPath>,
         /// Re-download even if matching sidecars are already present.
         #[arg(long)]
@@ -207,7 +208,7 @@ pub(crate) enum SymbolsCommands {
     /// the local `target/release/*.{pdb,dwp,dSYM}` manually.
     Symbolicate {
         /// One or more crash dump paths (`crash-*.txt` or `crash-*.dmp`).
-        #[arg(required = true)]
+        #[arg(required = true, value_parser = user_path())]
         dumps: Vec<NormalizedPath>,
     },
 }

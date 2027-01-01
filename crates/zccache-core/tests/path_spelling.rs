@@ -51,3 +51,52 @@ fn foreign_calls_are_normalized_inside_the_path_module() {
     let normalized = NormalizedPath::from_call1(Path::new("/a/./b"), Path::to_path_buf);
     assert_eq!(normalized.as_os_str(), OsStr::new("/a/b"));
 }
+
+#[test]
+fn user_path_names_what_the_filesystem_resolves() {
+    let (_temp, root) = linked_tree().expect("fixture");
+    let user =
+        |typed: &str| with_exact_join(&root, typed, |path| NormalizedPath::from_user_path(path));
+    for (typed, on_disk) in [
+        ("link/../file", "real/file"),
+        ("link/..", "real"),
+        ("link/../new/out.json", "real/new/out.json"),
+        ("link/../deep/../file", "real/file"),
+        ("link/../missing/../file", "real/file"),
+        ("link/../../link/../file", "real/file"),
+    ] {
+        assert_eq!(
+            user(typed).as_path(),
+            root.join(on_disk).as_path(),
+            "{typed}"
+        );
+    }
+}
+
+/// Keys and logs derived from an ordinary path must not be respelled.
+#[test]
+fn user_path_keeps_the_lexical_spelling_when_it_is_right() {
+    let (_temp, root) = linked_tree().expect("fixture");
+    // `link/a/../file` and `link/file` are one file, so `link` stays.
+    std::fs::create_dir(root.join("real/deep/a")).expect("dir");
+    for (typed, kept) in [
+        ("./link/a/../file", "link/file"),
+        ("real/../file", "file"),
+        ("missing/../file", "file"),
+        ("link/file", "link/file"),
+    ] {
+        let named = with_exact_join(&root, typed, |path| NormalizedPath::from_user_path(path));
+        assert_eq!(named.as_path(), root.join(kept).as_path(), "{typed}");
+    }
+    for relative in ["../x", "a/b", ""] {
+        let named = NormalizedPath::from_user_path(relative);
+        assert_eq!(named.as_os_str(), OsStr::new(relative));
+    }
+    let cwd = NormalizedPath::current_dir().expect("cwd");
+    for current in [".", "./", "src/.."] {
+        assert_eq!(
+            NormalizedPath::from_user_path(current).as_path(),
+            cwd.as_path()
+        );
+    }
+}

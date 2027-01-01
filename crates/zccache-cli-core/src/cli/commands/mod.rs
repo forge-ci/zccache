@@ -294,8 +294,8 @@ fn dispatch(command: Commands, global_overrides: wrap::WrapperOverrides) -> Exit
                     return ExitCode::FAILURE;
                 }
             },
-            archive_path: archive_path.map(Into::into),
-            unarchive_path: unarchive_path.map(Into::into),
+            archive_path,
+            unarchive_path,
             expected_sha256,
             archive_format: ArchiveFormat::Auto,
             max_connections,
@@ -340,7 +340,7 @@ fn dispatch(command: Commands, global_overrides: wrap::WrapperOverrides) -> Exit
             let endpoint =
                 session::resolve_session_start_endpoint(endpoint.as_deref(), &private_options);
             let cwd = cwd
-                .map(NormalizedPath::from)
+                .map(NormalizedPath::from_user_path)
                 .unwrap_or_else(|| NormalizedPath::current_dir().unwrap_or_default());
             let log = log.map(|p| absolute_path(&p));
             let journal = journal.map(|p| {
@@ -505,7 +505,7 @@ fn dispatch(command: Commands, global_overrides: wrap::WrapperOverrides) -> Exit
             out,
             exclude,
         } => {
-            let excludes: Vec<&Path> = exclude.iter().map(|p| p.as_path()).collect();
+            let excludes: Vec<&Path> = exclude.iter().map(Path::new).collect();
             mtime::cmd_snapshot(&workspace, &out, &excludes)
         }
         Commands::Replay {

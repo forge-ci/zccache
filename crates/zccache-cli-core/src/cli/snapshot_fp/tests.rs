@@ -194,17 +194,23 @@ fn validate_missing_manifest_is_silent_noop() {
 fn parse_d_file_handles_unix_and_windows_paths() {
     let content = "/tmp/out: /a/b.rs /a/c.rs\nC:\\out: C:\\a\\b.rs C:\\a\\c.rs\n";
     let parsed = parse_d_file(content);
-    assert!(parsed.iter().any(|p| p == Path::new("/a/b.rs")));
-    assert!(parsed.iter().any(|p| p == Path::new("/a/c.rs")));
-    assert!(parsed.iter().any(|p| p == Path::new("C:\\a\\b.rs")));
-    assert!(parsed.iter().any(|p| p == Path::new("C:\\a\\c.rs")));
+    assert!(parsed.iter().any(|p| Path::new(p) == Path::new("/a/b.rs")));
+    assert!(parsed.iter().any(|p| Path::new(p) == Path::new("/a/c.rs")));
+    assert!(parsed
+        .iter()
+        .any(|p| Path::new(p) == Path::new("C:\\a\\b.rs")));
+    assert!(parsed
+        .iter()
+        .any(|p| Path::new(p) == Path::new("C:\\a\\c.rs")));
 }
 
 #[test]
 fn parse_d_file_handles_escaped_spaces() {
     let content = "/out: /a\\ path/foo.rs\n";
     let parsed = parse_d_file(content);
-    assert!(parsed.iter().any(|p| p == Path::new("/a path/foo.rs")));
+    assert!(parsed
+        .iter()
+        .any(|p| Path::new(p) == Path::new("/a path/foo.rs")));
 }
 
 #[test]
@@ -440,4 +446,35 @@ fn record_fails_naming_an_unreadable_workspace_directory() {
     std::fs::set_permissions(&denied, std::fs::Permissions::from_mode(0o700)).unwrap();
     let message = result.unwrap_err().to_string();
     assert!(message.contains("denied"), "must name the path: {message}");
+}
+
+/// Cargo and rustc leave `link/../x` for the filesystem to resolve, so the
+/// hashed source must be the one the build read, not its lexical namesake.
+#[cfg(unix)]
+#[test]
+fn record_hashes_the_sources_the_filesystem_resolves() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (workspace, target) = make_synthetic_lib(tmp.path(), "fn main() {}\n");
+    let krate = workspace.join("crates/foo");
+    write(&krate.join("real/deep/keep"), "");
+    write(&krate.join("real/input"), "on disk");
+    write(&krate.join("input"), "decoy");
+    write(&target.join("debug/build/o"), "");
+    std::os::unix::fs::symlink("real/deep", krate.join("link")).unwrap();
+    write(
+        &target.join("debug/deps/foo-abcdef0123456789.d"),
+        "foo.rmeta: crates/foo/link/../input\n",
+    );
+    write(
+        &target.join(
+            "debug/.fingerprint/foo-0123456789abcdef/run-build-script-build-script-build.json",
+        ),
+        r#"{"local":[{"RerunIfChanged":{"output":"debug/build/o","paths":["link/../input"]}}]}"#,
+    );
+    let units = record_units(&workspace);
+    assert_eq!(units.len(), 2);
+    for (name, unit) in units {
+        let sources: Vec<_> = unit.sources.keys().collect();
+        assert_eq!(sources, ["crates/foo/real/input"], "{name}");
+    }
 }

@@ -9,6 +9,7 @@ pub(crate) mod daemon;
 mod engine_profile;
 mod exit_code;
 mod mtime;
+mod path_args;
 mod run_with_args;
 mod session_warnings;
 mod snapshot;

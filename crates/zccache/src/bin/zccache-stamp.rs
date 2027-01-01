@@ -31,7 +31,9 @@ fn parse_args() -> Result<Args, String> {
                 a.next().ok_or_else(|| format!("missing value for {name}"))
             };
         match arg.as_str() {
-            "--binary" => binary = Some(NormalizedPath::new(take_value(&mut args, &arg)?)),
+            "--binary" => {
+                binary = Some(NormalizedPath::from_user_path(take_value(&mut args, &arg)?))
+            }
             "--sha" => sha = Some(take_value(&mut args, &arg)?),
             "--version" => version = Some(take_value(&mut args, &arg)?),
             "--triple" => triple = Some(take_value(&mut args, &arg)?),
