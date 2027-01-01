@@ -159,13 +159,13 @@ extra = [
     # Replace Soldr 0.9.71's zero-baseline py-policy invocation with the
     # same scanner and a per-file ratchet measured on 347a6d3b.
     [
-        "uvx", "--from", "git+https://github.com/forge-ci/ci.yml@e6f98059226188eb5f8f4773bb7c8c0d25891f6e",
+        "uvx", "--from", "git+https://github.com/forge-ci/ci.yml@2986ca4e4eec04d8d3a698856c963c20b8e2fc9f",
         "--with", "pyyaml", "ci-lint", "py", "lint", "--root", ".", "--baseline", "ci/py-lint-baseline.json",
     ],
     # GEN-035 (#2565): every `ZCCACHE_*` key in workflows, shell, Python and
     # Rust must be declared in docs/env.json (`[env]` in ci.toml).
     [
-        "uvx", "--from", "git+https://github.com/forge-ci/ci.yml@e6f98059226188eb5f8f4773bb7c8c0d25891f6e",
+        "uvx", "--from", "git+https://github.com/forge-ci/ci.yml@2986ca4e4eec04d8d3a698856c963c20b8e2fc9f",
         "--with", "pyyaml", "ci-lint", "env-registry",
     ],
     [
