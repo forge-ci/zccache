@@ -7,11 +7,16 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
-CI = ROOT / ".github" / "workflows" / "ci.yml"
+CI_CHECK = ROOT / ".github" / "workflows" / "ci-check.yml"
 
 
 def _job() -> dict:
-    return yaml.safe_load(CI.read_text(encoding="utf-8"))["jobs"]["msvc-cl-cache"]
+    return yaml.safe_load(CI_CHECK.read_text(encoding="utf-8"))["jobs"]["msvc-cl-cache"]
+
+
+def test_the_job_runs_with_the_x86_windows_suite() -> None:
+    """ci-windows.yml (nightly) and the release gate both call ci-check.yml."""
+    assert _job()["if"] == "inputs.os == 'windows-latest'"
 
 
 def test_soldr_ends_a_stuck_cargo_before_the_job_limit() -> None:
