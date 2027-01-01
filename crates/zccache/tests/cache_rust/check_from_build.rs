@@ -410,9 +410,11 @@ fn dependent_tracks_its_dependency(toolchain: &str, tag: &str) {
         let rows = rows.split_off(seen);
         seen += rows.len();
         eprintln!("{} step {step}: {rows:?}", fixture.channel);
-        let run = std::process::Command::new(target.join(format!("debug/top{}", std::env::consts::EXE_SUFFIX)))
-            .output()
-            .expect("linked binary");
+        let run = std::process::Command::new(
+            target.join(format!("debug/top{}", std::env::consts::EXE_SUFFIX)),
+        )
+        .output()
+        .expect("linked binary");
         assert_eq!(
             String::from_utf8_lossy(&run.stdout).trim(),
             sum,
