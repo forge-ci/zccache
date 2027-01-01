@@ -32,9 +32,16 @@ pub(in crate::daemon::server) fn clippy_conf_identity(
     let start = value("CLIPPY_CONF_DIR")
         .or_else(|| value("CARGO_MANIFEST_DIR"))
         .unwrap_or(".");
-    let start = NormalizedPath::new(cwd).join(start);
-    let start = NormalizedPath::canonicalize(start.as_path()).unwrap_or(start);
     let mut identity = String::from("clippy-conf");
+    // Clippy fails on an empty or missing directory: never the "no config" key.
+    let resolved = (!start.is_empty())
+        .then(|| NormalizedPath::new(cwd).join(start))
+        .and_then(|dir| NormalizedPath::canonicalize(dir.as_path()).ok());
+    let Some(start) = resolved else {
+        identity.push_str(":unusable-dir=");
+        identity.push_str(start);
+        return Some(identity);
+    };
     for directory in start.as_path().ancestors() {
         let mut found = false;
         for file_name in FILE_NAMES {
@@ -55,3 +62,7 @@ pub(in crate::daemon::server) fn clippy_conf_identity(
     }
     Some(identity)
 }
+
+#[cfg(test)]
+#[path = "clippy_conf_tests.rs"]
+mod tests;
