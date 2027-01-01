@@ -454,6 +454,12 @@ artifact context; the salt is never replayed to the driver process. Executable
 and library identities use the daemon's metadata-backed identity cache, so a
 warm lint unit does not re-hash a large rustc binary.
 
+soldr's Dylint driver also runs Clippy when `DYLINT_SOLDR_CLIPPY=1`. The key
+then includes the `clippy.toml` or `.clippy.toml` that Clippy would load, or
+that there is none, exactly as for `clippy-driver`
+(`server/rustc/clippy_conf.rs`). Without the switch nothing is looked up and the
+key is unchanged.
+
 The real Dylint driver may cause rustc dep-info to record `DYLINT_LIBS` as an
 environment dependency. Its raw value contains checkout-local absolute library
 paths, so the daemon resolves that recorded dependency through

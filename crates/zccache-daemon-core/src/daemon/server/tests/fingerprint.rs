@@ -661,6 +661,41 @@ fn request_fingerprint_follows_clippy_toml() {
     assert_eq!(absent, fingerprint());
 }
 
+/// A `dylint-driver` that also runs Clippy follows the same configuration, and
+/// one that does not keeps its key whatever the configuration says.
+#[test]
+fn request_fingerprint_follows_clippy_toml_in_a_dylint_driver_running_clippy() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = NormalizedPath::new(tmp.path());
+    let args = vec!["/tmp/rustc".to_string(), "src/lib.rs".to_string()];
+    let fingerprint = |clippy: bool| {
+        let mut env = vec![("CARGO_MANIFEST_DIR".to_string(), root.display().to_string())];
+        if clippy {
+            env.push(("DYLINT_SOLDR_CLIPPY".to_string(), "1".to_string()));
+        }
+        request_fingerprint(
+            Path::new("/tmp/dylint-driver"),
+            &args,
+            root.as_path(),
+            None,
+            Some(&env),
+        )
+    };
+    let config = root.join("clippy.toml");
+
+    let (absent, plain) = (fingerprint(true), fingerprint(false));
+    std::fs::write(root.join("unrelated.toml").as_path(), "one").unwrap();
+    assert_eq!(absent, fingerprint(true), "unrelated file");
+    std::fs::write(config.as_path(), "one").unwrap();
+    let added = fingerprint(true);
+    assert_ne!(absent, added);
+    assert_eq!(plain, fingerprint(false), "Clippy is off");
+    std::fs::write(config.as_path(), "two").unwrap();
+    assert_ne!(added, fingerprint(true));
+    std::fs::remove_file(config.as_path()).unwrap();
+    assert_eq!(absent, fingerprint(true));
+}
+
 /// Dependency policy changes the effective C/C++ manifest and must therefore
 /// partition the request-level cache as well as the depgraph context key.
 #[test]

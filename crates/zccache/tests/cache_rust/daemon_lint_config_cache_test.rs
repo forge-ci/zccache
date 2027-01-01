@@ -318,3 +318,106 @@ async fn a_config_edited_during_its_compile_is_not_cached() {
     })
     .await;
 }
+
+/// soldr's Dylint driver runs Clippy in the same compile when
+/// `DYLINT_SOLDR_CLIPPY=1`, and only then reads its configuration.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "integration-level: starts a real daemon and rustc"]
+async fn a_dylint_driver_follows_clippy_configuration_only_while_it_runs_clippy() {
+    let Some(rustc) = zccache::test_support::find_rustc() else {
+        eprintln!("skipping test: rustc not found");
+        return;
+    };
+
+    zccache::test_support::build_test_timeout(async move {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = NormalizedPath::new(tmp.path());
+        std::fs::create_dir_all(root.join("member")).unwrap();
+        std::fs::create_dir_all(root.join("conf")).unwrap();
+        let _cache_env =
+            super::daemon_dylint_cache_test::CacheDirEnvGuard::set(&root.join("cache"));
+        let clippy = root.join("clippy-half");
+        write_clippy_driver(&clippy, rustc.as_ref());
+        let driver = root.join("dylint-driver");
+        write_combined_driver(&driver, &clippy);
+        let library = root.join("libworkspace_lint.so");
+        std::fs::write(&library, b"lint-library").unwrap();
+        std::fs::write(root.join("member/lib.rs"), "pub fn checked() {}\n").unwrap();
+        let args = vec![
+            rustc.display().to_string(),
+            "--edition=2021".to_string(),
+            "--crate-type=lib".to_string(),
+            "--crate-name=checked".to_string(),
+            "--emit=dep-info,metadata".to_string(),
+            format!("--out-dir={}", root.display()),
+            root.join("member/lib.rs").display().to_string(),
+        ];
+        let libraries = serde_json::to_string(&[library.display().to_string()]).unwrap();
+        let conf_dir = root.join("conf").display().to_string();
+        let plain = [("DYLINT_LIBS", libraries.as_str())];
+        let on = [plain[0], ("DYLINT_SOLDR_CLIPPY", "1")];
+        let redirected = [on[0], on[1], ("CLIPPY_CONF_DIR", conf_dir.as_str())];
+        let (mut h, server) = Harness::start(&root, driver, args).await;
+        let config = root.join("clippy.toml");
+
+        assert!(!h.lint(&plain).await.1, "cold without Clippy");
+        assert!(h.lint(&plain).await.1, "warm without Clippy");
+        assert!(!h.lint(&on).await.1, "cold with Clippy");
+        assert!(h.lint(&on).await.1, "warm with Clippy");
+        std::fs::write(root.join("unrelated.toml"), "deny\n").unwrap();
+        assert!(h.lint(&on).await.1, "an unrelated file changes nothing");
+
+        // Added.
+        std::fs::write(&config, "deny\n").unwrap();
+        let added = h.lint(&on).await;
+        assert_eq!((added.0, added.1), (1, false), "{}", added.2);
+        assert!(added.2.contains("denied by clippy.toml"), "{}", added.2);
+        assert!(h.lint(&plain).await.1, "Clippy is off: still a hit");
+
+        // Edited.
+        std::fs::write(&config, "allow\n").unwrap();
+        let edited = h.lint(&on).await;
+        assert_eq!((edited.0, edited.1), (0, false), "{}", edited.2);
+        assert!(h.lint(&on).await.1);
+
+        // Removed: must not replay a verdict of either configuration.
+        std::fs::write(&config, "deny\n").unwrap();
+        assert_eq!(h.lint(&on).await.0, 1);
+        std::fs::remove_file(&config).unwrap();
+        assert_eq!(h.lint(&on).await.0, 0);
+
+        // Redirected, before and after the file appears there.
+        assert_eq!(h.lint(&redirected).await.0, 0);
+        std::fs::write(root.join("conf/clippy.toml"), "deny\n").unwrap();
+        assert_eq!(h.lint(&redirected).await.0, 1);
+        assert_eq!(h.lint(&on).await.0, 0);
+
+        // Keyed as allowed, judged as denied, then reverted.
+        let member = root.join("member/clippy.toml");
+        std::fs::write(&member, "allow 1").unwrap();
+        std::fs::write(root.join("member/pending-edit"), "deny 1").unwrap();
+        assert_eq!(h.lint(&on).await.0, 1);
+        std::fs::write(&member, "allow 1").unwrap();
+        let reverted = h.lint(&on).await;
+        assert_eq!((reverted.0, reverted.1), (0, false), "{}", reverted.2);
+
+        server.stop().await;
+    })
+    .await;
+}
+
+/// Dylint passes the inner rustc first; `clippy` is the half that reads
+/// `clippy.toml`.
+fn write_combined_driver(path: &std::path::Path, clippy: &std::path::Path) {
+    std::fs::write(
+        path,
+        format!(
+            "#!/bin/sh\nif [ \"$DYLINT_SOLDR_CLIPPY\" = 1 ]; then shift; exec \"{}\" \"$@\"; fi\nexec \"$@\"\n",
+            clippy.display()
+        ),
+    )
+    .unwrap();
+    let mut permissions = std::fs::metadata(path).unwrap().permissions();
+    permissions.set_mode(0o755);
+    std::fs::set_permissions(path, permissions).unwrap();
+}

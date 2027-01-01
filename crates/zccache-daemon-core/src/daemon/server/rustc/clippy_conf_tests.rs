@@ -143,3 +143,31 @@ fn only_clippy_driver_has_an_identity() {
         );
     }
 }
+
+/// soldr's Dylint driver runs Clippy only for the exact value `1`.
+#[test]
+fn a_dylint_driver_has_an_identity_only_with_its_clippy_switch() {
+    let tree = Tree::new();
+    tree.write("outer/checkout/clippy.toml", "one\n");
+    let manifest = tree.path("outer/checkout/a").display().to_string();
+    let identity = |driver: &str, switch: Option<&str>| {
+        let mut env = vec![("CARGO_MANIFEST_DIR".to_string(), manifest.clone())];
+        env.extend(switch.map(|value| ("DYLINT_SOLDR_CLIPPY".to_string(), value.to_string())));
+        clippy_conf_identity(
+            Path::new(driver),
+            tree.path("outer/checkout").as_path(),
+            &env,
+        )
+    };
+    for driver in ["/drivers/dylint-driver", "/drivers/dylint-driver.exe"] {
+        assert_eq!(
+            identity(driver, Some("1")),
+            Some(tree.identity("a", &[])),
+            "{driver}: same lookup as clippy-driver"
+        );
+        for off in [None, Some(""), Some("0")] {
+            assert_eq!(identity(driver, off), None, "{driver} {off:?}");
+        }
+    }
+    assert_eq!(identity("/toolchain/bin/rustc", Some("1")), None);
+}
