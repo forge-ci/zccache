@@ -371,3 +371,46 @@ def test_resolve_release_rejects_mismatched_tag(monkeypatch, tmp_path, capsys):
         args.func(args)
     assert "does not match workspace version 1.2.3" in capsys.readouterr().err
     assert not output.exists()
+
+
+def test_built_wheel_installs_only_the_zccache_package(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#2579: `python/tests` used to install as a top-level `tests` package."""
+    binaries = tmp_path / "dist" / "linux-x86_64"
+    binaries.mkdir(parents=True)
+    (binaries / "zccache").write_bytes(b"#!/bin/sh\n")
+    for name in (
+        "zccache/__init__.py",
+        "zccache/cpp_lint/__init__.py",
+        "zccache/__pycache__/__init__.cpython-313.pyc",
+        "tests/test_public_api.py",
+    ):
+        path = tmp_path / "python" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"")
+    monkeypatch.setattr(release_workflow, "ROOT", tmp_path)
+    monkeypatch.setattr(release_workflow, "DIST_DIR", tmp_path / "dist")
+    monkeypatch.setattr(release_workflow, "WHEEL_DIR", tmp_path / "wheels")
+    monkeypatch.setattr(
+        release_workflow, "assert_installed_wheel_scripts_executable", lambda _: None
+    )
+
+    wheel = release_workflow.build_wheel(
+        release_workflow.ProjectMeta("zccache", "1.2.3", "", ">=3.10", ""),
+        "linux-x86_64",
+        ["manylinux_2_17_x86_64"],
+    )
+
+    assert wheel is not None
+    with zipfile.ZipFile(wheel) as archive:
+        names = archive.namelist()
+    assert {name.split("/")[0] for name in names} == {
+        "zccache",
+        "zccache-1.2.3.data",
+        "zccache-1.2.3.dist-info",
+    }
+    assert [name for name in names if name.startswith("zccache/")] == [
+        "zccache/__init__.py",
+        "zccache/cpp_lint/__init__.py",
+    ]

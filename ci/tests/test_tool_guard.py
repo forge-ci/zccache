@@ -439,3 +439,28 @@ def test_heredoc_body_mentioning_a_test_path_is_data():
         "gh issue create --body-file - <<'EOF'\npython tests/foo.py is blocked\nEOF"
     )
     assert _check(command) is None
+
+
+def test_uv_python_in_a_substitution_passes():
+    """The words inside `$(...)` are not the outer command's program."""
+    assert _check("PYO3_PYTHON=$(uv python find 3.13) soldr cargo check") is None
+    assert _check('X="$(uv python find 3.13)" soldr cargo check') is None
+
+
+def test_substitution_is_checked_as_its_own_command():
+    for command in (
+        "X=$(python foo.py)",
+        "echo $(cargo --version)",
+        'echo "$(cargo --version)"',
+        "echo $(dirname $(rustup which rustc))",
+        "echo `cargo --version`",
+    ):
+        assert _check(command) is not None, command
+
+
+def test_command_after_a_substitution_is_still_checked():
+    assert _check("X=$(uv python find 3.13) cargo build") is not None
+
+
+def test_single_quoted_substitution_is_text():
+    assert _check("echo '$(cargo --version)'") is None

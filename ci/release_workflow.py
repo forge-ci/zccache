@@ -388,8 +388,10 @@ def build_wheel(
             record_rows.append(RecordRow(arcname, record_hash(data), len(data)))
 
         source_root = ROOT / "python"
-        for source in sorted(source_root.rglob("*")):
-            if not source.is_file():
+        # Only the package: a sibling such as `python/tests` would install as
+        # a top-level package of its own (#2579).
+        for source in sorted((source_root / "zccache").rglob("*")):
+            if not source.is_file() or "__pycache__" in source.parts:
                 continue
             rel = source.relative_to(source_root).as_posix()
             data = source.read_bytes()
