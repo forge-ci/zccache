@@ -41,15 +41,7 @@ jobs:
             && python3 "$RUNNER_TEMP/fleet_route.py" \
             || echo '::warning::Dell dispatcher status unknown; queueing on forge-pool'
 
-  cache-pre-prune:
-    name: Cache pre-prune barrier
-    uses: ./.github/workflows/wait-cache-pre-prune.yml
-    permissions:
-      actions: read
-      contents: read
-
   x86:
-    needs: cache-pre-prune
     uses: ./.github/workflows/ci-check.yml
     secrets: inherit # SOLDR_S3_CACHE_* for setup-soldr's S3 build cache
     with:
@@ -57,7 +49,6 @@ jobs:
       run_check: false
 
   arm:
-    needs: cache-pre-prune
     uses: ./.github/workflows/ci-check.yml
     secrets: inherit # SOLDR_S3_CACHE_* for setup-soldr's S3 build cache
     with:
@@ -68,7 +59,7 @@ jobs:
   # to a `main-red` tracking issue instead of reddening it silently.
   main-red-notify:
     name: Main red notifier
-    needs: [cache-pre-prune, x86, arm, pool-status]
+    needs: [x86, arm, pool-status]
     if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
     runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && needs.pool-status.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-24.04' }}
     timeout-minutes: 5

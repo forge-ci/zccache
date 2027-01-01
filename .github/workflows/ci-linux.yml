@@ -64,15 +64,6 @@ jobs:
           --required-job "Linux / x86-musl / Check (linux-x86-musl)"
           --required-job "Linux / arm-musl / Check (linux-arm-musl)"
 
-  cache-pre-prune:
-    if: ${{ !inputs.queue-tests-only }}
-    name: Cache pre-prune barrier
-    uses: ./.github/workflows/wait-cache-pre-prune.yml
-    permissions:
-      actions: read
-      contents: read
-
-
   # ci-plan: .github/scripts/linux_plan.py::LinuxPlan
   pool:
     if: ${{ !inputs.queue-tests-only }}
@@ -122,7 +113,7 @@ jobs:
           --github-output "$GITHUB_OUTPUT"
 
   x86:
-    needs: [cache-pre-prune, pool]
+    needs: [pool]
     if: ${{ !cancelled() && !failure() }}
     uses: ./.github/workflows/ci-check.yml
     secrets: inherit # SOLDR_S3_CACHE_* for setup-soldr's S3 build cache
@@ -134,7 +125,7 @@ jobs:
       runner: ${{ inputs.queue-tests-only && (inputs.priority-runner || '"ubuntu-latest"') || fromJSON(needs.pool.outputs.plan || '{}').runs_on_json }}
 
   arm:
-    needs: [cache-pre-prune, pool]
+    needs: [pool]
     # Native arm64 is off the PR and main-push paths: its cook/registry/build
     # caches were ~1 GB of the repo's 10 GB on main. It runs only on a manual
     # dispatch (ci-full equivalent), which never saves caches (save-cache is
@@ -147,7 +138,7 @@ jobs:
       os: ubuntu-24.04-arm
 
   x86-musl:
-    needs: [cache-pre-prune, pool]
+    needs: [pool]
     if: ${{ fromJSON(needs.pool.outputs.plan || '{}').run_musl_cross }}
     uses: ./.github/workflows/ci-check-cross.yml
     secrets: inherit # SOLDR_S3_CACHE_* for setup-soldr's S3 build cache
@@ -158,7 +149,7 @@ jobs:
       label: linux-x86-musl
 
   arm-musl:
-    needs: [cache-pre-prune, pool]
+    needs: [pool]
     if: ${{ fromJSON(needs.pool.outputs.plan || '{}').run_musl_cross }}
     uses: ./.github/workflows/ci-check-cross.yml
     secrets: inherit # SOLDR_S3_CACHE_* for setup-soldr's S3 build cache

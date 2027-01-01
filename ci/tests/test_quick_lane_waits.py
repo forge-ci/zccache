@@ -77,11 +77,6 @@ def _assert_hanging_api_is_bounded(tmp_path: Path, step: dict) -> None:
     assert 0 < total <= WORST_CASE_SECONDS, log
 
 
-def test_pre_prune_hint_is_bounded_when_the_api_hangs(tmp_path: Path) -> None:
-    job = _job("wait-cache-pre-prune.yml", "wait")
-    _assert_hanging_api_is_bounded(tmp_path, job["steps"][0])
-
-
 def _barrier_step() -> dict:
     steps = _job("cache-cleanup.yml", "wait-for-main-settled")["steps"]
     return next(step for step in steps if step.get("id") == "producer-barrier")

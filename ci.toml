@@ -71,7 +71,7 @@ budget    = { critical-path = "12m" }
 #
 # `pre-prune = true` is a FACT here, not an aspiration: cache-pre-prune.yml runs
 # on every push to main and every lane job waits on its barrier
-# (wait-cache-pre-prune.yml) before it produces. That is what waives the
+# (the wait-cache-pre-prune action) before it produces. That is what waives the
 # lockfile-change-peak term in CACHE-004's arithmetic.
 [flow.main]
 extends   = "pr"

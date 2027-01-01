@@ -59,16 +59,9 @@ jobs:
             && python3 "$RUNNER_TEMP/fleet_route.py" \
             || echo '::warning::Dell dispatcher status unknown; queueing on forge-pool'
 
-  cache-pre-prune:
-    name: Cache pre-prune barrier
-    uses: ./.github/workflows/wait-cache-pre-prune.yml
-    permissions:
-      actions: read
-      contents: read
-
   cow-materialization-budget:
     name: COW materialization hit budget
-    needs: [plan, cache-pre-prune, pool-status]
+    needs: [plan, pool-status]
     runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && needs.pool-status.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-24.04' }}
     timeout-minutes: 15
 
@@ -111,7 +104,7 @@ jobs:
 
   build-perf-benchmark:
     name: Build perf benchmark binary
-    needs: [plan, cache-pre-prune, pool-status]
+    needs: [plan, pool-status]
     if: ${{ fromJSON(needs.plan.outputs.plan || '{}').run_benchmark }}
     runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && needs.pool-status.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-24.04' }}
     timeout-minutes: 45
@@ -169,7 +162,7 @@ jobs:
   perf-guard:
     name: ${{ matrix.label }} speed floor
     if: ${{ fromJSON(needs.plan.outputs.plan || '{}').run_benchmark }}
-    needs: [plan, build-perf-benchmark, cache-pre-prune]
+    needs: [plan, build-perf-benchmark]
     # Kernel sysctls and perf events require a GitHub-hosted VM.
     runs-on: ubuntu-24.04
     # The watchdog terminates one command at 75 minutes. Leave room for job
@@ -600,7 +593,7 @@ jobs:
   # to a `main-red` tracking issue instead of reddening it silently.
   main-red-notify:
     name: Main red notifier
-    needs: [plan, cache-pre-prune, cow-materialization-budget, build-perf-benchmark, perf-guard, pool-status]
+    needs: [plan, cow-materialization-budget, build-perf-benchmark, perf-guard, pool-status]
     if: ${{ always() && !cancelled() && fromJSON(needs.plan.outputs.plan || '{}').run_main_red_notify }}
     runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && needs.pool-status.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-24.04' }}
     timeout-minutes: 5

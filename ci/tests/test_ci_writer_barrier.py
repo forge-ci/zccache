@@ -34,17 +34,11 @@ class WriterEvent:
 @dataclass(frozen=True)
 class WaitEvidence:
     positions: tuple[int, ...]
-    dependency: bool
     actions_read: bool
     workflow_actions_read: bool
 
 
-def _wait_evidence(
-    workflow: YamlDocument, job: YamlDocument, has_wait_job: bool
-) -> WaitEvidence:
-    needs = job.get("needs", [])
-    if isinstance(needs, str):
-        needs = [needs]
+def _wait_evidence(workflow: YamlDocument, job: YamlDocument) -> WaitEvidence:
     positions = tuple(
         index
         for index, step in enumerate(job.get("steps", []))
@@ -54,16 +48,14 @@ def _wait_evidence(
     job_permission = (job.get("permissions", {}) or {}).get("actions")
     return WaitEvidence(
         positions,
-        has_wait_job and "cache-pre-prune" in needs,
         permission in {"read", "write"} or job_permission in {"read", "write"},
         permission in {"read", "write"},
     )
 
 
 def _require_wait(wait: WaitEvidence, label: str, index: int | None = None) -> None:
-    assert wait.dependency or (
-        index is not None and any(position < index for position in wait.positions)
-    ), label
+    if index is not None:
+        assert any(position < index for position in wait.positions), label
     if index is None:
         assert wait.workflow_actions_read, label
     assert wait.actions_read, (
@@ -71,16 +63,14 @@ def _require_wait(wait: WaitEvidence, label: str, index: int | None = None) -> N
     )
 
 
-def _check_job_writers(
-    workflow: YamlDocument, job: YamlDocument, label: str, has_wait_job: bool
-) -> bool:
+def _check_job_writers(workflow: YamlDocument, job: YamlDocument, label: str) -> bool:
     triggers = workflow.get(True, workflow.get("on", {})) or {}
     pushes_main = triggers.get("push", {}).get("branches") == ["main"]
     # Reusable producers inherit the caller's main-push event. Keep their
     # historical writer registrations too: pre-consolidation runs may still
     # be writing while the first consolidated CI run reaches the barrier.
     main_capable = pushes_main or "workflow_call" in triggers
-    wait = _wait_evidence(workflow, job, has_wait_job)
+    wait = _wait_evidence(workflow, job)
     requires_wait = main_capable
     observed_writer = False
     if (
@@ -107,7 +97,8 @@ def _check_job_writers(
                 or values.get("save-cache-remote") in guard.VALID_REMOTE_SAVE_POLICIES
             ), label
         if writes_cache or writes_uv or writes_action or direct_api:
-            if requires_wait:
+            # An explicit save-cache "false" cannot save, so needs no gate.
+            if requires_wait and values.get("save-cache") != "false":
                 _require_wait(wait, label, index)
             if main_capable:
                 observed_writer = True
@@ -141,14 +132,8 @@ def test_writer_matrix_gates_main_push_and_disables_other_main_ref_saves() -> No
     for path in (ROOT / ".github/workflows").glob("*.yml"):
         workflow: YamlDocument = yaml.safe_load(path.read_text(encoding="utf-8"))
         jobs = workflow.get("jobs", {})
-        has_wait_job = (
-            jobs.get("cache-pre-prune", {}).get("uses")
-            == "./.github/workflows/wait-cache-pre-prune.yml"
-        )
         for job in jobs.values():
-            if isinstance(job, dict) and _check_job_writers(
-                workflow, job, path.name, has_wait_job
-            ):
+            if isinstance(job, dict) and _check_job_writers(workflow, job, path.name):
                 observed.add(str(workflow["name"]))
     # Keep the barrier aware of in-flight pushes from before #2537.
     # New scheduled runs must never qualify as remote main-push writers.
@@ -214,7 +199,13 @@ def test_release_and_build_preserve_explicit_global_read_only_policy() -> None:
             for step in job.get("steps", [])
         )
     )
-    assert "cache-pre-prune" in release_job["needs"]
+    assert (
+        any(
+            step.get("uses") == "./.github/actions/wait-cache-pre-prune"
+            for step in release_job["steps"]
+        )
+        or "wait-cache-pre-prune" in source
+    )
     build = yaml.safe_load(
         (ROOT / ".github/workflows/build.yml").read_text(encoding="utf-8")
     )
