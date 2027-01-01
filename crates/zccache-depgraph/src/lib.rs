@@ -4,6 +4,15 @@
 //! resolves include paths against search directories, and determines
 //! whether a compilation can use a cached artifact.
 
+#![cfg_attr(
+    test,
+    allow(
+        clippy::wildcard_enum_match_arm,
+        clippy::match_wildcard_for_single_variants,
+        reason = "a wildcard in a test panics on an unexpected variant, so it cannot hide one"
+    )
+)]
+
 pub mod args;
 pub mod compile_commands;
 pub mod context;
@@ -30,7 +39,9 @@ pub use context::{
 };
 pub use depfile::{prepare_depfile, prepare_depfile_with_mmd, DepfileError, DepfileStrategy};
 pub use graph::{hash_env_dep_value, CacheVerdict, ContextState, DepGraph, DepGraphStats};
-pub use rustc_args::{parse_rustc_args, ExternCrate, RustcParsedArgs, NATIVE_INPUT_PREFIX};
+pub use rustc_args::{
+    parse_rustc_args, ExternCrate, RustcParsedArgs, RustcSearchKind, NATIVE_INPUT_PREFIX,
+};
 pub use scanner::{IncludeDirective, IncludeKind, ScanResult};
 pub use search_paths::IncludeSearchPaths;
 pub use session::{

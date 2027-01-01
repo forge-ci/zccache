@@ -3,17 +3,25 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import re
 import shutil
 import statistics
 import subprocess
 import time
+from dataclasses import dataclass, field, fields, replace
+from enum import Enum
 from pathlib import Path
-from typing import Any
 
 from ci import perf_local, perf_standalone
 from ci import typed_env as _env
+from ci.perf_local_results import PerfLayout
+from ci.perf_records import (
+    FLATTEN,
+    JsonObject,
+    dump_record,
+    parse_json_object,
+)
+from ci.perf_standalone_records import HostIdentity, parse_host_identity
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 FIXTURE_ROOT = REPO_ROOT / "perf/fixtures/embedded-mixed"
@@ -23,23 +31,133 @@ DOCKERFILE = REPO_ROOT / "ci/docker/embedded-perf.Dockerfile"
 ENTRYPOINT = REPO_ROOT / "ci/docker/embedded_perf_entrypoint.sh"
 SCENARIO = REPO_ROOT / "perf/scenarios/embedded-lifecycle/run.sh"
 SOLDR_HOME_VOLUME = "zccache-perf-embedded-soldr-home"
-LANGUAGES = ("rust", "c", "cpp", "emscripten")
-LIFECYCLES = (
-    "daemon-start",
-    "daemon-cold",
-    "local-hit",
-    "sibling-hit",
-    "target-noop",
-)
-RESUME_FIELDS = (
-    "zccache_sha",
-    "soldr_sha",
-    "image_digest",
-    "host_fingerprint",
-    "fixture_sha256",
-    "repeat",
-    "languages",
-)
+
+
+class Language(Enum):
+    RUST = "rust"
+    C = "c"
+    CPP = "cpp"
+    EMSCRIPTEN = "emscripten"
+
+    def to_wire(self) -> str:
+        return self.value
+
+
+class Lifecycle(Enum):
+    """The phases every sample runs, in this order."""
+
+    DAEMON_START = "daemon-start"
+    DAEMON_COLD = "daemon-cold"
+    LOCAL_HIT = "local-hit"
+    SIBLING_HIT = "sibling-hit"
+    TARGET_NOOP = "target-noop"
+
+    def to_wire(self) -> str:
+        return self.value
+
+
+LANGUAGES = tuple(Language)
+LIFECYCLES = tuple(Lifecycle)
+
+
+@dataclass(frozen=True, slots=True)
+class SourceIdentity:
+    """What a sample measured; every sample of a campaign must agree on it."""
+
+    zccache_sha: str
+    soldr_sha: str
+    image_digest: str
+    host_fingerprint: str
+    fixture_sha256: str
+
+
+@dataclass(frozen=True, slots=True)
+class CampaignIdentity:
+    source: SourceIdentity = field(metadata={FLATTEN: True})
+    repeat: int
+    languages: list[Language]
+
+
+@dataclass(frozen=True, slots=True)
+class CampaignSample:
+    language: Language
+    sample: int
+    path: str
+    elapsed_seconds: float
+    docker_command: list[str]
+
+
+@dataclass(frozen=True, slots=True)
+class CampaignCommands:
+    image_build: list[str]
+
+
+@dataclass(frozen=True, slots=True)
+class Campaign:
+    """`campaign.json`."""
+
+    schema_version: int
+    identity: CampaignIdentity
+    host: HostIdentity
+    commands: CampaignCommands
+    samples: list[CampaignSample]
+
+
+@dataclass(frozen=True, slots=True)
+class SampleKey:
+    language: Language
+    sample: int
+
+
+@dataclass(frozen=True, slots=True)
+class PhaseTimes:
+    wall_ms: int
+    user_cpu_ms: int
+    system_cpu_ms: int
+
+
+@dataclass(frozen=True, slots=True)
+class EmbeddedSample:
+    """One validated `result.json`: the timings the repeat summary needs."""
+
+    sample_dir: Path
+    phases: dict[Lifecycle, PhaseTimes]
+
+
+@dataclass(frozen=True, slots=True)
+class SampleDistribution:
+    count: int
+    min: int
+    median: float
+    mad: float
+    max: int
+
+
+@dataclass(frozen=True, slots=True)
+class PhaseDistributions:
+    wall_ms: SampleDistribution
+    user_cpu_ms: SampleDistribution
+    system_cpu_ms: SampleDistribution
+
+
+@dataclass(frozen=True, slots=True)
+class FloorDossier:
+    observed_floor_ms: int
+    median_ms: float
+    mad_ms: float
+    required_work: str
+    acceptance: str
+
+
+@dataclass(frozen=True, slots=True)
+class RepeatSummary:
+    """`repeat-summary.json`."""
+
+    schema_version: int
+    language: Language
+    samples: list[str]
+    distributions: dict[Lifecycle, PhaseDistributions]
+    floor_dossiers: dict[Lifecycle, FloorDossier]
 
 
 def fixture_sha256(root: Path = FIXTURE_ROOT) -> str:
@@ -56,31 +174,37 @@ def fixture_sha256(root: Path = FIXTURE_ROOT) -> str:
     return digest.hexdigest()
 
 
-def validate_resume_identity(existing: dict[str, Any], current: dict[str, Any]) -> None:
-    for field in RESUME_FIELDS:
-        if existing.get(field) != current.get(field):
+def validate_resume_identity(existing: JsonObject, current: CampaignIdentity) -> None:
+    wanted = parse_json_object(dump_record(current))
+    for name in (
+        "zccache_sha",
+        "soldr_sha",
+        "image_digest",
+        "host_fingerprint",
+        "fixture_sha256",
+        "repeat",
+        "languages",
+    ):
+        if existing.value(name) != wanted.value(name):
             raise ValueError(
-                f"embedded campaign resume identity mismatch for {field}: {existing.get(field)!r} != {current.get(field)!r}"
+                f"embedded campaign resume identity mismatch for {name}: {existing.value(name)!r} != {wanted.value(name)!r}"
             )
 
 
-def _is_nonnegative_int(value: Any) -> bool:
-    return type(value) is int and value >= 0
+def _is_nonnegative_int(value: int | None) -> bool:
+    return value is not None and value >= 0
 
 
-def _is_hex(value: Any, length: int) -> bool:
+def _is_hex(value: str | None, length: int) -> bool:
     return (
-        isinstance(value, str)
-        and re.fullmatch(rf"[0-9a-f]{{{length}}}", value) is not None
+        value is not None and re.fullmatch(rf"[0-9a-f]{{{length}}}", value) is not None
     )
 
 
 def _validate_phase(
-    phase_name: str,
-    phase: Any,
-    results_dir: Path,
+    phase_name: str, phase: JsonObject | None, results_dir: Path
 ) -> list[str]:
-    if not isinstance(phase, dict):
+    if phase is None:
         return [f"{phase_name} phase is not an object"]
     failures: list[str] = []
     required_nonnegative = (
@@ -98,39 +222,29 @@ def _validate_phase(
         "misses",
         "non_cacheable",
     )
-    for field in required_nonnegative:
-        if not _is_nonnegative_int(phase.get(field)):
-            failures.append(f"{phase_name} has invalid {field}")
-    if phase.get("name") != phase_name:
+    for name in required_nonnegative:
+        if not _is_nonnegative_int(phase.integer(name)):
+            failures.append(f"{phase_name} has invalid {name}")
+    if phase.value("name") != phase_name:
         failures.append(f"{phase_name} phase name does not match its key")
-    if phase.get("wall_ms") == 0:
+    wall_ms = phase.integer("wall_ms")
+    ttfb_ms = phase.integer("ttfb_ms")
+    if wall_ms == 0:
         failures.append(f"{phase_name} wall time is zero")
-    if phase.get("peak_command_rss_bytes") == 0:
+    if phase.integer("peak_command_rss_bytes") == 0:
         failures.append(f"{phase_name} command RSS is zero")
-    wall_ms = phase.get("wall_ms")
-    ttfb_ms = phase.get("ttfb_ms")
-    if (
-        isinstance(wall_ms, int)
-        and isinstance(ttfb_ms, int)
-        and _is_nonnegative_int(wall_ms)
-        and _is_nonnegative_int(ttfb_ms)
-    ):
-        if ttfb_ms > wall_ms:
-            failures.append(f"{phase_name} TTFB exceeds wall time")
-    command = phase.get("command")
-    if not isinstance(command, list) or not all(
-        isinstance(value, str) for value in command
-    ):
+    if wall_ms is not None and ttfb_ms is not None and ttfb_ms > wall_ms >= 0:
+        failures.append(f"{phase_name} TTFB exceeds wall time")
+    if phase.texts("command") is None:
         failures.append(f"{phase_name} exact command is missing")
-    if not isinstance(phase.get("working_directory"), str):
+    if phase.text("working_directory") is None:
         failures.append(f"{phase_name} working directory is missing")
-    if not isinstance(phase.get("phase_profile"), dict):
+    if phase.child("phase_profile") is None:
         failures.append(f"{phase_name} phase profile is missing")
-    digest = phase.get("artifact_sha256")
-    if not _is_hex(digest, 64):
+    if not _is_hex(phase.text("artifact_sha256"), 64):
         failures.append(f"{phase_name} artifact SHA-256 is invalid")
-    artifacts = phase.get("artifacts")
-    if not isinstance(artifacts, dict):
+    artifacts = phase.child("artifacts")
+    if artifacts is None:
         failures.append(f"{phase_name} artifact index is missing")
     else:
         required_artifacts = {
@@ -139,175 +253,180 @@ def _validate_phase(
             "cache_report",
             "output_manifest",
         }
-        if set(artifacts) != required_artifacts:
+        if artifacts.keys() != required_artifacts:
             failures.append(f"{phase_name} artifact index is incomplete")
-        for relative in artifacts.values():
+        for relative in artifacts.members.values():
             if not isinstance(relative, str) or not (results_dir / relative).is_file():
                 failures.append(f"{phase_name} evidence is missing: {relative!r}")
     return failures
 
 
-def validate_embedded_result(result: dict[str, Any], results_dir: Path) -> list[str]:
+def _phase(phases: JsonObject, lifecycle: Lifecycle) -> JsonObject | None:
+    """The recorded phase: empty when absent, None when it is not an object."""
+    name = lifecycle.to_wire()
+    return phases.child(name) if phases.has(name) else JsonObject({})
+
+
+def _validate_cache_semantics(phases: JsonObject) -> list[str]:
+    """Check that the phases did the cache work their lifecycle stands for."""
+    failures: list[str] = []
+    cold = _phase(phases, Lifecycle.DAEMON_COLD)
+    noop = _phase(phases, Lifecycle.TARGET_NOOP)
+    cold_misses = None if cold is None else cold.integer("misses")
+    if cold is not None and (
+        cold_misses is None or cold_misses <= 0 or cold.integer("hits") != 0
+    ):
+        failures.append("daemon-cold did not record a pure cache miss")
+    for lifecycle in (Lifecycle.LOCAL_HIT, Lifecycle.SIBLING_HIT):
+        phase = _phase(phases, lifecycle)
+        if phase is not None and (
+            phase.integer("hits") != cold_misses or phase.integer("misses") != 0
+        ):
+            failures.append(
+                f"{lifecycle.to_wire()} did not replay every cold miss as a cache hit"
+            )
+    if noop is not None and any(
+        noop.integer(name) != 0
+        for name in ("compilations", "hits", "misses", "non_cacheable")
+    ):
+        failures.append("target-noop performed compiler or cache work")
+    comparable: list[str | None] = []
+    for lifecycle in (
+        Lifecycle.DAEMON_COLD,
+        Lifecycle.LOCAL_HIT,
+        Lifecycle.SIBLING_HIT,
+        Lifecycle.TARGET_NOOP,
+    ):
+        phase = _phase(phases, lifecycle)
+        if phase is None:
+            continue
+        comparable.append(phase.text("artifact_sha256"))
+        if (phase.integer("artifact_count") or 0) <= 0 or (
+            phase.integer("artifact_bytes") or 0
+        ) <= 0:
+            failures.append(f"{lifecycle.to_wire()} recorded no build artifacts")
+    if len(set(comparable)) > 1:
+        failures.append("artifact hashes differ across lifecycle phases")
+    return failures
+
+
+def parse_language(value: str | None) -> Language | None:
+    try:
+        return Language(value)
+    except ValueError:
+        return None
+
+
+def validate_embedded_result(result: JsonObject, results_dir: Path) -> list[str]:
     """Return every hard-gate failure for one language sample."""
     failures: list[str] = []
-    if result.get("schema_version") != 1:
+    if result.integer("schema_version") != 1:
         failures.append("unsupported embedded result schema")
-    language = result.get("language")
-    if language not in LANGUAGES:
-        failures.append(f"unknown embedded language {language!r}")
+    language = parse_language(result.text("language"))
+    if language is None:
+        failures.append(f"unknown embedded language {result.value('language')!r}")
     try:
         perf_local.validate_infrastructure_result(result, results_dir)
     except ValueError as error:
         failures.append(str(error))
 
-    compiler_command = result.get("compiler_command")
-    if language != "rust" and (
-        not isinstance(compiler_command, str) or "zccache-soldr" not in compiler_command
+    if language is not Language.RUST and "zccache-soldr" not in (
+        result.text("compiler_command") or ""
     ):
         failures.append("compiler command bypassed zccache-soldr")
-    if result.get("embedded_zccache_observed") is not True:
+    if result.flag("embedded_zccache_observed") is not True:
         failures.append("fixture did not prove an embedded zccache invocation")
 
-    for field, expected_length in (
-        ("fixture_sha256", 64),
-        ("host_fingerprint", 64),
-        ("soldr_sha", 40),
-        ("zccache_sha", 40),
-    ):
-        value = result.get(field)
-        if not _is_hex(value, expected_length):
-            failures.append(f"invalid {field}")
-    image_digest = result.get("image_digest")
-    if (
-        not isinstance(image_digest, str)
-        or not image_digest.startswith("sha256:")
-        or not _is_hex(image_digest.removeprefix("sha256:"), 64)
+    if not _is_hex(result.text("fixture_sha256"), 64):
+        failures.append("invalid fixture_sha256")
+    if not _is_hex(result.text("host_fingerprint"), 64):
+        failures.append("invalid host_fingerprint")
+    if not _is_hex(result.text("soldr_sha"), 40):
+        failures.append("invalid soldr_sha")
+    if not _is_hex(result.text("zccache_sha"), 40):
+        failures.append("invalid zccache_sha")
+    image_digest = result.text("image_digest") or ""
+    if not image_digest.startswith("sha256:") or not _is_hex(
+        image_digest.removeprefix("sha256:"), 64
     ):
         failures.append("invalid image_digest")
-    versions = result.get("tool_versions")
-    if not isinstance(versions, dict) or not all(
-        isinstance(versions.get(tool), str) and versions[tool].strip()
+    versions = result.child("tool_versions") or JsonObject({})
+    if not all(
+        (versions.text(tool) or "").strip()
         for tool in ("soldr", "rustc", "clang", "emscripten")
     ):
         failures.append("tool version provenance is incomplete")
-    for field in ("peak_daemon_rss_bytes", "peak_compile_rss_bytes"):
-        if not _is_nonnegative_int(result.get(field)) or result[field] == 0:
-            failures.append(f"invalid {field}")
+    for name in ("peak_daemon_rss_bytes", "peak_compile_rss_bytes"):
+        if (result.integer(name) or 0) <= 0:
+            failures.append(f"invalid {name}")
 
-    phases = result.get("phases")
-    if not isinstance(phases, dict) or set(phases) != set(LIFECYCLES):
+    recorded = result.child("phases")
+    phases = recorded or JsonObject({})
+    if recorded is None or recorded.keys() != {item.to_wire() for item in LIFECYCLES}:
         failures.append("embedded lifecycle inventory is incomplete")
-        phases = phases if isinstance(phases, dict) else {}
-    for phase_name in LIFECYCLES:
-        if phase_name in phases:
-            failures.extend(
-                _validate_phase(phase_name, phases[phase_name], results_dir)
-            )
-
-    cold = phases.get("daemon-cold", {})
-    local_hit = phases.get("local-hit", {})
-    sibling_hit = phases.get("sibling-hit", {})
-    noop = phases.get("target-noop", {})
-    cold_misses = cold.get("misses") if isinstance(cold, dict) else None
-    if isinstance(cold, dict) and (
-        cold_misses is None or cold_misses <= 0 or cold.get("hits") != 0
-    ):
-        failures.append("daemon-cold did not record a pure cache miss")
-    for phase_name, phase in (("local-hit", local_hit), ("sibling-hit", sibling_hit)):
-        if isinstance(phase, dict) and (
-            phase.get("hits") != cold_misses or phase.get("misses") != 0
-        ):
-            failures.append(
-                f"{phase_name} did not replay every cold miss as a cache hit"
-            )
-    if isinstance(noop, dict) and any(
-        noop.get(field) != 0
-        for field in ("compilations", "hits", "misses", "non_cacheable")
-    ):
-        failures.append("target-noop performed compiler or cache work")
-    for phase_name, phase in (
-        ("daemon-cold", cold),
-        ("local-hit", local_hit),
-        ("sibling-hit", sibling_hit),
-        ("target-noop", noop),
-    ):
-        if isinstance(phase, dict) and (
-            phase.get("artifact_count", 0) <= 0 or phase.get("artifact_bytes", 0) <= 0
-        ):
-            failures.append(f"{phase_name} recorded no build artifacts")
-
-    comparable = [
-        phase.get("artifact_sha256")
-        for phase in (cold, local_hit, sibling_hit, noop)
-        if isinstance(phase, dict)
-    ]
-    if comparable and len(set(comparable)) != 1:
-        failures.append("artifact hashes differ across lifecycle phases")
+    for lifecycle in LIFECYCLES:
+        name = lifecycle.to_wire()
+        if phases.has(name):
+            failures.extend(_validate_phase(name, phases.child(name), results_dir))
+    failures.extend(_validate_cache_semantics(phases))
     return failures
 
 
-def _distribution(values: list[int]) -> dict[str, int | float]:
+def _distribution(values: list[int]) -> SampleDistribution:
     ordered = sorted(values)
     median = statistics.median(ordered)
-    return {
-        "count": len(ordered),
-        "min": ordered[0],
-        "median": median,
-        "mad": statistics.median(abs(value - median) for value in ordered),
-        "max": ordered[-1],
-    }
+    return SampleDistribution(
+        count=len(ordered),
+        min=ordered[0],
+        median=median,
+        mad=statistics.median(abs(value - median) for value in ordered),
+        max=ordered[-1],
+    )
+
+
+def _floor_dossier(lifecycle: Lifecycle, wall: SampleDistribution) -> FloorDossier:
+    return FloorDossier(
+        observed_floor_ms=wall.min,
+        median_ms=wall.median,
+        mad_ms=wall.mad,
+        required_work=(
+            "compiler plus zccache miss pipeline"
+            if lifecycle is Lifecycle.DAEMON_COLD
+            else "soldr front door plus required cache/build-system work"
+        ),
+        acceptance="screening distribution; profile material excess before ratcheting",
+    )
 
 
 def build_repeat_summary(
-    language: str,
-    base_dir: Path,
-    samples: list[tuple[Path, dict[str, Any]]],
-) -> dict[str, Any]:
+    language: Language, base_dir: Path, samples: list[EmbeddedSample]
+) -> RepeatSummary:
     if not samples:
         raise ValueError("embedded repeat summary requires at least one sample")
-    distributions: dict[str, dict[str, Any]] = {}
-    floor_dossiers: dict[str, dict[str, Any]] = {}
+    distributions: dict[Lifecycle, PhaseDistributions] = {}
     for lifecycle in LIFECYCLES:
-        wall_values = [
-            int(result["phases"][lifecycle]["wall_ms"]) for _, result in samples
-        ]
-        user_values = [
-            int(result["phases"][lifecycle]["user_cpu_ms"]) for _, result in samples
-        ]
-        system_values = [
-            int(result["phases"][lifecycle]["system_cpu_ms"]) for _, result in samples
-        ]
-        distributions[lifecycle] = {
-            "wall_ms": _distribution(wall_values),
-            "user_cpu_ms": _distribution(user_values),
-            "system_cpu_ms": _distribution(system_values),
-        }
-        floor_dossiers[lifecycle] = {
-            "observed_floor_ms": min(wall_values),
-            "median_ms": statistics.median(wall_values),
-            "mad_ms": statistics.median(
-                abs(value - statistics.median(wall_values)) for value in wall_values
-            ),
-            "required_work": (
-                "compiler plus zccache miss pipeline"
-                if lifecycle == "daemon-cold"
-                else "soldr front door plus required cache/build-system work"
-            ),
-            "acceptance": "screening distribution; profile material excess before ratcheting",
-        }
-    return {
-        "schema_version": 1,
-        "language": language,
-        "samples": [path.relative_to(base_dir).as_posix() for path, _ in samples],
-        "distributions": distributions,
-        "floor_dossiers": floor_dossiers,
-    }
-
-
-def write_json(path: Path, payload: dict[str, Any]) -> None:
-    path.write_text(
-        json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        phases = [sample.phases[lifecycle] for sample in samples]
+        distributions[lifecycle] = PhaseDistributions(
+            wall_ms=_distribution([phase.wall_ms for phase in phases]),
+            user_cpu_ms=_distribution([phase.user_cpu_ms for phase in phases]),
+            system_cpu_ms=_distribution([phase.system_cpu_ms for phase in phases]),
+        )
+    return RepeatSummary(
+        schema_version=1,
+        language=language,
+        samples=[
+            sample.sample_dir.relative_to(base_dir).as_posix() for sample in samples
+        ],
+        distributions=distributions,
+        floor_dossiers={
+            lifecycle: _floor_dossier(lifecycle, distribution.wall_ms)
+            for lifecycle, distribution in distributions.items()
+        },
     )
+
+
+def write_json(path: Path, payload: object) -> None:
+    path.write_text(dump_record(payload), encoding="utf-8")
 
 
 def recipe_sha256() -> str:
@@ -325,6 +444,8 @@ def _image_digest(image: str = IMAGE) -> str:
         ["docker", "image", "inspect", "--format", "{{.Id}}", image],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=True,
     ).stdout.strip()
 
@@ -344,12 +465,16 @@ def build_images(*, rebuild: bool) -> list[str]:
         ],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
     )
     try:
-        labels = json.loads(inspected.stdout) if inspected.returncode == 0 else {}
-    except json.JSONDecodeError:
-        labels = {}
+        labels = parse_json_object(
+            inspected.stdout if inspected.returncode == 0 else "{}"
+        )
+    except ValueError:
+        labels = JsonObject({})
     recipe = recipe_sha256()
     command = [
         "docker",
@@ -366,30 +491,31 @@ def build_images(*, rebuild: bool) -> list[str]:
     ]
     if (
         rebuild
-        or labels.get("org.zccache.embedded-perf.recipe") != recipe
-        or labels.get("org.zccache.embedded-perf.standalone-image") != standalone_digest
+        or labels.value("org.zccache.embedded-perf.recipe") != recipe
+        or labels.value("org.zccache.embedded-perf.standalone-image")
+        != standalone_digest
     ):
         perf_local.run(command)
     return command
 
 
 def default_campaign_dir(
-    zccache_sha: str, soldr_sha: str, repeat: int, language: str | None
+    zccache_sha: str, soldr_sha: str, repeat: int, language: Language | None
 ) -> Path:
-    selection = language or "all"
+    selection = "all" if language is None else language.to_wire()
     return RESULTS_ROOT / (f"{zccache_sha[:12]}-{soldr_sha[:12]}-{selection}-r{repeat}")
 
 
 def _docker_command(
     *,
-    layout: dict[str, Path],
+    layout: PerfLayout,
     results_dir: Path,
-    language: str,
-    identity: dict[str, Any],
+    language: Language,
+    identity: SourceIdentity,
     jobs: int,
     sample_index: int,
 ) -> list[str]:
-    soldr_binary = layout["bin_soldr"] / "soldr"
+    soldr_binary = layout.bin_soldr / "soldr"
     command = [
         "docker",
         "run",
@@ -397,7 +523,7 @@ def _docker_command(
         "--network",
         "none",
         "--name",
-        f"zccache-embedded-{language}-{sample_index:02d}",
+        f"zccache-embedded-{language.to_wire()}-{sample_index:02d}",
         "-v",
         perf_local.host_volume(soldr_binary, "/usr/local/bin/soldr", "ro"),
         "-v",
@@ -407,17 +533,17 @@ def _docker_command(
         "-v",
         f"{SOLDR_HOME_VOLUME}:/root/.soldr",
         "-e",
-        f"EMBEDDED_LANGUAGE={language}",
+        f"EMBEDDED_LANGUAGE={language.to_wire()}",
         "-e",
-        f"FIXTURE_SHA256={identity['fixture_sha256']}",
+        f"FIXTURE_SHA256={identity.fixture_sha256}",
         "-e",
-        f"SOLDR_SHA={identity['soldr_sha']}",
+        f"SOLDR_SHA={identity.soldr_sha}",
         "-e",
-        f"ZCCACHE_SHA={identity['zccache_sha']}",
+        f"ZCCACHE_SHA={identity.zccache_sha}",
         "-e",
-        f"IMAGE_DIGEST={identity['image_digest']}",
+        f"IMAGE_DIGEST={identity.image_digest}",
         "-e",
-        f"HOST_FINGERPRINT={identity['host_fingerprint']}",
+        f"HOST_FINGERPRINT={identity.host_fingerprint}",
         "-e",
         f"CARGO_BUILD_JOBS={jobs}",
         "-e",
@@ -430,85 +556,113 @@ def _docker_command(
     return command
 
 
-def _load_sample(sample_dir: Path) -> dict[str, Any]:
+def _read_result(sample_dir: Path) -> JsonObject:
     result_path = sample_dir / "result.json"
     if not result_path.is_file():
         raise RuntimeError(f"embedded sample did not produce {result_path}")
-    result = json.loads(result_path.read_text(encoding="utf-8"))
+    result = parse_json_object(result_path.read_text(encoding="utf-8"))
     failures = validate_embedded_result(result, sample_dir)
     if failures:
         raise ValueError("invalid embedded sample: " + "; ".join(failures))
     return result
 
 
-def validate_completed_samples(campaign_dir: Path, campaign: dict[str, Any]) -> None:
-    if campaign.get("schema_version") != 1 or not isinstance(
-        campaign.get("identity"), dict
-    ):
+def _load_sample(sample_dir: Path) -> EmbeddedSample:
+    phases = _read_result(sample_dir).need_child("phases")
+    times: dict[Lifecycle, PhaseTimes] = {}
+    for lifecycle in LIFECYCLES:
+        phase = phases.need_child(lifecycle.to_wire())
+        times[lifecycle] = PhaseTimes(
+            wall_ms=phase.need_integer("wall_ms"),
+            user_cpu_ms=phase.need_integer("user_cpu_ms"),
+            system_cpu_ms=phase.need_integer("system_cpu_ms"),
+        )
+    return EmbeddedSample(sample_dir=sample_dir, phases=times)
+
+
+def _sample_path(key: SampleKey) -> str:
+    return f"{key.language.to_wire()}/sample-{key.sample:02d}"
+
+
+def validate_completed_samples(campaign_dir: Path, campaign: JsonObject) -> None:
+    identity = campaign.child("identity")
+    if campaign.integer("schema_version") != 1 or identity is None:
         raise ValueError("embedded campaign metadata is malformed")
-    identity = campaign["identity"]
-    seen: set[tuple[str, int]] = set()
-    for item in campaign.get("samples", []):
-        relative = item.get("path")
-        language = item.get("language")
-        sample = item.get("sample")
-        if language not in LANGUAGES or type(sample) is not int or sample < 1:
+    seen: set[SampleKey] = set()
+    for item in campaign.children("samples") or []:
+        language = parse_language(item.text("language"))
+        sample = item.integer("sample")
+        if language is None or sample is None or sample < 1:
             raise ValueError("completed embedded sample metadata is malformed")
-        expected = f"{language}/sample-{sample:02d}"
-        if not isinstance(relative, str) or relative != expected:
+        key = SampleKey(language, sample)
+        if item.value("path") != _sample_path(key):
             raise ValueError("completed embedded sample has no relative path")
-        key = (language, sample)
         if key in seen:
             raise ValueError("completed embedded sample is duplicated")
         seen.add(key)
-        sample_dir = campaign_dir / relative
-        result = _load_sample(sample_dir)
-        if result.get("language") != language:
+        result = _read_result(campaign_dir / _sample_path(key))
+        if parse_language(result.text("language")) is not language:
             raise ValueError("completed embedded sample language drifted")
-        for field in (
-            "zccache_sha",
-            "soldr_sha",
-            "image_digest",
-            "host_fingerprint",
-            "fixture_sha256",
-        ):
-            if result.get(field) != identity.get(field):
-                raise ValueError(f"completed embedded sample {field} drifted")
+        for recorded in fields(SourceIdentity):
+            if result.value(recorded.name) != identity.value(recorded.name):
+                raise ValueError(f"completed embedded sample {recorded.name} drifted")
 
 
-def _render_markdown(campaign: dict[str, Any]) -> str:
-    identity = campaign["identity"]
+def parse_campaign(document: JsonObject, identity: CampaignIdentity) -> Campaign:
+    """A validated campaign file, whose identity already matched `identity`."""
+    return Campaign(
+        schema_version=document.need_integer("schema_version"),
+        identity=identity,
+        host=parse_host_identity(document.need_child("host")),
+        commands=CampaignCommands(
+            document.need_child("commands").need_texts("image_build")
+        ),
+        samples=[
+            CampaignSample(
+                language=Language(item.need_text("language")),
+                sample=item.need_integer("sample"),
+                path=item.need_text("path"),
+                elapsed_seconds=item.need_number("elapsed_seconds"),
+                docker_command=item.need_texts("docker_command"),
+            )
+            for item in document.need_children("samples")
+        ],
+    )
+
+
+def _render_markdown(campaign: Campaign) -> str:
+    source = campaign.identity.source
     lines = [
         "# Soldr-embedded Linux Docker performance campaign",
         "",
-        f"- zccache: `{identity['zccache_sha']}`",
-        f"- soldr: `{identity['soldr_sha']}`",
-        f"- image: `{identity['image_digest']}`",
-        f"- samples per language: {identity['repeat']}",
+        f"- zccache: `{source.zccache_sha}`",
+        f"- soldr: `{source.soldr_sha}`",
+        f"- image: `{source.image_digest}`",
+        f"- samples per language: {campaign.identity.repeat}",
         "- runtime network: disabled",
         "",
         "| Language | Sample | Result |",
         "|---|---:|---|",
     ]
-    for item in campaign.get("samples", []):
+    for item in campaign.samples:
         lines.append(
-            f"| {item['language']} | {item['sample']} | [{item['path']}/result.json]({item['path']}/result.json) |"
+            f"| {item.language.to_wire()} | {item.sample} | [{item.path}/result.json]({item.path}/result.json) |"
         )
     return "\n".join(lines) + "\n"
 
 
 def run_embedded_campaign(
-    layout: dict[str, Path],
+    layout: PerfLayout,
     *,
     jobs: int,
     repeat: int,
     rebuild_images: bool,
     resume: bool,
-    language: str | None,
+    language: Language | None,
 ) -> Path:
     zccache_sha = perf_standalone._ensure_clean_checkout()
-    soldr_sha = perf_local.git_head(layout["soldr_src"])
-    soldr_binary = layout["bin_soldr"] / "soldr"
+    soldr_sha = perf_local.git_head(layout.soldr_src)
+    soldr_binary = layout.bin_soldr / "soldr"
     if not soldr_binary.is_file():
         raise FileNotFoundError(f"soldr binary missing at {soldr_binary}")
     build_command = build_images(rebuild=rebuild_images)
@@ -516,19 +670,23 @@ def run_embedded_campaign(
         ["docker", "volume", "create", SOLDR_HOME_VOLUME],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=True,
     )
     host = perf_standalone._host_identity()
-    selected = (language,) if language else LANGUAGES
-    identity = {
-        "zccache_sha": zccache_sha,
-        "soldr_sha": soldr_sha,
-        "image_digest": _image_digest(),
-        "host_fingerprint": host["fingerprint"],
-        "fixture_sha256": fixture_sha256(),
-        "repeat": repeat,
-        "languages": list(selected),
-    }
+    selected = LANGUAGES if language is None else (language,)
+    identity = CampaignIdentity(
+        source=SourceIdentity(
+            zccache_sha=zccache_sha,
+            soldr_sha=soldr_sha,
+            image_digest=_image_digest(),
+            host_fingerprint=host.fingerprint,
+            fixture_sha256=fixture_sha256(),
+        ),
+        repeat=repeat,
+        languages=list(selected),
+    )
     campaign_dir = default_campaign_dir(zccache_sha, soldr_sha, repeat, language)
     campaign_dir.mkdir(parents=True, exist_ok=True)
     identity_path = campaign_dir / "campaign-identity.json"
@@ -538,33 +696,33 @@ def run_embedded_campaign(
                 f"campaign already exists: {campaign_dir}; pass --resume"
             )
         validate_resume_identity(
-            json.loads(identity_path.read_text(encoding="utf-8")), identity
+            parse_json_object(identity_path.read_text(encoding="utf-8")), identity
         )
     else:
         write_json(identity_path, identity)
 
     campaign_path = campaign_dir / "campaign.json"
     if resume and campaign_path.exists():
-        campaign = json.loads(campaign_path.read_text(encoding="utf-8"))
-        validate_resume_identity(campaign.get("identity", {}), identity)
-        validate_completed_samples(campaign_dir, campaign)
+        document = parse_json_object(campaign_path.read_text(encoding="utf-8"))
+        validate_resume_identity(document.child("identity") or JsonObject({}), identity)
+        validate_completed_samples(campaign_dir, document)
+        campaign = parse_campaign(document, identity)
     else:
-        campaign = {
-            "schema_version": 1,
-            "identity": identity,
-            "host": host,
-            "commands": {"image_build": build_command},
-            "samples": [],
-        }
-    completed = {
-        (item["language"], int(item["sample"])) for item in campaign.get("samples", [])
-    }
+        campaign = Campaign(
+            schema_version=1,
+            identity=identity,
+            host=host,
+            commands=CampaignCommands(build_command),
+            samples=[],
+        )
+    completed = {SampleKey(item.language, item.sample) for item in campaign.samples}
     for selected_language in selected:
-        samples: list[tuple[Path, dict[str, Any]]] = []
+        samples: list[EmbeddedSample] = []
         for sample_index in range(1, repeat + 1):
-            sample_dir = campaign_dir / selected_language / f"sample-{sample_index:02d}"
-            if (selected_language, sample_index) in completed:
-                samples.append((sample_dir, _load_sample(sample_dir)))
+            key = SampleKey(selected_language, sample_index)
+            sample_dir = campaign_dir / _sample_path(key)
+            if key in completed:
+                samples.append(_load_sample(sample_dir))
                 continue
             perf_standalone._require_quiet_host()
             if sample_dir.exists():
@@ -574,7 +732,7 @@ def run_embedded_campaign(
                 layout=layout,
                 results_dir=sample_dir,
                 language=selected_language,
-                identity=identity,
+                identity=identity.source,
                 jobs=jobs,
                 sample_index=sample_index,
             )
@@ -582,25 +740,23 @@ def run_embedded_campaign(
             completed_run = subprocess.run(command, check=False)
             if completed_run.returncode != 0:
                 raise RuntimeError(
-                    f"embedded {selected_language} sample {sample_index} failed with status {completed_run.returncode}"
+                    f"embedded {selected_language.to_wire()} sample {sample_index} failed with status {completed_run.returncode}"
                 )
-            result = _load_sample(sample_dir)
-            samples.append((sample_dir, result))
-            campaign["samples"].append(
-                {
-                    "language": selected_language,
-                    "sample": sample_index,
-                    "path": sample_dir.relative_to(campaign_dir).as_posix(),
-                    "elapsed_seconds": round(time.monotonic() - started, 3),
-                    "docker_command": command,
-                }
+            samples.append(_load_sample(sample_dir))
+            finished = CampaignSample(
+                language=selected_language,
+                sample=sample_index,
+                path=_sample_path(key),
+                elapsed_seconds=round(time.monotonic() - started, 3),
+                docker_command=command,
             )
+            campaign = replace(campaign, samples=[*campaign.samples, finished])
             write_json(campaign_path, campaign)
             (campaign_dir / "README.md").write_text(
                 _render_markdown(campaign), encoding="utf-8"
             )
         write_json(
-            campaign_dir / selected_language / "repeat-summary.json",
+            campaign_dir / selected_language.to_wire() / "repeat-summary.json",
             build_repeat_summary(selected_language, campaign_dir, samples),
         )
     return campaign_dir

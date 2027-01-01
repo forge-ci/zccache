@@ -4,6 +4,14 @@
 //! the filesystem with an in-memory `ArtifactIndex` snapshotted to a bincode
 //! blob (`index.bin`) for metadata and eviction.
 
+#![cfg_attr(
+    test,
+    allow(
+        clippy::wildcard_enum_match_arm,
+        clippy::match_wildcard_for_single_variants,
+        reason = "a wildcard in a test panics on an unexpected variant, so it cannot hide one"
+    )
+)]
 #![allow(clippy::missing_errors_doc)] // TODO: add error docs
 
 pub mod blob_digest;
@@ -42,11 +50,11 @@ pub use rust_plan::{
     save_rust_plan_gha, save_rust_plan_local, RustArtifactBundleLayerKind,
     RustArtifactBundleManifest, RustArtifactClass, RustArtifactPlanV1, RustBundledArtifact,
     RustPlanArtifactEffectiveness, RustPlanArtifactOwner, RustPlanArtifactOwnerKind,
-    RustPlanCacheProfile, RustPlanCompatibility, RustPlanError, RustPlanGhaError, RustPlanInputs,
-    RustPlanMode, RustPlanOperation, RustPlanOwnershipMode, RustPlanOwnershipPolicy,
-    RustPlanPackages, RustPlanSkippedSample, RustPlanSummary, RustToolchainIdentity,
-    RUST_ARTIFACT_CACHE_SCHEMA_VERSION, RUST_ARTIFACT_PLAN_SCHEMA_VERSION,
-    THIN_V3_OWNERSHIP_POLICY_ID,
+    RustPlanBackend, RustPlanCacheProfile, RustPlanCompatibility, RustPlanCompatibilityStatus,
+    RustPlanError, RustPlanGhaError, RustPlanInputs, RustPlanMode, RustPlanOperation,
+    RustPlanOwnershipMode, RustPlanOwnershipPolicy, RustPlanPackages, RustPlanSkippedSample,
+    RustPlanSummary, RustToolchainIdentity, RUST_ARTIFACT_CACHE_SCHEMA_VERSION,
+    RUST_ARTIFACT_PLAN_SCHEMA_VERSION, THIN_V3_OWNERSHIP_POLICY_ID,
 };
 #[cfg(not(feature = "gha"))]
 pub use rust_plan::{
@@ -54,11 +62,11 @@ pub use rust_plan::{
     rust_plan_cache_key, save_rust_plan_delta_local, save_rust_plan_local,
     RustArtifactBundleLayerKind, RustArtifactBundleManifest, RustArtifactClass, RustArtifactPlanV1,
     RustBundledArtifact, RustPlanArtifactEffectiveness, RustPlanArtifactOwner,
-    RustPlanArtifactOwnerKind, RustPlanCacheProfile, RustPlanCompatibility, RustPlanError,
-    RustPlanInputs, RustPlanMode, RustPlanOperation, RustPlanOwnershipMode,
-    RustPlanOwnershipPolicy, RustPlanPackages, RustPlanSkippedSample, RustPlanSummary,
-    RustToolchainIdentity, RUST_ARTIFACT_CACHE_SCHEMA_VERSION, RUST_ARTIFACT_PLAN_SCHEMA_VERSION,
-    THIN_V3_OWNERSHIP_POLICY_ID,
+    RustPlanArtifactOwnerKind, RustPlanBackend, RustPlanCacheProfile, RustPlanCompatibility,
+    RustPlanCompatibilityStatus, RustPlanError, RustPlanInputs, RustPlanMode, RustPlanOperation,
+    RustPlanOwnershipMode, RustPlanOwnershipPolicy, RustPlanPackages, RustPlanSkippedSample,
+    RustPlanSummary, RustToolchainIdentity, RUST_ARTIFACT_CACHE_SCHEMA_VERSION,
+    RUST_ARTIFACT_PLAN_SCHEMA_VERSION, THIN_V3_OWNERSHIP_POLICY_ID,
 };
 #[cfg(feature = "cli")]
 #[allow(unused_imports)]

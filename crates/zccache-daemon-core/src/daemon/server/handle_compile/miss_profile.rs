@@ -2,8 +2,29 @@
 
 use crate::daemon::process::CompilePriorityDecision;
 
-pub(super) struct RustMissProfile<'a> {
-    pub(super) mode: &'a str,
+/// What a profiled rustc invocation produces.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum RustProfileMode {
+    /// Emits linkable output.
+    Build,
+    /// Emits metadata only.
+    Check,
+    /// Not a parsed rustc invocation.
+    Other,
+}
+
+impl std::fmt::Display for RustProfileMode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Build => "build",
+            Self::Check => "check",
+            Self::Other => "other",
+        })
+    }
+}
+
+pub(super) struct RustMissProfile {
+    pub(super) mode: RustProfileMode,
     pub(super) compiler_priority_decision: CompilePriorityDecision,
     pub(super) total_ns: u64,
     pub(super) pre_exec_ns: u64,
@@ -45,7 +66,7 @@ pub(super) struct RustMissProfile<'a> {
     pub(super) artifact_memory_insert_ns: u64,
 }
 
-pub(super) fn emit_rust_miss_profile(profile: RustMissProfile<'_>) {
+pub(super) fn emit_rust_miss_profile(profile: RustMissProfile) {
     let RustMissProfile {
         mode,
         compiler_priority_decision,

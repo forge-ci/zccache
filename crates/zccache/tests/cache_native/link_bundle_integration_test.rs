@@ -14,11 +14,16 @@ type TestClientConnection = zccache::ipc::IpcClientConnection;
 struct EnvGuard {
     cache_dir: Option<std::ffi::OsString>,
     staged: Option<std::ffi::OsString>,
+    _lock: std::sync::MutexGuard<'static, ()>,
 }
 
 impl EnvGuard {
     fn set(cache_dir: &Path) -> Self {
+        let lock = crate::cache_env_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let guard = Self {
+            _lock: lock,
             cache_dir: zccache_core::config::EnvKey::ZccacheCacheDir.get_os(),
             staged: zccache_core::config::EnvKey::ZccacheStagedArtifacts.get_os(),
         };
@@ -110,7 +115,7 @@ fn run(command: &mut std::process::Command, description: &str) -> bool {
 
 #[cfg(target_os = "macos")]
 #[tokio::test]
-#[ignore = "manual: requires a macOS SDK and dsymutil; Linux scheduled suite cannot compile it; soldr cargo test -p zccache --features zccache-bin,daemon-bin,test-support --test cache_native real_dsymutil_bundle_miss_delete_hit -- --ignored --nocapture"]
+#[ignore = "manual: requires a macOS SDK and dsymutil; Linux scheduled suite cannot compile it; soldr cargo test -p zccache --features zccache-bin,daemon-bin,test-support --test integration real_dsymutil_bundle_miss_delete_hit -- --ignored --nocapture"]
 async fn real_dsymutil_bundle_miss_delete_hit() {
     use std::os::unix::fs::PermissionsExt;
 
@@ -256,7 +261,7 @@ async fn real_lld_semantic_outputs_miss_delete_hit() {
 
 #[cfg(windows)]
 #[tokio::test]
-#[ignore = "manual: requires native MSVC LTCG tools; Linux scheduled suite cannot compile it; soldr cargo test -p zccache --features zccache-bin,daemon-bin,test-support --test cache_native real_msvc_ltcg_output_miss_delete_hit -- --ignored --nocapture"]
+#[ignore = "manual: requires native MSVC LTCG tools; Linux scheduled suite cannot compile it; soldr cargo test -p zccache --features zccache-bin,daemon-bin,test-support --test integration real_msvc_ltcg_output_miss_delete_hit -- --ignored --nocapture"]
 async fn real_msvc_ltcg_output_miss_delete_hit() {
     let Some(cl) = zccache::test_support::find_on_path("cl.exe") else {
         eprintln!("skipping: cl.exe not found");
@@ -309,4 +314,11 @@ async fn real_msvc_ltcg_output_miss_delete_hit() {
     assert_eq!(std::fs::read(iobj).unwrap(), expected_iobj);
     shutdown.notify_one();
     handle.await.unwrap();
+}
+
+#[test]
+fn cache_env_excludes_other_modules() {
+    let root = tempfile::tempdir().unwrap();
+    let _guard = EnvGuard::set(root.path());
+    crate::assert_cache_env_exclusive();
 }

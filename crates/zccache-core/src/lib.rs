@@ -3,6 +3,15 @@
 //! This crate contains shared types, error definitions, path utilities,
 //! and configuration structures used across all zccache crates.
 
+#![cfg_attr(
+    test,
+    allow(
+        clippy::wildcard_enum_match_arm,
+        clippy::match_wildcard_for_single_variants,
+        reason = "a wildcard in a test panics on an unexpected variant, so it cannot hide one"
+    )
+)]
+
 pub mod blocking_sync;
 pub mod cache_root_lock;
 pub mod config;

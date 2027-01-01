@@ -51,6 +51,8 @@ class RustBuildExt(build_ext):
             cwd=ROOT,
             env=_env.child_env(env),
             text=True,
+            encoding="utf-8",
+            errors="replace",
         )
         host = next(
             line.removeprefix("host: ")

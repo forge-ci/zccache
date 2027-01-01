@@ -369,7 +369,9 @@ fn relative_path_string(path: &Path) -> String {
         .filter_map(|component| match component {
             Component::Normal(part) => Some(part.to_string_lossy().into_owned()),
             Component::CurDir => None,
-            _ => Some(component.as_os_str().to_string_lossy().into_owned()),
+            Component::Prefix(_) | Component::RootDir | Component::ParentDir => {
+                Some(component.as_os_str().to_string_lossy().into_owned())
+            }
         })
         .collect::<Vec<_>>()
         .join("/")

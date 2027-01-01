@@ -421,7 +421,9 @@ fn normalize_raw(path: &Path) -> PathBuf {
                     components.push(component);
                 }
             }
-            _ => components.push(component),
+            Component::Prefix(_) | Component::RootDir | Component::Normal(_) => {
+                components.push(component)
+            }
         }
     }
     components.iter().collect()

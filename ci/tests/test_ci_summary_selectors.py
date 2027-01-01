@@ -7,7 +7,7 @@ import pytest
 import yaml
 
 from ci import ci_summary
-from ci.ci_summary import blocking_jobs
+from ci.ci_summary import BlockedJob, blocking_jobs
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 JOBS = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
@@ -38,12 +38,12 @@ def test_lost_selector_is_forgiven_when_its_job_succeeded(conclusion):
 @pytest.mark.parametrize("selected", ["skipped", "failure", "cancelled", None])
 def test_lost_selector_blocks_unless_its_job_succeeded(selected):
     rows = [job(SELECTOR, "cancelled"), job(SELECTED, selected)]
-    assert (SELECTOR, "cancelled") in blocking_jobs(rows)
+    assert BlockedJob(SELECTOR, "cancelled") in blocking_jobs(rows)
 
 
 def test_lost_selector_blocks_when_its_job_is_absent():
     rows = [job(SELECTOR, "cancelled"), job("Lint (soldr lint)", "success")]
-    assert blocking_jobs(rows) == [(SELECTOR, "cancelled")]
+    assert blocking_jobs(rows) == [BlockedJob(SELECTOR, "cancelled")]
 
 
 @pytest.mark.parametrize(
@@ -51,12 +51,12 @@ def test_lost_selector_blocks_when_its_job_is_absent():
 )
 def test_selector_that_broke_still_blocks(conclusion):
     rows = [job(SELECTOR, conclusion), job(SELECTED, "success")]
-    assert blocking_jobs(rows) == [(SELECTOR, conclusion)]
+    assert blocking_jobs(rows) == [BlockedJob(SELECTOR, conclusion)]
 
 
 def test_cancelled_real_job_still_blocks():
     rows = [job(SELECTOR, "success"), job(SELECTED, "cancelled")]
-    assert blocking_jobs(rows) == [(SELECTED, "cancelled")]
+    assert blocking_jobs(rows) == [BlockedJob(SELECTED, "cancelled")]
 
 
 def test_selector_table_matches_the_workflow():

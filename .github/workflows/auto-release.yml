@@ -134,6 +134,7 @@ jobs:
 
           echo "should_release=true" >> "$GITHUB_OUTPUT"
 
+  # ci-plan: .github/scripts/release_plan.py::ReleasePlan
   preflight:
     name: Preflight
     runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && needs.cache-pre-prune.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-latest' }}
@@ -142,14 +143,9 @@ jobs:
     # after the short forge-quick barrier job instead. !cancelled() keeps a
     # lost barrier runner from skipping a release.
     needs: [detect-bump, cache-pre-prune]
-    if: ${{ !cancelled() && needs.detect-bump.result == 'success' && needs.detect-bump.outputs.should_release == 'true' }}
+    if: ${{ !cancelled() && needs.detect-bump.outputs.should_release == 'true' }}
     outputs:
-      checkout_ref: ${{ steps.meta.outputs.checkout_ref }}
-      release_tag: ${{ steps.meta.outputs.release_tag }}
-      version: ${{ steps.meta.outputs.version }}
-      pypi_complete: ${{ steps.registries.outputs.pypi_complete }}
-      crates_complete: ${{ steps.registries.outputs.crates_complete }}
-      github_release_exists: ${{ steps.meta.outputs.github_release_exists }}
+      plan: ${{ steps.plan.outputs.plan }}
       pool-unavailable: ${{ needs.cache-pre-prune.outputs.pool-unavailable }}
     steps:
       - uses: actions/checkout@v6
@@ -161,7 +157,7 @@ jobs:
         with:
           python-version: "3.13"
 
-      - uses: forge-ci/setup-soldr@5ec869715f2363846d7b35e6ed4340f6cb4caa5d # Match the setup-soldr ref on main.
+      - uses: forge-ci/setup-soldr@dev # ci-lint: allow RUST-045 Track the Soldr dev channel uniformly during the cache rollout.
         with:
           toolchain: 1.100.1
           job-status: ${{ job.status }}
@@ -191,20 +187,34 @@ jobs:
         run: |
           python -m ci.release_workflow check-registries
 
+      - name: Compute typed release plan
+        id: plan
+        run: >-
+          python .github/scripts/release_plan.py plan
+          --event-name "${{ github.event_name }}"
+          --ref "${{ github.ref }}"
+          --dry-run "${{ inputs['dry-run'] }}"
+          --checkout-ref "${{ steps.meta.outputs.checkout_ref }}"
+          --release-tag "${{ steps.meta.outputs.release_tag }}"
+          --version "${{ steps.meta.outputs.version }}"
+          --pypi-complete "${{ steps.registries.outputs.pypi_complete }}"
+          --crates-complete "${{ steps.registries.outputs.crates_complete }}"
+          --github-output "$GITHUB_OUTPUT"
+
   bootstrap-zccache:
-    name: Bootstrap zccache (uncached soldr)
+    name: Bootstrap zccache with Soldr
     runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && needs.preflight.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-24.04' }}
     needs: preflight
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ needs.preflight.outputs.checkout_ref }}
+          ref: ${{ fromJSON(needs.preflight.outputs.plan || '{}').checkout_ref }}
 
       - name: Wait for current-main cache pre-prune
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: ${{ fromJSON(needs.preflight.outputs.plan || '{}').is_main_push }}
         uses: ./.github/actions/wait-cache-pre-prune
 
-      - uses: forge-ci/setup-soldr@5ec869715f2363846d7b35e6ed4340f6cb4caa5d # Match the setup-soldr ref on main.
+      - uses: forge-ci/setup-soldr@dev # ci-lint: allow RUST-045 Track the Soldr dev channel uniformly during the cache rollout.
         with:
           toolchain: 1.100.1
           job-status: ${{ job.status }}
@@ -214,16 +224,10 @@ jobs:
           cook-delta: false
           prebuild-deps: none
 
-      - name: Build bootstrap zccache without a compiler wrapper
-        env:
-          # soldr owns the toolchain, but must not wrap its own bootstrap.
-          ZCCACHE_DISABLE: "1"
-          RUSTC_WRAPPER: ""
-          RUSTC_WORKSPACE_WRAPPER: ""
+      - name: Build bootstrap zccache with the installed Soldr cache
         shell: bash
         run: |
           set -euo pipefail
-          unset RUSTC_WRAPPER RUSTC_WORKSPACE_WRAPPER
           soldr cargo build --release --target x86_64-unknown-linux-gnu \
             -p zccache --features zccache-bin --bin zccache
           mkdir -p bootstrap-zccache
@@ -322,7 +326,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ needs.preflight.outputs.checkout_ref }}
+          ref: ${{ fromJSON(needs.preflight.outputs.plan || '{}').checkout_ref }}
 
       - uses: actions/download-artifact@v8
         with:
@@ -344,7 +348,6 @@ jobs:
           target: ${{ matrix.target }}
           binary_ext: ${{ matrix.binary_ext }}
           cache_key: release-${{ matrix.target }}
-          use_soldr: "true"
           # Release builds save no Actions cache: their cross-target prepare
           # archives (3.41 GB on 1.15.1) are restorable only by the next
           # release, and their build caches came out empty.
@@ -355,7 +358,7 @@ jobs:
           # REL-009: every release target ships symbols; no opt-out (#2266).
           require_debug_sidecars: "true"
           include_python: ${{ matrix.include_python }}
-          version: ${{ needs.preflight.outputs.version }}
+          version: ${{ fromJSON(needs.preflight.outputs.plan || '{}').version }}
           authenticode_sign: ${{ contains(matrix.target, 'pc-windows-msvc') }}
           azure_client_id: ${{ secrets.AZURE_CLIENT_ID }}
           azure_tenant_id: ${{ secrets.AZURE_TENANT_ID }}
@@ -398,20 +401,44 @@ jobs:
       os: macos-15
       run_check: false
 
+  # ci-plan: .github/scripts/release_plan.py::PrePublishGatePlan
+  pre-publish-gate:
+    name: Pre-publish release gate
+    needs: [preflight, build, macos-release-gate, build-sdist]
+    if: always() && !cancelled()
+    runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-24.04' }}
+    timeout-minutes: 2
+    permissions:
+      contents: read
+    outputs:
+      plan: ${{ steps.gate.outputs.plan }}
+      pool-unavailable: ${{ needs.preflight.outputs.pool-unavailable }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github
+          persist-credentials: false
+      - name: Evaluate pre-publish gate
+        id: gate
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+          PLAN_JSON: ${{ needs.preflight.outputs.plan }}
+        run: >-
+          python3 .github/scripts/release_plan.py gate
+          --stage pre-publish
+          --needs-json "$NEEDS_JSON"
+          --plan-json "$PLAN_JSON"
+          --github-output "$GITHUB_OUTPUT"
+
   publish-release:
     name: Publish GitHub Release
-    runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && needs.preflight.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-latest' }}
-    needs: [preflight, build, macos-release-gate, build-sdist]
-    if: |
-      always()
-      && needs.preflight.result == 'success'
-      && needs.build.result == 'success'
-      && needs.macos-release-gate.result == 'success'
-      && (needs.build-sdist.result == 'success' || needs.build-sdist.result == 'skipped')
+    runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && needs.pre-publish-gate.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-latest' }}
+    needs: pre-publish-gate  # ci-lint: allow REL-011 pre-publish-gate transitively enforces build-sdist result before publish-release
+    if: ${{ always() && !cancelled() && needs.pre-publish-gate.result == 'success' && fromJSON(needs.pre-publish-gate.outputs.plan || '{}').allow_publish_release }}
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ needs.preflight.outputs.checkout_ref }}
+          ref: ${{ fromJSON(needs.pre-publish-gate.outputs.plan || '{}').checkout_ref }}
 
       - uses: astral-sh/setup-uv@v6
 
@@ -442,16 +469,16 @@ jobs:
         run: |
           uv run --no-project ci/build_release_manifest.py \
             --assets-dir release-assets \
-            --version "${{ needs.preflight.outputs.version }}" \
-            --tag "${{ needs.preflight.outputs.release_tag }}" \
+            --version "${{ fromJSON(needs.pre-publish-gate.outputs.plan || '{}').version }}" \
+            --tag "${{ fromJSON(needs.pre-publish-gate.outputs.plan || '{}').release_tag }}" \
             --repo "${{ github.repository }}"
 
       - name: Publish or update release
-        if: inputs['dry-run'] != true
+        if: ${{ fromJSON(needs.pre-publish-gate.outputs.plan || '{}').should_publish_github_release }}
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: ${{ needs.preflight.outputs.release_tag }}
-          name: zccache ${{ needs.preflight.outputs.version }}
+          tag_name: ${{ fromJSON(needs.pre-publish-gate.outputs.plan || '{}').release_tag }}
+          name: zccache ${{ fromJSON(needs.pre-publish-gate.outputs.plan || '{}').version }}
           body: |
             ## Install
 
@@ -475,19 +502,19 @@ jobs:
     runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && needs.preflight.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-latest' }}
     timeout-minutes: 45
     needs: preflight
-    if: needs.preflight.outputs.pypi_complete != 'true'
+    if: ${{ fromJSON(needs.preflight.outputs.plan || '{}').run_pypi_packaging }}
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ needs.preflight.outputs.checkout_ref }}
+          ref: ${{ fromJSON(needs.preflight.outputs.plan || '{}').checkout_ref }}
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
       - uses: astral-sh/setup-uv@v6
       - name: Wait for current-main cache pre-prune
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: ${{ fromJSON(needs.preflight.outputs.plan || '{}').is_main_push }}
         uses: ./.github/actions/wait-cache-pre-prune
-      - uses: forge-ci/setup-soldr@5ec869715f2363846d7b35e6ed4340f6cb4caa5d
+      - uses: forge-ci/setup-soldr@dev # ci-lint: allow RUST-045 Track the Soldr dev channel uniformly during the cache rollout.
         # Read-only builds still wait for the common main-push cache barrier.
         with:
           toolchain: 1.100.1
@@ -507,15 +534,44 @@ jobs:
           path: dist/sdist/*.tar.gz
           if-no-files-found: error
 
+  # ci-plan: .github/scripts/release_plan.py::PostReleaseGatePlan
+  post-release-gate:
+    name: Post-release wheel gate
+    needs: [preflight, build, publish-release]
+    if: always() && !cancelled()
+    runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-24.04' }}
+    timeout-minutes: 2
+    permissions:
+      contents: read
+    outputs:
+      plan: ${{ steps.gate.outputs.plan }}
+      pool-unavailable: ${{ needs.preflight.outputs.pool-unavailable }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github
+          persist-credentials: false
+      - name: Evaluate post-release gate
+        id: gate
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+          PLAN_JSON: ${{ needs.preflight.outputs.plan }}
+        run: >-
+          python3 .github/scripts/release_plan.py gate
+          --stage post-release
+          --needs-json "$NEEDS_JSON"
+          --plan-json "$PLAN_JSON"
+          --github-output "$GITHUB_OUTPUT"
+
   build-wheels:
     name: Build PyPI Wheels
-    runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && needs.preflight.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-latest' }}
-    needs: [preflight, build, publish-release]
-    if: needs.preflight.outputs.pypi_complete != 'true'
+    runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && needs.post-release-gate.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-latest' }}
+    needs: post-release-gate
+    if: ${{ always() && !cancelled() && needs.post-release-gate.result == 'success' && fromJSON(needs.post-release-gate.outputs.plan || '{}').allow_build_wheels }}
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ needs.preflight.outputs.checkout_ref }}
+          ref: ${{ fromJSON(needs.post-release-gate.outputs.plan || '{}').checkout_ref }}
 
       - uses: actions/setup-python@v6
         with:
@@ -554,7 +610,7 @@ jobs:
     name: Test PyPI Wheel (${{ matrix.wheel_plat }})
     runs-on: ${{ matrix.os }}
     needs: [preflight, build-wheels]
-    if: needs.preflight.outputs.pypi_complete != 'true'
+    if: ${{ !cancelled() && needs.build-wheels.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
@@ -572,7 +628,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ needs.preflight.outputs.checkout_ref }}
+          ref: ${{ fromJSON(needs.preflight.outputs.plan || '{}').checkout_ref }}
 
       - uses: actions/setup-python@v6
         with:
@@ -585,7 +641,7 @@ jobs:
 
       - name: Install and test the platform wheel
         run: |
-          python -m pip install --disable-pip-version-check --no-index --find-links dist/wheels "zccache==${{ needs.preflight.outputs.version }}"
+          python -m pip install --disable-pip-version-check --no-index --find-links dist/wheels "zccache==${{ fromJSON(needs.preflight.outputs.plan || '{}').version }}"
           python ci/test_exec_cached_wheel.py
 
       # The release build signs on Linux, where only a structural check is
@@ -617,7 +673,7 @@ jobs:
     name: Test PyPI Wheel (${{ matrix.wheel_plat }})
     runs-on: ${{ matrix.os }}
     needs: [preflight, build-wheels]
-    if: needs.preflight.outputs.pypi_complete != 'true'
+    if: ${{ !cancelled() && needs.build-wheels.result == 'success' }}
     continue-on-error: true
     strategy:
       fail-fast: false
@@ -628,7 +684,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ needs.preflight.outputs.checkout_ref }}
+          ref: ${{ fromJSON(needs.preflight.outputs.plan || '{}').checkout_ref }}
 
       - uses: actions/setup-python@v6
         with:
@@ -646,14 +702,14 @@ jobs:
 
       - name: Install and test the platform wheel
         run: |
-          arch -x86_64 python -m pip install --disable-pip-version-check --no-index --find-links dist/wheels "zccache==${{ needs.preflight.outputs.version }}"
+          arch -x86_64 python -m pip install --disable-pip-version-check --no-index --find-links dist/wheels "zccache==${{ fromJSON(needs.preflight.outputs.plan || '{}').version }}"
           arch -x86_64 python ci/test_exec_cached_wheel.py
 
   observe-macos-queue:
     name: Observe macOS runner queue
     runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && needs.preflight.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-latest' }}
     needs: [preflight, build-wheels]
-    if: needs.preflight.outputs.pypi_complete != 'true'
+    if: ${{ !cancelled() && needs.build-wheels.result == 'success' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6
@@ -667,19 +723,40 @@ jobs:
           --runner macos-15 --job "Test PyPI Wheel (macosx_11_0_arm64)"
           --job "Test PyPI Wheel (macosx_10_12_x86_64)" --token "$GITHUB_TOKEN"
 
+  # ci-plan: .github/scripts/release_plan.py::PublishPypiGatePlan
+  publish-pypi-gate:
+    name: Publish PyPI gate
+    needs: [preflight, publish-release, build-wheels, test-wheels, build-sdist]
+    if: always() && !cancelled()
+    runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-24.04' }}
+    timeout-minutes: 2
+    permissions:
+      contents: read
+    outputs:
+      plan: ${{ steps.gate.outputs.plan }}
+      pool-unavailable: ${{ needs.preflight.outputs.pool-unavailable }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github
+          persist-credentials: false
+      - name: Evaluate publish-pypi gate
+        id: gate
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+          PLAN_JSON: ${{ needs.preflight.outputs.plan }}
+        run: >-
+          python3 .github/scripts/release_plan.py gate
+          --stage publish-pypi
+          --needs-json "$NEEDS_JSON"
+          --plan-json "$PLAN_JSON"
+          --github-output "$GITHUB_OUTPUT"
+
   publish-pypi:
     name: Publish PyPI
-    runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && needs.preflight.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-latest' }}
-    needs: [preflight, publish-release, build-wheels, test-wheels, build-sdist]
-    if: |
-      always()
-      && needs.preflight.result == 'success'
-      && needs.publish-release.result == 'success'
-      && inputs['dry-run'] != true
-      && needs.preflight.outputs.pypi_complete != 'true'
-      && needs.build-wheels.result == 'success'
-      && needs.test-wheels.result == 'success'
-      && needs.build-sdist.result == 'success'
+    runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && needs.publish-pypi-gate.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-latest' }}
+    needs: publish-pypi-gate
+    if: ${{ always() && !cancelled() && needs.publish-pypi-gate.result == 'success' && fromJSON(needs.publish-pypi-gate.outputs.plan || '{}').allow_publish_pypi }}
     environment: pypi
     permissions:
       actions: read
@@ -709,7 +786,7 @@ jobs:
       # this job returns success.
       - uses: actions/checkout@v6
         with:
-          ref: ${{ needs.preflight.outputs.checkout_ref }}
+          ref: ${{ fromJSON(needs.publish-pypi-gate.outputs.plan || '{}').checkout_ref }}
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
@@ -732,37 +809,61 @@ jobs:
         run: |
           python -m ci.release_workflow verify-pypi \
             --project zccache \
-            --version "${{ needs.preflight.outputs.version }}" \
+            --version "${{ fromJSON(needs.publish-pypi-gate.outputs.plan || '{}').version }}" \
             --wheels-dir dist/wheels \
             --timeout-s 300 \
             --poll-interval-s 5
 
-  publish-crates:
-    name: Publish crates.io
-    runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && needs.preflight.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-latest' }}
+  # ci-plan: .github/scripts/release_plan.py::PublishCratesGatePlan
+  publish-crates-gate:
+    name: Publish crates.io gate
     # Preserve publish ordering, but PyPI quota/outage failures must not
     # block the independent Rust artifact. always() handles failed needs.
     needs: [preflight, publish-release, publish-pypi]
-    if: |
-      always()
-      && needs.preflight.result == 'success'
-      && needs.publish-release.result == 'success'
-      && inputs['dry-run'] != true
-      && needs.preflight.outputs.crates_complete != 'true'
+    if: always() && !cancelled()
+    runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-24.04' }}
+    timeout-minutes: 2
+    permissions:
+      contents: read
+    outputs:
+      plan: ${{ steps.gate.outputs.plan }}
+      pool-unavailable: ${{ needs.preflight.outputs.pool-unavailable }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github
+          persist-credentials: false
+      - name: Evaluate publish-crates gate
+        id: gate
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+          PLAN_JSON: ${{ needs.preflight.outputs.plan }}
+        run: >-
+          python3 .github/scripts/release_plan.py gate
+          --stage publish-crates
+          --needs-json "$NEEDS_JSON"
+          --plan-json "$PLAN_JSON"
+          --github-output "$GITHUB_OUTPUT"
+
+  publish-crates:
+    name: Publish crates.io
+    runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && needs.publish-crates-gate.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-latest' }}
+    needs: publish-crates-gate
+    if: ${{ always() && !cancelled() && needs.publish-crates-gate.result == 'success' && fromJSON(needs.publish-crates-gate.outputs.plan || '{}').allow_publish_crates }}
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ needs.preflight.outputs.checkout_ref }}
+          ref: ${{ fromJSON(needs.publish-crates-gate.outputs.plan || '{}').checkout_ref }}
 
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
 
       - name: Wait for current-main cache pre-prune
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: ${{ fromJSON(needs.publish-crates-gate.outputs.plan || '{}').is_main_push }}
         uses: ./.github/actions/wait-cache-pre-prune
 
-      - uses: forge-ci/setup-soldr@5ec869715f2363846d7b35e6ed4340f6cb4caa5d # Match the setup-soldr ref on main.
+      - uses: forge-ci/setup-soldr@dev # ci-lint: allow RUST-045 Track the Soldr dev channel uniformly during the cache rollout.
         with:
           toolchain: 1.100.1
           job-status: ${{ job.status }}

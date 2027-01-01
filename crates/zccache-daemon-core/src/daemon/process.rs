@@ -243,7 +243,7 @@ impl CompilePriority {
     ) -> CompilePriorityDecision {
         let effective = match self {
             Self::Auto => Self::auto_effective_priority(cpu_usage_percent, is_ci, in_flight_before),
-            priority => priority,
+            priority @ (Self::Normal | Self::Low | Self::Idle | Self::High) => priority,
         };
         CompilePriorityDecision {
             requested: self,

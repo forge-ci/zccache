@@ -64,7 +64,22 @@ pub fn supported_control_request_to_prost(
         | crate::Request::ReleaseWorktreeHandles { .. } => {
             Ok(request_to_prost(request, default_request_id(request)))
         }
-        other => Err(format!(
+        other @ (crate::Request::Lookup { .. }
+        | crate::Request::Store { .. }
+        | crate::Request::SessionStart { .. }
+        | crate::Request::Compile { .. }
+        | crate::Request::SessionEnd { .. }
+        | crate::Request::CompileEphemeral { .. }
+        | crate::Request::LinkEphemeral { .. }
+        | crate::Request::SessionStats { .. }
+        | crate::Request::FingerprintCheck { .. }
+        | crate::Request::FingerprintMarkSuccess { .. }
+        | crate::Request::FingerprintMarkFailure { .. }
+        | crate::Request::FingerprintInvalidate { .. }
+        | crate::Request::ListRustArtifacts
+        | crate::Request::GenericToolExec { .. }
+        | crate::Request::ExecProbe { .. }
+        | crate::Request::ExecStore { .. }) => Err(format!(
             "unsupported v16 prost control request {other:?}; only Ping, Status, Shutdown, \
              Clear, and ReleaseWorktreeHandles may select {WIRE_FORMAT_ENV} through the prost \
              control request path"
@@ -127,7 +142,21 @@ pub fn supported_control_response_to_prost(
         | crate::Response::ReleaseWorktreeHandlesResult { .. } => {
             Ok(response_to_prost(response, request_id))
         }
-        other => Err(format!(
+        other @ (crate::Response::LookupResult(_)
+        | crate::Response::StoreResult(_)
+        | crate::Response::SessionStarted { .. }
+        | crate::Response::CompileResult { .. }
+        | crate::Response::SessionEnded { .. }
+        | crate::Response::LinkResult { .. }
+        | crate::Response::SessionStatsResult { .. }
+        | crate::Response::FingerprintCheckResult { .. }
+        | crate::Response::FingerprintAck
+        | crate::Response::RustArtifactList { .. }
+        | crate::Response::GenericToolExecResult { .. }
+        | crate::Response::Backpressure { .. }
+        | crate::Response::ExecProbeResult { .. }
+        | crate::Response::ExecStoreAck { .. }
+        | crate::Response::CompileProgress { .. }) => Err(format!(
             "unsupported v16 prost control response {other:?}; only Pong, Status, \
              ShuttingDown, Cleared, Error, and ReleaseWorktreeHandlesResult may use the prost \
              control response path"

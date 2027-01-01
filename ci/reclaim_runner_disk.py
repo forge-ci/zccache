@@ -24,6 +24,7 @@ import shutil
 import subprocess
 import sys
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 if not __package__:
@@ -42,11 +43,18 @@ UNUSED_SDK_DIRS: tuple[str, ...] = (
     "/usr/share/swift",
 )
 DELETE_COMMAND: tuple[str, ...] = ("sudo", "rm", "-rf")
-# One slow directory must not use up the time the others need, and the step's
-# overall wait stays at the original bound however many directories are slow.
-DIR_TIMEOUT_S = 60
-TOTAL_BUDGET_S = 180
 GIB = 1024**3
+
+
+@dataclass(frozen=True)
+class ReclaimTimeouts:
+    # One slow directory must not use up the time the others need, and the step's
+    # overall wait stays at the original bound however many directories are slow.
+    dir_timeout_s: float = 60
+    total_budget_s: float = 180
+
+
+TIMEOUTS = ReclaimTimeouts()
 
 
 def is_hosted_linux_runner(env: dict[str, str], platform: str = sys.platform) -> bool:
@@ -102,7 +110,9 @@ def main() -> int:
         return 0
     root = _env.get(EnvKey.GITHUB_WORKSPACE, "/")
     before = shutil.disk_usage(root).free / GIB
-    removed = reclaim(UNUSED_SDK_DIRS, DIR_TIMEOUT_S, TOTAL_BUDGET_S, DELETE_COMMAND)
+    removed = reclaim(
+        UNUSED_SDK_DIRS, TIMEOUTS.dir_timeout_s, TIMEOUTS.total_budget_s, DELETE_COMMAND
+    )
     after = shutil.disk_usage(root).free / GIB
     print(f"reclaim_runner_disk: removed {removed}")
     print(f"reclaim_runner_disk: free {before:.2f} GiB -> {after:.2f} GiB")

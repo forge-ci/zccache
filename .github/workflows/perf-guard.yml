@@ -4,18 +4,6 @@ on:
   schedule:
     - cron: "21 7 * * *"
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - "Cargo.lock"
-      - "Cargo.toml"
-      - "action.yml"
-      - "action/**"
-      - "ci/**"
-      - "crates/**"
-      - ".github/workflows/perf-guard.yml"
-  # pull_request deliberately absent: expensive lane deferred to main push,
-  # nightly schedule and workflow_dispatch (PR queue is Linux-only; CI summary gate).
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
@@ -26,6 +14,28 @@ permissions:
   contents: read
 
 jobs:
+  # ci-plan: .github/scripts/perf_guard_plan.py::PerfGuardPlan
+  plan:
+    name: Plan Perf Guard
+    runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-24.04' }}
+    timeout-minutes: 2
+    permissions:
+      contents: read
+    outputs:
+      plan: ${{ steps.plan.outputs.plan }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github
+          persist-credentials: false
+      - name: Compute typed Perf Guard plan
+        id: plan
+        run: >-
+          python3 .github/scripts/perf_guard_plan.py
+          --event-name "${{ github.event_name }}"
+          --ref "${{ github.ref }}"
+          --github-output "$GITHUB_OUTPUT"
+
   pool-status:
     name: Check Dell dispatcher availability
     # The probe must run even when the Dell pool is unavailable.
@@ -58,7 +68,7 @@ jobs:
 
   cow-materialization-budget:
     name: COW materialization hit budget
-    needs: [cache-pre-prune, pool-status]
+    needs: [plan, cache-pre-prune, pool-status]
     runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && needs.pool-status.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-24.04' }}
     timeout-minutes: 15
 
@@ -67,14 +77,14 @@ jobs:
       - name: Wait for current-main cache pre-prune
         uses: ./.github/actions/wait-cache-pre-prune
 
-      - uses: forge-ci/setup-soldr@5ec869715f2363846d7b35e6ed4340f6cb4caa5d # setup-soldr#746
+      - uses: forge-ci/setup-soldr@dev # ci-lint: allow RUST-045 Track the Soldr dev channel uniformly during the cache rollout.
         with:
           job-status: ${{ job.status }} # setup-soldr#559: a failed job saves no build outputs
           cook-delta: false # per-commit delta layer off (setup-soldr#528)
           # Global auto keeps local saves warm; the remote permission preserves
           # the #1677 current-main pre-prune guard (setup-soldr#565).
           save-cache: auto
-          save-cache-remote: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && env.ZCCACHE_CACHE_WRITES == 'true' && 'auto' || 'false' }}
+          save-cache-remote: ${{ fromJSON(needs.plan.outputs.plan || '{}').is_main_push && env.ZCCACHE_CACHE_WRITES == 'true' && 'auto' || 'false' }}
           zccache-seed-strict: true
           cache: false
           solo-toolchain-cache: false # #1677 retires the standalone toolchain archive.
@@ -84,11 +94,6 @@ jobs:
       # matrix so pull requests cannot merge before exercising the budget.
       - name: Run COW materialization budget
         shell: bash
-        env:
-          # The required gate compiles the daemon-core library test from a
-          # cold target tree on a constrained hosted runner.
-          CARGO_BUILD_JOBS: "1"
-          SOLDR_JOBS: "1"
         run: |
           set -euo pipefail
           # #1500 renamed the timing test to this exact-count test; the old
@@ -106,8 +111,8 @@ jobs:
 
   build-perf-benchmark:
     name: Build perf benchmark binary
-    needs: [cache-pre-prune, pool-status]
-    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    needs: [plan, cache-pre-prune, pool-status]
+    if: ${{ fromJSON(needs.plan.outputs.plan || '{}').run_benchmark }}
     runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && needs.pool-status.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-24.04' }}
     timeout-minutes: 45
 
@@ -116,12 +121,12 @@ jobs:
       - name: Wait for current-main cache pre-prune
         uses: ./.github/actions/wait-cache-pre-prune
 
-      - uses: forge-ci/setup-soldr@5ec869715f2363846d7b35e6ed4340f6cb4caa5d # setup-soldr#746
+      - uses: forge-ci/setup-soldr@dev # ci-lint: allow RUST-045 Track the Soldr dev channel uniformly during the cache rollout.
         with:
           job-status: ${{ job.status }} # setup-soldr#559: a failed job saves no build outputs
           cook-delta: false # per-commit delta layer off (setup-soldr#528)
           save-cache: auto
-          save-cache-remote: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && env.ZCCACHE_CACHE_WRITES == 'true' && 'auto' || 'false' }}
+          save-cache-remote: ${{ fromJSON(needs.plan.outputs.plan || '{}').is_main_push && env.ZCCACHE_CACHE_WRITES == 'true' && 'auto' || 'false' }}
           zccache-seed-strict: true
           cache: false
           solo-toolchain-cache: false # #1677 retires the standalone toolchain archive.
@@ -163,8 +168,8 @@ jobs:
 
   perf-guard:
     name: ${{ matrix.label }} speed floor
-    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
-    needs: [build-perf-benchmark, cache-pre-prune]
+    if: ${{ fromJSON(needs.plan.outputs.plan || '{}').run_benchmark }}
+    needs: [plan, build-perf-benchmark, cache-pre-prune]
     # Kernel sysctls and perf events require a GitHub-hosted VM.
     runs-on: ubuntu-24.04
     # The watchdog terminates one command at 75 minutes. Leave room for job
@@ -195,12 +200,12 @@ jobs:
         uses: ./.github/actions/wait-cache-pre-prune
       - uses: astral-sh/setup-uv@v6
 
-      - uses: forge-ci/setup-soldr@5ec869715f2363846d7b35e6ed4340f6cb4caa5d # setup-soldr#746
+      - uses: forge-ci/setup-soldr@dev # ci-lint: allow RUST-045 Track the Soldr dev channel uniformly during the cache rollout.
         with:
           job-status: ${{ job.status }} # setup-soldr#559: a failed job saves no build outputs
           cook-delta: false # per-commit delta layer off (setup-soldr#528)
           save-cache: auto
-          save-cache-remote: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && env.ZCCACHE_CACHE_WRITES == 'true' && 'auto' || 'false' }}
+          save-cache-remote: ${{ fromJSON(needs.plan.outputs.plan || '{}').is_main_push && env.ZCCACHE_CACHE_WRITES == 'true' && 'auto' || 'false' }}
           zccache-seed-strict: true
           cache: false
           solo-toolchain-cache: false # #1677 retires the standalone toolchain archive.
@@ -591,12 +596,12 @@ jobs:
           fi
           echo "All per-test perf guards passed."
 
-  # Push/schedule-only gate (too slow for the merge queue): report a red main
+  # Report a failed nightly run on main
   # to a `main-red` tracking issue instead of reddening it silently.
   main-red-notify:
     name: Main red notifier
-    needs: [cache-pre-prune, cow-materialization-budget, build-perf-benchmark, perf-guard, pool-status]
-    if: ${{ always() && github.ref == 'refs/heads/main' && github.event_name != 'workflow_dispatch' }}
+    needs: [plan, cache-pre-prune, cow-materialization-budget, build-perf-benchmark, perf-guard, pool-status]
+    if: ${{ always() && !cancelled() && fromJSON(needs.plan.outputs.plan || '{}').run_main_red_notify }}
     runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && needs.pool-status.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-24.04' }}
     timeout-minutes: 5
     permissions:

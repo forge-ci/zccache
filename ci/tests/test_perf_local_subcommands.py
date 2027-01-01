@@ -3,8 +3,7 @@
 
 These pin the argv shape of the `docker run` command each subcommand
 produces — the named volumes, the rustup-state volume, the right
-working directory, and the bash-vs-entrypoint wiring for the
-component-install pre-step.
+working directory and Soldr dispatch for both shell and direct entrypoints.
 
 The tests are pure-Python: they import the perf_local.py module and
 call its helpers directly, never invoking `docker`. Runs in any
@@ -15,6 +14,7 @@ or zccache daemon (which is the point of #477 in the first place).
 from __future__ import annotations
 
 import importlib.util
+import shlex
 import sys
 from pathlib import Path
 
@@ -43,7 +43,7 @@ def pl():
 
 def test_build_cmd_mounts_named_target_volume(pl) -> None:
     cmd = pl.build_zccache_docker_cmd(entrypoint="cargo", cargo_args=["--version"])
-    joined = " ".join(cmd)
+    joined = shlex.join(cmd)
     assert f"{pl.VOLUME_TARGET_ZCCACHE}:/target" in joined
     assert f"{pl.VOLUME_CARGO_HOME_ZCCACHE}:/cargo-home" in joined
     assert f"{pl.VOLUME_RUST_STATE}:/root/.rustup" in joined
@@ -80,17 +80,14 @@ def test_build_cmd_can_request_readwrite_src_for_fmt_fix(pl) -> None:
 
 def test_build_cmd_supports_bash_script_form(pl) -> None:
     cmd = pl.build_zccache_docker_cmd(
-        bash_script="rustup component add rustfmt && cargo fmt --all -- --check",
+        bash_script="soldr cargo fmt --all -- --check",
     )
-    # bash_script wraps via `/bin/bash -c <script>` — needed for the
-    # rustup-component pre-install chain. Verify the right entrypoint
-    # and `-c` flag are present.
     assert "--entrypoint" in cmd
     entry_idx = cmd.index("--entrypoint")
     assert cmd[entry_idx + 1] == "/bin/bash"
     # The script body is the LAST positional after `-c`.
     assert cmd[-2] == "-c"
-    assert "rustup component add rustfmt" in cmd[-1]
+    assert "soldr cargo fmt" in cmd[-1]
 
 
 def test_build_cmd_interactive_adds_it_flag(pl) -> None:
@@ -116,8 +113,8 @@ def test_fmt_default_runs_check_mode(pl, monkeypatch: pytest.MonkeyPatch) -> Non
     cmd = captured[0]
     assert cmd[-2] == "-c"
     script = cmd[-1]
-    assert "cargo fmt --all -- --check" in script
-    assert "rustup component add rustfmt clippy" in script
+    assert "soldr cargo fmt --all -- --check" in script
+    assert "rustup component add" not in script
     # Default fmt mode must NOT write back to the host repo.
     src_mount = next(arg for i, arg in enumerate(cmd) if i > 0 and ":/src" in arg)
     assert src_mount.endswith(":/src:ro")
@@ -133,7 +130,7 @@ def test_fmt_fix_drops_check_and_uses_rw_mount(
     pl.run_fmt(["--fix"])
     cmd = captured[0]
     script = cmd[-1]
-    assert "cargo fmt --all" in script
+    assert "soldr cargo fmt --all" in script
     assert "--check" not in script
     src_mount = next(arg for i, arg in enumerate(cmd) if i > 0 and ":/src" in arg)
     assert not src_mount.endswith(":ro"), (
@@ -151,12 +148,12 @@ def test_clippy_default_targets_zccache_lib_and_tests(
     pl.run_clippy([])
     cmd = captured[0]
     script = cmd[-1]
-    assert "cargo clippy" in script
+    assert "soldr cargo clippy" in script
     assert "-p zccache" in script
     assert "--lib" in script
     assert "--tests" in script
     assert "-D warnings" in script
-    assert "rustup component add rustfmt clippy" in script
+    assert "rustup component add" not in script
 
 
 def test_clippy_forwards_extra_args_and_respects_user_separator(
@@ -186,10 +183,11 @@ def test_test_subcommand_runs_lib_tests_with_pattern(
     )
     pl.run_test(["fscache::metadata::tests::mtimes"])
     cmd = captured[0]
-    # `cargo test --lib <pattern>` via the cargo entrypoint, NOT via bash.
+    # The direct entrypoint must use the same scheduler as the shell steps.
     assert cmd[-3:] == ["test", "--lib", "fscache::metadata::tests::mtimes"]
     entry_idx = cmd.index("--entrypoint")
-    assert cmd[entry_idx + 1] == "cargo"
+    assert cmd[entry_idx + 1] == "soldr"
+    assert cmd[entry_idx + 3] == "cargo"
 
 
 def test_shell_subcommand_is_interactive_and_writes_to_repo(

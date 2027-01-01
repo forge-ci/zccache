@@ -9,7 +9,6 @@
 )]
 
 use zccache::protocol::{Request, Response};
-use zccache_core::config::CommandEnvExt as _;
 
 use super::c_project::{
     baseline_c_single, c_source_names, generate_c_project, nuke_and_regenerate_c,
@@ -63,37 +62,19 @@ async fn perf_c_zccache_vs_bare() {
     let mut sccache_warm_cache_bytes = None;
     let mut sccache_cold_evidence = SccacheEvidence::unavailable();
     let mut sccache_warm_evidence = SccacheEvidence::unavailable();
-    if let Some(sccache_bin) = find_sccache() {
+    if let Some(binary) = find_sccache() {
+        let sccache_bin = crate::sccache::Sccache::start(&binary).unwrap();
         let sc_dir = zccache::test_support::temp_cache_dir().unwrap();
         generate_c_project(sc_dir.path());
 
-        let sc_cache_dir = zccache::test_support::temp_cache_dir().unwrap();
-        let sc_cache_str = sc_cache_dir.path().to_string_lossy().into_owned();
-        zccache_core::config::EnvKey::SccacheDir.set_var(&sc_cache_str);
-
-        eprintln!("  [2/3] sccache ({})", sccache_bin.display());
-        let _ = std::process::Command::new(&sccache_bin)
-            .arg("--stop-server")
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
-        if sc_cache_dir.path().exists() {
-            let _ = std::fs::remove_dir_all(sc_cache_dir.path());
-            let _ = std::fs::create_dir_all(sc_cache_dir.path());
-        }
-        let _ = std::process::Command::new(&sccache_bin)
-            .arg("--start-server")
-            .env_key(zccache_core::config::EnvKey::SccacheDir, &sc_cache_str)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
+        eprintln!("  [2/3] sccache ({})", binary.display());
 
         nuke_and_regenerate_c(sc_dir.path());
         warmup_c_compiler(&compiler, sc_dir.path());
         let cold = sccache_compile_c_single(&sccache_bin, &compiler, sc_dir.path(), &sources);
         eprintln!("        cold:  {}", fmt_dur(cold));
         sccache_cold = Some(cold);
-        sccache_cold_cache_bytes = Some(dir_size_bytes(sc_cache_dir.path()));
+        sccache_cold_cache_bytes = Some(dir_size_bytes(sccache_bin.cache_dir()));
         let cold_stats = sccache_stats(&sccache_bin);
         sccache_cold_evidence = cold_stats
             .as_ref()
@@ -111,19 +92,13 @@ async fn perf_c_zccache_vs_bare() {
         }
         print_trials("warm:", &times);
         sccache_warm = Some(times);
-        sccache_warm_cache_bytes = Some(dir_size_bytes(sc_cache_dir.path()));
+        sccache_warm_cache_bytes = Some(dir_size_bytes(sccache_bin.cache_dir()));
         sccache_warm_evidence = sccache_stats(&sccache_bin)
             .and_then(|stats| cold_stats.as_ref().map(|cold| stats.delta(cold)))
             .as_ref()
             .map(|stats| SccacheEvidence::from_stats(stats, "warm"))
             .unwrap_or_else(SccacheEvidence::unverified);
 
-        let _ = std::process::Command::new(&sccache_bin)
-            .arg("--stop-server")
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
-        zccache_core::config::EnvKey::SccacheDir.remove_var();
         eprintln!();
     } else {
         eprintln!("  [2/3] sccache: not found, skipping");

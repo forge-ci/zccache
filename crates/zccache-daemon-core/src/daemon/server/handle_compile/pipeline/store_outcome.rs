@@ -6,7 +6,7 @@
 
 use super::super::super::*;
 use super::super::miss_profile::{
-    emit_cc_miss_profile, emit_rust_miss_profile, CcMissProfile, RustMissProfile,
+    emit_cc_miss_profile, emit_rust_miss_profile, CcMissProfile, RustMissProfile, RustProfileMode,
 };
 use super::super::miss_store::{
     canonicalize_captured_depfile_root, preserve_staged_depfile_for_persistence,
@@ -43,7 +43,7 @@ pub(super) struct StoreOutcomeRequest<'a> {
     pub(super) client_env: Option<&'a [(String, String)]>,
     pub(super) is_rustc: bool,
     pub(super) rust_profile_enabled: bool,
-    pub(super) rust_profile_mode: &'a str,
+    pub(super) rust_profile_mode: RustProfileMode,
     pub(super) stdout: Arc<Vec<u8>>,
     pub(super) stderr: Arc<Vec<u8>>,
     pub(super) exit_code: i32,
@@ -329,7 +329,11 @@ pub(super) async fn store_successful_compile(req: StoreOutcomeRequest<'_>) -> Op
         DepfileStrategy::UserSpecified { path, .. } | DepfileStrategy::UserDefault { path, .. } => {
             Some(path.clone())
         }
-        _ => None,
+        DepfileStrategy::Injected { .. }
+        | DepfileStrategy::InjectedMmd { .. }
+        | DepfileStrategy::CompilerTrace
+        | DepfileStrategy::ShowIncludes
+        | DepfileStrategy::Unsupported => None,
     };
     let depfile_strategy = staged_plan
         .as_ref()

@@ -33,6 +33,7 @@ import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
 
 
@@ -48,12 +49,18 @@ def normalize_version(version: str) -> str:
     return version if version.startswith("v") else f"v{version}"
 
 
-def target_os(target: str) -> str:
+class TargetOs(Enum):
+    WINDOWS = "windows"
+    MACOS = "macos"
+    LINUX = "linux"
+
+
+def parse_target_os(target: str) -> TargetOs:
     if "windows" in target:
-        return "windows"
+        return TargetOs.WINDOWS
     if "apple-darwin" in target:
-        return "macos"
-    return "linux"
+        return TargetOs.MACOS
+    return TargetOs.LINUX
 
 
 def sidecar_name(binary: str, target: str) -> str:
@@ -62,12 +69,13 @@ def sidecar_name(binary: str, target: str) -> str:
     rustc's MSVC linker names a hyphenated bin's PDB after the underscored
     crate name (zccache#276): ``zccache-fp.exe`` -> ``zccache_fp.pdb``.
     """
-    os_name = target_os(target)
-    if os_name == "windows":
-        return f"{binary.replace('-', '_')}.pdb"
-    if os_name == "macos":
-        return f"{binary}.dSYM"
-    return f"{binary}.debug"
+    match parse_target_os(target):
+        case TargetOs.WINDOWS:
+            return f"{binary.replace('-', '_')}.pdb"
+        case TargetOs.MACOS:
+            return f"{binary}.dSYM"
+        case TargetOs.LINUX:
+            return f"{binary}.debug"
 
 
 def symbols_archive_name(binary: str, version: str, target: str) -> str:

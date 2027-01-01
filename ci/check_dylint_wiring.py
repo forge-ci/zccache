@@ -4,6 +4,8 @@ import ast
 import re
 import sys
 import tomllib
+from collections import Counter
+from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -33,8 +35,9 @@ def check_platform_baseline(root: Path, path: Path) -> list[str]:
     text = path.read_text(encoding="utf-8")
     lines = text.splitlines()
     declared_total: int | None = None
-    seen: set[tuple[str, str, str, str]] = set()
-    ordinals: dict[tuple[str, str, str], list[int]] = {}
+    seen: set[str] = set()
+    # Keyed by the row without its ordinal column.
+    ordinals: dict[str, list[int]] = {}
     entry_count = 0
     for lineno, line in enumerate(lines, 1):
         stripped = line.strip()
@@ -51,7 +54,7 @@ def check_platform_baseline(root: Path, path: Path) -> list[str]:
         if len(fields) != 4:
             errors.append(f"platform baseline row must have 4 fields: {lineno}")
             continue
-        file_path, kind, normalized, ordinal_text = fields
+        file_path, kind, _, ordinal_text = fields
         entry_count += 1
         if kind not in PLATFORM_BASELINE_KINDS:
             errors.append(f"platform baseline unknown kind {kind!r}: {lineno}")
@@ -76,10 +79,9 @@ def check_platform_baseline(root: Path, path: Path) -> list[str]:
             errors.append(
                 f"platform baseline entry outside production scope: {file_path}"
             )
-        row = (file_path, kind, normalized, ordinal_text)
-        if row in seen:
+        if line in seen:
             errors.append(f"platform baseline duplicate row: {line.strip()}")
-        seen.add(row)
+        seen.add(line)
         try:
             ordinal = int(ordinal_text)
         except ValueError:
@@ -87,13 +89,16 @@ def check_platform_baseline(root: Path, path: Path) -> list[str]:
                 f"platform baseline ordinal is not an integer: {line.strip()}"
             )
             continue
-        ordinals.setdefault((file_path, kind, normalized), []).append(ordinal)
+        ordinals.setdefault(line.rpartition("\t")[0], []).append(ordinal)
     for key, values in ordinals.items():
         expected = list(range(len(values)))
         if sorted(values) != expected:
+            group = tuple(key.split("\t"))
             errors.append(
-                f"platform baseline ordinals are not contiguous from zero "
-                f"for {key}: {sorted(values)}"
+                (
+                    f"platform baseline ordinals are not contiguous from zero "
+                    f"for {group}: {sorted(values)}"
+                )
             )
     if declared_total is not None and declared_total != entry_count:
         errors.append(f"platform baseline total {declared_total} != {entry_count} rows")
@@ -131,10 +136,12 @@ def check_cfg_coverage(root: Path) -> list[str]:
                     continue
                 line = text.count("\n", 0, start + predicate.start()) + 1
                 errors.append(
-                    f"{path.relative_to(root).as_posix()}:{line}: "
-                    f'{key} = "{value}" gates source no Dylint OS leg selects '
-                    "(gate on unix/windows/target_os, or add a leg to "
-                    "ci/lint.py DYLINT_OS_TARGETS)"
+                    (
+                        f"{path.relative_to(root).as_posix()}:{line}: "
+                        f'{key} = "{value}" gates source no Dylint OS leg selects '
+                        "(gate on unix/windows/target_os, or add a leg to "
+                        "ci/lint.py DYLINT_OS_TARGETS)"
+                    )
                 )
     return errors
 
@@ -170,40 +177,160 @@ def check_feature_inventory(root: Path) -> list[str]:
             pending.append(child if "/" in child else f"{crate}/{child}")
     excluded = set(_lint_constant(root, "DYLINT_EXCLUDED_FEATURES") or {})
     return [
-        f"{crate}/{name}: feature hidden from Dylint; add it to "
-        "DYLINT_PRODUCT_FEATURES or DYLINT_EXCLUDED_FEATURES in ci/lint.py"
+        (
+            f"{crate}/{name}: feature hidden from Dylint; add it to "
+            "DYLINT_PRODUCT_FEATURES or DYLINT_EXCLUDED_FEATURES in ci/lint.py"
+        )
         for crate, features in sorted(tables.items())
         for name in sorted(features)
         if f"{crate}/{name}" not in reached | excluded
     ]
 
 
-def check_soldr_lint_wiring(workspace: dict, expected: set[str]) -> list[str]:
+@dataclass(frozen=True, slots=True)
+class WorkspaceLint:
+    """The root manifest's lint wiring. `extras` are joined command lines."""
+
+    steps: frozenset[str]
+    extras: tuple[str, ...]
+    library_paths: frozenset[str]
+    excluded: frozenset[str]
+
+
+def parse_workspace_lint(manifest: Path) -> WorkspaceLint:
+    workspace = tomllib.loads(manifest.read_text(encoding="utf-8")).get("workspace", {})
+    metadata = workspace.get("metadata", {})
+    lint = metadata.get("soldr", {}).get("lint", {})
+    return WorkspaceLint(
+        steps=frozenset(lint.get("steps", [])),
+        extras=tuple(
+            " ".join(str(part) for part in entry)
+            for entry in lint.get("extra", [])
+            if isinstance(entry, list)
+        ),
+        library_paths=frozenset(
+            entry["path"]
+            for entry in metadata.get("dylint", {}).get("libraries", [])
+            if isinstance(entry, dict) and "path" in entry
+        ),
+        excluded=frozenset(workspace.get("exclude", [])),
+    )
+
+
+def check_soldr_lint_wiring(workspace: WorkspaceLint, expected: set[str]) -> list[str]:
     """`soldr lint` must run every Dylint library (lint never runs under bosn)."""
-    metadata = workspace.get("workspace", {}).get("metadata", {})
     errors: list[str] = []
-    lint_table = metadata.get("soldr", {}).get("lint", {})
-    steps = lint_table.get("steps", [])
-    extras = [
-        " ".join(str(part) for part in entry)
-        for entry in lint_table.get("extra", [])
-        if isinstance(entry, list)
-    ]
-    runs_dylint_via_extras = any("ci.lint --ci-extras" in extra for extra in extras)
-    if "dylint" not in steps and not runs_dylint_via_extras:
+    runs_dylint_via_extras = any(
+        "ci.lint --ci-extras" in extra for extra in workspace.extras
+    )
+    if "dylint" not in workspace.steps and not runs_dylint_via_extras:
         errors.append(
-            '[workspace.metadata.soldr.lint] must include "dylint" in steps or '
-            "run `ci.lint --ci-extras` in extra so `soldr lint` runs the dylints/* libraries"
+            (
+                '[workspace.metadata.soldr.lint] must include "dylint" in steps or '
+                "run `ci.lint --ci-extras` in extra so `soldr lint` runs the dylints/* libraries"
+            )
         )
-    paths = {
-        entry.get("path")
-        for entry in metadata.get("dylint", {}).get("libraries", [])
-        if isinstance(entry, dict)
-    }
-    if "dylints/*" not in paths:
+    if "dylints/*" not in workspace.library_paths:
         for manifest in sorted(expected):
-            if Path(manifest).parent.as_posix() not in paths:
+            if Path(manifest).parent.as_posix() not in workspace.library_paths:
                 errors.append(f"[workspace.metadata.dylint] libraries omits {manifest}")
+    return errors
+
+
+def _check_lint_compilers(lint: str) -> list[str]:
+    """Check the executed argument expressions, ignoring comments and docstrings."""
+    errors: list[str] = []
+    seen: set[str] = set()
+    nightly = ast.dump(ast.parse('f"+{DYLINT_TOOLCHAIN}"', mode="eval").body)
+    for node in ast.walk(ast.parse(lint)):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+            if node.func.id != "cargo_command":
+                continue
+            words = [
+                a.value if isinstance(a, ast.Constant) else None for a in node.args
+            ]
+            if "clippy" not in words:
+                continue
+            seen.add("clippy")
+            if ast.dump(node.args[0]) != nightly:
+                errors.append(
+                    f"ci/lint.py:{node.lineno} clippy: require +{{DYLINT_TOOLCHAIN}}"
+                )
+        elif isinstance(node, ast.List):
+            words = [
+                a.value if isinstance(a, ast.Constant) else None for a in node.elts
+            ]
+            if words[:3] != ["soldr", "rustup", "which"] or "rustc" not in words:
+                continue
+            seen.add("rustc")
+            if words[3:5] != ["--toolchain", None] or (
+                ast.unparse(node.elts[4]) != "DYLINT_TOOLCHAIN"
+            ):
+                errors.append(
+                    f"ci/lint.py:{node.lineno} rustc: require --toolchain DYLINT_TOOLCHAIN"
+                )
+    for missing in sorted({"clippy", "rustc"} - seen):
+        errors.append(f"ci/lint.py is missing a pinned {missing} command")
+    return errors
+
+
+def parse_toolchain_errors(
+    root: Path, expected: set[str], lint: str, workflow: str
+) -> list[str]:
+    """Lint builds share one nightly, independent of the product MSRV."""
+    shared = root / "dylints/rust-toolchain.toml"
+    if not shared.is_file():
+        return ["missing dylints/rust-toolchain.toml for the shared lint compiler"]
+    data = tomllib.loads(shared.read_text(encoding="utf-8"))
+    channel = data.get("toolchain", {}).get("channel", "")
+    if not re.fullmatch(r"nightly-\d{4}-\d{2}-\d{2}", channel):
+        return ["dylints/rust-toolchain.toml must pin a dated nightly"]
+
+    errors = _check_lint_compilers(lint)
+    if _lint_constant(root, "DYLINT_TOOLCHAIN") != channel:
+        errors.append(f"ci/lint.py DYLINT_TOOLCHAIN must match {channel}")
+    version = "6.6.0"
+    for name in sorted(expected):
+        manifest = root / name
+        toolchain = manifest.with_name("rust-toolchain.toml")
+        if toolchain.is_file():
+            pin = tomllib.loads(toolchain.read_text(encoding="utf-8"))
+            if pin.get("toolchain", {}).get("channel") != channel:
+                errors.append(f"{toolchain.relative_to(root)} must pin {channel}")
+        else:
+            errors.append(f"missing {toolchain.relative_to(root)}")
+        package = tomllib.loads(manifest.read_text(encoding="utf-8"))
+        for section, dep in (
+            ("dependencies", "dylint_linting"),
+            ("dev-dependencies", "dylint_testing"),
+        ):
+            value = package.get(section, {}).get(dep)
+            if isinstance(value, dict):
+                value = value.get("version")
+            if value != f"={version}":
+                errors.append(f'{name} must pin {dep} = "={version}"')
+
+    # This guard runs under uv --no-project with the standard library only.
+    pins = {
+        "dylint-toolchain": channel,
+        "cargo-dylint-version": version,
+        "dylint-link-version": version,
+        "CARGO_ENV_RUSTUP_TOOLCHAIN": channel,
+        "SOLDR_DYLINT_TOOLCHAIN": channel,
+        "soldr rustup toolchain install": channel,
+    }
+    pattern = re.compile(
+        r"\b(" + "|".join(pins) + r""")(?:\s*[:=]\s*|\s+)['"]?([^\s'"]+)"""
+    )
+    counts: Counter[str] = Counter()
+    for line_number, line in enumerate(workflow.splitlines(), 1):
+        for key, value in pattern.findall(line.partition("#")[0]):
+            counts[key] += 1
+            if value != pins[key]:
+                errors.append(f"ci.yml:{line_number} {key} must use {pins[key]}")
+    for key in ("dylint-toolchain", "cargo-dylint-version", "dylint-link-version"):
+        if not counts[key] or counts[key] != counts["dylint-toolchain"]:
+            errors.append(f"ci.yml must set {key} on each Dylint setup")
     return errors
 
 
@@ -212,22 +339,12 @@ def check(root: Path = ROOT) -> list[str]:
     expected = manifests(root)
     lint = (root / "ci" / "lint.py").read_text(encoding="utf-8")
     workflow = (root / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    errors: list[str] = []
+    errors = parse_toolchain_errors(root, expected, lint, workflow)
     if 'glob("*/Cargo.toml")' not in lint:
         errors.append("ci/lint.py must discover every dylints/*/Cargo.toml")
-    workspace_file = root / ("Cargo" + ".toml")
-    workspace = tomllib.loads(workspace_file.read_text(encoding="utf-8"))
-    soldr_extras = [
-        " ".join(str(part) for part in entry)
-        for entry in workspace.get("workspace", {})
-        .get("metadata", {})
-        .get("soldr", {})
-        .get("lint", {})
-        .get("extra", [])
-        if isinstance(entry, list)
-    ]
+    workspace = parse_workspace_lint(root / ("Cargo" + ".toml"))
     wired_via_soldr_lint = "soldr lint" in workflow and any(
-        "ci/check_dylint_wiring.py" in extra for extra in soldr_extras
+        "ci/check_dylint_wiring.py" in extra for extra in workspace.extras
     )
     if "ci/check_dylint_wiring.py" not in workflow and not wired_via_soldr_lint:
         errors.append("CI dylint job must run ci/check_dylint_wiring.py")
@@ -245,11 +362,10 @@ def check(root: Path = ROOT) -> list[str]:
     for manifest in sorted(expected):
         if f"working-directory: {Path(manifest).parent.as_posix()}\n" not in workflow:
             errors.append(f"CI dylint job must format and test {manifest}")
-    excluded = set(workspace.get("workspace", {}).get("exclude", []))
     errors.extend(check_soldr_lint_wiring(workspace, expected))
     for manifest in expected:
         lint_dir = Path(manifest).parent
-        if lint_dir.as_posix() not in excluded:
+        if lint_dir.as_posix() not in workspace.excluded:
             errors.append(
                 f"workspace.exclude is missing standalone Dylint: {lint_dir.as_posix()}"
             )

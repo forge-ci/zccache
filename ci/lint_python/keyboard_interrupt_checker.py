@@ -14,11 +14,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 _BROAD_EXCEPT_RE = re.compile(
-    r"^\s*except\s*"
-    r"(?:"
-    r":|"
-    r"\(?.*\b(?:Exception|BaseException|KeyboardInterrupt)\b"
-    r")",
+    (
+        r"^\s*except\s*"
+        r"(?:"
+        r":|"
+        r"\(?.*\b(?:Exception|BaseException|KeyboardInterrupt)\b"
+        r")"
+    ),
     re.MULTILINE,
 )
 
@@ -205,15 +207,23 @@ def _is_excluded(path: Path, excludes: list[str]) -> bool:
     return any(exc in path_str for exc in excludes)
 
 
-def find_candidates(files: list[Path]) -> list[tuple[Path, str]]:
-    candidates: list[tuple[Path, str]] = []
+@dataclass(frozen=True, slots=True)
+class Candidate:
+    """A file that has a broad except and so needs the full check."""
+
+    path: Path
+    source: str
+
+
+def find_candidates(files: list[Path]) -> list[Candidate]:
+    candidates: list[Candidate] = []
     for path in files:
         try:
             source = path.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
         if has_broad_except(source):
-            candidates.append((path, source))
+            candidates.append(Candidate(path, source))
     return candidates
 
 
@@ -230,9 +240,9 @@ def main(argv: list[str] | None = None) -> int:
     files = collect_python_files(args.paths, args.exclude)
     candidates = find_candidates(files)
     violations = 0
-    for path, source in candidates:
-        for violation in check_file(str(path), source):
-            print(f"{path}:{violation.line}:{violation.col}: {violation}")
+    for candidate in candidates:
+        for violation in check_file(str(candidate.path), candidate.source):
+            print(f"{candidate.path}:{violation.line}:{violation.col}: {violation}")
             violations += 1
     return 1 if violations else 0
 

@@ -115,7 +115,11 @@ def test_isolated_store_is_published_after_its_daemon_stops() -> None:
     )
     assert LINUX_X64 in publish.if_ and "always()" in publish.if_
 
-    users = [s for s in steps if s.workflow_env.get("SOLDR_CACHE_DIR") == isolated]
+    users = [
+        s
+        for s in steps
+        if "env.ZCCACHE_TEST_CACHE_DIR" in s.workflow_env.get("SOLDR_CACHE_DIR", "")
+    ]
     stop = [s for s in users if "soldr cache shutdown" in s.run]
     assert stop, "a step must stop the isolated daemon so its index is flushed"
     assert publish.index > max(s.index for s in users), (
@@ -147,6 +151,8 @@ def _run_publish(isolated: Path, build_cache_path: str) -> subprocess.CompletedP
         env=_env.child_env(env),
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
     )
 
@@ -240,3 +246,45 @@ def test_publish_works_when_build_cache_parent_is_readonly_mount_parent(
     assert (build_cache / ".hidden-marker").read_text() == "ok"
     assert not (build_cache / ".stale-hidden").exists()
     assert not (build_cache / "zccache").exists()
+
+
+@needs_bash
+def test_linux_uses_runner_snapshot_across_jobs(tmp_path: Path) -> None:
+    steps = _test_job_steps()
+    select = next(step for step in steps if step.id == "test-store")
+    assert select.index < _setup_soldr(steps).index
+    mount = tmp_path / "zccache"
+    mount.mkdir()
+    output = tmp_path / "output"
+    for trust, enabled in (("trusted", "1"), ("fork", "1"), ("trusted", "0")):
+        output.write_text("")
+        subprocess.run(
+            ["bash", "-eu", "-c", select.run],
+            env=_env.child_env(
+                {
+                    "PATH": _env.child_env()["PATH"],
+                    "FORGE_NODE_CACHE": enabled,
+                    "FORGE_NODE_CACHE_TRUST": trust,
+                    "ZCCACHE_CACHE_DIR": str(mount),
+                    "GITHUB_OUTPUT": str(output),
+                }
+            ),
+            check=True,
+            timeout=10,
+        )
+        if trust == "trusted" and enabled == "1":
+            assert (
+                output.read_text().strip()
+                == f"root={mount}/soldr-host-ci/x86_64-unknown-linux-gnu/test"
+            )
+        else:
+            assert not output.read_text()
+    for step in steps:
+        if step.name in ("Test", "Build test binaries", "Stop isolated test cache"):
+            assert (
+                "steps.test-store.outputs.root" in step.workflow_env["SOLDR_CACHE_DIR"]
+            )
+        if step.uses == PUBLISH_ACTION or step.name.startswith(
+            "Prune workspace outputs"
+        ):
+            assert "!steps.test-store.outputs.root" in step.if_

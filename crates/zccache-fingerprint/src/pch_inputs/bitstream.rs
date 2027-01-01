@@ -217,7 +217,10 @@ fn read_abbreviated<'a>(
                 reader.align32();
                 index += 1;
             }
-            scalar => {
+            scalar @ (AbbrevOp::Literal(_)
+            | AbbrevOp::Fixed(_)
+            | AbbrevOp::Vbr(_)
+            | AbbrevOp::Char6) => {
                 ops.push(read_scalar(reader, scalar)?);
                 index += 1;
             }

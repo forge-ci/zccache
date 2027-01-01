@@ -527,7 +527,7 @@ pub(super) async fn parse_single_compile_request(
             .err()
             .map(|reason| format!("transitive Rust library inputs: {reason}"))
         }
-        _ => None,
+        BuildContextResult::Cc { .. } => None,
     };
     if let Some(reason) = reason {
         write_session_log(&state.sessions, sid, &format!("non-cacheable: {reason}"));

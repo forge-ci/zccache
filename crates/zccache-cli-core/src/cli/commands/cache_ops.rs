@@ -776,7 +776,7 @@ pub(crate) fn cmd_cache_list(json: bool) -> ExitCode {
         println!(
             "{:<24}  {:<10}  {:>12}  {:<18}  {}",
             r.version,
-            r.status,
+            r.status.as_str(),
             format_bytes(r.size_bytes),
             last_active,
             r.path
@@ -785,11 +785,28 @@ pub(crate) fn cmd_cache_list(json: bool) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// Whether a listed cache backs the running daemon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CacheRowStatus {
+    Warm,
+    Current,
+}
+
+impl CacheRowStatus {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Warm => "warm",
+            Self::Current => "current",
+        }
+    }
+}
+
 /// One row of `zccache cache list` output.
 #[derive(Debug, serde::Serialize)]
 pub(crate) struct CacheListRow {
     pub version: String,
-    pub status: &'static str,
+    pub status: CacheRowStatus,
     pub size_bytes: u64,
     pub last_active_unix: Option<u64>,
     pub path: String,
@@ -819,7 +836,7 @@ fn collect_cache_list_rows(root: &Path) -> Vec<CacheListRow> {
             let last_active_unix = read_active_json(&path).or_else(|| dir_mtime_unix(&path));
             rows.push(CacheListRow {
                 version,
-                status: "warm",
+                status: CacheRowStatus::Warm,
                 size_bytes,
                 last_active_unix,
                 path: path.display().to_string(),
@@ -834,7 +851,7 @@ fn collect_cache_list_rows(root: &Path) -> Vec<CacheListRow> {
         let last_active_unix = read_active_json(root).or_else(|| dir_mtime_unix(root));
         rows.push(CacheListRow {
             version: "(current single-root)".to_string(),
-            status: "current",
+            status: CacheRowStatus::Current,
             size_bytes,
             last_active_unix,
             path: root.display().to_string(),

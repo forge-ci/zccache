@@ -305,12 +305,7 @@ fn bench_sccache(
     file_count: usize,
     warm_iterations: usize,
 ) -> BenchResult {
-    let _ = std::process::Command::new(sccache)
-        .arg("--zero-stats")
-        .output();
-    let _ = std::process::Command::new(sccache)
-        .arg("--start-server")
-        .output();
+    let server = crate::sccache::Sccache::start(sccache).unwrap();
 
     let mut cold_ms = Vec::new();
     let mut warm_ms = Vec::new();
@@ -322,7 +317,8 @@ fn bench_sccache(
         let obj = format!("file_{i}.o");
 
         let start = Instant::now();
-        let output = std::process::Command::new(sccache)
+        let output = server
+            .command()
             .arg(clang.to_string_lossy().as_ref())
             .args(["-c", &src, "-o", &obj])
             .current_dir(&cwd)
@@ -351,7 +347,8 @@ fn bench_sccache(
             let _ = std::fs::remove_file(src_dir.join(&obj));
 
             let start = Instant::now();
-            let output = std::process::Command::new(sccache)
+            let output = server
+                .command()
                 .arg(clang.to_string_lossy().as_ref())
                 .args(["-c", &src, "-o", &obj])
                 .current_dir(&cwd)
@@ -678,14 +675,11 @@ async fn perf_sanity_check() {
     let cwd = tmp.path().to_string_lossy().into_owned();
 
     // sccache: cold then warm
-    let _ = std::process::Command::new(&sccache)
-        .arg("--start-server")
-        .output();
-    let _ = std::process::Command::new(&sccache)
-        .arg("--zero-stats")
-        .output();
+    let sccache = crate::sccache::Sccache::start(&sccache).unwrap();
+    let _ = sccache.command().arg("--zero-stats").output();
 
-    let out = std::process::Command::new(&sccache)
+    let out = sccache
+        .command()
         .arg(clang.to_string_lossy().as_ref())
         .args(["-c", "file_0.cpp", "-o", "file_0.o"])
         .current_dir(&cwd)
@@ -694,7 +688,8 @@ async fn perf_sanity_check() {
     assert!(out.status.success(), "sccache cold failed");
 
     std::fs::remove_file(tmp.path().join("file_0.o")).unwrap();
-    let out = std::process::Command::new(&sccache)
+    let out = sccache
+        .command()
         .arg(clang.to_string_lossy().as_ref())
         .args(["-c", "file_0.cpp", "-o", "file_0.o"])
         .current_dir(&cwd)
@@ -702,10 +697,7 @@ async fn perf_sanity_check() {
         .unwrap();
     assert!(out.status.success(), "sccache warm failed");
 
-    let stats_out = std::process::Command::new(&sccache)
-        .arg("--show-stats")
-        .output()
-        .unwrap();
+    let stats_out = sccache.command().arg("--show-stats").output().unwrap();
     let stats_text = String::from_utf8_lossy(&stats_out.stdout);
     println!("sccache stats:\n{stats_text}");
 

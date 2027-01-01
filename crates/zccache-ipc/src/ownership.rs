@@ -133,7 +133,14 @@ pub(crate) fn verify_error_proves_foreign(
             let deleted = format!("{} (deleted)", expected.display());
             actual.as_os_str() != std::ffi::OsStr::new(&deleted)
         }
-        _ => false,
+        E::InvalidPid(_)
+        | E::NotFound { .. }
+        | E::ExecutablePath { .. }
+        | E::ExecutableHash { .. }
+        | E::ExecutableHashMismatch { .. }
+        | E::Handle { .. }
+        | E::ControlUnavailable { .. }
+        | E::ControlNotRetained { .. } => false,
     }
 }
 

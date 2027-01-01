@@ -160,6 +160,8 @@ def access_token() -> str:
         ],
         stdout=subprocess.PIPE,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=True,
     )
     token = completed.stdout.strip()
@@ -293,6 +295,8 @@ def authenticode_status(binary: Path) -> str:
         ],
         stdout=subprocess.PIPE,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=True,
         env=env,
     )

@@ -1,3 +1,20 @@
 #!/usr/bin/env bash
-# Wrapper: delegates to ci/lint.py via uv.
-exec uv run python -m ci.lint "$@"
+set -euo pipefail
+if [[ ${1:-} != --attest ]]; then
+  exec uv run python -m ci.lint "$@"
+fi
+
+# Prooft owns Ci-Attestation. The Forge worker additionally verifies Local-Gate
+# on the returned commit, before accepting any of its Prooft receipts.
+unset SOLDR_PORCELAIN ZCCACHE_LINT_SKIP_EXTRA
+head=$(git rev-parse HEAD)
+tree=$(git rev-parse 'HEAD^{tree}')
+git diff --quiet HEAD --
+soldr lint --check --skip py-policy
+git diff --quiet HEAD --
+[[ $(git rev-parse HEAD) == "$head" ]]
+if [[ ${SOLDR_REMOTE_GATE:-} == 1 ]]; then
+  git log -1 --format=%B | sed '/^Ci-Attestation:/d' |
+    git interpret-trailers --if-exists replace --trailer "Local-Gate: v1 tree=$tree secs=$SECONDS lanes=lint:run" |
+    git commit --quiet --amend --allow-empty -F -
+fi

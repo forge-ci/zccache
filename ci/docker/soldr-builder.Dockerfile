@@ -19,15 +19,16 @@
 # image without any libc compatibility worry.
 
 FROM rust:1.100.1-alpine
+COPY --from=ghcr.io/astral-sh/uv:0.12.3@sha256:2d890623d310b57771ce840f0da5eed5fc6d657da05ffaa45d82797b53fa3abc /uv /usr/local/bin/uv
+ENV UV_TOOL_BIN_DIR=/usr/local/bin
+RUN uv tool install --no-build soldr && soldr --version
+ENV SOLDR_CACHE_DIR=/cargo-home/soldr
 
 # musl-dev: musl libc headers (the `+crt-static` target needs them).
 # git: cargo's git-dep resolution + Cargo.lock fetch.
 # ca-certificates: HTTPS to crates.io.
 RUN apk add --no-cache musl-dev git ca-certificates
 
-# Add the musl target once at image-build time so per-run cargo invocations
-# don't pay the download cost.
-RUN rustup target add x86_64-unknown-linux-musl
 
 # The orchestrator mounts a persistent /target so cargo incremental wins
 # across runs. CARGO_TARGET_DIR redirects all build output there without
@@ -54,7 +55,8 @@ if [ ! -f /src/Cargo.toml ]; then
     exit 2
 fi
 mkdir -p /out
-cargo build --release --target x86_64-unknown-linux-musl -p soldr-cli
+soldr rustup target add x86_64-unknown-linux-musl
+soldr cargo build --release --target x86_64-unknown-linux-musl -p soldr-cli
 cp "${CARGO_TARGET_DIR}/x86_64-unknown-linux-musl/release/soldr" /out/soldr
 echo "wrote /out/soldr  ($(stat -c %s /out/soldr) bytes)"
 EOF

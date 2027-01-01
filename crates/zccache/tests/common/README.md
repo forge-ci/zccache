@@ -10,3 +10,6 @@ otherwise fail the workspace's `-D warnings`.
 - `wait_for_mtime_change` — sleeps past filesystem mtime granularity. Windows
   NTFS does not always advance mtime on rapid successive writes, so tests that
   depend on an mtime change must wait rather than assume.
+
+- `run_isolated` runs one exact libtest case in a child with its own environment.
+- `sccache.rs` gives each measurement a fresh cache and server endpoint. Both test binaries include it directly.

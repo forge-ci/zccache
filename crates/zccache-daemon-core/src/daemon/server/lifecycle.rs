@@ -207,7 +207,13 @@ pub(super) fn new_shared_state(
     let cache_system = CacheSystem::new();
     let exec_store = KvStore::open(cache_dir).map_err(|error| match error {
         KvError::Io(error) => error,
-        other => std::io::Error::other(format!("cannot open exec cache: {other}")),
+        other @ (KvError::BadNamespace
+        | KvError::BadKey
+        | KvError::Corrupt(..)
+        | KvError::TooLarge(..)
+        | KvError::BlockingJoin(_)) => {
+            std::io::Error::other(format!("cannot open exec cache: {other}"))
+        }
     })?;
     let kv_store = if cache_dir.join("kv").exists() {
         kv_checkpoint::open_daemon_kv(cache_dir.as_path())
@@ -571,6 +577,28 @@ impl DaemonServer {
     }
 }
 
+/// Lock-free handle for sampling a running daemon's phase profiler.
+///
+/// See [`DaemonServer::profile_handle`] for why this exists.
+#[doc(hidden)]
+#[derive(Clone)]
+pub struct ProfileHandle {
+    state: Arc<SharedState>,
+}
+
+impl ProfileHandle {
+    /// Snapshot the phase profiler without acquiring any lock.
+    #[must_use]
+    pub fn snapshot(&self) -> super::super::stats::ProfileSnapshot {
+        self.state.profiler.snapshot()
+    }
+
+    /// Zero the phase profiler, e.g. between benchmark batches.
+    pub fn reset(&self) {
+        self.state.profiler.reset();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -681,27 +709,5 @@ mod tests {
             "first compile must see the loaded warm graph instead of the empty default"
         );
         assert!(state.dep_graph_persisted.load(Ordering::Acquire));
-    }
-}
-
-/// Lock-free handle for sampling a running daemon's phase profiler.
-///
-/// See [`DaemonServer::profile_handle`] for why this exists.
-#[doc(hidden)]
-#[derive(Clone)]
-pub struct ProfileHandle {
-    state: Arc<SharedState>,
-}
-
-impl ProfileHandle {
-    /// Snapshot the phase profiler without acquiring any lock.
-    #[must_use]
-    pub fn snapshot(&self) -> super::super::stats::ProfileSnapshot {
-        self.state.profiler.snapshot()
-    }
-
-    /// Zero the phase profiler, e.g. between benchmark batches.
-    pub fn reset(&self) {
-        self.state.profiler.reset();
     }
 }

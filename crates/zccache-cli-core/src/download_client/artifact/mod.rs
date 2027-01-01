@@ -258,7 +258,9 @@ impl DownloadClient {
                             .ok_or_else(|| "missing artifact sha256 fingerprint".to_string())?,
                     });
                 }
-                _ => {}
+                FetchStateKind::Missing
+                | FetchStateKind::ArtifactReady
+                | FetchStateKind::Invalid => {}
             }
         }
 
@@ -319,7 +321,9 @@ impl DownloadClient {
                             .ok_or_else(|| "missing artifact sha256 fingerprint".to_string())?,
                     });
                 }
-                _ => {}
+                FetchStateKind::Missing
+                | FetchStateKind::ArtifactReady
+                | FetchStateKind::Invalid => {}
             }
         }
 

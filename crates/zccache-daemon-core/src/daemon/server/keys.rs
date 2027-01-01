@@ -576,7 +576,9 @@ pub(super) fn cc_env_key_flags(
         crate::compiler::CompilerFamily::Gcc | crate::compiler::CompilerFamily::Clang => {
             CcEnvScope::Gnu
         }
-        _ => return Vec::new(),
+        crate::compiler::CompilerFamily::Rustc | crate::compiler::CompilerFamily::Rustfmt => {
+            return Vec::new()
+        }
     };
     let mut flags: Vec<String> = keyed_cc_env(client_env, scope)
         .into_iter()

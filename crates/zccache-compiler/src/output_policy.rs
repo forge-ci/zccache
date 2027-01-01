@@ -106,7 +106,11 @@ impl OutputClassification {
                 mutation: MutationContract::Unknown,
                 delivery: DeliveryPolicy::IndependentOnly,
             },
-            _ => Self {
+            CompilerFamily::Gcc
+            | CompilerFamily::Clang
+            | CompilerFamily::Msvc
+            | CompilerFamily::Rustc
+            | CompilerFamily::Rustfmt => Self {
                 role: if matches!(
                     family,
                     CompilerFamily::Gcc | CompilerFamily::Clang | CompilerFamily::Msvc

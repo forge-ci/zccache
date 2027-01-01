@@ -158,7 +158,7 @@ pub fn run_rustc_batch(
 }
 
 pub fn run_sccache_rustc_batch(
-    scc: &Path,
+    scc: &crate::sccache::Sccache,
     rc: &str,
     cwd: &Path,
     srcs: &[String],
@@ -171,7 +171,8 @@ pub fn run_sccache_rustc_batch(
     for (i, src) in srcs.iter().enumerate() {
         let cn = format!("unit_{i:03}");
         let args = args_fn(&cn, src, &deps_s);
-        let s = std::process::Command::new(scc)
+        let s = scc
+            .command()
             .arg(rc)
             .args(&args)
             .current_dir(cwd)

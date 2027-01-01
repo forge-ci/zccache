@@ -334,3 +334,54 @@ async fn test_fingerprint_two_watches_independent() {
     })
     .await;
 }
+
+#[tokio::test]
+#[ignore] // integration-level: starts real daemon
+async fn warm_nested_addition_before_notification() {
+    zccache::test_support::test_timeout(async {
+        let (endpoint, server, shutdown, _cache_root) = start_daemon().await;
+        let mut client = zccache::ipc::connect(&endpoint).await.unwrap();
+        for mode in ["hash", "two-layer"] {
+            let tmp = tempfile::tempdir().unwrap();
+            let root = tmp.path().join("src");
+            create_file(&root, "child/a.py", "a");
+            let cache_file = tmp.path().join("fp");
+            let check = Request::FingerprintCheck {
+                cache_file: cache_file.clone().into(),
+                cache_type: mode.into(),
+                root: root.clone().into(),
+                extensions: vec!["py".into()],
+                include_globs: vec![],
+                exclude: vec![],
+            };
+            let success = Request::FingerprintMarkSuccess {
+                cache_file: cache_file.into(),
+            };
+            for (step, expected) in ["run", "skip", "run", "skip"].into_iter().enumerate() {
+                if step == 2 {
+                    create_file(&root, "child/b.py", "b");
+                }
+                client.send(&check).await.unwrap();
+                let Some(Response::FingerprintCheckResult {
+                    decision,
+                    changed_files,
+                    ..
+                }) = client.recv().await.unwrap()
+                else {
+                    panic!("expected fingerprint decision");
+                };
+                assert_eq!(decision, expected, "{mode} step {step}");
+                if step == 2 {
+                    assert_eq!(changed_files, ["child/b.py"]);
+                }
+                if decision == "run" {
+                    client.send(&success).await.unwrap();
+                    assert_eq!(client.recv().await.unwrap(), Some(Response::FingerprintAck));
+                }
+            }
+        }
+        shutdown.notify_one();
+        server.await.unwrap();
+    })
+    .await;
+}

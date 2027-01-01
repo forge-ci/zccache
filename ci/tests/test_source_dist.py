@@ -97,7 +97,7 @@ def test_wheels_alone_do_not_complete_pypi(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setattr(
         release_workflow,
         "read_project_meta",
-        lambda: ("zccache", "1.15.17", "", "", ""),
+        lambda: release_workflow.ProjectMeta("zccache", "1.15.17", "", "", ""),
     )
     monkeypatch.setattr(
         release_workflow, "check_crates_versions", lambda _: {"zccache"}
@@ -146,8 +146,12 @@ def test_release_requires_source_build_verification() -> None:
     workflow = (
         Path(__file__).parents[2] / ".github/workflows/auto-release.yml"
     ).read_text()
+    planner = (
+        Path(__file__).parents[2] / ".github/scripts/release_plan.py"
+    ).read_text()
     assert "python -m ci.source_dist --verify" in workflow
-    assert "needs.build-sdist.result == 'success'" in workflow
+    assert "build-sdist" in workflow
+    assert 'needs.result("build-sdist") is JobResult.SUCCESS' in planner
     assert "name: pypi-sdist" in workflow
 
 

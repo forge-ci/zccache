@@ -1,23 +1,31 @@
 #!/usr/bin/env python3
 """Append the zccache release marker footer to built binaries."""
 
-from __future__ import annotations
-
 import argparse
+from dataclasses import dataclass
 from pathlib import Path
 
 MARKER_MAGIC = b"ZCCSYMv1"
-MARKER_SIZE = 128
 
-OFFSET_SHA = 0
-OFFSET_VERSION = 40
-OFFSET_TRIPLE = 56
-OFFSET_TIMESTAMP = 88
-OFFSET_MAGIC = 120
 
-SHA_LEN = 40
-VERSION_LEN = 16
-TRIPLE_LEN = 32
+@dataclass(frozen=True)
+class MarkerLayout:
+    """Binary footer shared with crates/zccache-symbols/src/marker.rs."""
+
+    size: int = 128
+
+    offset_sha: int = 0
+    offset_version: int = 40
+    offset_triple: int = 56
+    offset_timestamp: int = 88
+    offset_magic: int = 120
+
+    sha_len: int = 40
+    version_len: int = 16
+    triple_len: int = 32
+
+
+MARKER = MarkerLayout()
 
 
 def parse_args() -> argparse.Namespace:
@@ -45,12 +53,16 @@ def encode_marker(
     if build_timestamp < 0:
         raise ValueError("timestamp must be non-negative")
 
-    out = bytearray(MARKER_SIZE)
-    _write_nul_padded(out, OFFSET_SHA, SHA_LEN, git_sha, "git_sha")
-    _write_nul_padded(out, OFFSET_VERSION, VERSION_LEN, version, "version")
-    _write_nul_padded(out, OFFSET_TRIPLE, TRIPLE_LEN, triple, "triple")
-    out[OFFSET_TIMESTAMP : OFFSET_TIMESTAMP + 8] = build_timestamp.to_bytes(8, "little")
-    out[OFFSET_MAGIC : OFFSET_MAGIC + len(MARKER_MAGIC)] = MARKER_MAGIC
+    out = bytearray(MARKER.size)
+    _write_nul_padded(out, MARKER.offset_sha, MARKER.sha_len, git_sha, "git_sha")
+    _write_nul_padded(
+        out, MARKER.offset_version, MARKER.version_len, version, "version"
+    )
+    _write_nul_padded(out, MARKER.offset_triple, MARKER.triple_len, triple, "triple")
+    out[MARKER.offset_timestamp : MARKER.offset_timestamp + 8] = (
+        build_timestamp.to_bytes(8, "little")
+    )
+    out[MARKER.offset_magic : MARKER.offset_magic + len(MARKER_MAGIC)] = MARKER_MAGIC
     return bytes(out)
 
 

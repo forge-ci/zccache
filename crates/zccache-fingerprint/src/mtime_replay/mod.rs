@@ -217,7 +217,10 @@ fn rel_to_posix(rel: &Path) -> String {
     rel.components()
         .filter_map(|c| match c {
             std::path::Component::Normal(part) => Some(part.to_string_lossy().into_owned()),
-            _ => None,
+            std::path::Component::Prefix(_)
+            | std::path::Component::RootDir
+            | std::path::Component::CurDir
+            | std::path::Component::ParentDir => None,
         })
         .collect::<Vec<_>>()
         .join("/")

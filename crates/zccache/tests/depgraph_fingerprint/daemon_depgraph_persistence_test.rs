@@ -6,7 +6,7 @@
 //! next daemon process loads it back and reports `dep_graph_persisted = true`
 //! over the IPC `Status` response.
 //!
-//! Run: soldr cargo test -p zccache --test depgraph_persistence_test -- --ignored --nocapture
+//! Run: soldr cargo test -p zccache --features test-support --test integration -- daemon_depgraph_persistence_test:: --ignored --nocapture
 
 #![allow(
     clippy::unwrap_used,
@@ -17,7 +17,7 @@
 )]
 
 use kernal_api::async_engine::Notify;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use tokio::task::JoinHandle;
 use zccache::core::NormalizedPath;
 use zccache::daemon::DaemonServer;
@@ -25,12 +25,6 @@ use zccache::depgraph::{CompileContext, DepGraph, IncludeSearchPaths};
 use zccache::protocol::{DaemonStatus, Request, Response};
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
-
-/// Serialize tests that depend on the process-global `ZCCACHE_CACHE_DIR` env
-/// variable. They cannot run in parallel because the daemon reads the cache
-/// dir on every IPC request, and other tests in this binary need their own
-/// view.
-static ENV_SERIAL: Mutex<()> = Mutex::new(());
 
 struct CacheDirGuard {
     _tmp: tempfile::TempDir,
@@ -40,7 +34,9 @@ struct CacheDirGuard {
 
 impl CacheDirGuard {
     fn new() -> Self {
-        let lock = ENV_SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+        let lock = crate::cache_env_lock()
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
         let tmp = tempfile::TempDir::new().unwrap();
         let prev = zccache_core::config::EnvKey::ZccacheCacheDir.get_os();
         zccache_core::config::EnvKey::ZccacheCacheDir.set_var(tmp.path());
@@ -228,4 +224,10 @@ async fn shutdown_save_restore_roundtrip() {
 
     shutdown2.notify_one();
     handle2.await.unwrap();
+}
+
+#[test]
+fn cache_env_excludes_other_modules() {
+    let _guard = CacheDirGuard::new();
+    crate::assert_cache_env_exclusive();
 }

@@ -21,7 +21,6 @@ use super::rust_project::{
 use super::sibling_remap::{
     make_git_workspace, measure_cpp_sibling_remap_mode, path_remap_auto_env,
 };
-use zccache_core::config::CommandEnvExt as _;
 
 /// C++ sibling-workspace remap benchmark. Warm-only. Compares zccache (with
 /// ZCCACHE_PATH_REMAP=auto, primed from sibling workspace A) against bare clang
@@ -178,22 +177,9 @@ async fn perf_rustc_sibling_remap_warm() {
     // ── sccache warm in workspace B ────────────────────────────────────
     let mut sccache_cache_bytes = None;
     let mut sccache_warm_evidence = None;
-    let sccache_warm = if let Some(scc_bin) = find_sccache() {
-        let scd = zccache::test_support::temp_cache_dir().unwrap();
-        let scd_s = scd.path().to_string_lossy().into_owned();
-        zccache_core::config::EnvKey::SccacheDir.set_var(&scd_s);
+    let sccache_warm = if let Some(binary) = find_sccache() {
+        let scc_bin = crate::sccache::Sccache::start(&binary).unwrap();
         eprintln!("  [2/3] sccache (workspace B, warm)");
-        let _ = std::process::Command::new(&scc_bin)
-            .arg("--stop-server")
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
-        let _ = std::process::Command::new(&scc_bin)
-            .arg("--start-server")
-            .env_key(zccache_core::config::EnvKey::SccacheDir, &scd_s)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
         warmup_rustc(&rc, &workspace_b);
         let _ = run_sccache_rustc_batch(&scc_bin, &rc, &workspace_b, &srcs, rustc_args_for);
         let stats_before = sccache_stats(&scc_bin);
@@ -208,16 +194,10 @@ async fn perf_rustc_sibling_remap_warm() {
             ));
         }
         print_trials_per("warm:", &warm, Some(RUSTC_NUM_FILES));
-        sccache_cache_bytes = Some(dir_size_bytes(scd.path()));
+        sccache_cache_bytes = Some(dir_size_bytes(scc_bin.cache_dir()));
         sccache_warm_evidence = sccache_stats(&scc_bin).and_then(|after| {
             stats_before.map(|before| SccacheEvidence::from_stats(&after.delta(&before), "warm"))
         });
-        let _ = std::process::Command::new(&scc_bin)
-            .arg("--stop-server")
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
-        zccache_core::config::EnvKey::SccacheDir.remove_var();
         eprintln!();
         Some(warm)
     } else {

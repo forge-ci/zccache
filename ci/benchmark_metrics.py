@@ -11,17 +11,14 @@ from __future__ import annotations
 import json
 import math
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass, fields, is_dataclass
 from enum import Enum
 from typing import Literal, cast, overload
 
+from ci.benchmark_records import BenchmarkMetadata, BenchmarkTable, Mode
+
 RECORD_PREFIX = "ZCCACHE_BENCH_METRIC_V1 "
 RECORD_VERSION = 1
-
-
-class Mode(Enum):
-    COLD = "cold"
-    WARM = "warm"
 
 
 class SccacheStatus(Enum):
@@ -32,36 +29,61 @@ class SccacheStatus(Enum):
     UNAVAILABLE = "unavailable"
 
 
-def _serialize_value(value: object) -> object:
+def json_default(value: object) -> object:
+    """`json.dumps(default=...)` hook: a dataclass by field order, an Enum by value."""
     if isinstance(value, Enum):
         return value.value
-    if isinstance(value, dict):
-        return {k: _serialize_value(v) for k, v in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_serialize_value(v) for v in value]
-    return value
+    if is_dataclass(value) and not isinstance(value, type):
+        return {field.name: getattr(value, field.name) for field in fields(value)}
+    raise TypeError(f"{type(value).__name__} is not JSON serializable")
 
 
-def report_to_dict(report: BenchmarkReport) -> dict[str, object]:
-    """Serialize a typed `BenchmarkReport` at the JSON/presentation edge."""
-    raw = asdict(report)
-    return cast("dict[str, object]", _serialize_value(raw))
+@dataclass(frozen=True, slots=True)
+class MetricKey:
+    benchmark: str
+    scenario_id: str
+    mode: Mode
+
+    def to_json(self) -> list[str]:
+        """The identifying fields as the producer writes them."""
+        return [self.benchmark, self.scenario_id, self.mode.value]
+
+    def label(self) -> str:
+        """The key as contract errors print it."""
+        return repr(tuple(self.to_json()))
 
 
-# (benchmark, scenario_id, mode) -> (human scenario, methodology)
+@dataclass(frozen=True, slots=True)
+class MetricIdentity:
+    """What a producer must call the row it measured, and how it measured it."""
+
+    scenario: str
+    methodology: str
+
+
+def _in_mode(scenario: str, mode: Mode) -> str:
+    match mode:
+        case Mode.COLD:
+            return f"{scenario}, Cold"
+        case Mode.WARM:
+            return f"{scenario}, Warm"
+
+
 # Distinct IDs intentionally keep per-TU cold trials separate from historical
 # batched warm trials; they are not measurements of the same experiment.
-EXPECTED_RECORDS: dict[tuple[str, str, str], tuple[str, str]] = {
-    ("c-inline", "single-file", mode): (f"Single-file, {mode.title()}", "single-file")
-    for mode in ("cold", "warm")
+EXPECTED_RECORDS: dict[MetricKey, MetricIdentity] = {
+    MetricKey("c-inline", "single-file", mode): MetricIdentity(
+        _in_mode("Single-file", mode), "single-file"
+    )
+    for mode in Mode
 }
 EXPECTED_RECORDS.update(
     {
-        ("c-static-library-link", "static-archive", mode): (
-            f"Static archive, {mode.title()}",
+        MetricKey("c-static-library-link", "static-archive", mode): MetricIdentity(
+            _in_mode("Static archive", mode),
             "archive-link",
         )
-        for mode in ("cold", "warm")
+        for mode in Mode
     }
 )
 for benchmark, single, multi in (
@@ -69,21 +91,25 @@ for benchmark, single, multi in (
     ("cpp-response-file", "Single-file RSP", "Multi-file RSP"),
     ("emscripten", "Single-file", "Multi-file"),
 ):
-    EXPECTED_RECORDS[(benchmark, "single-file", "cold")] = (
+    EXPECTED_RECORDS[MetricKey(benchmark, "single-file", Mode.COLD)] = MetricIdentity(
         f"{single}, Cold",
         "single-file",
     )
-    EXPECTED_RECORDS[(benchmark, "single-file", "warm")] = (
+    EXPECTED_RECORDS[MetricKey(benchmark, "single-file", Mode.WARM)] = MetricIdentity(
         f"{single}, Warm",
         "single-file",
     )
-    EXPECTED_RECORDS[(benchmark, "multi-file-per-tu", "cold")] = (
-        f"{multi}, Cold (per-TU)",
-        "per-translation-unit",
+    EXPECTED_RECORDS[MetricKey(benchmark, "multi-file-per-tu", Mode.COLD)] = (
+        MetricIdentity(
+            f"{multi}, Cold (per-TU)",
+            "per-translation-unit",
+        )
     )
-    EXPECTED_RECORDS[(benchmark, "multi-file-batched", "warm")] = (
-        f"{multi}, Warm",
-        "batched",
+    EXPECTED_RECORDS[MetricKey(benchmark, "multi-file-batched", Mode.WARM)] = (
+        MetricIdentity(
+            f"{multi}, Warm",
+            "batched",
+        )
     )
 for benchmark, scenarios, methodology in (
     ("cpp-driver-link", ("Driver link",), "driver-link"),
@@ -93,9 +119,9 @@ for benchmark, scenarios, methodology in (
 ):
     for scenario in scenarios:
         scenario_id = scenario.lower().replace(" ", "-")
-        for mode in ("cold", "warm"):
-            EXPECTED_RECORDS[(benchmark, scenario_id, mode)] = (
-                f"{scenario}, {mode.title()}",
+        for mode in Mode:
+            EXPECTED_RECORDS[MetricKey(benchmark, scenario_id, mode)] = MetricIdentity(
+                _in_mode(scenario, mode),
                 methodology,
             )
 for benchmark, scenarios in (
@@ -108,7 +134,7 @@ for benchmark, scenarios in (
 ):
     for scenario in scenarios:
         scenario_id = scenario.lower().replace(" ", "-")
-        EXPECTED_RECORDS[(benchmark, scenario_id, "warm")] = (
+        EXPECTED_RECORDS[MetricKey(benchmark, scenario_id, Mode.WARM)] = MetricIdentity(
             f"{scenario}, Warm",
             "sibling-workspace",
         )
@@ -224,13 +250,13 @@ class BenchmarkSummary:
 @dataclass(frozen=True, slots=True)
 class BenchmarkReport:
     schema_version: int
-    metadata: dict[str, object]
+    metadata: BenchmarkMetadata
     summary: BenchmarkSummary
     results: tuple[BenchmarkResult, ...]
 
 
 def make_report(
-    results: list[BenchmarkResult], metadata: dict[str, object]
+    results: list[BenchmarkResult], metadata: BenchmarkMetadata
 ) -> BenchmarkReport:
     """Keep benchmark data typed until the output/rendering boundary."""
     warm = [row for row in results if row.mode is Mode.WARM]
@@ -340,10 +366,10 @@ def _validate_evidence(
 
 
 def parse_metric_records(
-    text: str, table_metadata: Mapping[str, Mapping[str, object]]
+    text: str, tables: Mapping[str, BenchmarkTable]
 ) -> list[MetricRecord]:
     """Parse only typed producer records and require the whole declared matrix."""
-    records: dict[tuple[str, str, str], MetricRecord] = {}
+    records: dict[MetricKey, MetricRecord] = {}
     for line_number, line in enumerate(text.splitlines(), 1):
         if RECORD_PREFIX not in line:
             continue
@@ -378,20 +404,25 @@ def parse_metric_records(
             raise MetricContractError(f"line {line_number}: invalid mode") from exc
         methodology = _require_str(record["methodology"], "methodology")
         bare_label = _require_str(record["bare_label"], "bare_label")
-        key = (benchmark, scenario_id, mode.value)
+        key = MetricKey(benchmark, scenario_id, mode)
         expected = EXPECTED_RECORDS.get(key)
         if expected is None:
-            raise MetricContractError(f"line {line_number}: unexpected metric {key!r}")
-        if key in records:
-            raise MetricContractError(f"line {line_number}: duplicate metric {key!r}")
-        if (record["scenario"], record["methodology"]) != expected:
             raise MetricContractError(
-                f"line {line_number}: identity/methodology mismatch for {key!r}"
+                f"line {line_number}: unexpected metric {key.label()}"
             )
-        table = table_metadata.get(benchmark)
-        if table is None or (language, bare_label) != (
-            table["language"],
-            table["bare_label"],
+        if key in records:
+            raise MetricContractError(
+                f"line {line_number}: duplicate metric {key.label()}"
+            )
+        if MetricIdentity(scenario, methodology) != expected:
+            raise MetricContractError(
+                f"line {line_number}: identity/methodology mismatch for {key.label()}"
+            )
+        table = tables.get(benchmark)
+        if (
+            table is None
+            or language != table.language
+            or bare_label != table.bare_label
         ):
             raise MetricContractError(
                 f"line {line_number}: language/bare-label mismatch"
@@ -444,16 +475,19 @@ def parse_metric_records(
             ),
             sccache_evidence=evidence,
         )
-    missing = EXPECTED_RECORDS.keys() - records.keys()
+    missing = sorted(
+        EXPECTED_RECORDS.keys() - records.keys(),
+        key=MetricKey.to_json,
+    )
     if missing:
         raise MetricContractError(
-            f"missing {len(missing)} metric records: {sorted(missing)!r}"
+            f"missing {len(missing)} metric records: [{', '.join(key.label() for key in missing)}]"
         )
     return [records[key] for key in EXPECTED_RECORDS]
 
 
 def records_to_results(
-    records: list[MetricRecord], table_metadata: Mapping[str, Mapping[str, object]]
+    records: list[MetricRecord], tables: Mapping[str, BenchmarkTable]
 ) -> list[BenchmarkResult]:
     """Project exact-nanosecond records into the existing public row shape."""
     rows: list[BenchmarkResult] = []
@@ -480,11 +514,11 @@ def records_to_results(
             vs_sccache is not None and not math.isfinite(vs_sccache)
         ):
             raise MetricContractError("non-finite speed ratio")
-        table = table_metadata[record.benchmark]
+        table = tables[record.benchmark]
         rows.append(
             BenchmarkResult(
                 benchmark=record.benchmark,
-                benchmark_label=str(table["label"]),
+                benchmark_label=table.label,
                 language=record.language,
                 scenario_id=record.scenario_id,
                 scenario=record.scenario,

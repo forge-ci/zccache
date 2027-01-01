@@ -25,6 +25,15 @@
 //!   stale timestamp on changed content. Independent of the two caches
 //!   above: no pending/promote step, just `snapshot()` then `replay()`.
 
+#![cfg_attr(
+    test,
+    allow(
+        clippy::wildcard_enum_match_arm,
+        clippy::match_wildcard_for_single_variants,
+        reason = "a wildcard in a test panics on an unexpected variant, so it cannot hide one"
+    )
+)]
+
 pub mod decision;
 pub mod error;
 pub mod file_lock;
@@ -39,6 +48,6 @@ pub use decision::{CacheDecision, RunReason};
 pub use error::{FingerprintError, Result};
 pub use hash_cache::{compute_aggregate_hash, HashCache};
 pub use mtime_replay::{MtimeEntry, MtimeManifest, ReplayOutcome, ReplayReport, MANIFEST_VERSION};
-pub use persist::detect_pending_type;
+pub use persist::{detect_pending_type, RunStatus};
 pub use scan::{walk_files, walk_files_glob, ScannedFile};
 pub use two_layer::TwoLayerCache;

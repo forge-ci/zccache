@@ -75,17 +75,11 @@ pub fn listed_entry_with<T>(
     }
 }
 
-/// Runs a walk that also reports directories it could not read.
+/// Preserve the failing path when the walker emits a bare read error.
 ///
-/// The kernal-api walk (through at least 0.1.40) drops jwalk's
-/// `read_children_error`, so a directory it cannot open arrives as `Ok` with no
-/// children, indistinguishable from an empty one (#2092). Traversal is
-/// depth-first, so a directory with no children is one whose next entry is not
-/// deeper, and only those are reopened: a tree of non-empty directories pays no
-/// extra syscalls. A pruned directory is never yielded, so it is never probed.
-///
-/// A failure is an extra `Err` item naming the directory, after its entry.
-/// Remove this once the facade reports the error itself.
+/// Since kernal-api 0.1.49 the walker emits the error immediately after the
+/// directory. Probe only on that error path and replace a matching failure
+/// instead of reporting it twice. Leave unrelated errors untouched.
 pub fn walk_reporting_unreadable(
     walk: kernal_api::platform::fs::DirectoryWalk,
 ) -> impl Iterator<Item = io::Result<kernal_api::platform::fs::DirectoryEntry>> {
@@ -97,12 +91,15 @@ pub fn walk_reporting_unreadable(
         }
         let item = entries.next()?;
         if let Ok(entry) = &item {
-            let childless = match entries.peek() {
-                Some(Ok(next)) => next.depth() <= entry.depth(),
-                Some(Err(_)) | None => true,
-            };
-            if entry.is_directory() && childless {
-                unreadable = probe_directory(entry.path()).err();
+            if entry.is_directory() {
+                if let Some(Err(error)) = entries.peek() {
+                    unreadable = probe_directory(entry.path())
+                        .err()
+                        .filter(|probe| probe.kind() == error.kind());
+                    if unreadable.is_some() {
+                        entries.next();
+                    }
+                }
             }
         }
         Some(item)

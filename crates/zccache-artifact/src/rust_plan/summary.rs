@@ -19,10 +19,50 @@ pub enum RustPlanOperation {
     Save,
 }
 
+/// Outcome of the compatibility checks in a summary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RustPlanCompatibilityStatus {
+    Ok,
+    /// The operation finished, but some artifacts were unusable.
+    Warning,
+    Error,
+}
+
+impl std::fmt::Display for RustPlanCompatibilityStatus {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Ok => "ok",
+            Self::Warning => "warning",
+            Self::Error => "error",
+        })
+    }
+}
+
+/// Cache backend that served an operation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RustPlanBackend {
+    Local,
+    Gha,
+    /// The plan was rejected before a backend was selected.
+    Unknown,
+}
+
+impl std::fmt::Display for RustPlanBackend {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Local => "local",
+            Self::Gha => "gha",
+            Self::Unknown => "unknown",
+        })
+    }
+}
+
 /// Compatibility section in a machine-readable summary.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RustPlanCompatibility {
-    pub status: String,
+    pub status: RustPlanCompatibilityStatus,
     #[serde(default)]
     pub errors: Vec<String>,
 }
@@ -63,7 +103,7 @@ pub struct RustPlanSummary {
     pub key_input_mismatches: Vec<String>,
     #[serde(default)]
     pub miss_classifications: BTreeMap<String, u64>,
-    pub backend: String,
+    pub backend: RustPlanBackend,
     pub cache_key: String,
     pub backend_cache_key: Option<String>,
     pub backend_cache_version: Option<String>,
@@ -135,7 +175,7 @@ impl RustPlanSummary {
             plan_schema_version: 0,
             cache_schema_version: 0,
             compatibility: RustPlanCompatibility {
-                status: "error".to_string(),
+                status: RustPlanCompatibilityStatus::Error,
                 errors: vec![err.to_string()],
             },
             restored_file_count: 0,
@@ -147,7 +187,7 @@ impl RustPlanSummary {
             skipped_samples: Vec::new(),
             key_input_mismatches: Vec::new(),
             miss_classifications: BTreeMap::new(),
-            backend: "unknown".to_string(),
+            backend: RustPlanBackend::Unknown,
             cache_key: String::new(),
             backend_cache_key: None,
             backend_cache_version: None,
@@ -177,7 +217,7 @@ impl RustPlanSummary {
             plan_schema_version,
             cache_schema_version,
             compatibility: RustPlanCompatibility {
-                status: "ok".to_string(),
+                status: RustPlanCompatibilityStatus::Ok,
                 errors: Vec::new(),
             },
             restored_file_count: 0,
@@ -189,7 +229,7 @@ impl RustPlanSummary {
             skipped_samples: Vec::new(),
             key_input_mismatches: Vec::new(),
             miss_classifications: BTreeMap::new(),
-            backend: "local".to_string(),
+            backend: RustPlanBackend::Local,
             cache_key,
             backend_cache_key: None,
             backend_cache_version: None,
@@ -224,11 +264,11 @@ impl RustPlanSummary {
     /// Set the backend identity fields in an operation summary.
     pub fn set_backend(
         &mut self,
-        backend: impl Into<String>,
+        backend: RustPlanBackend,
         backend_cache_key: Option<String>,
         backend_cache_version: Option<String>,
     ) {
-        self.backend = backend.into();
+        self.backend = backend;
         self.backend_cache_key = backend_cache_key;
         self.backend_cache_version = backend_cache_version;
     }

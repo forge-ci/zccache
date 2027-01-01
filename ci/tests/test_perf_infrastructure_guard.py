@@ -12,6 +12,7 @@ from pathlib import Path
 
 from ci import typed_env as _env
 from ci.env_keys import EnvKey
+from ci.perf_records import parse_json_object
 
 ROOT = Path(__file__).resolve().parents[2]
 COMMON_SH = ROOT / "perf" / "lib" / "common.sh"
@@ -47,6 +48,8 @@ def bash_executable() -> str:
             check=False,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
         )
         system = probe.stdout.strip()
         if probe.returncode == 0 and (
@@ -127,6 +130,8 @@ exit "$final_status"
         env=_env.child_env(env),
         check=False,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         capture_output=True,
     )
     assert completed.returncode == expected_status, completed.stderr
@@ -373,7 +378,9 @@ def run_evaluator(
                 if isinstance(evidence, str) and Path(evidence).name == evidence:
                     (tmp_path / evidence).touch()
     try:
-        perf_local_module().validate_infrastructure_result(payload, tmp_path)
+        perf_local_module().validate_infrastructure_result(
+            parse_json_object(result.read_text(encoding="utf-8")), tmp_path
+        )
     except (TypeError, ValueError) as error:
         return subprocess.CompletedProcess([], 1, "", str(error))
     return subprocess.CompletedProcess([], 0, "", "")

@@ -320,6 +320,17 @@ curl -LsSf https://github.com/zackees/zccache/releases/latest/download/install.s
 powershell -ExecutionPolicy Bypass -c "$env:ZCCACHE_INSTALL_MODE='global'; irm https://github.com/zackees/zccache/releases/latest/download/install.ps1 | iex"
 ```
 
+Both installers read these environment variables:
+
+| Variable | Meaning |
+|---|---|
+| `ZCCACHE_INSTALL_MODE` | `user` (default) or `global` |
+| `ZCCACHE_INSTALL_DIR` | Explicit install directory |
+| `ZCCACHE_INSTALL_VERSION` | `latest` (default) or a version/tag |
+| `ZCCACHE_INSTALL_REPO` | GitHub `owner/name` to download from |
+| `ZCCACHE_INSTALL_BASE_URL` | Release base URL, for mirrors and tests |
+| `ZCCACHE_NO_MODIFY_PATH` | `1` leaves `PATH` setup alone |
+
 Each GitHub release also publishes standalone per-platform archives:
 
 - Linux: `zccache-vX.Y.Z-x86_64-unknown-linux-musl.tar.gz`, `zccache-vX.Y.Z-aarch64-unknown-linux-musl.tar.gz`

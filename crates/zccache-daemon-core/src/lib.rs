@@ -8,6 +8,14 @@
 //! `zccache::daemon::…` / `zccache::embedded::…` paths stable.
 // #2027: compiler children are spawned only through
 // `daemon::server::compiler_spawn` (see this crate's clippy.toml).
+#![cfg_attr(
+    test,
+    allow(
+        clippy::wildcard_enum_match_arm,
+        clippy::match_wildcard_for_single_variants,
+        reason = "a wildcard in a test panics on an unexpected variant, so it cannot hide one"
+    )
+)]
 #![deny(clippy::disallowed_methods)]
 #![recursion_limit = "256"]
 

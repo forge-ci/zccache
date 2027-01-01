@@ -44,7 +44,7 @@ jobs:
               *) echo "ZCCACHE_CACHE_DIR=$SOLDR_CACHE_DIR/cache/zccache" >> "$GITHUB_ENV" ;;
             esac
           fi
-      - uses: forge-ci/setup-soldr@5ec869715f2363846d7b35e6ed4340f6cb4caa5d # setup-soldr#746
+      - uses: forge-ci/setup-soldr@dev # ci-lint: allow RUST-045 Track the Soldr dev channel uniformly during the cache rollout.
         with:
           s3-bucket: forge-ci-cache # setup-soldr#629 S3 remote build cache
           s3-endpoint: sfo3.digitaloceanspaces.com
@@ -80,7 +80,7 @@ jobs:
           ZCCACHE_REQUIRE_REFLINK_E2E: "1"
         run: >-
           soldr cargo test -p zccache --features test-support --test integration
-          -- --ignored reflink_e2e --nocapture --test-threads=1  # ci-lint: allow RUST-017 btrfs reflink e2e probe, printed clone stats are the evidence
+          -- --ignored reflink_e2e --nocapture  # ci-lint: allow RUST-017 btrfs reflink e2e probe, printed clone stats are the evidence
       - name: Mode, store, accounting and COPY-block tests on btrfs
         env:
           TMPDIR: ${{ runner.temp }}/btrfs

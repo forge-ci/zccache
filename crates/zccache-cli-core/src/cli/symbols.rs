@@ -644,7 +644,9 @@ fn safe_symbol_join(base: &Path, entry: &Path) -> Option<NormalizedPath> {
             std::path::Component::Normal(_) => parts.push(component),
             std::path::Component::CurDir => {}
             // ParentDir, RootDir, Prefix — all escape or re-root.
-            _ => return None,
+            std::path::Component::Prefix(_)
+            | std::path::Component::RootDir
+            | std::path::Component::ParentDir => return None,
         }
     }
     if parts.is_empty() {

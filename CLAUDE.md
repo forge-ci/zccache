@@ -45,9 +45,9 @@ forge-ci/ci.yml "forge-ci first".
 
 - **Always use `soldr <tool>` directly** to execute Rust commands. Bare cargo/rustc, legacy root trampolines, and `uv run cargo` are blocked by hook. soldr resolves repo-local `.cargo` / `.rustup` homes and the rustup-managed toolchain pinned by `rust-toolchain.toml`.
 - **Always use `uv` for Python.** Bare `python`/`pip` are blocked by hook. Use `uv run ...` or `uv pip ...`.
-- MSRV: 1.100.1 | Edition: 2021 | Toolchain: 1.100.1 (clippy + rustfmt)
+- MSRV: 1.100.1 | Edition: 2021 | Toolchain: 1.100.1 (builds + rustfmt), nightly-2026-11-13 (Clippy + Dylint 6.6.0)
 - CI: Linux, macOS, Windows. All warnings denied (`RUSTFLAGS="-D warnings"`)
-- **Workflows get Rust from `zackees/setup-soldr`, never `dtolnay/rust-toolchain`.** soldr materializes the `rust-toolchain.toml` pin; dtolnay ignores it. Reuse the pinned setup-soldr SHA from current `main`, and never copy a setup-soldr block from a stale branch. Every setup-soldr call site sets `solo-toolchain-cache: false` (#1677 retired that archive), `cook-delta: false`, and global `save-cache: auto` with the main-push pre-prune permission in `save-cache-remote`, or explicit global `save-cache: "false"`. The published action owns local automatic saves; do not add ACT-only input overrides. Explicit global false stays read-only on every runner. A new cache family needs a budget before it lands (the repo already runs near the 10 GB quota, #1758). When the job tests something that owns `RUSTC_WRAPPER` (e.g. `test-action.yml`), also turn off `build-cache`, `target-cache` and `cargo-registry-cache`, set `prebuild-deps: none`, and reset the `ZCCACHE_CACHE_DIR`/`ZCCACHE_COMPILE_PRIORITY` values it exports. **After any workflow or action edit, run `uv run --no-project --with pyyaml python ci/check_cache_footprint.py`**; the `workflow_guard.py` PostToolUse hook also runs it on workflow edits (#1760). Existing dtolnay uses in `bench-action.yml`, `bench-fingerprint.yml` and `auto-release.yml` are migration debt, not precedent.
+- **Workflows get Rust from `forge-ci/setup-soldr`, never `dtolnay/rust-toolchain`.** soldr materializes the `rust-toolchain.toml` pin; dtolnay ignores it. Use the same `forge-ci/setup-soldr@dev` channel for setup and its subactions. Every setup-soldr call site sets `solo-toolchain-cache: false` (#1677 retired that archive), `cook-delta: false`, and global `save-cache: auto` with the main-push pre-prune permission in `save-cache-remote`, or explicit global `save-cache: "false"`. The published action owns local automatic saves; do not add ACT-only input overrides. Explicit global false stays read-only on every runner. A new cache family needs a budget before it lands (the repo already runs near the 10 GB quota, #1758). When the job tests something that owns `RUSTC_WRAPPER` (e.g. `test-action.yml`), also turn off `build-cache`, `target-cache` and `cargo-registry-cache`, set `prebuild-deps: none`, and reset the `ZCCACHE_CACHE_DIR`/`ZCCACHE_COMPILE_PRIORITY` values it exports. **After any workflow or action edit, run `uv run --no-project --with pyyaml python ci/check_cache_footprint.py`**; the `workflow_guard.py` PostToolUse hook also runs it on workflow edits (#1760). Existing dtolnay uses in `bench-action.yml`, `bench-fingerprint.yml` and `auto-release.yml` are migration debt, not precedent.
 - **Put every new pull-request test in `.github/workflows/ci.yml`**, either as a CI job or in a reusable workflow called by CI. Do not create a new PR-triggered GitHub Actions workflow/category for a test. Preserve docs-only checks when changing CI path filters; existing standalone PR workflows are being consolidated in #1639.
 - Every directory with files must have a README.md (enforced by hook)
 
@@ -91,7 +91,7 @@ heavy local lanes in that mode or claim a failed local gate passed. Apply the
 ./push
 ```
 
-Runs `soldr lint --check` (via `prooft --push` and `ci/push_gate.py`, owning
+Runs `soldr lint --check` (via `prooft --push` and `./lint --attest`, owning
 Rust fmt, pinned Python lint via `soldr lint python`, and `Cargo.toml`
 `[workspace.metadata.soldr.lint]` extras) on a clean committed feature branch,
 stamps and verifies HEAD, pushes with a lease, and opens a PR. Client-side
@@ -100,12 +100,17 @@ runs the single `lint` job in CI on warm Dell runners.
 Use `./push --no-pr` to push without opening a PR, `./push --local` to skip
 Dell offload, or `./push --dry-run` to print the steps. The single `soldr lint`
 attestation pass covers formatting, pinned Python lint, static policy checks,
-wire stability, feature matrix, rustdoc, hosted+product Clippy, and 3-OS
-product Dylint. GitHub Actions runs MSRV, Dylint library tests, Linux unit
-tests, and Integration (Linux). Use Bosn for Docker tasks such as `bosn run
---task gate-test` (see [the Docker runner](ci/docker/gate/README.md)).
-The `ci-mode` job credits valid local proofs to skip the single `lint` job on
-PRs (`skip_lint=true`). Main pushes run every job in full. Keep the recorded
+wire stability, feature matrix, rustdoc, and Clippy and product Dylint for
+every target declared in `ci.toml`. The unified command is `soldr lint --check`.
+The `soldr dylint` extension runs the Rust Dylint portion. The push wrapper
+prefers the faster successful route measured within the past day, defaulting
+to Forge when timings are missing. Use `--local` to force the client.
+
+Verified same-repository PRs run planning and the required summary. The
+queue rechecks trust and runs Linux x64 workspace lib/bin tests and the full
+`ci/tests` Python suite. Unverified changes retain full fallback coverage.
+Main also runs native Python and source-distribution checks, MSRV, Dylint
+library tests, and platform-specific jobs. Keep the recorded
 workflow and required step evidence in sync with the hosted jobs
 (`ci/tests/test_local_gate.py`).
 

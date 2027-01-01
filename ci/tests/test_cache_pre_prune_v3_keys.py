@@ -29,8 +29,10 @@ LIVE_V3: list[tuple[str, int]] = [
         278_758_719,
     ),
     (
-        f"cook-base-v3-linux-x64-glibc-rustc1.95.0-fnone-l{LOCK}"
-        "-xcheck-linux-x86-musl-soldrv0.9.51",
+        (
+            f"cook-base-v3-linux-x64-glibc-rustc1.95.0-fnone-l{LOCK}"
+            "-xcheck-linux-x86-musl-soldrv0.9.51"
+        ),
         573_045_421,
     ),
     (
@@ -57,6 +59,8 @@ def _node(expr: str, payload: object) -> dict:
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     return json.loads(result.stdout)
 
@@ -78,8 +82,10 @@ def _plan(entries: list[tuple[str, int]]) -> dict:
     caches = _rows(entries)
     total = sum(size for _, size in entries)
     return _node(
-        "(p,i)=>p.planLockTransitionPrePrune(i.caches,"
-        f"{{linux:'{LOCK}',macos:'{LOCK}',windows:['{LOCK_CRLF}']}},i.total,i.total)",
+        (
+            "(p,i)=>p.planLockTransitionPrePrune(i.caches,"
+            f"{{linux:'{LOCK}',macos:'{LOCK}',windows:['{LOCK_CRLF}']}},i.total,i.total)"
+        ),
         {"caches": caches, "total": total},
     )
 

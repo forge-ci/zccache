@@ -91,8 +91,10 @@ def evaluate(usage: dict, caches: list[dict], budget: int = BUDGET_BYTES) -> lis
     largest = sorted(caches, key=lambda c: int(c.get("size_in_bytes", 0)), reverse=True)
     for entry in largest[:TOP]:
         errors.append(
-            f"  {_gb(int(entry.get('size_in_bytes', 0)))}  {entry.get('ref', '?')}  "
-            f"{entry.get('key', '?')}"
+            (
+                f"  {_gb(int(entry.get('size_in_bytes', 0)))}  {entry.get('ref', '?')}  "
+                f"{entry.get('key', '?')}"
+            )
         )
     return errors
 
@@ -122,14 +124,18 @@ def evaluate_families(caches: list[dict]) -> list[str]:
         if total <= limit:
             continue
         errors.append(
-            f"family {family} holds {_gb(total)} in {len(members[family])} main entries, over its "
-            f"{_gb(limit)} one-generation budget (a superseded generation still live?)"
+            (
+                f"family {family} holds {_gb(total)} in {len(members[family])} main entries, over its "
+                f"{_gb(limit)} one-generation budget (a superseded generation still live?)"
+            )
         )
         oldest = sorted(members[family], key=lambda c: str(c.get("created_at", "")))
         for entry in oldest[:TOP]:
             errors.append(
-                f"  {_gb(int(entry.get('size_in_bytes', 0)))}  created {entry.get('created_at', '?')}  "
-                f"{entry.get('key', '?')}"
+                (
+                    f"  {_gb(int(entry.get('size_in_bytes', 0)))}  created {entry.get('created_at', '?')}  "
+                    f"{entry.get('key', '?')}"
+                )
             )
     return errors
 
@@ -140,6 +146,8 @@ def _gh(path: str) -> object:
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     ).stdout
     return json.loads(out)
 

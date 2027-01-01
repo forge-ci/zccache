@@ -1,6 +1,7 @@
 //! Integrity verification and retirement contracts for cached delivery.
 
 use super::*;
+use crate::daemon::compile_journal::JournalOutcome;
 
 #[test]
 fn staged_generation_materializes_independently_from_the_backend() {
@@ -648,7 +649,7 @@ async fn destination_failure_survives_and_journals_concrete_reason() {
             env: None,
             session_id: None,
         },
-        "miss",
+        JournalOutcome::Miss,
         0,
         1,
         reason,
@@ -711,7 +712,7 @@ async fn deleted_cache_blob_invalidates_with_no_artifact_reason() {
             env: None,
             session_id: None,
         },
-        "miss",
+        JournalOutcome::Miss,
         0,
         1,
         reason,

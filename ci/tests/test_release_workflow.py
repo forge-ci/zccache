@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 import csv
 import io
 import os
@@ -149,7 +150,7 @@ def test_command_check_registries_writes_registry_completion_outputs(
     monkeypatch.setattr(
         release_workflow,
         "read_project_meta",
-        lambda: ("zccache", "1.2.3", "", ">=3.9", ""),
+        lambda: release_workflow.ProjectMeta("zccache", "1.2.3", "", ">=3.9", ""),
     )
     expected_wheels = release_workflow.expected_pypi_filenames("zccache", "1.2.3")
     monkeypatch.setattr(
@@ -160,7 +161,7 @@ def test_command_check_registries_writes_registry_completion_outputs(
     output_path = tmp_path / "github-output"
     monkeypatch.setenv("GITHUB_OUTPUT", str(output_path))
 
-    release_workflow.command_check_registries(None)  # type: ignore[arg-type]
+    release_workflow.command_check_registries(argparse.Namespace())
 
     assert output_path.read_text(encoding="utf-8") == (
         "pypi_complete=true\ncrates_complete=true\n"
@@ -188,13 +189,13 @@ def _release_workflow_job(job: str) -> str:
     return text[start:end]
 
 
-def test_release_bootstrap_uses_soldr_without_a_compiler_wrapper() -> None:
+def test_release_bootstrap_uses_managed_compiler_cache() -> None:
     job = _release_workflow_job("bootstrap-zccache")
     assert "uses: forge-ci/setup-soldr@" in job
     assert "dtolnay/rust-toolchain" not in job
     assert 'cache: "false"' in job
-    assert 'ZCCACHE_DISABLE: "1"' in job
-    assert "unset RUSTC_WRAPPER RUSTC_WORKSPACE_WRAPPER" in job
+    assert "ZCCACHE_DISABLE" not in job
+    assert "unset RUSTC_WRAPPER" not in job
     assert "soldr cargo build --release --target x86_64-unknown-linux-gnu" in job
     assert "CARGO: cargo" not in job
 
@@ -210,7 +211,7 @@ def test_release_metadata_uses_soldr(monkeypatch: pytest.MonkeyPatch) -> None:
         return subprocess.CompletedProcess(cmd, 0, stdout='{"packages": []}')
 
     monkeypatch.setattr(release_checks.subprocess, "run", run)
-    assert release_checks.read_workspace_metadata() == {"packages": []}
+    assert release_checks.read_workspace_metadata() == []
     assert commands == [
         ["/managed/soldr", "cargo", "metadata", "--no-deps", "--format-version", "1"]
     ]

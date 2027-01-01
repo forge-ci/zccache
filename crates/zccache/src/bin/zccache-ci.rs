@@ -13,6 +13,15 @@
 //!   * Per-stage progress markers
 //!   * Orphan zccache-daemon reaper at startup
 
+#![cfg_attr(
+    test,
+    allow(
+        clippy::wildcard_enum_match_arm,
+        clippy::match_wildcard_for_single_variants,
+        reason = "a wildcard in a test panics on an unexpected variant, so it cannot hide one"
+    )
+)]
+
 use std::env;
 use std::fs;
 use std::path::Path;
@@ -115,7 +124,9 @@ fn activate_rustup_toolchain(root: &NormalizedPath) {
     let host_os = zccache::core::host::TargetTriple::for_host().os;
     if let Some(home) = match host_os {
         zccache::core::host::TargetOs::Windows => EnvKey::Userprofile.var().ok(),
-        _ => EnvKey::Home.var().ok(),
+        zccache::core::host::TargetOs::MacOs
+        | zccache::core::host::TargetOs::Linux
+        | zccache::core::host::TargetOs::Other => EnvKey::Home.var().ok(),
     } {
         candidates.push(NormalizedPath::new(&home).join(".cargo").join("bin"));
     }
@@ -124,7 +135,9 @@ fn activate_rustup_toolchain(root: &NormalizedPath) {
         if cargo_bin.is_dir() {
             let sep = match host_os {
                 zccache::core::host::TargetOs::Windows => ";",
-                _ => ":",
+                zccache::core::host::TargetOs::MacOs
+                | zccache::core::host::TargetOs::Linux
+                | zccache::core::host::TargetOs::Other => ":",
             };
             let current = EnvKey::Path.var().unwrap_or_default();
             EnvKey::Path.set_var(format!("{}{sep}{current}", cargo_bin.display()));

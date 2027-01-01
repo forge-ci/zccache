@@ -615,7 +615,9 @@ async fn send_download_command(
         Request::DownloadStatus => "status",
         Request::DownloadWait { .. } => "wait",
         Request::DownloadCancel => "cancel",
-        _ => "download",
+        Request::Ping | Request::Status | Request::Shutdown | Request::DownloadAttach { .. } => {
+            "download"
+        }
     };
     conn.send(&request)
         .await

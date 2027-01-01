@@ -6,9 +6,58 @@ from pathlib import Path
 import pytest
 
 from ci import benchmark_stats, perf_floor, perf_guard, perf_precision
+from ci.benchmark_records import Mode, TableRow
+from ci.perf_floor import CheckKey
 
-C_REF = perf_floor.REFERENCE_BARE_SECONDS[("c-inline", "Single-file, Cold", "bare")]
-RUST_REF = perf_floor.REFERENCE_BARE_SECONDS[("rust", "Check, Cold", "bare")]
+C_REF = perf_floor.REFERENCE_BARE_SECONDS[
+    CheckKey("c-inline", "Single-file, Cold", "bare")
+]
+RUST_REF = perf_floor.REFERENCE_BARE_SECONDS[CheckKey("rust", "Check, Cold", "bare")]
+
+
+def _warm_row(
+    benchmark: str,
+    label: str,
+    language: str,
+    scenario: str,
+    baseline_seconds: float,
+    hit_seconds: float,
+) -> TableRow:
+    """A parsed warm row whose bare and sccache runs took the same time."""
+    ratio = baseline_seconds / hit_seconds
+    return TableRow(
+        benchmark=benchmark,
+        benchmark_label=label,
+        language=language,
+        scenario=scenario,
+        mode=Mode.WARM,
+        bare_label="Bare",
+        bare_seconds=baseline_seconds,
+        sccache_seconds=baseline_seconds,
+        zccache_seconds=hit_seconds,
+        bare_cache_bytes=0,
+        sccache_cache_bytes=0,
+        zccache_cache_bytes=0,
+        cache_bytes_reported=False,
+        zccache_vs_sccache_ratio=ratio,
+        zccache_vs_bare_ratio=ratio,
+        vs_sccache_text="",
+        vs_bare_text="",
+    )
+
+
+def _metric_line(
+    benchmark: str, scenario: str, *, baseline_ns: int, zccache_ns: int
+) -> str:
+    record = {
+        "benchmark": benchmark,
+        "mode": "warm",
+        "scenario": scenario,
+        "zccache_duration_ns": zccache_ns,
+        "bare_duration_ns": baseline_ns,
+        "sccache_duration_ns": baseline_ns,
+    }
+    return "ZCCACHE_BENCH_METRIC_V1 " + json.dumps(record)
 
 
 def _c_log(bare: float, zccache: float) -> str:
@@ -34,7 +83,7 @@ def _c_cold_bare(
     (status,) = [
         s
         for s in report.statuses
-        if s.scenario == "Single-file, Cold" and s.baseline == "bare"
+        if s.scenario == "Single-file, Cold" and s.baseline is perf_guard.Baseline.BARE
     ]
     return report, status
 
@@ -120,7 +169,7 @@ def test_distribution_mode_holds_every_attempt_to_its_own_floor() -> None:
     (status,) = [
         s
         for s in report.statuses
-        if s.scenario == "Single-file, Cold" and s.baseline == "bare"
+        if s.scenario == "Single-file, Cold" and s.baseline is perf_guard.Baseline.BARE
     ]
 
     assert status.passed
@@ -132,8 +181,10 @@ def test_distribution_mode_holds_every_attempt_to_its_own_floor() -> None:
 
 def test_report_json_records_the_floor_each_sample_was_held_to() -> None:
     report, _ = _c_cold_bare(_c_log(1.3, 1.7))
-    payload = perf_guard.format_report_json(
-        report, 1.5, 1.5, ("c",), cold_bare_threshold=0.80
+    payload = json.loads(
+        perf_guard.format_report_json(
+            report, 1.5, 1.5, ("c",), cold_bare_threshold=0.80
+        )
     )
     (status,) = [
         s
@@ -168,37 +219,39 @@ def test_warm_ratio_floor_covers_every_row_perf_guard_evaluates() -> None:
     # ratcheted floor, or the release-profile headroom regresses silently
     # back to the pre-#1773 1.5x default for that row.
     expected_rows = {
-        ("c-inline", "Single-file, Warm", "bare"),
-        ("c-inline", "Single-file, Warm", "sccache"),
-        ("c-static-library-link", "Static archive, Warm", "bare"),
-        ("c-static-library-link", "Static archive, Warm", "sccache"),
-        ("cpp-driver-link", "Driver link, Warm", "bare"),
-        ("cpp-driver-link", "Driver link, Warm", "sccache"),
-        ("cpp-inline", "Multi-file, Warm", "bare"),
-        ("cpp-inline", "Multi-file, Warm", "sccache"),
-        ("cpp-inline", "Single-file, Warm", "bare"),
-        ("cpp-inline", "Single-file, Warm", "sccache"),
-        ("cpp-response-file", "Multi-file RSP, Warm", "bare"),
-        ("cpp-response-file", "Multi-file RSP, Warm", "sccache"),
-        ("cpp-response-file", "Single-file RSP, Warm", "bare"),
-        ("cpp-response-file", "Single-file RSP, Warm", "sccache"),
-        ("cpp-sibling-remap", "Sibling-workspace no __FILE__, Warm", "bare"),
-        ("cpp-sibling-remap", "Sibling-workspace no __FILE__, Warm", "sccache"),
-        ("cpp-sibling-remap", "Sibling-workspace with __FILE__, Warm", "bare"),
-        ("cpp-sibling-remap", "Sibling-workspace with __FILE__, Warm", "sccache"),
-        ("rust", "Build, Warm", "bare"),
-        ("rust", "Build, Warm", "sccache"),
-        ("rust", "Check, Warm", "bare"),
-        ("rust", "Check, Warm", "sccache"),
-        ("rust-sibling-remap", "Sibling-workspace, Warm", "bare"),
-        ("rust-sibling-remap", "Sibling-workspace, Warm", "sccache"),
-        ("rust-workspace-link", "Workspace staticlib link, Warm", "bare"),
-        ("rust-workspace-link", "Workspace staticlib link, Warm", "sccache"),
+        CheckKey("c-inline", "Single-file, Warm", "bare"),
+        CheckKey("c-inline", "Single-file, Warm", "sccache"),
+        CheckKey("c-static-library-link", "Static archive, Warm", "bare"),
+        CheckKey("c-static-library-link", "Static archive, Warm", "sccache"),
+        CheckKey("cpp-driver-link", "Driver link, Warm", "bare"),
+        CheckKey("cpp-driver-link", "Driver link, Warm", "sccache"),
+        CheckKey("cpp-inline", "Multi-file, Warm", "bare"),
+        CheckKey("cpp-inline", "Multi-file, Warm", "sccache"),
+        CheckKey("cpp-inline", "Single-file, Warm", "bare"),
+        CheckKey("cpp-inline", "Single-file, Warm", "sccache"),
+        CheckKey("cpp-response-file", "Multi-file RSP, Warm", "bare"),
+        CheckKey("cpp-response-file", "Multi-file RSP, Warm", "sccache"),
+        CheckKey("cpp-response-file", "Single-file RSP, Warm", "bare"),
+        CheckKey("cpp-response-file", "Single-file RSP, Warm", "sccache"),
+        CheckKey("cpp-sibling-remap", "Sibling-workspace no __FILE__, Warm", "bare"),
+        CheckKey("cpp-sibling-remap", "Sibling-workspace no __FILE__, Warm", "sccache"),
+        CheckKey("cpp-sibling-remap", "Sibling-workspace with __FILE__, Warm", "bare"),
+        CheckKey(
+            "cpp-sibling-remap", "Sibling-workspace with __FILE__, Warm", "sccache"
+        ),
+        CheckKey("rust", "Build, Warm", "bare"),
+        CheckKey("rust", "Build, Warm", "sccache"),
+        CheckKey("rust", "Check, Warm", "bare"),
+        CheckKey("rust", "Check, Warm", "sccache"),
+        CheckKey("rust-sibling-remap", "Sibling-workspace, Warm", "bare"),
+        CheckKey("rust-sibling-remap", "Sibling-workspace, Warm", "sccache"),
+        CheckKey("rust-workspace-link", "Workspace staticlib link, Warm", "bare"),
+        CheckKey("rust-workspace-link", "Workspace staticlib link, Warm", "sccache"),
     }
     # #1807: sub-millisecond rows are gated on an absolute hit budget instead.
     budget_rows = {
-        (benchmark, scenario, baseline)
-        for benchmark, scenario in perf_floor.WARM_HIT_BUDGET_SECONDS
+        CheckKey(row.benchmark, row.scenario, baseline)
+        for row in perf_floor.WARM_HIT_BUDGET_SECONDS
         for baseline in ("bare", "sccache")
     }
     assert set(perf_floor.WARM_RATIO_FLOORS) | budget_rows == expected_rows
@@ -225,19 +278,14 @@ def test_dev_profile_level_warm_ratio_now_fails_the_ratchet() -> None:
 def test_cpp_batched_warm_budget_is_independent_of_compiler_speed(
     baseline_seconds: float, hit_seconds: float, expected: bool
 ) -> None:
-    row = {
-        "benchmark": "cpp-inline",
-        "benchmark_label": "C++ inline args",
-        "language": "c++",
-        "mode": "warm",
-        "scenario": "Multi-file, Warm",
-        "bare_label": "Bare clang",
-        "bare_seconds": baseline_seconds,
-        "sccache_seconds": baseline_seconds,
-        "zccache_seconds": hit_seconds,
-        "zccache_vs_bare_ratio": baseline_seconds / hit_seconds,
-        "zccache_vs_sccache_ratio": baseline_seconds / hit_seconds,
-    }
+    row = _warm_row(
+        "cpp-inline",
+        "C++ inline args",
+        "c++",
+        "Multi-file, Warm",
+        baseline_seconds,
+        hit_seconds,
+    )
     report = perf_guard.evaluate_attempts(
         [[row]],
         languages=("c++",),
@@ -249,26 +297,22 @@ def test_cpp_batched_warm_budget_is_independent_of_compiler_speed(
 
 
 def test_cpp_batched_warm_uses_nanosecond_record_at_budget_boundary() -> None:
-    row = {
-        "benchmark": "cpp-inline",
-        "mode": "warm",
-        "scenario": "Multi-file, Warm",
-        "zccache_seconds": 0.018,
-        "bare_seconds": 5.0,
-        "sccache_seconds": 5.0,
-    }
-    record = dict(
-        row,
-        zccache_duration_ns=18_500_001,
-        bare_duration_ns=5_000_000_000,
-        sccache_duration_ns=5_000_000_000,
+    row = _warm_row(
+        "cpp-inline", "C++ inline args", "c++", "Multi-file, Warm", 5.0, 0.018
     )
     (precise,) = perf_precision.apply_metric_precision(
-        [row], "ZCCACHE_BENCH_METRIC_V1 " + json.dumps(record)
+        [row],
+        _metric_line(
+            "cpp-inline",
+            "Multi-file, Warm",
+            baseline_ns=5_000_000_000,
+            zccache_ns=18_500_001,
+        ),
     )
     budget = perf_floor.warm_hit_budget_seconds("cpp-inline", "Multi-file, Warm")
     assert budget is not None
-    assert precise["zccache_seconds"] > budget
+    assert precise.zccache_seconds is not None
+    assert precise.zccache_seconds > budget
 
 
 def test_cpp_batched_warm_budget_matches_retained_attempts() -> None:
@@ -301,19 +345,14 @@ def test_cpp_batched_warm_budget_matches_retained_attempts() -> None:
 def test_rust_workspace_link_warm_budget_is_independent_of_compiler_speed(
     baseline_seconds: float, hit_seconds: float, expected: bool
 ) -> None:
-    row = {
-        "benchmark": "rust-workspace-link",
-        "benchmark_label": "Rust workspace link",
-        "language": "rust",
-        "mode": "warm",
-        "scenario": "Workspace staticlib link, Warm",
-        "bare_label": "Bare rustc",
-        "bare_seconds": baseline_seconds,
-        "sccache_seconds": baseline_seconds,
-        "zccache_seconds": hit_seconds,
-        "zccache_vs_bare_ratio": baseline_seconds / hit_seconds,
-        "zccache_vs_sccache_ratio": baseline_seconds / hit_seconds,
-    }
+    row = _warm_row(
+        "rust-workspace-link",
+        "Rust workspace link",
+        "rust",
+        "Workspace staticlib link, Warm",
+        baseline_seconds,
+        hit_seconds,
+    )
     report = perf_guard.evaluate_attempts(
         [[row]],
         languages=("rust",),
@@ -325,28 +364,29 @@ def test_rust_workspace_link_warm_budget_is_independent_of_compiler_speed(
 
 
 def test_rust_workspace_link_warm_uses_nanosecond_record_at_budget_boundary() -> None:
-    row = {
-        "benchmark": "rust-workspace-link",
-        "mode": "warm",
-        "scenario": "Workspace staticlib link, Warm",
-        "zccache_seconds": 0.014,
-        "bare_seconds": 0.040,
-        "sccache_seconds": 0.045,
-    }
-    record = dict(
-        row,
-        zccache_duration_ns=14_900_001,
-        bare_duration_ns=40_000_000,
-        sccache_duration_ns=45_000_000,
+    row = _warm_row(
+        "rust-workspace-link",
+        "Rust workspace link",
+        "rust",
+        "Workspace staticlib link, Warm",
+        0.040,
+        0.014,
     )
     (precise,) = perf_precision.apply_metric_precision(
-        [row], "ZCCACHE_BENCH_METRIC_V1 " + json.dumps(record)
+        [row],
+        _metric_line(
+            "rust-workspace-link",
+            "Workspace staticlib link, Warm",
+            baseline_ns=40_000_000,
+            zccache_ns=14_900_001,
+        ),
     )
     budget = perf_floor.warm_hit_budget_seconds(
         "rust-workspace-link", "Workspace staticlib link, Warm"
     )
     assert budget is not None
-    assert precise["zccache_seconds"] > budget
+    assert precise.zccache_seconds is not None
+    assert precise.zccache_seconds > budget
 
 
 def test_rust_workspace_link_warm_budget_matches_retained_attempts() -> None:

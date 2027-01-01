@@ -2,6 +2,7 @@
 
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -105,8 +106,11 @@ def test_main_exits_zero_and_reports_free_space_on_timeout_and_failure(
     monkeypatch.setenv("GITHUB_WORKSPACE", str(tmp_path))
     monkeypatch.setattr(reclaim_mod, "UNUSED_SDK_DIRS", dirs)
     monkeypatch.setattr(reclaim_mod, "DELETE_COMMAND", FAKE_COMMAND)
-    monkeypatch.setattr(reclaim_mod, "DIR_TIMEOUT_S", 0.2)
-    monkeypatch.setattr(reclaim_mod, "TOTAL_BUDGET_S", GENEROUS_S)
+    monkeypatch.setattr(
+        reclaim_mod,
+        "TIMEOUTS",
+        replace(reclaim_mod.TIMEOUTS, dir_timeout_s=0.2, total_budget_s=GENEROUS_S),
+    )
 
     assert reclaim_mod.main() == 0
 

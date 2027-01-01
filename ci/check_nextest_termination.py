@@ -18,6 +18,7 @@ import sys
 import tempfile
 import time
 import tomllib
+from dataclasses import dataclass
 from pathlib import Path
 
 if not __package__:
@@ -27,9 +28,16 @@ from ci import typed_env as _env
 from ci.env_keys import EnvKey
 
 ROOT = Path(__file__).resolve().parent.parent
-HANG_TIMEOUT_S = 300
-LIST_TIMEOUT_S = 300
-DESCENDANT_GRACE_S = 30
+
+
+@dataclass(frozen=True)
+class NextestTimeouts:
+    hang_timeout_s: int = 300
+    list_timeout_s: int = 300
+    descendant_grace_s: int = 30
+
+
+TIMEOUTS = NextestTimeouts()
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
@@ -69,7 +77,7 @@ def hang_failures(output: str, returncode: int, pids: dict[str, int]) -> list[st
     for name in ("raw", "owned"):
         if name not in pids:
             failures.append(f"the planted test recorded no {name} descendant pid")
-    deadline = time.monotonic() + DESCENDANT_GRACE_S
+    deadline = time.monotonic() + TIMEOUTS.descendant_grace_s
     while any(pid_alive(pid) for pid in pids.values()) and time.monotonic() < deadline:
         time.sleep(0.1)
     failures += [
@@ -101,7 +109,7 @@ def check_hang(features: str) -> list[str]:
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=HANG_TIMEOUT_S,
+            timeout=TIMEOUTS.hang_timeout_s,
             check=False,
         )
         print(result.stdout)
@@ -128,7 +136,7 @@ def check_filters(features: str) -> list[str]:
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=LIST_TIMEOUT_S,
+            timeout=TIMEOUTS.list_timeout_s,
             check=False,
         )
         if result.returncode != 0:

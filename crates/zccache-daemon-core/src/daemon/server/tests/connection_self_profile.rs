@@ -7,6 +7,7 @@ use super::super::connection::{
     append_unknown_miss_warning, compile_miss_reason, derive_approx_spans, redacted_args_preview,
 };
 use super::super::*;
+use crate::daemon::compile_journal::JournalOutcome;
 
 fn test_journal_ctx(compiler: &str, args: &[&str]) -> JournalContext {
     JournalContext {
@@ -20,7 +21,7 @@ fn test_journal_ctx(compiler: &str, args: &[&str]) -> JournalContext {
 
 fn compile_miss_reason_with_tmp_root(
     ctx: &JournalContext,
-    outcome: &str,
+    outcome: JournalOutcome,
     default_reason: Option<&'static str>,
     latency_ns: u128,
 ) -> Option<&'static str> {
@@ -32,7 +33,12 @@ fn compile_miss_reason_with_tmp_root(
 fn parse_time_non_cacheable_miss_is_attributed() {
     let ctx = test_journal_ctx("rustc", &["--version"]);
     assert_eq!(
-        compile_miss_reason_with_tmp_root(&ctx, "miss", Some(miss_reason::UNKNOWN), 0),
+        compile_miss_reason_with_tmp_root(
+            &ctx,
+            JournalOutcome::Miss,
+            Some(miss_reason::UNKNOWN),
+            0
+        ),
         Some(miss_reason::UNCACHEABLE_INPUT)
     );
 }
@@ -51,7 +57,13 @@ fn cacheable_miss_keeps_default_reason() {
         ],
     );
     assert_eq!(
-        compile_miss_reason(&ctx, "miss", Some(miss_reason::UNKNOWN), 42, cache.path(),),
+        compile_miss_reason(
+            &ctx,
+            JournalOutcome::Miss,
+            Some(miss_reason::UNKNOWN),
+            42,
+            cache.path(),
+        ),
         Some(miss_reason::UNKNOWN)
     );
     let lifecycle = std::fs::read_to_string(
@@ -108,8 +120,12 @@ fn cacheable_miss_keeps_default_reason() {
 #[test]
 fn classified_miss_does_not_request_unknown_warning() {
     let ctx = test_journal_ctx("rustc", &["--crate-name", "demo", "src/lib.rs"]);
-    let reason =
-        compile_miss_reason_with_tmp_root(&ctx, "miss", Some(miss_reason::CONTEXT_NOT_FOUND), 1);
+    let reason = compile_miss_reason_with_tmp_root(
+        &ctx,
+        JournalOutcome::Miss,
+        Some(miss_reason::CONTEXT_NOT_FOUND),
+        1,
+    );
     let mut response = Response::CompileResult {
         exit_code: 0,
         stdout: Arc::new(Vec::new()),
@@ -148,13 +164,17 @@ fn hit_outcome_never_carries_a_leaked_miss_reason() {
         miss_reason::INPUT_FINGERPRINT_MISMATCH,
     ] {
         assert_eq!(
-            compile_miss_reason_with_tmp_root(&ctx, "hit", Some(leaked), 0),
+            compile_miss_reason_with_tmp_root(&ctx, JournalOutcome::Hit, Some(leaked), 0),
             None,
             "a hit outcome must never surface a leaked miss_reason ({leaked})"
         );
     }
     // Same invariant for the other non-miss outcomes.
-    for outcome in ["link_hit", "error", "cached_error"] {
+    for outcome in [
+        JournalOutcome::LinkHit,
+        JournalOutcome::Error,
+        JournalOutcome::CachedError,
+    ] {
         assert_eq!(
             compile_miss_reason_with_tmp_root(
                 &ctx,
@@ -163,7 +183,7 @@ fn hit_outcome_never_carries_a_leaked_miss_reason() {
                 0
             ),
             None,
-            "outcome {outcome} must never surface a leaked miss_reason"
+            "outcome {outcome:?} must never surface a leaked miss_reason"
         );
     }
 }
@@ -197,7 +217,12 @@ fn rsp_cacheable_miss_keeps_default_reason() {
     let mut ctx = test_journal_ctx("/usr/bin/g++", &[arg.as_str()]);
     ctx.cwd = dir.path().to_string_lossy().into_owned();
     assert_eq!(
-        compile_miss_reason_with_tmp_root(&ctx, "miss", Some(miss_reason::UNKNOWN), 0),
+        compile_miss_reason_with_tmp_root(
+            &ctx,
+            JournalOutcome::Miss,
+            Some(miss_reason::UNKNOWN),
+            0
+        ),
         Some(miss_reason::UNKNOWN),
         "a cacheable compile behind @rsp must not be stamped uncacheable_input"
     );
@@ -214,7 +239,12 @@ fn rsp_preprocess_only_miss_is_attributed_uncacheable() {
     let mut ctx = test_journal_ctx("/usr/bin/g++", &[arg.as_str()]);
     ctx.cwd = dir.path().to_string_lossy().into_owned();
     assert_eq!(
-        compile_miss_reason_with_tmp_root(&ctx, "miss", Some(miss_reason::UNKNOWN), 0),
+        compile_miss_reason_with_tmp_root(
+            &ctx,
+            JournalOutcome::Miss,
+            Some(miss_reason::UNKNOWN),
+            0
+        ),
         Some(miss_reason::UNCACHEABLE_INPUT)
     );
 }
@@ -226,7 +256,12 @@ fn rsp_preprocess_only_miss_is_attributed_uncacheable() {
 fn rsp_missing_at_journal_time_keeps_default_reason() {
     let ctx = test_journal_ctx("/usr/bin/g++", &["@/nonexistent/gone.rsp"]);
     assert_eq!(
-        compile_miss_reason_with_tmp_root(&ctx, "miss", Some(miss_reason::UNKNOWN), 0),
+        compile_miss_reason_with_tmp_root(
+            &ctx,
+            JournalOutcome::Miss,
+            Some(miss_reason::UNKNOWN),
+            0
+        ),
         Some(miss_reason::UNKNOWN)
     );
 }
@@ -237,6 +272,7 @@ fn rsp_missing_at_journal_time_keeps_default_reason() {
 #[cfg(unix)]
 #[tokio::test]
 async fn deleted_non_cacheable_response_file_keeps_parse_time_reason() {
+    use crate::core::config::{EnvKey, CACHE_TEST_BINS_ENV};
     use std::os::unix::fs::PermissionsExt;
 
     crate::test_support::test_timeout(async {
@@ -252,7 +288,7 @@ async fn deleted_non_cacheable_response_file_keeps_parse_time_reason() {
         // the real invocation moves its caller-owned response file aside.
         std::fs::write(
             &compiler,
-            "#!/bin/sh\ncase \"$1\" in\n  -vV|--version) exit 0 ;;\nesac\n/bin/mv -- \"${1#@}\" \"${1#@}.moved\"\nexit 0\n",
+            "#!/bin/sh\ncase \"$1\" in\n  -vV|--version) exit 0 ;;\nesac\nexec mv -- \"${1#@}\" \"${1#@}.moved\"\n",
         )
         .unwrap();
         std::fs::set_permissions(&compiler, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -286,7 +322,12 @@ async fn deleted_non_cacheable_response_file_keeps_parse_time_reason() {
                 args: vec![format!("@{}", rsp.display())],
                 cwd: temp.path().into(),
                 compiler: compiler.into(),
-                env: None,
+                // The queue caches test harnesses. This fixture specifically
+                // needs a passthrough, independent of the daemon's default.
+                env: Some(vec![
+                    (CACHE_TEST_BINS_ENV.into(), "0".into()),
+                    (EnvKey::Path.name().into(), EnvKey::Path.var().unwrap()),
+                ]),
                 stdin: Vec::new(),
             })
             .await
@@ -340,7 +381,7 @@ async fn deleted_non_cacheable_response_file_keeps_parse_time_reason() {
 
 #[test]
 fn hit_split_has_non_zero_hash_lookup_decompress() {
-    let s = derive_approx_spans("hit", 999).unwrap();
+    let s = derive_approx_spans(JournalOutcome::Hit, 999).unwrap();
     assert_ne!(s.hash_inputs_ns, 0);
     assert_ne!(s.lookup_ns, 0);
     assert_ne!(s.decompress_ns, 0);
@@ -350,7 +391,7 @@ fn hit_split_has_non_zero_hash_lookup_decompress() {
 
 #[test]
 fn miss_split_has_non_zero_hash_lookup_store() {
-    let s = derive_approx_spans("miss", 999).unwrap();
+    let s = derive_approx_spans(JournalOutcome::Miss, 999).unwrap();
     assert_ne!(s.hash_inputs_ns, 0);
     assert_ne!(s.lookup_ns, 0);
     assert_ne!(s.store_ns, 0);
@@ -360,11 +401,11 @@ fn miss_split_has_non_zero_hash_lookup_store() {
 
 #[test]
 fn link_outcomes_partition_too() {
-    assert!(derive_approx_spans("link_hit", 100).is_some());
-    assert!(derive_approx_spans("link_miss", 100).is_some());
+    assert!(derive_approx_spans(JournalOutcome::LinkHit, 100).is_some());
+    assert!(derive_approx_spans(JournalOutcome::LinkMiss, 100).is_some());
 }
 
 #[test]
 fn error_outcome_returns_none() {
-    assert!(derive_approx_spans("error", 100).is_none());
+    assert!(derive_approx_spans(JournalOutcome::Error, 100).is_none());
 }

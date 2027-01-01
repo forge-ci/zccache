@@ -63,14 +63,14 @@ def test_write_tarball_preserves_full_version_and_target(tmp_path: Path) -> None
     for name in package_release.INCLUDE:
         _write_fake_binary(input_dir / name)
 
-    stage_dir, archive_base = package_release.stage_tree(
+    stage_dir = package_release.stage_tree(
         version="1.3.10",
         target="x86_64-unknown-linux-musl",
         binary_ext="",
         input_dir=input_dir,
         output_dir=output_dir,
     )
-    archive = package_release.write_tarball(stage_dir, archive_base)
+    archive = package_release.write_tarball(stage_dir)
 
     assert archive.name == "zccache-v1.3.10-x86_64-unknown-linux-musl.tar.gz"
 
@@ -90,14 +90,14 @@ def test_write_zip_preserves_full_version_and_target(tmp_path: Path) -> None:
     for name in package_release.INCLUDE:
         _write_fake_binary(input_dir / f"{name}.exe")
 
-    stage_dir, archive_base = package_release.stage_tree(
+    stage_dir = package_release.stage_tree(
         version="1.3.10",
         target="x86_64-pc-windows-msvc",
         binary_ext=".exe",
         input_dir=input_dir,
         output_dir=output_dir,
     )
-    archive = package_release.write_zip(stage_dir, archive_base)
+    archive = package_release.write_zip(stage_dir)
 
     assert archive.name == "zccache-v1.3.10-x86_64-pc-windows-msvc.zip"
 
@@ -122,8 +122,8 @@ def test_stage_debug_tree_packages_dwp_files(tmp_path: Path) -> None:
         output_dir=output_dir,
     )
     assert result is not None
-    debug_stage_dir, debug_archive_base = result
-    archive = package_release.write_tarball(debug_stage_dir, debug_archive_base)
+    debug_stage_dir = result
+    archive = package_release.write_tarball(debug_stage_dir)
 
     assert archive.name == "zccache-v1.3.10-x86_64-unknown-linux-gnu-debug.tar.gz"
     with tarfile.open(archive, "r:gz") as tf:
@@ -151,8 +151,8 @@ def test_stage_debug_tree_handles_dsym_directories(tmp_path: Path) -> None:
         output_dir=output_dir,
     )
     assert result is not None
-    debug_stage_dir, debug_archive_base = result
-    archive = package_release.write_tarball(debug_stage_dir, debug_archive_base)
+    debug_stage_dir = result
+    archive = package_release.write_tarball(debug_stage_dir)
 
     with tarfile.open(archive, "r:gz") as tf:
         members = {member.name for member in tf.getmembers()}
@@ -181,12 +181,9 @@ def test_build_target_selects_native_or_cross_release_cache_policy() -> None:
     action = _repo_text(".github/actions/build-target/action.yml")
     compact_action = " ".join(action.replace("\\\n", "").split())
 
-    assert "cargo_build=(soldr --no-cache cargo build)" in action
-    assert 'cargo_build=(rustup run "$RELEASE_RUST_TOOLCHAIN" cargo build)' in action
-    assert "Native distribution builds keep the historical no-cache path" in action
-    assert (
-        "cross lanes deliberately use the current-worktree bootstrap zccache" in action
-    )
+    assert "cargo_build=(soldr cargo build)" in action
+    assert "--no-cache" not in action
+    assert "rustup run" not in action
     assert (
         '"${cargo_build[@]}" --release --target ${{ inputs.target }} -p zccache --features zccache-bin,fingerprint-bin --bin zccache --bin zccache-fp'
         in compact_action
@@ -203,12 +200,11 @@ def test_release_workflow_uses_bootstrap_zccache_for_cross_builds() -> None:
     action = _repo_text(".github/actions/build-target/action.yml")
 
     assert "bootstrap-zccache:" in release_workflow
-    assert 'RUSTC_WRAPPER: ""' in release_workflow
-    assert "unset RUSTC_WRAPPER RUSTC_WORKSPACE_WRAPPER" in release_workflow
+    assert "RUSTC_WRAPPER:" not in release_workflow
+    assert "unset RUSTC_WRAPPER" not in release_workflow
     assert "name: bootstrap-zccache" in release_workflow
     assert "needs: [preflight, bootstrap-zccache, cache-pre-prune]" in release_workflow
     assert "SOLDR_RUSTC_WRAPPER=" in release_workflow
-    assert 'use_soldr: "true"' in release_workflow
     assert "fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-24.04'" in release_workflow
 
     # `runs-on: ${{ matrix.os }}` belongs to the wheel smoke jobs alone: those
@@ -233,8 +229,7 @@ def test_release_workflow_uses_bootstrap_zccache_for_cross_builds() -> None:
     assert matrix_os_jobs == {"test-wheels", "test-wheels-ungated"}, (
         f"only the wheel smoke jobs may run on a per-target matrix runner; got {sorted(matrix_os_jobs)}"
     )
-    assert "if: inputs.use_soldr == 'true'" in action
-    assert "Use setup-soldr for setup and caching" in action
+    assert "inputs.use_soldr" not in action
 
 
 def test_release_tests_exec_cached_in_every_native_wheel_family() -> None:
@@ -264,7 +259,10 @@ def test_release_tests_exec_cached_in_every_native_wheel_family() -> None:
         "needs: [preflight, publish-release, build-wheels, test-wheels, build-sdist]"
         in workflow
     )
-    assert "needs.test-wheels.result == 'success'" in workflow
+    assert (
+        "fromJSON(needs.publish-pypi-gate.outputs.plan || '{}').allow_publish_pypi"
+        in workflow
+    )
 
 
 def test_cross_builds_go_through_the_blessed_soldr_surface() -> None:
@@ -305,10 +303,7 @@ def test_cross_builds_go_through_the_blessed_soldr_surface() -> None:
     assert "forge-ci/setup-soldr@" in action
     assert "cross-targets: ${{ inputs.cross_compile == 'true'" in action
 
-    # Builds go through the blessed surface, still one rustc child at a time.
-    assert action.count("cargo_build=(soldr build --jobs 1 -j 1)") == 2
-    assert "cargo_build=(soldr build)" not in action
-    assert "cargo_build=(soldr build --jobs 2)" not in action
+    assert action.count("cargo_build=(soldr build)") == 2
 
     assert "verify-compile-cache:" in action
     assert "Bootstrap zccache is not first on PATH" in action
@@ -383,8 +378,19 @@ def test_release_workflow_dry_run_builds_without_publishing() -> None:
 
     assert "dry-run:" in workflow
     assert "type: boolean" in workflow
-    assert "if: inputs['dry-run'] != true" in workflow
-    assert workflow.count("inputs['dry-run'] != true") >= 3
+    assert "--dry-run \"${{ inputs['dry-run'] }}\"" in workflow
+    assert (
+        "fromJSON(needs.pre-publish-gate.outputs.plan || '{}').should_publish_github_release"
+        in workflow
+    )
+    assert (
+        "fromJSON(needs.publish-pypi-gate.outputs.plan || '{}').allow_publish_pypi"
+        in workflow
+    )
+    assert (
+        "fromJSON(needs.publish-crates-gate.outputs.plan || '{}').allow_publish_crates"
+        in workflow
+    )
 
 
 def test_build_target_forces_msvc_host_toolchain_for_windows() -> None:
@@ -401,7 +407,7 @@ def test_build_target_wrapper_smoke_routes_compiler_through_soldr() -> None:
     action = _repo_text(".github/actions/build-target/action.yml")
 
     assert 'rustc_bin="$smoke_root/rustc"' in action
-    assert 'exec env ZCCACHE_DISABLE=1 soldr rustc "$@"' in action
+    assert 'exec soldr rustc "$@"' in action
     assert 'chmod +x "$rustc_bin"' in action
     assert (
         'probe="$(staging/zccache${{ inputs.binary_ext }} "$rustc_bin" -vV)"' in action
@@ -421,7 +427,7 @@ def test_build_target_exposes_cross_cache_controls() -> None:
     action = _repo_text(".github/actions/build-target/action.yml")
 
     assert "prebuild_deps:" in action
-    assert "use_soldr:" in action
+    assert "use_soldr:" not in action
     assert "clear_target_after_setup:" in action
     assert "require_debug_sidecars:" in action
     assert "prebuild-deps: ${{ inputs.prebuild_deps }}" in action

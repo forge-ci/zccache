@@ -22,11 +22,13 @@ def write_captured_baseline(
         (capture / artifact).write_text("captured\n", encoding="utf-8")
     compiler_prefix = "rustc "
     (capture / "README.md").write_text(
-        "Status: captured\n"
-        "Captured at: captured-at\n"
-        "Host: captured-host\n"
-        f"Revision: {evidence_revision}\n"
-        f"Toolchain: {compiler_prefix}{evidence_toolchain}\n",
+        (
+            "Status: captured\n"
+            "Captured at: captured-at\n"
+            "Host: captured-host\n"
+            f"Revision: {evidence_revision}\n"
+            f"Toolchain: {compiler_prefix}{evidence_toolchain}\n"
+        ),
         encoding="utf-8",
     )
     inventory = root / "docs/architecture/kernal-api-migration.toml"
@@ -280,8 +282,10 @@ dependencies = [
     errors = check_kernal_api_baseline.forbidden_direct_dependencies(tmp_path)
 
     assert errors == [
-        "forbidden direct dependency: Cargo.lock: member -> running-process "
-        "(reach it only through kernal-api, #1518)"
+        (
+            "forbidden direct dependency: Cargo.lock: member -> running-process "
+            "(reach it only through kernal-api, #1518)"
+        )
     ]
 
 

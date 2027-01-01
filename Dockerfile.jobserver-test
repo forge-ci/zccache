@@ -27,30 +27,33 @@ ARG RUST_VERSION=1.100.1
 
 # ─── Stage 1: build zccache ─────────────────────────────────────────────
 FROM rust:${RUST_VERSION}-bookworm AS builder
+COPY --from=ghcr.io/astral-sh/uv:0.12.3@sha256:2d890623d310b57771ce840f0da5eed5fc6d657da05ffaa45d82797b53fa3abc /uv /usr/local/bin/uv
+ENV UV_TOOL_BIN_DIR=/usr/local/bin
+RUN uv tool install --no-build soldr && soldr --version
 
 WORKDIR /work
 
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY crates ./crates
-COPY vendor ./vendor
+COPY .cargo/config.toml .cargo/config.toml
 COPY dylints ./dylints
 
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/work/target \
-    cargo build --release -p zccache --bin zccache --bin zccache-daemon \
+    soldr cargo build --release --locked -p zccache --features zccache-bin,daemon-bin --bin zccache --bin zccache-daemon \
  && mkdir -p /out \
  && cp target/release/zccache target/release/zccache-daemon /out/
 
 # ─── Stage 2: drive the jobserver gating test ────────────────────────────
-FROM rust:${RUST_VERSION}-bookworm AS tester
+FROM builder AS tester
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
         ca-certificates jq python3 procps \
  && rm -rf /var/lib/apt/lists/*
 
-COPY --from=builder /out/zccache /out/zccache-daemon /usr/local/bin/
+RUN cp /out/zccache /out/zccache-daemon /usr/local/bin/
 
 ENV ZCCACHE_CACHE_DIR=/zccache-cache
 ENV ZCCACHE_ENDPOINT=/tmp/zccache-jobserver-test.sock
@@ -60,11 +63,16 @@ ENV ZCCACHE_MAX_PARALLEL_COMPILES=1
 WORKDIR /work
 
 # The test script. Embedded for `docker build` self-containment.
-RUN <<'SCRIPT' bash -eu
+# Run from a file so compiler wrappers cannot consume the remaining assertions on stdin.
+RUN <<'SCRIPT'
+#!/bin/bash -eu
 set -o pipefail
 
 echo "=== zccache version under test ==="
 zccache --version
+
+compiler="$(soldr rustc --print sysroot)/bin/rustc"
+test -x "$compiler"
 
 echo "=== generating 60 trivial Rust source files ==="
 mkdir -p src
@@ -118,9 +126,9 @@ done
 # ${ZCCACHE_CACHE_DIR}/v<version>/logs/daemon-lifecycle.log; version
 # changes between releases so we discover it rather than hardcode.
 sleep 1
-DAEMON_LOG=$(find "${ZCCACHE_CACHE_DIR}" -type f -name 'daemon-lifecycle.log' 2>/dev/null | head -1 || true)
+DAEMON_LOG=$(find "${ZCCACHE_CACHE_DIR}" -type f -name 'daemon-lifecycle*.log' 2>/dev/null | head -1 || true)
 if [ -z "${DAEMON_LOG}" ] || [ ! -f "${DAEMON_LOG}" ]; then
-    echo "FAIL: could not locate daemon-lifecycle.log under ${ZCCACHE_CACHE_DIR}"
+    echo "FAIL: could not locate daemon-lifecycle*.log under ${ZCCACHE_CACHE_DIR}"
     ls -laR "${ZCCACHE_CACHE_DIR}" 2>&1 || true
     kill ${DAEMON_PID} 2>/dev/null || true
     exit 1
@@ -143,13 +151,8 @@ echo "timestamp_ms,rustc_count" > "${SAMPLES}"
 (
     START_NS=$(date +%s%N)
     while true; do
-        # `pgrep -f` matches against the full command line so we catch
-        # all rustc invocations regardless of where the binary resolves.
-        count=$(pgrep -fc 'rustc' 2>/dev/null || echo 0)
-        # Subtract 1 for the pgrep process itself if it would self-match,
-        # but with -f matching on 'rustc' as a substring, pgrep's argv
-        # contains 'rustc' so it would self-count. Strip it:
-        actual=$(pgrep -fa 'rustc' 2>/dev/null | grep -v pgrep | wc -l)
+        # Count compiler processes only. Wrapper and sampler argv also mention rustc.
+        actual=$(pgrep -xc rustc || test "$?" -eq 1)
         now_ns=$(date +%s%N)
         elapsed_ms=$(( (now_ns - START_NS) / 1000000 ))
         echo "${elapsed_ms},${actual}" >> "${SAMPLES}"
@@ -164,13 +167,13 @@ mkdir -p out
 COMPILE_PIDS=()
 for i in $(seq 1 60); do
     (
-        zccache rustc \
+        zccache "$compiler" \
             --crate-name "source_${i}" \
             --crate-type lib \
             --edition 2021 \
             -o "out/libsource_${i}.rlib" \
             "src/source_${i}.rs" \
-        || echo "compile ${i} failed with exit $?" >> /tmp/compile-errors.log
+        || { echo "compile ${i} failed with exit $?" >> /tmp/compile-errors.log; exit 1; }
     ) &
     COMPILE_PIDS+=($!)
 done

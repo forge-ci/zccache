@@ -22,7 +22,6 @@
     clippy::unwrap_in_result
 )]
 
-use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 use zccache_core::config::CommandEnvExt as _;
@@ -51,7 +50,12 @@ fn daemon_with_unwritable_lock_file_exits_instead_of_serving() {
 
     // The ownership record this daemon must never clobber or remove: a
     // directory where the endpoint-scoped lock file is expected.
-    let lock_path = lock_file_path_for_cache_dir(&cache_dir, TEST_DAEMON_NAMESPACE, &endpoint);
+    let root =
+        zccache::core::config::effective_cache_root_from_top_level(&cache_dir.as_path().into());
+    let lock_path = root.as_path().join(zccache::ipc::lock_file_name_for(
+        Some(TEST_DAEMON_NAMESPACE),
+        &endpoint,
+    ));
     std::fs::create_dir_all(&lock_path).expect("occupy lock path with a directory");
     assert!(
         lock_path.is_dir(),
@@ -120,52 +124,4 @@ fn daemon_with_unwritable_lock_file_exits_instead_of_serving() {
         lock_path.display(),
         captured.trim(),
     );
-}
-
-/// Resolve the ownership lockfile path the daemon would write for
-/// `cache_dir` / `namespace`.
-///
-/// `fn`-private to `daemon_spawn_lockfile_budget_test`, so this module keeps its
-/// own copy: `zccache::ipc::lock_file_path_for()` derives the path from the
-/// process-global environment rather than taking its cache root as an
-/// argument. The env swap is held under the binary-wide
-/// [`crate::LOCKFILE_ENV_LOCK`] for its duration.
-///
-/// The endpoint is part of the path (#1904): the daemon this test spawns on a
-/// unique endpoint writes its ownership record under *that* endpoint's scope
-/// tag, so blocking only the default endpoint's historical name would let the
-/// daemon write a different file and serve — exactly what
-/// `daemon_with_unwritable_lock_file_exits_instead_of_serving` caught.
-fn lock_file_path_for_cache_dir(cache_dir: &Path, namespace: &str, endpoint: &str) -> PathBuf {
-    let _lock = crate::LOCKFILE_ENV_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let prev_cache_dir = zccache_core::config::EnvKey::ZccacheCacheDir.get_os();
-    let prev_namespace = zccache_core::config::EnvKey::ZccacheDaemonNamespace.get_os();
-    let prev_colocate = zccache_core::config::EnvKey::ZccacheColocate.get_os();
-    zccache_core::config::EnvKey::ZccacheCacheDir.set_var(cache_dir);
-    zccache_core::config::EnvKey::ZccacheDaemonNamespace.set_var(namespace);
-    zccache_core::config::EnvKey::ZccacheColocate.remove_var();
-    let lockfile = zccache::ipc::lock_file_path_for(endpoint)
-        .as_path()
-        .to_path_buf();
-    unsafe {
-        restore_env(
-            zccache_core::config::EnvKey::ZccacheCacheDir,
-            prev_cache_dir,
-        );
-        restore_env(
-            zccache_core::config::EnvKey::ZccacheDaemonNamespace,
-            prev_namespace,
-        );
-        restore_env(zccache_core::config::EnvKey::ZccacheColocate, prev_colocate);
-    }
-    lockfile
-}
-
-unsafe fn restore_env(key: zccache_core::config::EnvKey, value: Option<std::ffi::OsString>) {
-    match value {
-        Some(v) => key.set_var(v),
-        None => key.remove_var(),
-    }
 }

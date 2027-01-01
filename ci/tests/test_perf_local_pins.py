@@ -7,11 +7,13 @@ from ci import perf_local, perf_local_pins
 
 def test_exact_workspace_pins_reads_only_exact_requirements(tmp_path: Path) -> None:
     (tmp_path / "Cargo.toml").write_text(
-        "[workspace.dependencies]\n"
-        'kernal-api = { version = "=0.1.22", default-features = false }\n'
-        'serde = "1"\n'
-        'exact-plain = "=2.0.0"\n'
-        'path-only = { path = "crates/x" }\n',
+        (
+            "[workspace.dependencies]\n"
+            'kernal-api = { version = "=0.1.22", default-features = false }\n'
+            'serde = "1"\n'
+            'exact-plain = "=2.0.0"\n'
+            'path-only = { path = "crates/x" }\n'
+        ),
         encoding="utf-8",
     )
     assert perf_local_pins.exact_workspace_pins(tmp_path) == {
@@ -33,10 +35,12 @@ def test_align_rewrites_only_diverging_exact_pins(tmp_path: Path) -> None:
     for manifest in (platform, cli, vendored):
         manifest.parent.mkdir(parents=True)
     platform.write_text(
-        "[dependencies]\n"
-        'kernal-api = { version = "=0.1.20", default-features = false, features = ["fs"] }\n'
-        'kernal-api-extra = "=0.1.20"\n'
-        'serde = "1"\n',
+        (
+            "[dependencies]\n"
+            'kernal-api = { version = "=0.1.20", default-features = false, features = ["fs"] }\n'
+            'kernal-api-extra = "=0.1.20"\n'
+            'serde = "1"\n'
+        ),
         encoding="utf-8",
     )
     cli.write_text('[dependencies]\nkernal-api = "^0.1.20"\n', encoding="utf-8")

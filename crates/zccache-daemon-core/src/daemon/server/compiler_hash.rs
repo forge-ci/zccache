@@ -969,7 +969,7 @@ pub(super) fn hash_cc_identity(path: &Path) -> Option<ContentHash> {
         // define stricter fallback/degenerate-result policy (e.g.
         // distinguishing "compiler present but --version unsupported"
         // from "compiler missing entirely"); do not add new policy here.
-        _ => crate::hash::hash_file(path).ok(),
+        ProbeOutcome::Completed(_) | ProbeOutcome::SpawnFailed => crate::hash::hash_file(path).ok(),
     }
 }
 
@@ -987,7 +987,9 @@ pub(super) async fn hash_cc_identity_async(path: NormalizedPath) -> Option<Conte
             crate::hash::hash_file(&path).ok()
         }
         // TODO(#1167): see the sync `hash_cc_identity` fallback arm above.
-        _ => crate::hash::hash_file(&path).ok(),
+        ProbeOutcome::Completed(_) | ProbeOutcome::SpawnFailed => {
+            crate::hash::hash_file(&path).ok()
+        }
     }
 }
 
@@ -1017,7 +1019,9 @@ pub(super) async fn hash_dylint_driver_identity_async(
             warn_probe_timeout(&path, timeout);
             crate::hash::hash_file(&path).ok()
         }
-        _ => crate::hash::hash_file(&path).ok(),
+        ProbeOutcome::Completed(_) | ProbeOutcome::SpawnFailed => {
+            crate::hash::hash_file(&path).ok()
+        }
     }
 }
 
@@ -1083,7 +1087,7 @@ mod probe_timeout_tests {
     fn completes_fast_command() {
         match output_within(Path::new("probe-test"), fast_cmd(), Duration::from_secs(30)) {
             ProbeOutcome::Completed(output) => assert!(output.success),
-            other => panic!(
+            other @ (ProbeOutcome::TimedOut | ProbeOutcome::SpawnFailed) => panic!(
                 "expected Completed, got {:?}",
                 std::mem::discriminant(&other)
             ),

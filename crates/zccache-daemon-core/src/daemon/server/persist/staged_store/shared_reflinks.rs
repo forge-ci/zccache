@@ -137,6 +137,10 @@ impl Candidate {
         if *digest != self.digest.2 {
             return Ok(());
         }
+        #[expect(
+            clippy::expect_used,
+            reason = "bucket entries are joined onto the store root"
+        )]
         let parent = self
             .entry
             .as_path()
@@ -150,7 +154,8 @@ impl Candidate {
     }
 }
 
-#[cfg(all(test, feature = "test-support"))]
+#[cfg(test)]
+#[cfg(feature = "test-support")]
 mod tests {
     use super::super::publish::persist_staged_generation;
     use super::*;

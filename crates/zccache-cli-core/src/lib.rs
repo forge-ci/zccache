@@ -9,6 +9,15 @@
 
 // Subsystem crate aliases — keep the `crate::<name>` paths in the moved modules
 // resolving without edits.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::wildcard_enum_match_arm,
+        clippy::match_wildcard_for_single_variants,
+        reason = "a wildcard in a test panics on an unexpected variant, so it cannot hide one"
+    )
+)]
+
 pub use zccache_artifact as artifact;
 pub use zccache_compiler as compiler;
 pub use zccache_core as core;

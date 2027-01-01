@@ -19,7 +19,7 @@ use super::local::{
     save_rust_plan_local,
 };
 use super::schema::RustArtifactPlanV1;
-use super::summary::RustPlanSummary;
+use super::summary::{RustPlanBackend, RustPlanSummary};
 use super::targz::{tar_gz_decode, tar_gz_encode};
 
 /// Library-native error for the Rust-plan GHA backend.
@@ -107,7 +107,7 @@ pub async fn restore_rust_plan_gha(
             restore_rust_plan_local(&plan, &cache_dir).map_err(|err| err.to_string())
         })
         .await?;
-        summary.set_backend("gha", Some(cache_key), Some(version));
+        summary.set_backend(RustPlanBackend::Gha, Some(cache_key), Some(version));
         summary.record_skip("<gha-cache>", "backend_cache_miss");
         return Ok(summary);
     };
@@ -126,7 +126,7 @@ pub async fn restore_rust_plan_gha(
         drop(writing);
         let mut summary =
             restore_rust_plan_local(&plan, &cache_dir).map_err(|err| err.to_string())?;
-        summary.set_backend("gha", Some(cache_key), Some(version));
+        summary.set_backend(RustPlanBackend::Gha, Some(cache_key), Some(version));
         Ok(summary)
     })
     .await
@@ -162,6 +162,6 @@ pub async fn save_rust_plan_gha(
         .await
         .map_err(gha_error)?;
     let mut summary = summary;
-    summary.set_backend("gha", Some(cache_key), Some(version));
+    summary.set_backend(RustPlanBackend::Gha, Some(cache_key), Some(version));
     Ok(summary)
 }

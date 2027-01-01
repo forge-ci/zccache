@@ -60,7 +60,9 @@ pub(super) fn gate_cached_pch(request: PchGateRequest<'_>) -> Result<(), CachedH
             ));
             return Err(match error {
                 PchInputsError::Io(_) => CachedHitFailure::CacheRead,
-                _ => CachedHitFailure::PchInputsStale,
+                PchInputsError::Truncated | PchInputsError::Malformed(_) => {
+                    CachedHitFailure::PchInputsStale
+                }
             });
         }
     };

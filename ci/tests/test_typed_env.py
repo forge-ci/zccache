@@ -7,6 +7,7 @@ two languages cannot drift.
 
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 import sys
@@ -17,6 +18,7 @@ import pytest
 
 from ci import typed_env as _env
 from ci.env_keys import EnvKey
+from ci.gen_env_keys_py import SHELL_KEYS
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -26,6 +28,8 @@ def test_generated_module_matches_the_registry():
         [sys.executable, str(REPO / "ci" / "gen_env_keys_py.py"), "--check"],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr
@@ -126,13 +130,15 @@ def test_canonical_boolean_env_helpers():
 
 
 def test_docs_env_json_matches_rust_registry():
-    import json
-
     doc = json.loads((REPO / "docs" / "env.json").read_text(encoding="utf-8"))
     keys = doc["keys"]
     names = {entry["name"] for entry in keys}
     members: list[Any] = list(EnvKey)
-    assert names == {member.value for member in members}
+    # GEN-035 rejects mixed-case names; shell-only keys have no `EnvKey`.
+    typed = {member.value for member in members if member.value.isupper()}
+    shell = {key.name for key in SHELL_KEYS}
+    assert not typed & shell
+    assert names == typed | shell
     for entry in keys:
         assert entry["owner"] in {"owned", "foreign"}
         assert entry["visibility"] in {"public", "internal"}

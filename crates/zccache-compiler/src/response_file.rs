@@ -296,7 +296,9 @@ pub fn write_response_file_if_needed(
         crate::CompilerFamily::Rustc => format_rsp_content_rustc(args),
         crate::CompilerFamily::Msvc => format_rsp_content_msvc_if_safe(args),
         _ if crate::parse_msvc::looks_like_msvc_args(args) => format_rsp_content_msvc_if_safe(args),
-        _ => format_rsp_content_if_safe(args),
+        crate::CompilerFamily::Gcc
+        | crate::CompilerFamily::Clang
+        | crate::CompilerFamily::Rustfmt => format_rsp_content_if_safe(args),
     };
     let Some(content) = content else {
         return Ok(None);

@@ -245,7 +245,10 @@ fn rustc_staticlib_filename(
     host: RustcHost,
 ) -> String {
     let msvc_like = target
-        .map(|triple| triple.ends_with("-msvc") || triple.split('-').any(|part| part == "uefi"))
+        .map(|triple| {
+            zccache_core::host::triple_has_msvc_suffix(triple)
+                || triple.split('-').any(|part| part == "uefi")
+        })
         .unwrap_or(host == RustcHost::Windows);
     if msvc_like {
         format!("{crate_name}{extra}.lib")

@@ -60,6 +60,8 @@ def test_clean_step_accepts_a_restored_target_without_a_cache_tag(
         env=_env.child_env(values={EnvKey.PATH: path}),
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=30,
         check=False,
     )

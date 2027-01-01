@@ -1,25 +1,20 @@
-# Dependency-graph and fingerprint — `depgraph_fingerprint` test target
+# Dependency-graph and fingerprint — `depgraph_fingerprint` integration tests
 
-One linked test executable for 15 contracts (#1526). Covers depgraph persistence, warm classification, depfile ingestion and drift detection, the fingerprint matrices, and lineage propagation.
+This directory covers depgraph persistence, warm classification, depfile ingestion and drift detection, the fingerprint matrices, and lineage propagation.
 
-Each file here is a **module** of `main.rs`, not its own integration-test
-binary. Cargo compiles every top-level `tests/*.rs` file as a separate
-executable that statically links the whole reachable graph; 98 of those
-produced 1.77 GB of test binaries on one host. Adding a contract here costs
-nothing extra — adding a new top-level file costs another full link.
+These modules share the integration test process (#2524). Use explicit cache roots or hold `crate::cache_env_lock()` across cache environment changes and restoration.
 
 ## Adding a test
 
 1. Drop the file in this directory.
-2. Add `mod <file_stem>;` to `main.rs` (a missing `mod` line compiles fine and
-   silently runs nothing).
+2. Register it in `../integration/main.rs` with `#[path = "../depgraph_fingerprint/<file_stem>.rs"]` and `mod <file_stem>;`.
 3. Keep any `#![cfg(...)]` gate or `#![allow(...)]` block as an inner attribute
    at the top of your file — it applies to your module alone.
 
 Its test ID is `depgraph_fingerprint::<file_stem>::<test_name>`. Run one with:
 
 ```
-cargo nextest run --test depgraph_fingerprint -E 'test(/^<file_stem>::/)'
+soldr cargo nextest run -p zccache --features zccache-bin,daemon-bin,test-support --test integration -E 'test(/^<file_stem>::/)'
 ```
 
 ## Modules

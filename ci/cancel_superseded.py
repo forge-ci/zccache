@@ -79,8 +79,10 @@ def main(argv: list[str] | None = None) -> int:
     runs: list[dict] = []
     for status in LIVE:
         listing = api(
-            f"repos/{repo}/actions/workflows/{workflow}/runs"
-            f"?event=merge_group&status={status}&per_page=100"
+            (
+                f"repos/{repo}/actions/workflows/{workflow}/runs"
+                f"?event=merge_group&status={status}&per_page=100"
+            )
         )
         runs += listing["workflow_runs"]
     stale = superseded(runs, current)

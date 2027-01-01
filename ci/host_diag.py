@@ -23,6 +23,7 @@ import argparse
 import hashlib
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -321,7 +322,7 @@ def capture_environment() -> dict:
     try:
         soldr = soldr_executable()
         environment["rustc_vv"] = _run_capture(
-            [soldr, "--no-cache", "rustc", "-vV"], env=_env.child_env(self_build_env())
+            [soldr, "rustc", "-vV"], env=_env.child_env(self_build_env())
         )
     except SystemExit as error:
         environment["rustc_vv"] = {"error": str(error)}
@@ -410,7 +411,7 @@ def run_gate(
     started_monotonic_ns = time.monotonic_ns()
     started_utc = datetime.now(timezone.utc)
 
-    status(f"[host-diag] gate '{name}' starting: {' '.join(cmd)}")
+    status(f"[host-diag] gate '{name}' starting: {shlex.join(cmd)}")
 
     line_count = 0
     exit_code: int
@@ -447,8 +448,10 @@ def run_gate(
 
     wall_ns = time.monotonic_ns() - started_monotonic_ns
     status(
-        f"[host-diag] gate '{name}' finished: exit={exit_code} "
-        f"wall={wall_ns / 1_000_000_000:.3f}s"
+        (
+            f"[host-diag] gate '{name}' finished: exit={exit_code} "
+            f"wall={wall_ns / 1_000_000_000:.3f}s"
+        )
     )
 
     return {
@@ -516,7 +519,7 @@ def _unit_test_cmd(*, no_cache: bool) -> "list[str]":
     cmd = [soldr]
     if no_cache:
         cmd.append("--no-cache")
-    cmd += ["cargo", "test", "--workspace", "--", "--test-threads=1"]
+    cmd += ["cargo", "test", "--workspace"]
     return cmd
 
 
@@ -539,7 +542,6 @@ def _integration_test_cmd(*, no_cache: bool) -> "list[str]":
         "stress_",
         "--skip",
         "_stress",
-        "--test-threads=1",
     ]
     return cmd
 

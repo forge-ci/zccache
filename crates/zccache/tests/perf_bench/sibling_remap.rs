@@ -19,7 +19,6 @@
 
 use std::path::Path;
 use std::time::Duration;
-use zccache_core::config::CommandEnvExt as _;
 
 use super::common::{
     dir_size_bytes, end_zccache_session, find_sccache, print_trials_per, start_daemon,
@@ -106,30 +105,16 @@ pub async fn measure_cpp_sibling_remap_mode(
 
     let mut sccache_cache_bytes = None;
     let mut sccache_evidence = None;
-    let sccache_warm = if let Some(sccache_bin) = find_sccache() {
-        let sc_cache_dir = zccache::test_support::temp_cache_dir().unwrap();
-        let sc_cache_str = sc_cache_dir.path().to_string_lossy().into_owned();
-        zccache_core::config::EnvKey::SccacheDir.set_var(&sc_cache_str);
+    let sccache_warm = if let Some(binary) = find_sccache() {
+        let mut sccache_bin = crate::sccache::Sccache::start(&binary).unwrap();
         eprintln!("  [2/3] sccache (prime: workspace A, warm: workspace B)");
         let mut warm = Vec::with_capacity(WARM_TRIALS);
         let mut stats_before = None;
         for trial in 0..WARM_TRIALS {
             if with_file_tags || trial == 0 {
-                let _ = std::process::Command::new(&sccache_bin)
-                    .arg("--stop-server")
-                    .env_key(zccache_core::config::EnvKey::SccacheDir, &sc_cache_str)
-                    .stdout(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null())
-                    .status();
-                if with_file_tags {
-                    super::common::clear_dir_contents(sc_cache_dir.path());
+                if trial > 0 {
+                    sccache_bin = crate::sccache::Sccache::start(&binary).unwrap();
                 }
-                let _ = std::process::Command::new(&sccache_bin)
-                    .arg("--start-server")
-                    .env_key(zccache_core::config::EnvKey::SccacheDir, &sc_cache_str)
-                    .stdout(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null())
-                    .status();
                 warmup_compiler(compiler, &workspace_a);
                 let _ = sccache_compile_single(&sccache_bin, compiler, &workspace_a, &sources_a);
                 stats_before = sccache_stats(&sccache_bin);
@@ -142,19 +127,13 @@ pub async fn measure_cpp_sibling_remap_mode(
             ));
         }
         print_trials_per("warm:", &warm, Some(NUM_FILES));
-        sccache_cache_bytes = Some(dir_size_bytes(sc_cache_dir.path()));
+        sccache_cache_bytes = Some(dir_size_bytes(sccache_bin.cache_dir()));
         if !with_file_tags {
             sccache_evidence = sccache_stats(&sccache_bin).and_then(|after| {
                 stats_before
                     .map(|before| SccacheEvidence::from_stats(&after.delta(&before), "warm"))
             });
         }
-        let _ = std::process::Command::new(&sccache_bin)
-            .arg("--stop-server")
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
-        zccache_core::config::EnvKey::SccacheDir.remove_var();
         eprintln!();
         Some(warm)
     } else {

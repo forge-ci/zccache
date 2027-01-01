@@ -1,11 +1,77 @@
 import json
 import os
+import shlex
 import subprocess
 from argparse import Namespace
+from dataclasses import replace
 
 import pytest
 
 from ci import benchmark_stats, perf_sample_monitor, perf_standalone
+from ci.perf_records import JsonObject, JsonValue, dump_record, parse_json_object
+from ci.perf_sample_monitor import ContainerActivity, HostProcess
+from ci.perf_standalone import ProcessCpu
+from ci.perf_standalone_records import (
+    RESUME_FIELDS,
+    BenchmarkTest,
+    CachePhase,
+    CacheTelemetry,
+    CacheTelemetryRow,
+    Campaign,
+    CampaignCommands,
+    CampaignIdentity,
+    Fixture,
+    FixtureHashes,
+    HostFacts,
+    SampleArtifacts,
+    SampleResult,
+    ToolVersions,
+    VerifiedTools,
+    parse_campaign,
+    parse_docker_identity,
+    parse_sample_artifacts,
+)
+
+HASHES = FixtureHashes("b" * 64, "c" * 64)
+NO_TELEMETRY = CacheTelemetry(0, 0, 0, [])
+IDENTITY = CampaignIdentity(
+    commit="a" * 40,
+    ref="main",
+    dirty=False,
+    image_digest="sha256:image",
+    host_fingerprint="host-a",
+    inventory=[["c", "perf_c_zccache_vs_bare"]],
+    attempts=5,
+    fixture=Fixture(HASHES),
+)
+
+
+def _host(docker_id: str):
+    docker = parse_docker_identity(JsonObject({"ID": docker_id, "NCPU": 8}))
+    return perf_standalone.fingerprint_host(
+        HostFacts("node", "linux", "x86_64", "cpu", 8, docker)
+    )
+
+
+def _sample(language: str, test: str, *, passed: bool | None) -> SampleResult:
+    prefix = f"{language}/{test}"
+    return SampleResult(
+        language=language,
+        test=test,
+        passed=passed,
+        peak_rss_bytes=None,
+        command=["docker", "run"],
+        cache_telemetry=NO_TELEMETRY,
+        artifacts=SampleArtifacts(
+            summary_json=f"{prefix}/perf-guard-summary.json",
+            summary_markdown=f"{prefix}/perf-guard-summary.md",
+            result_file=f"{prefix}/perf-guard-result.txt",
+            resource_usage=f"{prefix}/resource-usage.txt",
+            raw_logs=[f"{prefix}/attempt-1.log"],
+            attempt_json=[f"{prefix}/attempt-1.json"],
+        ),
+        failure="below the floor" if passed is False else None,
+    )
 
 
 @pytest.mark.skipif(
@@ -22,24 +88,18 @@ def test_host_enriches_a_container_summary_without_file_write_permission(tmp_pat
     with pytest.raises(PermissionError):
         with summary_path.open("w"):
             pass
-    identity = {
-        "commit": "a" * 40,
-        "ref": "main",
-        "dirty": False,
-        "image_digest": "sha256:image",
-        "host_fingerprint": "host-a",
-    }
     enriched = perf_standalone._enrich_summary(
-        summary_path, 0, identity, ["docker", "run"], {"rows": []}
+        summary_path, 0, IDENTITY, ["docker", "run"], NO_TELEMETRY, []
     )
-    assert enriched["passed"] is False, "handoff must retain a failed perf floor"
-    assert enriched["metadata"]["git_sha"] == identity["commit"]
-    assert json.loads(summary_path.read_text()) == enriched
+    assert enriched.flag("passed") is False, "handoff must retain a failed perf floor"
+    written = summary_path.read_text()
+    assert json.loads(written)["metadata"]["git_sha"] == IDENTITY.commit
+    assert written == dump_record(enriched)
 
 
 def test_campaign_inventory_matches_registered_benchmarks():
     expected = [
-        (language, test_name)
+        BenchmarkTest(language, test_name)
         for language in benchmark_stats.LANGUAGES
         for test_name in benchmark_stats.BENCHMARK_TESTS_BY_LANGUAGE[language]
     ]
@@ -78,7 +138,7 @@ def test_docker_command_uses_read_only_source_and_named_build_volumes(tmp_path):
         container_name="campaign-test",
         entrypoint_args=["verify"],
     )
-    joined = " ".join(command)
+    joined = shlex.join(command)
 
     assert f"type=bind,src={tmp_path / 'source'},dst=/src,readonly" in joined
     assert f"type=bind,src={tmp_path / 'results'},dst=/results" in joined
@@ -105,58 +165,51 @@ def test_pinned_tool_versions_are_required():
         "soldr": "soldr 0.8.16",
     }
 
-    perf_standalone.validate_tool_versions(versions)
+    perf_standalone.validate_tool_versions(JsonObject(versions))
 
     for tool in versions:
         broken = dict(versions)
         broken[tool] = "missing or wrong"
         with pytest.raises(ValueError, match=tool):
-            perf_standalone.validate_tool_versions(broken)
+            perf_standalone.validate_tool_versions(JsonObject(broken))
 
 
 def test_resume_identity_rejects_commit_image_host_or_inventory_changes():
-    identity = {
-        "commit": "abc123",
-        "ref": "perf/example",
-        "image_digest": "sha256:image",
-        "host_fingerprint": "host-a",
-        "inventory": [["c", "perf_c_zccache_vs_bare"]],
-        "attempts": 5,
-        "fixture": {
-            "artifacts": {
-                "perf_bench_test": "a" * 64,
-                "zccache-ci": "b" * 64,
-            }
-        },
-    }
+    recorded = json.loads(dump_record(IDENTITY))
 
-    perf_standalone.validate_resume_identity(identity, dict(identity))
+    perf_standalone.validate_resume_identity(JsonObject(recorded), IDENTITY)
 
-    for field in identity:
-        changed = json.loads(json.dumps(identity))
-        changed[field] = "different"
+    for field in RESUME_FIELDS:
+        changed = JsonObject({**recorded, field: "different"})
         with pytest.raises(ValueError, match=field):
-            perf_standalone.validate_resume_identity(identity, changed)
+            perf_standalone.validate_resume_identity(changed, IDENTITY)
+
+
+def test_resume_mismatch_reports_both_recorded_json_values():
+    recorded = json.loads(dump_record(replace(IDENTITY, inventory=[["c", "old"]])))
+
+    with pytest.raises(ValueError) as error:
+        perf_standalone.validate_resume_identity(JsonObject(recorded), IDENTITY)
+
+    assert str(error.value) == (
+        "resume identity mismatch for inventory: "
+        "[['c', 'old']] != [['c', 'perf_c_zccache_vs_bare']]"
+    )
 
 
 def test_resume_reuses_recorded_fixture_without_rebuilding(tmp_path, monkeypatch):
     commit = "a" * 40
-    fixture_hashes = {
-        "perf_bench_test": "b" * 64,
-        "zccache-ci": "c" * 64,
-    }
-    identity = {
-        "commit": commit,
-        "ref": "fix/perf-resume",
-        "dirty": False,
-        "image_digest": "sha256:image",
-        "host_fingerprint": "host-a",
-        "inventory": [],
-        "attempts": 5,
-        "fixture": {"artifacts": fixture_hashes},
-    }
+    versions = ToolVersions("pinned", "clang", "sccache", "emcc", "soldr")
+    host = _host("docker-a")
+    identity = replace(
+        IDENTITY,
+        commit=commit,
+        ref="fix/perf-resume",
+        host_fingerprint=host.fingerprint,
+        inventory=[],
+    )
     (tmp_path / "campaign-identity.json").write_text(
-        json.dumps(identity), encoding="utf-8"
+        dump_record(identity), encoding="utf-8"
     )
 
     monkeypatch.setattr(perf_standalone, "_ensure_clean_checkout", lambda: commit)
@@ -171,12 +224,12 @@ def test_resume_reuses_recorded_fixture_without_rebuilding(tmp_path, monkeypatch
     monkeypatch.setattr(
         perf_standalone,
         "_tool_versions",
-        lambda *_: ({"rustc": "pinned"}, fixture_hashes, ["docker", "verify"]),
+        lambda *_: VerifiedTools(versions, HASHES, ["docker", "verify"]),
     )
     monkeypatch.setattr(
         perf_standalone,
         "_host_identity",
-        lambda: {"fingerprint": "host-a"},
+        lambda: host,
     )
     monkeypatch.setattr(perf_standalone, "_image_digest", lambda: "sha256:image")
     monkeypatch.setattr(perf_standalone, "_git_output", lambda *_: "fix/perf-resume")
@@ -194,12 +247,11 @@ def test_resume_reuses_recorded_fixture_without_rebuilding(tmp_path, monkeypatch
 
     assert result == tmp_path
 
-    tampered_hashes = dict(fixture_hashes)
-    tampered_hashes["zccache-ci"] = "d" * 64
+    tampered_hashes = replace(HASHES, zccache_ci="d" * 64)
     monkeypatch.setattr(
         perf_standalone,
         "_tool_versions",
-        lambda *_: ({"rustc": "pinned"}, tampered_hashes, ["docker", "verify"]),
+        lambda *_: VerifiedTools(versions, tampered_hashes, ["docker", "verify"]),
     )
     monkeypatch.setattr(
         perf_standalone,
@@ -236,18 +288,21 @@ def test_verify_requires_hashes_for_every_reused_executable(tmp_path, monkeypatc
         "_run",
         lambda *_args, **_kwargs: Namespace(stdout=json.dumps(valid_versions)),
     )
-    versions, fixture_hashes, command = perf_standalone._tool_versions(tmp_path)
+    tools = perf_standalone._tool_versions(tmp_path)
+    command = tools.command
 
-    assert "benchmark_sha256" not in versions
-    assert "zccache_ci_sha256" not in versions
-    assert fixture_hashes == {
+    assert set(json.loads(dump_record(tools.versions))) == set(
+        perf_standalone.TOOL_VERSION_MARKERS
+    )
+    assert json.loads(dump_record(tools.fixture_hashes)) == {
         "perf_bench_test": "a" * 64,
         "zccache-ci": "b" * 64,
     }
-    assert f"type=bind,src={tmp_path / 'fixture'},dst=/artifacts,readonly" in " ".join(
-        command
+    assert (
+        f"type=bind,src={tmp_path / 'fixture'},dst=/artifacts,readonly"
+        in shlex.join(command)
     )
-    assert f"type=bind,src={tmp_path},dst=/results,readonly" in " ".join(command)
+    assert f"type=bind,src={tmp_path},dst=/results,readonly" in shlex.join(command)
 
     for artifact, missing_field in perf_standalone.FIXTURE_HASH_FIELDS.items():
         incomplete = dict(valid_versions)
@@ -324,7 +379,7 @@ def test_invalid_or_fallback_sample_cannot_enter_campaign():
         ],
     }
 
-    perf_standalone.validate_sample_summary(valid, expected_attempts=5)
+    perf_standalone.validate_sample_summary(JsonObject(valid), expected_attempts=5)
 
     cases = []
     for field, value in (
@@ -348,18 +403,20 @@ def test_invalid_or_fallback_sample_cannot_enter_campaign():
 
     for sample in cases:
         with pytest.raises(ValueError):
-            perf_standalone.validate_sample_summary(sample, expected_attempts=5)
+            perf_standalone.validate_sample_summary(
+                JsonObject(sample), expected_attempts=5
+            )
 
 
 def test_busy_host_detection_uses_competing_container_cpu_and_process_names():
     assert perf_standalone.HOST_PROCESS_ENUMERATION_TIMEOUT_SECONDS >= 30
 
     assert not perf_standalone.busy_reasons(
-        containers=[("soldr-perf-local", 0.02)],
+        containers=[ContainerActivity("soldr-perf-local", 0.02)],
         process_names=[],
     )
     assert perf_standalone.busy_reasons(
-        containers=[("soldr-perf-local", 12.5)],
+        containers=[ContainerActivity("soldr-perf-local", 12.5)],
         process_names=[],
     ) == ["container soldr-perf-local is using 12.50% CPU"]
     assert perf_standalone.busy_reasons(
@@ -370,21 +427,21 @@ def test_busy_host_detection_uses_competing_container_cpu_and_process_names():
 
 def test_windows_process_activity_ignores_only_idle_orphan_rustc():
     first = {
-        10: ("rustc", 20.0),
-        20: ("unrelated", 5.0),
+        10: ProcessCpu("rustc", 20.0),
+        20: ProcessCpu("unrelated", 5.0),
     }
     second = dict(first)
 
     assert perf_standalone.active_windows_process_names(first, second) == []
 
-    second[10] = ("rustc", 20.5)
+    second[10] = ProcessCpu("rustc", 20.5)
     assert perf_standalone.active_windows_process_names(first, second, 1.0) == []
 
-    second[10] = ("rustc", 21.0)
+    second[10] = ProcessCpu("rustc", 21.0)
     assert perf_standalone.active_windows_process_names(first, second, 1.0) == ["rustc"]
 
-    second[10] = ("rustc", 20.0)
-    second[30] = ("cargo", 2.0)
+    second[10] = ProcessCpu("rustc", 20.0)
+    second[30] = ProcessCpu("cargo", 2.0)
     assert perf_standalone.active_windows_process_names(first, second) == [
         "rustc",
         "cargo",
@@ -403,24 +460,24 @@ def test_sample_monitor_rejects_activity_that_starts_after_launch():
             return 0
 
     process_samples = iter([[], ["perf_bench_test"]])
-    return_code, reasons = perf_sample_monitor.monitor_sample_process(
+    sample = perf_sample_monitor.monitor_sample_process(
         Process(),  # pyright: ignore[reportArgumentType]
         "zccache-standalone-own-sample",
         lambda _finished: next(process_samples),
-        lambda: [("zccache-standalone-own-sample", 90.0)],
+        lambda: [ContainerActivity("zccache-standalone-own-sample", 90.0)],
         perf_standalone.busy_reasons,
     )
 
-    assert return_code == 0
-    assert reasons == ["host process perf_bench_test is active"]
+    assert sample.returncode == 0
+    assert sample.contamination == ["host process perf_bench_test is active"]
 
 
 def test_linux_monitor_excludes_the_sample_container_process_tree():
     processes = [
-        (101, 1, "perf_bench_test"),
-        (102, 101, "em++"),
-        (103, 102, "clang"),
-        (201, 1, "sccache"),
+        HostProcess(101, 1, "perf_bench_test"),
+        HostProcess(102, 101, "em++"),
+        HostProcess(103, 102, "clang"),
+        HostProcess(201, 1, "sccache"),
     ]
 
     assert perf_sample_monitor.process_names_outside_container(
@@ -443,7 +500,7 @@ def test_sample_monitor_records_probe_failure_and_reaps_process():
     def failed_probe(_finished):
         raise RuntimeError("process enumeration unavailable")
 
-    return_code, reasons = perf_sample_monitor.monitor_sample_process(
+    sample = perf_sample_monitor.monitor_sample_process(
         process,  # pyright: ignore[reportArgumentType]
         "zccache-standalone-own-sample",
         failed_probe,
@@ -451,9 +508,11 @@ def test_sample_monitor_records_probe_failure_and_reaps_process():
         perf_standalone.busy_reasons,
     )
 
-    assert return_code == 0
+    assert sample.returncode == 0
     assert process.waits == 2
-    assert reasons == ["host process monitor failed: process enumeration unavailable"]
+    assert sample.contamination == [
+        "host process monitor failed: process enumeration unavailable"
+    ]
 
 
 def test_no_summary_contamination_is_quarantined_before_retry(tmp_path):
@@ -479,7 +538,7 @@ def test_no_summary_contamination_is_quarantined_before_retry(tmp_path):
 
 
 def test_host_fingerprint_input_ignores_dynamic_docker_state():
-    first = {
+    first: dict[str, JsonValue] = {
         "ID": "host-id",
         "Name": "docker-desktop",
         "ServerVersion": "28.5.1",
@@ -488,16 +547,20 @@ def test_host_fingerprint_input_ignores_dynamic_docker_state():
         "ContainersRunning": 1,
         "SystemTime": "first",
     }
-    second = dict(first, ContainersRunning=9, SystemTime="second")
+    second: dict[str, JsonValue] = {
+        **first,
+        "ContainersRunning": 9,
+        "SystemTime": "second",
+    }
 
-    assert perf_standalone.stable_docker_identity(
-        first
-    ) == perf_standalone.stable_docker_identity(second)
+    assert parse_docker_identity(JsonObject(first)) == parse_docker_identity(
+        JsonObject(second)
+    )
 
     second["NCPU"] = 16
-    assert perf_standalone.stable_docker_identity(
-        first
-    ) != perf_standalone.stable_docker_identity(second)
+    assert parse_docker_identity(JsonObject(first)) != parse_docker_identity(
+        JsonObject(second)
+    )
 
 
 def test_dockerfile_pins_all_campaign_tools():
@@ -577,9 +640,9 @@ def test_campaign_artifact_paths_are_relative_and_complete(tmp_path):
 
     paths = perf_standalone.artifact_paths(tmp_path, sample_dir)
 
-    assert paths["summary_json"] == "c/perf_c_zccache_vs_bare/perf-guard-summary.json"
-    assert paths["raw_logs"] == ["c/perf_c_zccache_vs_bare/attempt-1.log"]
-    assert paths["attempt_json"] == ["c/perf_c_zccache_vs_bare/attempt-1.json"]
+    assert paths.summary_json == "c/perf_c_zccache_vs_bare/perf-guard-summary.json"
+    assert paths.raw_logs == ["c/perf_c_zccache_vs_bare/attempt-1.log"]
+    assert paths.attempt_json == ["c/perf_c_zccache_vs_bare/attempt-1.json"]
 
 
 def test_sample_telemetry_retains_cache_phase_and_byte_counts(tmp_path):
@@ -610,10 +673,19 @@ def test_sample_telemetry_retains_cache_phase_and_byte_counts(tmp_path):
 
     telemetry = perf_standalone._sample_cache_telemetry(tmp_path)
 
-    assert telemetry["cold_miss_path_rows"] == 1
-    assert telemetry["warm_hit_path_rows"] == 1
-    assert telemetry["fallback_count"] == 0
-    assert telemetry["rows"][1]["zccache_cache_bytes"] == 512
+    assert telemetry.cold_miss_path_rows == 1
+    assert telemetry.warm_hit_path_rows == 1
+    assert telemetry.fallback_count == 0
+    assert telemetry.rows[1] == CacheTelemetryRow(
+        attempt=1,
+        benchmark="c",
+        scenario="warm compile",
+        cache_phase=CachePhase.WARM_HIT,
+        cache_bytes_reported=True,
+        bare_cache_bytes=0,
+        sccache_cache_bytes=1024,
+        zccache_cache_bytes=512,
+    )
 
 
 def test_summary_metadata_is_corrected_to_campaign_identity(tmp_path):
@@ -621,35 +693,66 @@ def test_summary_metadata_is_corrected_to_campaign_identity(tmp_path):
     summary_path.write_text(
         json.dumps(
             {
-                "metadata": {"git_sha": None, "dirty": True},
+                "schema_version": 2,
+                "metadata": {"git_sha": None, "dirty": True, "extra": {"os": "x"}},
                 "command_failures": [],
                 "missing_requirements": [],
             }
         ),
         encoding="utf-8",
     )
-    identity = {
-        "commit": "abc123",
-        "ref": "perf/example",
-        "dirty": False,
-        "image_digest": "sha256:image",
-        "host_fingerprint": "host-a",
-    }
     command = ["docker", "run", "image"]
-    telemetry = {
-        "fallback_count": 0,
-        "rows": [{"cache_phase": "warm-hit-path"}],
-    }
+    row = CacheTelemetryRow(1, "c", "s", CachePhase.WARM_HIT, True, 0, 1, 2)
+    telemetry = CacheTelemetry(1, 0, 0, [row])
 
-    enriched = perf_standalone._enrich_summary(
-        summary_path, 0, identity, command, telemetry
+    perf_standalone._enrich_summary(
+        summary_path, 3, IDENTITY, command, telemetry, ["x is active"]
     )
 
-    assert enriched["metadata"]["git_sha"] == "abc123"
-    assert enriched["metadata"]["git_ref"] == "perf/example"
-    assert enriched["metadata"]["dirty"] is False
-    assert enriched["metadata"]["docker_command"] == command
-    assert enriched["infrastructure"]["cache_telemetry"] == telemetry
+    # Keys the host does not own survive; the rest is the host's own evidence.
+    assert json.loads(summary_path.read_text(encoding="utf-8")) == {
+        "schema_version": 2,
+        "command_failures": [],
+        "missing_requirements": [],
+        "metadata": {
+            "extra": {"os": "x"},
+            "git_sha": "a" * 40,
+            "git_ref": "main",
+            "dirty": False,
+            "image_digest": "sha256:image",
+            "host_fingerprint": "host-a",
+            "docker_command": command,
+        },
+        "infrastructure": {
+            "valid": False,
+            "invalid_reasons": [
+                "benchmark container exited with status 3",
+                "timed sample overlapped x is active",
+            ],
+            "fallback_count": 0,
+            "cache_telemetry": {
+                "warm_hit_path_rows": 1,
+                "cold_miss_path_rows": 0,
+                "fallback_count": 0,
+                "rows": [
+                    {
+                        "attempt": 1,
+                        "benchmark": "c",
+                        "scenario": "s",
+                        "cache_phase": "warm-hit-path",
+                        "cache_bytes_reported": True,
+                        "bare_cache_bytes": 0,
+                        "sccache_cache_bytes": 1,
+                        "zccache_cache_bytes": 2,
+                    }
+                ],
+            },
+            "fallback_contract": (
+                "timed phase executes the prebuilt perf_bench_test directly; "
+                "soldr is absent from the timed command path"
+            ),
+        },
+    }
 
 
 def test_resume_revalidates_completed_sample_artifacts(tmp_path):
@@ -699,15 +802,18 @@ def test_resume_revalidates_completed_sample_artifacts(tmp_path):
     }
     for name, content in files.items():
         (sample_dir / name).write_text(content, encoding="utf-8")
-    campaign = {
-        "results": [{"artifacts": perf_standalone.artifact_paths(tmp_path, sample_dir)}]
-    }
+    results = [
+        replace(
+            _sample("c", "perf_c_zccache_vs_bare", passed=True),
+            artifacts=perf_standalone.artifact_paths(tmp_path, sample_dir),
+        )
+    ]
 
-    perf_standalone.validate_completed_results(tmp_path, campaign, 1)
+    perf_standalone.validate_completed_results(tmp_path, results, 1)
 
     (sample_dir / "attempt-1.log").unlink()
     with pytest.raises(ValueError, match="missing artifacts"):
-        perf_standalone.validate_completed_results(tmp_path, campaign, 1)
+        perf_standalone.validate_completed_results(tmp_path, results, 1)
 
 
 # ── a failing sample is still evidence (#1116) ─────────────────────────────
@@ -718,21 +824,8 @@ def test_resume_revalidates_completed_sample_artifacts(tmp_path):
 # emscripten at all.
 
 
-def _guard_failure_item(language="emscripten", test="perf_emcc_link"):
-    return {
-        "language": language,
-        "test": test,
-        "passed": False,
-        "failure": "sample did not pass the strict perf guard",
-        "peak_rss_bytes": None,
-        "command": ["docker", "run"],
-        "cache_telemetry": {},
-        "artifacts": {
-            "summary_json": f"{language}/{test}/perf-guard-summary.json",
-            "raw_logs": [f"{language}/{test}/attempt-1.log"],
-            "attempt_json": [f"{language}/{test}/attempt-1.json"],
-        },
-    }
+def _guard_failure_item() -> SampleResult:
+    return _sample("emscripten", "perf_emcc_link", passed=False)
 
 
 def test_sample_guard_failure_carries_the_recorded_item():
@@ -741,72 +834,104 @@ def test_sample_guard_failure_carries_the_recorded_item():
     error = perf_standalone.SampleGuardFailure(item, ValueError("below floor"))
 
     assert error.item is item
-    assert error.item["passed"] is False
+    assert error.item.passed is False
     assert "below floor" in str(error)
 
 
 def test_markdown_reports_a_failed_sample_as_failed():
     """The status column was the literal string PASS, so a campaign index
     could not represent the failure it stopped on."""
-    campaign = {
-        "identity": {
-            "commit": "abc123",
-            "image_digest": "sha256:deadbeef",
-            "attempts": 1,
-            "host_fingerprint": "host",
-        },
-        "results": [_guard_failure_item()],
-    }
-
-    markdown = perf_standalone._render_markdown(campaign)
+    markdown = perf_standalone._render_markdown(IDENTITY, [_guard_failure_item()])
 
     assert "| FAIL |" in markdown, markdown
     assert "| PASS |" not in markdown
 
 
 def test_markdown_still_reports_a_passing_sample_as_passing():
-    item = _guard_failure_item()
-    item["passed"] = True
-    campaign = {
-        "identity": {
-            "commit": "abc123",
-            "image_digest": "sha256:deadbeef",
-            "attempts": 1,
-            "host_fingerprint": "host",
-        },
-        "results": [item],
-    }
+    item = _sample("c", "perf_c_archive_link", passed=True)
 
-    assert "| PASS |" in perf_standalone._render_markdown(campaign)
+    assert "| PASS |" in perf_standalone._render_markdown(IDENTITY, [item])
 
 
 # ── --keep-going: coverage without pretending the run passed (#1116) ───────
 
 
 def test_failed_rows_reads_the_campaign_index():
-    campaign = {
-        "results": [
-            {"language": "c", "test": "perf_c_archive_link", "passed": True},
-            {"language": "emscripten", "test": "perf_emcc_link", "passed": False},
-            {"language": "rust", "test": "perf_rustc_zccache_vs_sccache"},
-        ]
-    }
+    results = [
+        _sample("c", "perf_c_archive_link", passed=True),
+        _sample("emscripten", "perf_emcc_link", passed=False),
+        _sample("rust", "perf_rustc_zccache_vs_sccache", passed=None),
+    ]
 
-    assert perf_standalone.failed_rows(campaign) == [("emscripten", "perf_emcc_link")]
+    assert perf_standalone.failed_rows(results) == [
+        BenchmarkTest("emscripten", "perf_emcc_link")
+    ]
 
 
 def test_failed_rows_treats_a_missing_flag_as_passing():
     """Pre-#1458 campaign files have no `passed` key; they only ever recorded
     successes, so absence means pass."""
-    assert (
-        perf_standalone.failed_rows({"results": [{"language": "c", "test": "t"}]}) == []
-    )
+    legacy = _sample("c", "t", passed=None)
+
+    assert "passed" not in json.loads(dump_record(legacy))
+    assert perf_standalone.failed_rows([legacy]) == []
 
 
 def test_failed_rows_is_empty_for_a_clean_campaign():
-    campaign = {"results": [{"language": "c", "test": "t", "passed": True}]}
+    assert perf_standalone.failed_rows([_sample("c", "t", passed=True)]) == []
 
-    assert perf_standalone.failed_rows(campaign) == []
+
+def test_campaign_index_survives_a_resume_unchanged():
+    """`--resume` reads `campaign.json` into records and writes it back."""
+    host = _host("docker-a")
+    row = CacheTelemetryRow(1, "c", "s", CachePhase.COLD_MISS, True, 0, 1, 2)
+    campaign = Campaign(
+        schema_version=1,
+        identity=IDENTITY,
+        host=host,
+        tool_versions=ToolVersions("r", "c", "s", "e", "o"),
+        commands=CampaignCommands(["build"], ["bench"], ["verify"]),
+        results=[
+            replace(
+                _sample("c", "t", passed=True),
+                peak_rss_bytes=4096,
+                cache_telemetry=CacheTelemetry(0, 1, 0, [row]),
+            ),
+            _guard_failure_item(),
+            _sample("rust", "legacy", passed=None),
+        ],
+    )
+    text = dump_record(campaign)
+
+    assert dump_record(parse_campaign(parse_json_object(text))) == text
+    document = json.loads(text)
+    assert document["host"]["docker"]["ID"] == "docker-a"
+    assert document["host"]["docker"]["KernelVersion"] is None
+    assert document["host"]["fingerprint"] == host.fingerprint
+    assert document["identity"]["fixture"] == {
+        "artifacts": {"perf_bench_test": "b" * 64, "zccache-ci": "c" * 64}
+    }
+    assert set(document["results"][0]["artifacts"]) == {
+        "summary_json",
+        "summary_markdown",
+        "result",
+        "resource_usage",
+        "raw_logs",
+        "attempt_json",
+    }
+
+
+@pytest.mark.parametrize(
+    ("artifacts", "message"),
+    [
+        (None, "no artifact index"),
+        (JsonObject({"raw_logs": []}), "invalid sample artifacts"),
+        (JsonObject({"raw_logs": [], "attempt_json": []}), "invalid artifact path"),
+    ],
+)
+def test_malformed_recorded_artifacts_are_rejected(artifacts, message):
+    with pytest.raises(ValueError, match=message):
+        parse_sample_artifacts(artifacts)
 
 
 def test_keep_going_is_off_by_default():
@@ -827,15 +952,15 @@ def test_keep_going_is_off_by_default():
 
 
 def test_an_idle_orphan_cargo_is_not_active():
-    first = {10: ("cargo", 1.0)}
-    second = {10: ("cargo", 1.0)}
+    first = {10: ProcessCpu("cargo", 1.0)}
+    second = {10: ProcessCpu("cargo", 1.0)}
 
     assert perf_standalone.active_windows_process_names(first, second) == []
 
 
 def test_a_working_cargo_is_active():
-    first = {10: ("cargo", 1.0)}
-    second = {10: ("cargo", 3.5)}
+    first = {10: ProcessCpu("cargo", 1.0)}
+    second = {10: ProcessCpu("cargo", 3.5)}
 
     assert perf_standalone.active_windows_process_names(first, second) == ["cargo"]
 
@@ -843,8 +968,8 @@ def test_a_working_cargo_is_active():
 def test_an_idle_orphan_cargo_does_not_promote_an_idle_rustc():
     """The cargo->rustc linkage exists because a *working* cargo is about to
     spawn rustc. An idle cargo implies nothing."""
-    first = {10: ("rustc", 20.0), 20: ("cargo", 1.0)}
-    second = {10: ("rustc", 20.0), 20: ("cargo", 1.0)}
+    first = {10: ProcessCpu("rustc", 20.0), 20: ProcessCpu("cargo", 1.0)}
+    second = {10: ProcessCpu("rustc", 20.0), 20: ProcessCpu("cargo", 1.0)}
 
     assert perf_standalone.active_windows_process_names(first, second) == []
 
@@ -852,8 +977,8 @@ def test_an_idle_orphan_cargo_does_not_promote_an_idle_rustc():
 def test_a_working_cargo_still_promotes_an_idle_rustc():
     """Preserved deliberately: rustc children may not have burned measurable
     CPU yet when cargo is actively driving them."""
-    first = {10: ("rustc", 20.0), 20: ("cargo", 1.0)}
-    second = {10: ("rustc", 20.0), 20: ("cargo", 4.0)}
+    first = {10: ProcessCpu("rustc", 20.0), 20: ProcessCpu("cargo", 1.0)}
+    second = {10: ProcessCpu("rustc", 20.0), 20: ProcessCpu("cargo", 4.0)}
 
     assert perf_standalone.active_windows_process_names(first, second) == [
         "rustc",
@@ -864,8 +989,8 @@ def test_a_working_cargo_still_promotes_an_idle_rustc():
 def test_an_idle_orphan_clang_is_not_active():
     """Generalized beyond cargo: the same reasoning applies to every
     competing process, not just the two Rust ones."""
-    first = {10: ("clang", 2.0)}
-    second = {10: ("clang", 2.0)}
+    first = {10: ProcessCpu("clang", 2.0)}
+    second = {10: ProcessCpu("clang", 2.0)}
 
     assert perf_standalone.active_windows_process_names(first, second) == []
 
@@ -873,9 +998,9 @@ def test_an_idle_orphan_clang_is_not_active():
 def test_a_newly_appeared_process_is_active_without_a_baseline():
     """No previous sample means no evidence of idleness; assume it is about to
     work rather than silently admitting a contaminated sample."""
-    assert perf_standalone.active_windows_process_names({}, {10: ("clang", 0.0)}) == [
-        "clang"
-    ]
+    assert perf_standalone.active_windows_process_names(
+        {}, {10: ProcessCpu("clang", 0.0)}
+    ) == ["clang"]
 
 
 def test_active_process_names_samples_whenever_anything_competes(monkeypatch):
@@ -890,7 +1015,7 @@ def test_active_process_names_samples_whenever_anything_competes(monkeypatch):
     monkeypatch.setattr(perf_standalone, "_process_names", lambda: ["cargo.exe"])
 
     sampled = {"count": 0}
-    idle = {4242: ("cargo.exe", 1.14)}
+    idle = {4242: ProcessCpu("cargo.exe", 1.14)}
 
     def snapshot():
         sampled["count"] += 1
@@ -925,7 +1050,7 @@ def test_active_process_names_survives_a_zero_length_sample_gap(monkeypatch):
     monkeypatch.setattr(perf_standalone.time, "sleep", lambda _s: None)
     monkeypatch.setattr(perf_standalone.time, "monotonic", lambda: 1234.5)
 
-    idle = {4242: ("cargo.exe", 1.14)}
+    idle = {4242: ProcessCpu("cargo.exe", 1.14)}
     monkeypatch.setattr(perf_standalone, "_windows_process_snapshot", lambda: idle)
 
     assert perf_standalone._active_process_names() == [], (

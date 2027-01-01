@@ -1,11 +1,13 @@
 import os
 import re
+import shlex
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from ci import lint
+from ci.lint_records import DylintPass
 
 
 def test_single_soldr_lint_job_replaces_sharded_dylint_and_clippy_jobs():
@@ -15,12 +17,12 @@ def test_single_soldr_lint_job_replaces_sharded_dylint_and_clippy_jobs():
     job = workflow.split("\n  lint:\n", 1)[1].split("\n  dylint-libraries:\n", 1)[0]
     assert "name: Lint (soldr lint)" in job
     assert (
-        "fromJSON(needs.pool-lint.outputs.runs-on)" in job
-    )  # zccache#2360 leased runner
-    assert "needs.ci-mode.outputs.skip_lint != 'true'" in job
-    assert "forge-ci/setup-soldr@5ec869715f2363846d7b35e6ed4340f6cb4caa5d" in job
+        "fromJSON(needs.pool-lint.outputs.runs-on || '\"ubuntu-24.04\"')" in job
+    )  # zccache#2360 leased runner + GEN-043f fallback
+    assert "fromJSON(needs.ci-mode.outputs.plan || '{}').run_lint" in job
+    assert "forge-ci/setup-soldr@dev" in job
     assert "soldr dylint prepare" in job
-    assert "soldr lint --check --host-only" in job
+    assert "soldr lint --check" in job
     for retired in (
         "\n  fmt:\n",
         "\n  docs:\n",
@@ -45,10 +47,10 @@ def test_ci_lint_job_installs_targets_for_every_os_and_proves_fixture():
     job = workflow.split("\n  lint:\n", 1)[1].split("\n  dylint-libraries:\n", 1)[0]
     for target in lint.DYLINT_OS_TARGETS.values():
         assert f"--target {target}" in job
-    assert "soldr lint --check --host-only" in job
+    assert "soldr lint --check" in job
     cargo = (lint.SCRIPT_DIR / "Cargo.toml").read_text(encoding="utf-8")
     assert '"--ci-extras"' in cargo
-    extras = [" ".join(cmd) for _, cmd in lint.CI_EXTRAS]
+    extras = [shlex.join(extra.argv) for extra in lint.CI_EXTRAS]
     assert any("--dylint-fixture" in extra for extra in extras)
 
 
@@ -95,6 +97,10 @@ def test_dylint_libraries_job_remains_in_ci_with_pinned_nightly():
     ]
     assert "ci.lint --dylint-libraries-run" in libs_job
     assert "dylint-toolchain: nightly-2026-11-13" in libs_job
+    for manifest in (lint.SCRIPT_DIR / "dylints").glob("*/Cargo.toml"):
+        text = manifest.read_text(encoding="utf-8")
+        assert 'dylint_linting = "=6.6.0"' in text
+        assert 'dylint_testing = "=6.6.0"' in text
     assert 'export PATH="${CARGO_HOME}/bin:${PATH}"' not in libs_job
     assert '$(dirname "${RUSTC}")' not in libs_job
 
@@ -197,6 +203,9 @@ def test_split_dylint_passes_preserve_every_os_and_product_check(
     product_targets = []
 
     def fake_run(command, **kwargs):
+        if command == ["soldr", "dylint", "list", "--all"]:
+            # A cached verdict can outlive the shared objects it listed.
+            assert kwargs["env"].get("SOLDR_VERDICTS") == "off"
         calls.append(command)
         return SimpleNamespace(returncode=0)
 
@@ -206,7 +215,9 @@ def test_split_dylint_passes_preserve_every_os_and_product_check(
 
     monkeypatch.setattr(lint.subprocess, "run", fake_run)
     monkeypatch.setattr(lint, "dylint_product_pass", product)
-    assert lint.lint_dylint_only(pass_name) == (0 if pass_name == "default" else 7)
+    assert lint.lint_dylint_only(DylintPass(pass_name)) == (
+        0 if pass_name == "default" else 7
+    )
     analyses = [c for c in calls if "--all" in c and "list" not in c]
     targets = [
         c[c.index("--target") + 1] if "--target" in c else None for c in analyses
@@ -238,7 +249,7 @@ def test_dylint_cli_selects_the_requested_pass(monkeypatch, pass_name):
         lint, "lint_dylint_only", lambda selected: calls.append(selected) or 7
     )
     assert lint.main() == 7
-    assert calls == [pass_name]
+    assert calls == [DylintPass(pass_name)]
 
 
 def test_dylint_command_keeps_the_plugin_subcommand(monkeypatch):
@@ -287,7 +298,7 @@ def test_lint_continues_to_soldr_lint_when_the_dependency_guard_is_clean(monkeyp
     monkeypatch.setattr(lint.sys, "argv", ["lint", "--fix"])
 
     assert lint.main() == 0
-    assert ran == [["soldr", "lint", "--fix"]]
+    assert ran == [["soldr", "lint", "--fix", "--skip", "py-policy"]]
 
 
 def test_cross_pass_leaves_the_host_pass_to_soldr_lint(monkeypatch):
@@ -305,7 +316,7 @@ def test_cross_pass_leaves_the_host_pass_to_soldr_lint(monkeypatch):
     monkeypatch.setattr(
         lint, "dylint_product_pass", lambda *_: pytest.fail("product ran")
     )
-    assert lint.lint_dylint_only("cross") == 0
+    assert lint.lint_dylint_only(DylintPass.CROSS) == 0
     analyses = [c for c in calls if "--all" in c]
     assert [c[c.index("--target") + 1] for c in analyses] == [
         "x86_64-pc-windows-msvc",
@@ -332,6 +343,7 @@ def test_clippy_hosted_runs_hosted_features_and_spawn_ownership(monkeypatch):
         [
             [
                 "cargo",
+                f"+{lint.DYLINT_TOOLCHAIN}",
                 "clippy",
                 "--workspace",
                 "--all-targets",
@@ -343,6 +355,7 @@ def test_clippy_hosted_runs_hosted_features_and_spawn_ownership(monkeypatch):
             ],
             [
                 "cargo",
+                f"+{lint.DYLINT_TOOLCHAIN}",
                 "clippy",
                 "-p",
                 "zccache-daemon-core",
@@ -392,8 +405,8 @@ def test_lint_job_uses_pinned_forge_ci_setup_soldr():
     )
     start = workflow.split("\n  lint:\n", 1)[1]
     block = re.split(r"\n  \S", start, maxsplit=1)[0]
-    assert "forge-ci/setup-soldr@5ec869715f2363846d7b35e6ed4340f6cb4caa5d" in block
-    assert "soldr lint --check --host-only" in block
+    assert "forge-ci/setup-soldr@dev" in block
+    assert "soldr lint --check" in block
 
 
 @pytest.mark.parametrize(
@@ -489,6 +502,8 @@ def test_dylint_product_pass_libraries_warm_fans_out_all_targets_in_one_wave(
     lock = threading.Lock()
 
     def fake_run(command, **kwargs):
+        # Soldr takes an exclusive library-store lock for every builder.
+        assert "--no-build" in command[: command.index("--")]
         with lock:
             target_dirs.add(kwargs["env"]["CARGO_TARGET_DIR"])
         # All 3 targets (host + Windows + macOS) must run concurrently in one wave.
@@ -509,17 +524,11 @@ def test_dylint_product_pass_libraries_warm_fans_out_all_targets_in_one_wave(
     assert len(target_dirs) == 3
 
 
-def test_ci_extras_runs_all_waves_and_honors_skip_env(monkeypatch):
-    real_lint_ci_extras = lint.lint_ci_extras
+def test_ci_extras_cannot_be_skipped_by_legacy_env(monkeypatch):
     monkeypatch.setattr(lint, "validate_release_metadata", lambda: None)
     monkeypatch.setattr(lint.check_kernal_api_baseline, "check", lambda: [])
     monkeypatch.setenv("ZCCACHE_LINT_SKIP_EXTRA", "1")
     monkeypatch.setattr(lint.sys, "argv", ["lint", "--ci-extras"])
-    monkeypatch.setattr(lint, "lint_ci_extras", lambda: pytest.fail("should skip"))
-    assert lint.main() == 0
-
-    monkeypatch.setattr(lint, "lint_ci_extras", real_lint_ci_extras)
-    monkeypatch.delenv("ZCCACHE_LINT_SKIP_EXTRA", raising=False)
     ran = []
 
     def fake_run(command, **kwargs):
@@ -527,13 +536,13 @@ def test_ci_extras_runs_all_waves_and_honors_skip_env(monkeypatch):
         return SimpleNamespace(returncode=0, stdout="")
 
     monkeypatch.setattr(lint.subprocess, "run", fake_run)
-    assert lint.lint_ci_extras() == 0
-    ran_cmds = [" ".join(cmd) for cmd, _ in ran]
+    assert lint.main() == 0
+    ran_cmds = [shlex.join(cmd) for cmd, _ in ran]
     for expected in (
         "ci.lint --static-checks",
         "ci.lint --docs",
-        "ci.lint --clippy-hosted",
-        "ci.lint --dylint-only --pass product",
+        "ci.lint --clippy-hosted --all-platforms",
+        "ci.lint --dylint-only --pass product --all-platforms",
         "ci.lint --dylint-fixture",
     ):
         assert any(expected in cmd for cmd in ran_cmds), expected
@@ -588,7 +597,7 @@ def test_lint_workspace_zccache_fp_miss_marks_result(
     )
     assert len(calls) == 3
     assert calls[0][4] == "check"
-    assert calls[1] == ["soldr", "lint", "--check"]
+    assert calls[1] == ["soldr", "lint", "--check", "--skip", "py-policy"]
     assert calls[2] == ["zccache", "fp", "--cache-file", str(cache_file), expected_mark]
 
 
@@ -605,12 +614,12 @@ def test_lint_workspace_bypass_flags_skip_zccache_fp(monkeypatch, tmp_path):
 
     monkeypatch.delenv("SOLDR_LINT_NO_CACHE", raising=False)
     assert lint.lint_workspace(check=True, no_cache=True, cache_file=cache_file) == 0
-    assert calls == [["soldr", "lint", "--check"]]
+    assert calls == [["soldr", "lint", "--check", "--skip", "py-policy"]]
 
     calls.clear()
     monkeypatch.setenv("SOLDR_LINT_NO_CACHE", "1")
     assert lint.lint_workspace(check=True, no_cache=False, cache_file=cache_file) == 0
-    assert calls == [["soldr", "lint", "--check"]]
+    assert calls == [["soldr", "lint", "--check", "--skip", "py-policy"]]
 
 
 def test_lint_workspace_falls_through_when_zccache_fp_errors(monkeypatch, tmp_path):
@@ -629,4 +638,4 @@ def test_lint_workspace_falls_through_when_zccache_fp_errors(monkeypatch, tmp_pa
     assert lint.lint_workspace(check=True, no_cache=False, cache_file=cache_file) == 0
     assert len(calls) == 2
     assert calls[0][0] == "zccache"
-    assert calls[1] == ["soldr", "lint", "--check"]
+    assert calls[1] == ["soldr", "lint", "--check", "--skip", "py-policy"]
