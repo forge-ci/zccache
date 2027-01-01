@@ -528,6 +528,7 @@ def test_ci_extras_cannot_be_skipped_by_legacy_env(monkeypatch):
     monkeypatch.setattr(lint, "validate_release_metadata", lambda: None)
     monkeypatch.setattr(lint.check_kernal_api_baseline, "check", lambda: [])
     monkeypatch.setenv("ZCCACHE_LINT_SKIP_EXTRA", "1")
+    monkeypatch.delenv("SOLDR_LINT_PARALLELISM", raising=False)
     monkeypatch.setattr(lint.sys, "argv", ["lint", "--ci-extras"])
     ran = []
 
@@ -537,6 +538,7 @@ def test_ci_extras_cannot_be_skipped_by_legacy_env(monkeypatch):
 
     monkeypatch.setattr(lint.subprocess, "run", fake_run)
     assert lint.main() == 0
+    assert all("SOLDR_LINT_PARALLELISM" not in env for _, env in ran)
     ran_cmds = [shlex.join(cmd) for cmd, _ in ran]
     for expected in (
         "ci.lint --static-checks",

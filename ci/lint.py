@@ -1150,7 +1150,6 @@ def lint_ci_extras() -> int:
     static_checks, docs, clippy, dylint_product, dylint_fixture = (
         extra.argv for extra in CI_EXTRAS
     )
-    parallelism = _env.get(EnvKey.SOLDR_LINT_PARALLELISM)
     waves = [
         LintWave(
             "Static checks",
@@ -1165,23 +1164,14 @@ def lint_ci_extras() -> int:
             "Docs (rustdoc)",
             (LintStep(LintCommand("Docs (rustdoc)", docs), target_dir="docs"),),
         ),
-        # Bound inner fan-out so Clippy + Dylint don't oversubscribe RAM.
         LintWave(
             "Clippy (hosted)",
-            (
-                LintStep(
-                    LintCommand("Clippy (hosted)", clippy),
-                    parallelism=parallelism or "2",
-                ),
-            ),
+            (LintStep(LintCommand("Clippy (hosted)", clippy)),),
         ),
         LintWave(
             "Dylint (product + fixture)",
             (
-                LintStep(
-                    LintCommand("Dylint (product)", dylint_product),
-                    parallelism=parallelism or "3",
-                ),
+                LintStep(LintCommand("Dylint (product)", dylint_product)),
                 LintStep(LintCommand("Dylint (fixture)", dylint_fixture)),
             ),
         ),
@@ -1196,8 +1186,6 @@ def lint_ci_extras() -> int:
             env = dict(base_env)
             if step.target_dir is not None:
                 env = _isolated_target_env(env, step.target_dir, base_root=base_root)
-            if step.parallelism is not None:
-                env["SOLDR_LINT_PARALLELISM"] = step.parallelism
             result = _run_to_output(
                 list(step.command.argv), cwd=SCRIPT_DIR, env=_env.child_env(env)
             )

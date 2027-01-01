@@ -154,9 +154,9 @@ def compute_ci_plan(inp: CiPlanInput) -> CiPlan:
     lint_lane_active = not (
         is_main_push and CI_FULL_MARKER not in inp.head_commit_message
     )
-    verified = _attested(inp)
-    run_full = not is_closed_pr and not verified
-    queue_tests_only = verified and inp.event is CiEventKind.MERGE_GROUP
+    skip_lint = _attested(inp)
+    run_full = not is_closed_pr and not skip_lint
+    queue_tests_only = skip_lint and inp.event is CiEventKind.MERGE_GROUP
     run_tests = run_full or queue_tests_only
     run_lint = run_full and lint_lane_active
     run_dylint_libraries = run_full
