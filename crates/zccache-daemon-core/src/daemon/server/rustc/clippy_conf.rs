@@ -6,6 +6,7 @@
 use std::path::Path;
 
 use crate::core::NormalizedPath;
+use crate::depgraph::RustcParsedArgs;
 
 /// Clippy's own names, in its order of preference.
 const FILE_NAMES: [&str; 2] = [".clippy.toml", "clippy.toml"];
@@ -61,6 +62,18 @@ pub(in crate::daemon::server) fn clippy_conf_identity(
         }
     }
     Some(identity)
+}
+
+/// Whether the configuration differs from the one `args` was keyed with, as
+/// after an edit while the compiler ran. Such a verdict must not be stored.
+pub(in crate::daemon::server) fn changed_since_keyed(
+    args: &RustcParsedArgs,
+    compiler: &Path,
+    cwd: &Path,
+    client_env: &[(String, String)],
+) -> bool {
+    clippy_conf_identity(compiler, cwd, client_env)
+        .is_some_and(|now| !args.codegen_flags.contains(&now))
 }
 
 #[cfg(test)]

@@ -718,7 +718,15 @@ pub(super) async fn store_successful_compile(
             .chain(ctx.force_includes.iter()),
         request_started,
     );
-    let stored = changed_input.is_none();
+    let clippy_conf_edited = rustc_args_opt.is_some_and(|args| {
+        clippy_conf_changed(
+            args,
+            &compilation.compiler,
+            cwd_path,
+            client_env.unwrap_or_default(),
+        )
+    });
+    let stored = changed_input.is_none() && !clippy_conf_edited;
     if let Some(path) = changed_input {
         report_refused_store(source_path, path);
         write_session_log(

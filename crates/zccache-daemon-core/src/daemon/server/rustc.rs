@@ -12,7 +12,7 @@ mod link_key;
 mod native_inputs;
 mod tool_keys;
 
-pub(super) use clippy_conf::clippy_conf_identity;
+pub(super) use clippy_conf::{changed_since_keyed as clippy_conf_changed, clippy_conf_identity};
 pub(super) use tool_keys::salt_request_with_tool_stamps;
 
 /// Fallback compiler-identity hash used only when `CompilerHashCache`

@@ -1,21 +1,21 @@
 //! Compile request orchestration and terminal response handling.
 use super::{
     await_artifact_publication_if_needed, begin_prepared_request, cc_requires_worktree_salt,
-    certified_rustc_dep_info, diag_path_remap_state, discover_request_system_includes,
-    hash_and_verify, hash_file, invalidate_depgraph_artifact, invalidate_missing_depgraph_artifact,
-    journal_proves_fresh, materialize_cached_compile_hit_offloaded,
-    maybe_store_rustc_error_artifact, miss_reason_for_verdict, parse_single_compile_request,
-    prepare_request_arguments, record_context_key, record_dylint_input_hash, record_miss_reason,
-    record_native_cpu_family, record_session_stat, request_cache_input_paths, run_compile_exec,
-    run_compiler_direct, rust_remap_gate, rustc_context_key_root, rustc_env_dep_value,
-    rustc_expected_outputs, store_successful_compile, try_depgraph_cached_hit, try_fast_hit,
-    try_request_cache_hit, wait_for_startup_depgraph_load, write_session_log, Arc,
-    BuildContextResult, CachedHitFailure, CachedHitPhases, CompileExecOutcome, CompileExecRequest,
-    CompileExecResult, CompileRequest, DependencyDiscoveryMode, DepgraphHitProbe, FastHitProbe,
-    HashSourceOutcome, HashVerifyInput, HashVerifyOutcome, NormalizedPath,
-    OwnedCachedHitMaterializeRequest, ParsedRequestArguments, ParsedSingleRequest, Passthrough,
-    Path, RequestCacheHitProbe, Response, RustRemapGate, StagedCompilePlan, StoreOutcomeRequest,
-    SystemIncludesOutcome, UserDepFlags,
+    certified_rustc_dep_info, clippy_conf_changed, diag_path_remap_state,
+    discover_request_system_includes, hash_and_verify, hash_file, invalidate_depgraph_artifact,
+    invalidate_missing_depgraph_artifact, journal_proves_fresh,
+    materialize_cached_compile_hit_offloaded, maybe_store_rustc_error_artifact,
+    miss_reason_for_verdict, parse_single_compile_request, prepare_request_arguments,
+    record_context_key, record_dylint_input_hash, record_miss_reason, record_native_cpu_family,
+    record_session_stat, request_cache_input_paths, run_compile_exec, run_compiler_direct,
+    rust_remap_gate, rustc_context_key_root, rustc_env_dep_value, rustc_expected_outputs,
+    store_successful_compile, try_depgraph_cached_hit, try_fast_hit, try_request_cache_hit,
+    wait_for_startup_depgraph_load, write_session_log, Arc, BuildContextResult, CachedHitFailure,
+    CachedHitPhases, CompileExecOutcome, CompileExecRequest, CompileExecResult, CompileRequest,
+    DependencyDiscoveryMode, DepgraphHitProbe, FastHitProbe, HashSourceOutcome, HashVerifyInput,
+    HashVerifyOutcome, NormalizedPath, OwnedCachedHitMaterializeRequest, ParsedRequestArguments,
+    ParsedSingleRequest, Passthrough, Path, RequestCacheHitProbe, Response, RustRemapGate,
+    StagedCompilePlan, StoreOutcomeRequest, SystemIncludesOutcome, UserDepFlags,
 };
 
 /// Handle a Compile request: parse args, check depgraph, run compiler or return cached.
@@ -874,8 +874,14 @@ pub(in crate::daemon::server::handle_compile) async fn handle_compile_request(
     if exit_code != 0 {
         state.stats.record_error();
         record_session_stat(&state.sessions, &sid, |t| t.record_error());
-        if let Some(rustc_args) = rustc_args_opt.as_ref().filter(|_| {
+        if let Some(rustc_args) = rustc_args_opt.as_ref().filter(|args| {
             crate::embedded::executor::execution() != crate::embedded::CompileExecution::Remote
+                && !clippy_conf_changed(
+                    args,
+                    &compilation.compiler,
+                    &cwd_path,
+                    client_env.as_deref().unwrap_or_default(),
+                )
         }) {
             let dylint_input_hash = client_env.as_deref().and_then(|env| {
                 env.iter().find_map(|(name, value)| {

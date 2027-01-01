@@ -129,6 +129,8 @@ fn write_clippy_driver(path: &std::path::Path, rustc: &std::path::Path) {
         path,
         r#"#!/bin/sh
 dir="${CLIPPY_CONF_DIR:-$CARGO_MANIFEST_DIR}"
+# An edit that lands while this compile runs, after it was keyed.
+if [ -f "$dir/pending-edit" ]; then mv "$dir/pending-edit" "$dir/clippy.toml"; fi
 while [ "$dir" != / ]; do
     for name in .clippy.toml clippy.toml; do
         if [ -f "$dir/$name" ]; then
@@ -263,6 +265,54 @@ async fn adding_clippy_toml_reruns_the_real_clippy_driver() {
         assert!(added.2.contains("disallowed"), "{}", added.2);
         let again = h.lint(&[]).await;
         assert_eq!((again.0, &again.2), (added.0, &added.2));
+
+        server.stop().await;
+    })
+    .await;
+}
+
+/// The key was taken before the compiler ran, so a verdict reached under a
+/// configuration written meanwhile must not be stored under it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "integration-level: starts a real daemon and rustc"]
+async fn a_config_edited_during_its_compile_is_not_cached() {
+    let Some(rustc) = zccache::test_support::find_rustc() else {
+        eprintln!("skipping test: rustc not found");
+        return;
+    };
+
+    zccache::test_support::build_test_timeout(async move {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = NormalizedPath::new(tmp.path());
+        std::fs::create_dir_all(root.join("member")).unwrap();
+        let _cache_env =
+            super::daemon_dylint_cache_test::CacheDirEnvGuard::set(&root.join("cache"));
+        let driver = root.join("clippy-driver");
+        write_clippy_driver(&driver, rustc.as_ref());
+        std::fs::write(root.join("member/lib.rs"), "pub fn checked() {}\n").unwrap();
+        let args = vec![
+            "--edition=2021".to_string(),
+            "--crate-type=lib".to_string(),
+            "--crate-name=checked".to_string(),
+            "--emit=dep-info,metadata".to_string(),
+            format!("--out-dir={}", root.display()),
+            root.join("member/lib.rs").display().to_string(),
+        ];
+        let (mut h, server) = Harness::start(&root, driver, args).await;
+        let conf = root.join("member/clippy.toml");
+        let pending = root.join("member/pending-edit");
+
+        // Keyed as allowed, judged as denied, then reverted.
+        for (before, during, first, then) in
+            [("allow 1", "deny 1", 1, 0), ("deny 2", "allow 2", 0, 1)]
+        {
+            std::fs::write(&conf, before).unwrap();
+            std::fs::write(&pending, during).unwrap();
+            assert_eq!(h.lint(&[]).await.0, first, "{during}");
+            std::fs::write(&conf, before).unwrap();
+            let reverted = h.lint(&[]).await;
+            assert_eq!((reverted.0, reverted.1), (then, false), "{}", reverted.2);
+        }
 
         server.stop().await;
     })
