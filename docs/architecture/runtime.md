@@ -703,7 +703,7 @@ The refusal is loud on three surfaces (`wrap/unavailable.rs`):
 - **stderr** — `zccache[err][D]: daemon unavailable at <endpoint> (<reason>); refusing to run <tool> uncached.`
 - **a durable event** — `wrapper-daemon-unavailable`, and the `no-daemon-unavailable` audit rule forbids it in perf and integration runs (a run that hit it did not use the cache, so it measured something else).
 
-**The only sanctioned bypasses**, both explicit and opt-in: `ZCCACHE_DISABLE=1` (full passthrough, never contacts the daemon; warns, never silent) and `ZCCACHE_PROBE_BYPASS` (meson-probe TUs exec directly; fully silent because probe callers parse the tool's stderr). Post-dispatch transport failures (`FailurePhase::DeliveryUnknown`) were already fail-fast and are unchanged — the hazard there is a double compile.
+The message names a diagnosis command and never a bypass. `ZCCACHE_PROBE_BYPASS` is the one sanctioned direct route (meson-probe TUs exec directly; fully silent because probe callers parse the tool's stderr). `ZCCACHE_DISABLE=1` (full passthrough; warns, never silent) is deprecated: it is honoured only until its last consumer moves, and then it is refused (#2586). Post-dispatch transport failures (`FailurePhase::DeliveryUnknown`) were already fail-fast and are unchanged — the hazard there is a double compile.
 
 ### The bounded recovery ladder
 

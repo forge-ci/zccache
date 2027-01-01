@@ -9,9 +9,9 @@
 //! made it worse than a lost cache: a direct compiler run cannot overwrite
 //! them, so the "fallback" frequently failed or corrupted the build anyway.
 //!
-//! The sanctioned bypasses are unchanged and both are opt-in and explicit:
-//! `ZCCACHE_DISABLE` (full passthrough, never contacts the daemon) and
-//! `ZCCACHE_PROBE_BYPASS` (meson-probe TUs exec directly).
+//! The refusal names a diagnosis command and never a bypass. `ZCCACHE_DISABLE`
+//! is deprecated and still honoured only until its last consumer moves (#2586);
+//! `ZCCACHE_PROBE_BYPASS` (meson-probe TUs exec directly) is separate.
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -24,6 +24,14 @@ use std::process::ExitCode;
 /// alone rather than by parsing stderr — which is the whole point, since the
 /// failure this reports is *not* a compile error.
 pub(super) const DAEMON_UNAVAILABLE_EXIT_CODE: u8 = 125;
+
+fn format_unavailable_message(endpoint: &str, tool: &Path, reason: &str) -> String {
+    format!(
+        "zccache[err][D]: daemon unavailable at {endpoint} ({reason}); refusing to run {} \
+         uncached. Run 'zccache status' or 'soldr daemon status' to diagnose the daemon.",
+        tool.display()
+    )
+}
 
 /// Refuse to run `tool` because the daemon was unreachable before dispatch.
 ///
@@ -50,11 +58,7 @@ pub(super) fn refuse_uncached_run(
             "exit_code": DAEMON_UNAVAILABLE_EXIT_CODE,
         }),
     );
-    eprintln!(
-        "zccache[err][D]: daemon unavailable at {endpoint} ({reason}); refusing to run {} \
-         uncached. Run 'zccache status'; set ZCCACHE_DISABLE=1 to compile without the daemon.",
-        tool.display()
-    );
+    eprintln!("{}", format_unavailable_message(endpoint, tool, reason));
     ExitCode::from(DAEMON_UNAVAILABLE_EXIT_CODE)
 }
 
@@ -96,5 +100,20 @@ mod tests {
             "a daemon outage must never produce a green build"
         );
         assert_eq!(exit, ExitCode::from(DAEMON_UNAVAILABLE_EXIT_CODE));
+    }
+
+    #[test]
+    fn unavailable_message_points_to_daemon_status_without_cache_disable_hint() {
+        let msg = format_unavailable_message(
+            "test-endpoint",
+            Path::new("cc"),
+            "cannot connect to daemon",
+        );
+        assert!(msg.contains("zccache status"), "{msg}");
+        assert!(msg.contains("soldr daemon status"), "{msg}");
+        assert!(
+            !msg.contains("ZCCACHE_DISABLE"),
+            "unavailable hint must not recommend ZCCACHE_DISABLE: {msg}"
+        );
     }
 }

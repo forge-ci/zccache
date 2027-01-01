@@ -66,7 +66,7 @@ pub const ENVIRONMENT_VARIABLES: &[EnvironmentVariableDeclaration] = &[
     EnvironmentVariableDeclaration {
         name: ZCCACHE_DISABLE_ENV,
         kind: EnvironmentVariableKind::OwnedBoolean,
-        help: "Bypass zccache and run the compiler directly.",
+        help: "Deprecated: bypass zccache and run the compiler directly.",
     },
     EnvironmentVariableDeclaration {
         name: NO_SPAWN_ENV,
