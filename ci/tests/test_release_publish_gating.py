@@ -282,7 +282,10 @@ def test_manual_dispatch_proceeds_even_when_the_release_already_exists() -> None
 def test_release_lints_the_exact_release_commit_with_soldr_lint() -> None:
     """Attested PRs skip lint, so a release re-runs it for real."""
     block = _job_block("lint-release-gate")
-    assert "ref: ${{ fromJSON(needs.preflight.outputs.plan || '{}').checkout_ref }}" in block
+    assert (
+        "ref: ${{ fromJSON(needs.preflight.outputs.plan || '{}').checkout_ref }}"
+        in block
+    )
     assert "run: soldr lint --check --skip py-policy" in block
     assert not re.search(r"^    if:", block, re.MULTILINE)
     assert "continue-on-error" not in block
