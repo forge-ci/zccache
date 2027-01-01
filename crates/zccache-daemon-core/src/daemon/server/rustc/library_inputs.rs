@@ -367,7 +367,7 @@ fn inspect_extern(
         let stub = super::library_stub::crate_hash(library.as_path())
             .map_err(|_| "unreadable Rust library")?;
         if let Some(hash) = stub {
-            let full: NormalizedPath = library.with_extension("rmeta").into();
+            let full = library.with_extension("rmeta");
             if !externs.iter().any(|other| other.path == full) {
                 return Err("metadata stub without its full metadata");
             }

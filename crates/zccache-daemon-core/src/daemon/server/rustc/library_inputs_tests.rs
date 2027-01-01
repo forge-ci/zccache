@@ -498,11 +498,14 @@ fn rustup_proxy_metadata_and_identity_probes_forward_client_toolchain_env() {
 
 /// Nightly Cargo passes `-Zembed-metadata=no`, so the rlib holds only a stub and
 /// the unit names both files. Reusing the pair needs proof that they match.
+///
+/// The stub is built here around a real `.rmeta`'s crate hash, so this runs on
+/// any compiler. The nightly's own stubs are covered by the `cache_rust`
+/// fixtures.
 #[test]
 fn stub_rlib_is_inspected_through_its_own_full_metadata() {
-    use zccache_core::config::{CommandEnvExt as _, EnvKey};
-
     let compiler = crate::test_support::find_rustc().expect("real rustc required");
+    let compiler_hash = crate::hash::hash_bytes(b"stub rlib");
     let fixture = tempfile::tempdir().unwrap();
     let build = |dir: &str, source: &str| {
         let dir = fixture.path().join(dir);
@@ -510,9 +513,7 @@ fn stub_rlib_is_inspected_through_its_own_full_metadata() {
         let input = dir.join("value.rs");
         std::fs::write(&input, source).unwrap();
         let output = std::process::Command::new(&compiler)
-            .env_key(EnvKey::RustcBootstrap, "1")
-            .args(["--crate-name=value", "--crate-type=lib"])
-            .args(["--emit=metadata,link", "-Zembed-metadata=no"])
+            .args(["--crate-name=value", "--crate-type=lib", "--emit=metadata"])
             .args(["-Cmetadata=same", "-Cextra-filename=-same", "--out-dir"])
             .args([&dir, &input])
             .output()
@@ -526,19 +527,37 @@ fn stub_rlib_is_inspected_through_its_own_full_metadata() {
     };
     let ours = build("ours", "pub fn value() -> u32 { 17 }");
     let other = build("other", "pub fn value() -> u64 { 18 }");
-    assert!(
-        super::super::library_stub::crate_hash(ours[0].path.as_path())
-            .unwrap()
-            .is_some(),
-        "this compiler's stub layout must be recognized"
-    );
+    let hash = library_metadata::inspect(
+        &compiler,
+        compiler_hash,
+        &ours[1].path,
+        &MetadataCache::new(),
+        ProbeContext::for_dir(fixture.path()),
+    )
+    .unwrap()
+    .hash;
+
+    // Metadata version 12: root position, no unhashed root, crate hash.
+    let mut stub = b"rust\0\0\0\x0c".to_vec();
+    stub.extend(86_u64.to_le_bytes());
+    stub.extend(0_u64.to_le_bytes());
+    stub.extend(hash.to_le_bytes());
+    let mut rlib = format!(
+        "!<arch>\n{:<16}{:<32}{:<10}`\n",
+        "lib.rmeta/",
+        "",
+        stub.len()
+    )
+    .into_bytes();
+    rlib.extend(stub);
+    std::fs::write(&ours[0].path, rlib).unwrap();
 
     let resolve = |externs: &[ExternCrate]| {
         inputs(
             externs,
             &[],
             &compiler,
-            crate::hash::hash_bytes(b"stub rlib"),
+            compiler_hash,
             &MetadataCache::new(),
             ProbeContext::for_dir(fixture.path()),
         )
