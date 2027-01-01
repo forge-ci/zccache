@@ -127,8 +127,13 @@ def test_zccache_own_toolchain_declarations_pin_expected() -> None:
 
 def test_root_and_dylint_share_one_nightly() -> None:
     pins = {
-        path.relative_to(ROOT).as_posix(): tomllib.loads(path.read_text(encoding="utf-8"))["toolchain"]["channel"]
-        for path in (ROOT / "rust-toolchain.toml", *ROOT.glob("dylints/*/rust-toolchain.toml"))
+        path.relative_to(ROOT).as_posix(): tomllib.loads(
+            path.read_text(encoding="utf-8")
+        )["toolchain"]["channel"]
+        for path in (
+            ROOT / "rust-toolchain.toml",
+            *ROOT.glob("dylints/*/rust-toolchain.toml"),
+        )
     }
     assert len(pins) > 1
     assert set(pins.values()) == {EXPECTED}, pins
@@ -142,7 +147,11 @@ def test_workspace_crates_may_not_use_unstable_features() -> None:
     """
     manifest = tomllib.loads(_read("Cargo.toml"))
     assert "allow_features" not in manifest["workspace"]["metadata"]["soldr"]
-    msrv_job = re.split(r"\n  (?=[a-z])", _read(".github/workflows/ci.yml").split("\n  msrv:\n", 1)[1], maxsplit=1)[0]
+    msrv_job = re.split(
+        r"\n  (?=[a-z])",
+        _read(".github/workflows/ci.yml").split("\n  msrv:\n", 1)[1],
+        maxsplit=1,
+    )[0]
     assert "run: soldr cargo check --workspace\n" in msrv_job
 
 
