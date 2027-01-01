@@ -400,11 +400,41 @@ jobs:
     with:
       os: macos-15
       run_check: false
+      ref: ${{ fromJSON(needs.preflight.outputs.plan || '{}').checkout_ref }}
+
+  # The Windows suites, on the exact release commit: PRs and the merge queue do
+  # not run them, so nothing publishes until both architectures pass. x86 also
+  # runs the MSVC cl.exe cache job.
+  windows-release-gate:
+    name: Windows release gate
+    needs: [preflight, cache-pre-prune]
+    uses: ./.github/workflows/ci-check.yml
+    secrets: inherit # SOLDR_S3_CACHE_* for setup-soldr's S3 build cache
+    permissions:
+      actions: read
+      contents: read
+    with:
+      os: windows-latest
+      run_check: false
+      ref: ${{ fromJSON(needs.preflight.outputs.plan || '{}').checkout_ref }}
+
+  windows-arm-release-gate:
+    name: Windows ARM release gate
+    needs: [preflight, cache-pre-prune]
+    uses: ./.github/workflows/ci-check.yml
+    secrets: inherit # SOLDR_S3_CACHE_* for setup-soldr's S3 build cache
+    permissions:
+      actions: read
+      contents: read
+    with:
+      os: windows-11-arm
+      run_check: false
+      ref: ${{ fromJSON(needs.preflight.outputs.plan || '{}').checkout_ref }}
 
   # ci-plan: .github/scripts/release_plan.py::PrePublishGatePlan
   pre-publish-gate:
     name: Pre-publish release gate
-    needs: [preflight, build, macos-release-gate, build-sdist]
+    needs: [preflight, build, macos-release-gate, windows-release-gate, windows-arm-release-gate, build-sdist]
     if: always() && !cancelled()
     runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-24.04' }}
     timeout-minutes: 2

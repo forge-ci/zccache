@@ -117,7 +117,7 @@ def test_ci_plan_decisions_and_cli(tmp_path: Path) -> None:
     assert not queue.run_cache_janitor
     assert not (queue.run_full or queue.run_lint or queue.run_dylint_libraries)
     jobs = yaml.safe_load((WORKFLOWS_DIR / "ci.yml").read_text())["jobs"]
-    for job in ("msrv", "miss-overhead", "reflink-e2e", "msvc-cl-cache"):
+    for job in ("msrv", "miss-overhead", "reflink-e2e"):
         assert ".run_full" in jobs[job]["if"]
     for job in ("pool-dylint-libraries", "dylint-libraries"):
         assert ".run_dylint_libraries" in jobs[job]["if"]
@@ -300,13 +300,15 @@ def test_release_plan_and_gates_cli(tmp_path: Path) -> None:
     assert dry_plan.should_publish_pypi is False
     assert dry_plan.should_publish_crates is False
 
-    # Pre-publish gate requires preflight, build, macos-release-gate; tolerates skipped build-sdist.
+    # Pre-publish gate requires preflight, build, the platform gates; tolerates skipped build-sdist.
     ok_pre = mod.parse_needs_json(
         json.dumps(
             {
                 "preflight": {"result": "success"},
                 "build": {"result": "success"},
                 "macos-release-gate": {"result": "success"},
+                "windows-release-gate": {"result": "success"},
+                "windows-arm-release-gate": {"result": "success"},
                 "build-sdist": {"result": "skipped"},
             }
         )
@@ -319,6 +321,8 @@ def test_release_plan_and_gates_cli(tmp_path: Path) -> None:
                 "preflight": {"result": "success"},
                 "build": {"result": "failure"},
                 "macos-release-gate": {"result": "success"},
+                "windows-release-gate": {"result": "success"},
+                "windows-arm-release-gate": {"result": "success"},
                 "build-sdist": {"result": "success"},
             }
         )
