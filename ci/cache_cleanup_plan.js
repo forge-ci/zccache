@@ -942,6 +942,32 @@ function planLockTransitionPrePrune(
   };
 }
 
+// A push job saves only if wait-cache-pre-prune allowed it, which needs its
+// SHA's pre-prune to have succeeded while that SHA was still main's head.
+// Returns the time a job of `sha` must have started by to hold that permission:
+// 0 if none can, Infinity if the runs do not say (assume it can).
+function writerGateDeadline(sha, pruneRuns) {
+  const own = pruneRuns.filter((run) => run.head_sha === sha);
+  if (own.length === 0) return Infinity;
+  const pushed = Math.min(...own.map((run) => Date.parse(run.created_at)));
+  // The next push's pre-prune run is created just after main moves.
+  const moved = Math.min(...pruneRuns
+    .filter((run) => run.head_sha !== sha && Date.parse(run.created_at) > pushed)
+    .map((run) => Date.parse(run.created_at)));
+  // A re-run overwrites the first attempt's conclusion, so it proves nothing.
+  const neverAllowed = own.every((run) =>
+    run.status === "completed" && run.run_attempt === 1 &&
+    (run.conclusion !== "success" || Date.parse(run.updated_at) > moved));
+  return neverAllowed ? 0 : moved;
+}
+
+// Once main has moved, a job that has not started will be refused by its gate.
+function jobCanStillSave(job, deadline) {
+  if (job.status === "completed" || deadline === 0) return false;
+  if (deadline === Infinity) return true;
+  return job.status === "in_progress" && Date.parse(job.started_at) <= deadline;
+}
+
 // #1822: bytes the still-running older main writers could add. Only per-SHA
 // producer shapes (cacheShape != null) are keyed by commit, so each older push
 // can add one new generation per shape; lock-keyed setup-soldr layers dedupe on
@@ -1113,6 +1139,8 @@ module.exports = {
   inFlightWriterReserveBytes,
   isRetiredMainKey,
   isEligible,
+  writerGateDeadline,
+  jobCanStillSave,
   planWriterBarrierSkip,
   planCountPrune,
   planHardCap,

@@ -151,7 +151,9 @@ jobs:
           script: |
             const expectedSha = context.sha;
             if (!expectedSha) throw new Error("missing push SHA; refusing cache pruning");
-            const { MAIN_CACHE_WRITER_WORKFLOW_NAMES } = require(
+            const {
+              MAIN_CACHE_WRITER_WORKFLOW_NAMES, writerGateDeadline, jobCanStillSave,
+            } = require(
               `${process.env.GITHUB_WORKSPACE}/ci/cache_cleanup_plan.js`,
             );
             const producerNames = new Set(MAIN_CACHE_WRITER_WORKFLOW_NAMES);
@@ -167,7 +169,7 @@ jobs:
             // the very writers it waited on, since their jobs were queued
             // behind the waiters (Auto-Release run 46289417856). The
             // producer wait is now bounded to 15 minutes, which includes the
-            // 2-minute quiet window. Writers that are still active after that
+            // 2-minute quiet window. Jobs that can still save after that
             // fail this run: pruning is skipped and this SHA's main-push
             // cache writes are refused (restore-only). The next main push
             // tries again. The 60-minute job cap also covers two 10-minute
@@ -198,12 +200,32 @@ jobs:
                   throw new Error(`unexpected workflow run status ${run.status}; refusing to prune`);
                 }
               }
-              const olderWriters = activeRuns.filter((run) =>
+              const olderRuns = activeRuns.filter((run) =>
                 run.head_branch === "main" &&
                 run.event === "push" &&
                 run.head_sha !== expectedSha &&
                 producerNames.has(run.name),
               );
+              // Wait only for jobs allowed to save. Most unfinished older
+              // runs are queued or were refused, and waiting for them made a
+              // busy main miss the bound and save nothing.
+              const prunes = (await github.rest.actions.listWorkflowRuns({
+                ...context.repo,
+                workflow_id: "cache-pre-prune.yml",
+                branch: "main",
+                event: "push",
+                per_page: 100,
+              })).data.workflow_runs;
+              const olderWriters = [];
+              for (const run of olderRuns) {
+                const deadline = writerGateDeadline(run.head_sha, prunes);
+                if (deadline === 0) continue;
+                const jobs = await github.paginate(
+                  github.rest.actions.listJobsForWorkflowRun,
+                  { ...context.repo, run_id: run.id, filter: "latest", per_page: 100 },
+                );
+                if (jobs.some((job) => jobCanStillSave(job, deadline))) olderWriters.push(run);
+              }
               const runIds = olderWriters.map((run) => run.id).sort((a, b) => a - b).join(",");
               const allSettled = olderWriters.length === 0;
               if (!allSettled || runIds !== priorRunIds) {
