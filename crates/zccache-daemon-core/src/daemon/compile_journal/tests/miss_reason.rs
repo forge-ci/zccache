@@ -79,6 +79,10 @@ fn miss_reason_constants_match_documented_schema() {
         "destination_write_failed"
     );
     assert_eq!(miss_reason::UNKNOWN, "unknown");
+    assert_eq!(
+        miss_reason::INPUT_CHANGED_DURING_COMPILE,
+        "input_changed_during_compile"
+    );
     // The all-values slice lets consumers iterate the closed set.
     assert!(miss_reason::ALL.contains(&miss_reason::UNKNOWN));
     assert!(miss_reason::ALL.contains(&miss_reason::CONTEXT_NOT_FOUND));
@@ -92,6 +96,7 @@ fn every_miss_reason_has_a_production_emitter() {
         include_str!("../../server/connection/attribution.rs"),
         include_str!("../../server/compiler_hash.rs"),
         include_str!("../../server/handle_compile/pipeline/mod.rs"),
+        include_str!("../../server/handle_compile/input_race.rs"),
         include_str!("../../server/handle_compile_multi.rs"),
         include_str!("../outcome.rs"),
     ]
@@ -126,6 +131,10 @@ fn every_miss_reason_has_a_production_emitter() {
             "miss_reason::DESTINATION_WRITE_FAILED",
         ),
         (miss_reason::UNKNOWN, "miss_reason::UNKNOWN"),
+        (
+            miss_reason::INPUT_CHANGED_DURING_COMPILE,
+            "miss_reason::INPUT_CHANGED_DURING_COMPILE",
+        ),
     ];
     assert_eq!(emitters.len(), miss_reason::ALL.len());
     for (reason, source_pattern) in emitters {

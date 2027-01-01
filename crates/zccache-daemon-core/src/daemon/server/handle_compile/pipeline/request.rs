@@ -34,6 +34,7 @@ pub(in crate::daemon::server::handle_compile) async fn handle_compile_request(
     let executor_request = super::remote_exec::capture(args, client_env.as_deref());
     let state = state_arc;
     let compile_start = std::time::Instant::now();
+    let request_started = std::time::SystemTime::now();
     let ParsedRequestArguments {
         sid,
         client_env,
@@ -893,6 +894,7 @@ pub(in crate::daemon::server::handle_compile) async fn handle_compile_request(
                 &artifact_stderr,
                 exit_code,
                 snap_clock,
+                request_started,
             )
             .await
             {
@@ -932,63 +934,65 @@ pub(in crate::daemon::server::handle_compile) async fn handle_compile_request(
                 (name == "ZCCACHE_DYLINT_CACHE_INPUT_HASH").then_some(value.as_str())
             })
         });
-        if let Some(response) = store_successful_compile(StoreOutcomeRequest {
-            state_arc,
-            sid: &sid,
-            context_key: &context_key,
-            source_path: &source_path,
-            output_path: &output_path,
-            compiler_output_path: staged_plan
-                .as_ref()
-                .map_or_else(|| output_path.clone(), |plan| plan.primary_staged().clone()),
-            staged_output_paths: staged_plan.as_ref().map(StagedCompilePlan::output_paths),
-            staged_plan,
-            synchronous_persist,
-            cwd_path: &cwd_path,
-            depfile_key_root: &default_key_root,
-            worktree_bound,
-            ctx: &ctx,
-            compilation: &compilation,
-            dependency_mode,
-            rustc_args_opt: rustc_args_opt.as_deref(),
-            rustc_dylint_input_hash,
-            rustc_extern_paths: &rustc_extern_paths,
-            client_env: client_env.as_deref(),
-            is_rustc,
-            rust_profile_enabled,
-            rust_profile_mode,
-            stdout: Arc::clone(&artifact_stdout),
-            stderr: Arc::clone(&artifact_stderr),
-            exit_code,
-            depfile_strategy,
-            compiler_dependency_scan: dependency_scan,
-            // Reuse hashes already covered by compiler/resource admission.
-            pre_hashed: if is_rustc {
-                exec_pre_hashed
-            } else if hash_map.is_empty() {
-                None
-            } else {
-                Some(hash_map)
-            },
-            compiler_priority_decision,
-            compile_start,
-            snap_clock,
-            compiler_exec_ns,
-            compiler_process_ns,
-            compiler_prep_ns,
-            post_exec_ns,
-            pre_exec_ns,
-            system_includes_ns,
-            system_watch_ns,
-            parse_args_ns,
-            build_context_ns,
-            hash_source_ns,
-            hash_headers_ns,
-            depgraph_check_ns,
-            break_outputs_ns,
-            resource_admission: _resource_admission,
-        })
-        .await
+        if let std::ops::ControlFlow::Break(response) =
+            store_successful_compile(StoreOutcomeRequest {
+                state_arc,
+                sid: &sid,
+                context_key: &context_key,
+                source_path: &source_path,
+                output_path: &output_path,
+                compiler_output_path: staged_plan
+                    .as_ref()
+                    .map_or_else(|| output_path.clone(), |plan| plan.primary_staged().clone()),
+                staged_output_paths: staged_plan.as_ref().map(StagedCompilePlan::output_paths),
+                staged_plan,
+                synchronous_persist,
+                cwd_path: &cwd_path,
+                depfile_key_root: &default_key_root,
+                worktree_bound,
+                ctx: &ctx,
+                compilation: &compilation,
+                dependency_mode,
+                rustc_args_opt: rustc_args_opt.as_deref(),
+                rustc_dylint_input_hash,
+                rustc_extern_paths: &rustc_extern_paths,
+                client_env: client_env.as_deref(),
+                is_rustc,
+                rust_profile_enabled,
+                rust_profile_mode,
+                stdout: Arc::clone(&artifact_stdout),
+                stderr: Arc::clone(&artifact_stderr),
+                exit_code,
+                depfile_strategy,
+                compiler_dependency_scan: dependency_scan,
+                // Reuse hashes already covered by compiler/resource admission.
+                pre_hashed: if is_rustc {
+                    exec_pre_hashed
+                } else if hash_map.is_empty() {
+                    None
+                } else {
+                    Some(hash_map)
+                },
+                compiler_priority_decision,
+                compile_start,
+                request_started,
+                snap_clock,
+                compiler_exec_ns,
+                compiler_process_ns,
+                compiler_prep_ns,
+                post_exec_ns,
+                pre_exec_ns,
+                system_includes_ns,
+                system_watch_ns,
+                parse_args_ns,
+                build_context_ns,
+                hash_source_ns,
+                hash_headers_ns,
+                depgraph_check_ns,
+                break_outputs_ns,
+                resource_admission: _resource_admission,
+            })
+            .await
         {
             return response;
         }

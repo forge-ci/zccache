@@ -2,6 +2,7 @@
 
 use super::super::cached_artifact_retirement::retire_for;
 use super::super::*;
+use super::input_race::{input_changed_since, report_refused_store};
 
 pub(super) fn compile_failure_stderr(message: String) -> Response {
     let mut stderr = message.into_bytes();
@@ -107,6 +108,7 @@ pub(super) async fn maybe_store_rustc_error_artifact(
     stderr: &Arc<Vec<u8>>,
     exit_code: i32,
     snap_clock: Clock,
+    request_started: std::time::SystemTime,
 ) -> Option<String> {
     if !should_cache_rustc_error(rustc_args, exit_code, cwd_path, stderr) {
         return None;
@@ -132,6 +134,11 @@ pub(super) async fn maybe_store_rustc_error_artifact(
         let hash =
             hash_dependency(&state.cache_system, &state.pch_source_map, path, snap_clock).ok()?;
         hash_map.insert(path.clone(), hash);
+    }
+    // soldr#5971: the error is about the text rustc read, not this one.
+    if let Some(changed) = input_changed_since(&tracked_paths, request_started) {
+        report_refused_store(source_path, changed);
+        return None;
     }
 
     let get_hash = |p: &Path| {
@@ -328,6 +335,7 @@ mod tests {
                 &stderr,
                 1,
                 state.cache_system.current_clock(),
+                std::time::SystemTime::now(),
             )
             .await
         });
@@ -342,6 +350,62 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
+    }
+
+    /// soldr#5971: an error belongs to the text rustc read. When a source
+    /// changed after the request started, its new hash must not carry it.
+    #[tokio::test]
+    async fn rustc_error_cache_refuses_a_source_edited_during_the_compile() {
+        let tmp = tempfile::tempdir().unwrap();
+        let source: NormalizedPath = tmp.path().join("probe.rs").into();
+        std::fs::write(&source, "broken").unwrap();
+        std::fs::write(
+            tmp.path().join("probe.d"),
+            format!("probe.d: {}\n", source.display()),
+        )
+        .unwrap();
+        let args = vec![
+            "--crate-name".to_string(),
+            "probe".to_string(),
+            "--emit=dep-info,metadata".to_string(),
+            "--out-dir".to_string(),
+            tmp.path().to_string_lossy().into_owned(),
+            source.to_string_lossy().into_owned(),
+        ];
+        let rustc_args = crate::depgraph::parse_rustc_args(&args, tmp.path());
+        let ctx = CompileContext {
+            source_file: source.clone(),
+            include_search: crate::depgraph::IncludeSearchPaths::default(),
+            defines: Vec::new(),
+            undefines: Vec::new(),
+            flags: Vec::new(),
+            force_includes: Vec::new(),
+            unknown_flags: Vec::new(),
+            compiler_hash: crate::hash::hash_bytes(b"test-fixture"),
+        };
+        let server = crate::daemon::server::tests::bind_isolated_server(&tmp.path().join("cache"));
+        let state = Arc::clone(&server.state);
+        let context_key = state.dep_graph.load().register(ctx.clone());
+        let hour = std::time::Duration::from_secs(3600);
+        let now = std::time::SystemTime::now();
+        for (request_started, stored) in [(now - hour, false), (now + hour, true)] {
+            let key = maybe_store_rustc_error_artifact(
+                &state,
+                &context_key,
+                &source,
+                &NormalizedPath::new(tmp.path()),
+                &ctx,
+                &rustc_args,
+                None,
+                &Arc::new(Vec::new()),
+                &Arc::new(b"cannot find function `missing`".to_vec()),
+                1,
+                state.cache_system.current_clock(),
+                request_started,
+            )
+            .await;
+            assert_eq!(key.is_some(), stored);
+        }
     }
 
     /// #1795: an operating-system failure (the output dir or a staging dir

@@ -906,3 +906,78 @@ async fn nested_dylint_proc_macro_hits_across_checkouts() {
     })
     .await;
 }
+
+/// soldr#5971: the output of a source edited while the compiler ran must not
+/// be stored, or reverting the edit replays the other text's output.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "integration-level: starts a real daemon and rustc"]
+async fn a_source_edited_during_its_compile_is_not_cached() {
+    let Some(rustc) = zccache::test_support::find_rustc() else {
+        eprintln!("skipping test: rustc not found");
+        return;
+    };
+
+    zccache::test_support::build_test_timeout(async move {
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = tmp.path().join("cache");
+        let _cache_env = CacheDirEnvGuard::set(&cache);
+
+        let driver = tmp.path().join("dylint-driver");
+        let library = tmp.path().join("libworkspace_lint.so");
+        let source = tmp.path().join("lib.rs");
+        let pending = tmp.path().join("pending-edit");
+        let output = tmp.path().join("libchecked.rlib");
+        // An edit that lands after rustc has read the source, before it exits.
+        std::fs::write(
+            &driver,
+            "#!/bin/sh\ninner=\"$1\"\nshift\n\"$inner\" \"$@\"\nstatus=$?\nif [ -f pending-edit ]; then mv pending-edit lib.rs; fi\nexit $status\n",
+        )
+        .unwrap();
+        let mut permissions = std::fs::metadata(&driver).unwrap().permissions();
+        permissions.set_mode(0o755);
+        std::fs::set_permissions(&driver, permissions).unwrap();
+        std::fs::write(&library, b"lint-library").unwrap();
+        std::fs::write(&source, "pub fn original() {}\n").unwrap();
+        std::fs::write(&pending, "pub fn edited() {}\n").unwrap();
+
+        let args = vec![
+            rustc.display().to_string(),
+            "--edition".to_string(),
+            "2021".to_string(),
+            "--crate-type".to_string(),
+            "lib".to_string(),
+            "--crate-name".to_string(),
+            "checked".to_string(),
+            "--emit=link".to_string(),
+            source.display().to_string(),
+            "-o".to_string(),
+            output.display().to_string(),
+        ];
+        let dylint_libs = serde_json::to_string(&vec![library.clone()]).unwrap();
+        let (endpoint, server_handle, shutdown) = start_daemon().await;
+        let mut client = zccache::ipc::connect(&endpoint).await.unwrap();
+        let session_id = start_session(&mut client, None).await;
+
+        // The second request sees the edited text, which nothing compiled yet.
+        for attempt in ["raced", "edited"] {
+            let _ = std::fs::remove_file(&output);
+            let run = compile(
+                &mut client,
+                &session_id,
+                &driver,
+                &args,
+                tmp.path(),
+                &dylint_libs,
+                "metadata",
+                false,
+            )
+            .await;
+            assert_eq!(run.0, 0);
+            assert!(!run.1, "{attempt}: the raced output was replayed");
+        }
+
+        shutdown.notify_one();
+        server_handle.await.unwrap();
+    })
+    .await;
+}

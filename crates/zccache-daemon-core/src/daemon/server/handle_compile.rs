@@ -8,6 +8,7 @@ mod cached_hit;
 pub(super) use cached_hit::cached_depfile_payload_present;
 mod error_cache;
 mod hit_branches;
+mod input_race;
 mod miss_profile;
 mod miss_store;
 pub(super) mod pch_gate;

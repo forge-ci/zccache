@@ -72,6 +72,7 @@ set instead of guessing. The closed set today:
 | `version_skew`                 | Compiler version, target triple, or zccache schema differs from the cached entry. |
 | `uncacheable_input`            | The invocation parsed but is intrinsically uncacheable or was rejected before cache-key construction (version probes, stdin-only probes, unsupported flags, etc.). |
 | `destination_write_failed`     | The cached artifact remains valid, but materializing it at the caller's requested output path failed. This is a soft miss and never authorizes cache eviction. |
+| `input_changed_during_compile` | A source changed while the compiler ran. The caller got the output, but it was not stored, because it may not match the new source. The next build compiles again. |
 | `unknown`                      | Fallback. Emitted whenever the daemon detected a miss but has not yet attributed a precise reason. Follow-up work narrows `unknown` into the concrete buckets above. Consumers should still treat the field as present so dashboards don't crash on absent keys. |
 
 Hit and error records never carry `miss_reason`. `cached_error` records are
