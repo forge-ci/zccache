@@ -434,10 +434,78 @@ jobs:
       run_check: false
       ref: ${{ fromJSON(needs.preflight.outputs.plan || '{}').checkout_ref }}
 
+  # PRs and the merge queue may skip lint on a client attestation, so the
+  # release lints the exact release commit itself. Nothing here reads an
+  # attestation (REL-007). Same steps as ci.yml's `lint` job, without the
+  # forge node cache slot.
+  lint-release-gate:
+    name: Lint release gate (soldr lint)
+    needs: [preflight]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 85
+    permissions:
+      actions: read
+      contents: read
+    env: # setup-soldr#629: S3 remote build cache credentials
+      SOLDR_S3_CACHE_ACCESS_KEY: ${{ secrets.SOLDR_S3_CACHE_ACCESS_KEY }}
+      SOLDR_S3_CACHE_SECRET_KEY: ${{ secrets.SOLDR_S3_CACHE_SECRET_KEY }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ fromJSON(needs.preflight.outputs.plan || '{}').checkout_ref }}
+          fetch-depth: 0
+          filter: blob:none
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.12.13"
+          enable-cache: false
+      - name: Reclaim hosted runner disk
+        run: python3 ci/reclaim_runner_disk.py
+      - uses: forge-ci/setup-soldr@dev # ci-lint: allow RUST-045 Track the Soldr dev channel uniformly during the cache rollout.
+        env:
+          RUSTUP_TOOLCHAIN: "nightly-2026-11-13"
+        with:
+          s3-bucket: forge-ci-cache
+          s3-endpoint: sfo3.digitaloceanspaces.com
+          job-status: ${{ job.status }}
+          cook-delta: false
+          save-cache: "false"
+          toolchain: nightly-2026-11-13
+          cache: true
+          cargo-registry-cache: false
+          cache-key-suffix: dylint
+          linker: fast
+          prebuild-deps: none
+          dylint: true
+          dylint-cache: true
+          dylint-output-cache: false # publish no lock-keyed Dylint output (#1858)
+          solo-toolchain-cache: false
+          dylint-toolchain: nightly-2026-11-13
+          cargo-dylint-version: 6.6.0
+          dylint-link-version: 6.6.0
+      - name: Prepare Dylint tools and Rust targets
+        env:
+          RUSTUP_PERMIT_COPY_RENAME: "1"
+        run: |
+          env -u RUSTUP_TOOLCHAIN SOLDR_DYLINT_TOOLCHAIN=nightly-2026-11-13 soldr dylint prepare 2>&1 | tee "$RUNNER_TEMP/dylint-prepare.log" # ci-lint: allow GEN-039 installs the Dylint tools and lints nothing; the next step is soldr lint
+          sed -n 's/^soldr: dylint prepare: tool bin dir //p' "$RUNNER_TEMP/dylint-prepare.log" >> "$GITHUB_PATH"
+          soldr rustup component add rustfmt clippy
+          soldr rustup toolchain install nightly-2026-11-13 \
+            --component clippy --component llvm-tools-preview \
+            --component rust-src \
+            --component rustc-dev \
+            --target x86_64-unknown-linux-gnu \
+            --target x86_64-pc-windows-msvc \
+            --target aarch64-apple-darwin \
+            --profile minimal
+          soldr daemon start
+      - name: Run soldr lint
+        run: soldr lint --check --skip py-policy
+
   # ci-plan: .github/scripts/release_plan.py::PrePublishGatePlan
   pre-publish-gate:
     name: Pre-publish release gate
-    needs: [preflight, build, macos-release-gate, windows-release-gate, windows-arm-release-gate, build-sdist]
+    needs: [preflight, build, macos-release-gate, windows-release-gate, windows-arm-release-gate, lint-release-gate, build-sdist]
     if: always() && !cancelled()
     runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-24.04' }}
     timeout-minutes: 2

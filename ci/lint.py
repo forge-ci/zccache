@@ -1093,6 +1093,9 @@ CI_EXTRAS: tuple[LintCommand, ...] = (
             "--all-platforms",
         ),
     ),
+    # One leg per OS, not per published triple: check_dylint_wiring.py rejects
+    # a first-party cfg gate finer than the OS, so the other triples lint the
+    # same source again.
     LintCommand(
         "Dylint (product)",
         (
@@ -1105,7 +1108,6 @@ CI_EXTRAS: tuple[LintCommand, ...] = (
             "--dylint-only",
             "--pass",
             "product",
-            "--all-platforms",
         ),
     ),
     LintCommand(

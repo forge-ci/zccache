@@ -41,6 +41,7 @@ PUBLISH_GATES: dict[str, tuple[str, str, tuple[str, ...]]] = {
             "macos-release-gate",
             "windows-release-gate",
             "windows-arm-release-gate",
+            "lint-release-gate",
         ),
     ),
     "publish-pypi": (
@@ -120,6 +121,7 @@ def test_every_publish_job_requires_its_upstreams_to_have_succeeded() -> None:
         "macos-release-gate": {"result": "success"},
         "windows-release-gate": {"result": "success"},
         "windows-arm-release-gate": {"result": "success"},
+        "lint-release-gate": {"result": "success"},
         "build-sdist": {"result": "success"},
         "publish-release": {"result": "success"},
         "build-wheels": {"result": "success"},
@@ -275,3 +277,16 @@ def test_manual_dispatch_proceeds_even_when_the_release_already_exists() -> None
     assert "should_release=true" in dispatch_arm
     # It has to short-circuit before the "release already exists" check below it.
     assert dispatch_arm.index("should_release=true") < dispatch_arm.index("exit 0") + 40
+
+
+def test_release_lints_the_exact_release_commit_with_soldr_lint() -> None:
+    """Attested PRs skip lint, so a release re-runs it for real."""
+    block = _job_block("lint-release-gate")
+    assert (
+        "ref: ${{ fromJSON(needs.preflight.outputs.plan || '{}').checkout_ref }}"
+        in block
+    )
+    assert "run: soldr lint --check --skip py-policy" in block
+    assert not re.search(r"^    if:", block, re.MULTILINE)
+    assert "continue-on-error" not in block
+    assert "local-gate" not in block and "skip_lint" not in block

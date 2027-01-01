@@ -251,6 +251,7 @@ def evaluate_pre_publish_gate(
         and needs.result("macos-release-gate") is JobResult.SUCCESS
         and needs.result("windows-release-gate") is JobResult.SUCCESS
         and needs.result("windows-arm-release-gate") is JobResult.SUCCESS
+        and needs.result("lint-release-gate") is JobResult.SUCCESS
         and sdist in (JobResult.SUCCESS, JobResult.SKIPPED)
     )
     return PrePublishGatePlan(

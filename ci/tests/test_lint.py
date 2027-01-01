@@ -544,10 +544,12 @@ def test_ci_extras_cannot_be_skipped_by_legacy_env(monkeypatch):
         "ci.lint --static-checks",
         "ci.lint --docs",
         "ci.lint --clippy-hosted --all-platforms",
-        "ci.lint --dylint-only --pass product --all-platforms",
+        "ci.lint --dylint-only --pass product",
         "ci.lint --dylint-fixture",
     ):
         assert any(expected in cmd for cmd in ran_cmds), expected
+    # Product Dylint runs one leg per OS; cfg gates are no finer than that.
+    assert not any("--pass product --all-platforms" in cmd for cmd in ran_cmds)
 
 
 def test_lint_workspace_zccache_fp_cache_hit_skips_soldr_lint(monkeypatch, tmp_path):

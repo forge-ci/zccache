@@ -19,7 +19,6 @@ from enum import Enum
 from pathlib import Path
 
 MAIN_REF = "refs/heads/main"
-CI_FULL_MARKER = "[ci-full]"
 
 
 class CiEventKind(Enum):
@@ -151,14 +150,13 @@ def compute_ci_plan(inp: CiPlanInput) -> CiPlan:
     )
     is_main_push = inp.event is CiEventKind.PUSH and inp.ref.strip() == MAIN_REF
 
-    lint_lane_active = not (
-        is_main_push and CI_FULL_MARKER not in inp.head_commit_message
-    )
+    # Main pushes always lint: `_attested` is false for them, so this is the
+    # real run that makes skipping lint on attested PR and queue heads safe.
     skip_lint = _attested(inp)
     run_full = not is_closed_pr and not skip_lint
     queue_tests_only = skip_lint and inp.event is CiEventKind.MERGE_GROUP
     run_tests = run_full or queue_tests_only
-    run_lint = run_full and lint_lane_active
+    run_lint = run_full
     run_dylint_libraries = run_full
     run_cache_janitor = run_full and inp.event is not CiEventKind.PULL_REQUEST
     run_ci_summary = not is_closed_pr

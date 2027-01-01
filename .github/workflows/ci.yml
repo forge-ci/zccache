@@ -254,7 +254,7 @@ jobs:
   lint:
     name: Lint (soldr lint)
     needs: [ci-mode, pool-lint]
-    if: ${{ !cancelled() && fromJSON(needs.ci-mode.outputs.plan || '{}').run_lint && needs.ci-mode.outputs.skip_lint != 'true' }} # ci-lint: allow GEN-043 GATE-008 requires skip_lint alongside GEN-043f guarded plan
+    if: ${{ !cancelled() && (github.event_name == 'push' || (fromJSON(needs.ci-mode.outputs.plan || '{}').run_lint && needs.ci-mode.outputs.skip_lint != 'true')) }} # ci-lint: allow GEN-043 GATE-008 requires skip_lint alongside GEN-043f guarded plan
     runs-on: ${{ fromJSON(needs.pool-lint.outputs.runs-on || '"ubuntu-24.04"') }}
     timeout-minutes: 85
     env:
