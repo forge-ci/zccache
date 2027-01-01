@@ -719,8 +719,8 @@ def test_pre_prune_is_push_only_and_waiter_is_read_only_and_exact_sha() -> None:
     # #2410: the bounded wait runs off the pool; the pool job only prunes.
     assert workflow["jobs"]["pre-prune"]["timeout-minutes"] == 40
     assert workflow["jobs"]["wait-older-writers"]["timeout-minutes"] == 20
-    assert "FORGE_QUICK_LABELS" in workflow["jobs"]["wait-older-writers"]["runs-on"]
-    assert "FORGE_POOL_LABELS" not in workflow["jobs"]["wait-older-writers"]["runs-on"]
+    # Hosted, not forge-quick: its 300 s wall clock is shorter than this wait.
+    assert workflow["jobs"]["wait-older-writers"]["runs-on"] == "ubuntu-24.04"
     assert all("timeout-minutes" in job for job in workflow["jobs"].values())
     assert "maxAttempts = 80" in scripts
     # 15m bounded barrier + 20m max convergence + 15m API/delete allowance

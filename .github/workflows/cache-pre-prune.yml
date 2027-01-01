@@ -48,14 +48,17 @@ jobs:
             || echo '::warning::Dell dispatcher status unknown; queueing on forge-pool'
 
   # #2410: the early forecast (#1822) and the bounded older-writer wait run on
-  # the quick/hosted label so they never hold a Dell pool slot. `skip_wait`
+  # a hosted runner so they never hold a Dell pool slot. Not forge-quick: that
+  # class kills every job at 300 s (RUN-004), and this wait is bounded at 15
+  # minutes, so it was killed whenever an older writer was still running.
+  # `skip_wait`
   # is the forecast decision; when it is true nothing needs pruning and the
   # pool job is skipped. A barrier timeout fails this job (fail closed, as
   # before), which skips the prune and leaves this SHA's cache writes
   # disabled until the next main push.
   wait-older-writers:
     name: Forecast and wait for older cache writers
-    runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
       actions: read
