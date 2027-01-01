@@ -472,7 +472,7 @@ mod tests {
 
         store.insert("k3", &meta());
         let reads_before = store.journal_state.read_count();
-        store.flush().unwrap();
+        store.checkpoint_incremental_locked().unwrap();
         let reads_delta = store.journal_state.read_count() - reads_before;
         assert_eq!(
             reads_delta, 1,
@@ -487,6 +487,42 @@ mod tests {
         assert_eq!(reopened.len(), 3);
         for key in ["k1", "k2", "k3"] {
             assert!(reopened.get(key).is_some(), "missing {key} after reopen");
+        }
+    }
+
+    /// A publisher stacks what a job wrote over what a sibling job, started from
+    /// the same snapshot, published meanwhile. Files of one name: the later wins.
+    fn copy_over(from: &std::path::Path, to: &std::path::Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for entry in std::fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            let target = to.join(entry.file_name());
+            if entry.file_type().unwrap().is_dir() {
+                copy_over(&entry.path(), &target);
+            } else {
+                std::fs::copy(entry.path(), target).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn flushes_of_two_roots_from_one_snapshot_both_survive_stacking() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = |name: &str| temp.path().join(name);
+        let snapshot = ArtifactStore::open_empty(&root("snapshot").join("index.bin"));
+        snapshot.insert("snapshot", &meta());
+        snapshot.flush_incremental().unwrap();
+        for job in ["first", "second"] {
+            copy_over(&root("snapshot"), &root(job));
+            let store = ArtifactStore::open(&root(job).join("index.bin")).unwrap();
+            store.insert(job, &meta());
+            store.flush().unwrap();
+        }
+        copy_over(&root("first"), &root("stacked"));
+        copy_over(&root("second"), &root("stacked"));
+        let stacked = ArtifactStore::open(&root("stacked").join("index.bin")).unwrap();
+        for key in ["snapshot", "first", "second"] {
+            assert!(stacked.get(key).is_some(), "lost {key}");
         }
     }
 }

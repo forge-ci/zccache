@@ -326,3 +326,41 @@ fn classify_load_truncated_is_corrupt() {
     assert!(matches!(outcome, DepGraphLoadOutcome::Corrupt { .. }));
     assert!(outcome.warning(&path).is_some());
 }
+
+/// A publisher stacks what a job wrote over what a sibling job, started from the
+/// same snapshot, published meanwhile. Files of one name: the later wins.
+fn copy_over(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_over(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+#[test]
+fn saves_of_two_roots_from_one_snapshot_both_survive_stacking() {
+    let dir = TempDir::new().unwrap();
+    let root = |name: &str| dir.path().join(name);
+    let graph = DepGraph::new();
+    graph.register(make_ctx("/src/snapshot.cpp"));
+    graph
+        .persist_incremental(&root("snapshot").join("depgraph.bin"))
+        .unwrap();
+    for job in ["first", "second"] {
+        copy_over(&root("snapshot"), &root(job));
+        let path = root(job).join("depgraph.bin");
+        let graph = load_from_file(&path).unwrap();
+        graph.register(make_ctx(&format!("/src/{job}.cpp")));
+        save_to_file(&graph, &path).unwrap();
+    }
+    copy_over(&root("first"), &root("stacked"));
+    copy_over(&root("second"), &root("stacked"));
+
+    let stacked = load_from_file(&root("stacked").join("depgraph.bin")).unwrap();
+    assert_eq!(stacked.stats().context_count, 3);
+}
