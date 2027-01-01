@@ -665,27 +665,6 @@ def test_pre_prune_is_push_only_and_waiter_is_read_only_and_exact_sha() -> None:
         "actions": "write",
         "contents": "read",
     }
-    reusable_wait = yaml.safe_load(
-        (ROOT / ".github/workflows/wait-cache-pre-prune.yml").read_text(
-            encoding="utf-8"
-        )
-    )
-    reusable_triggers = reusable_wait.get(True, reusable_wait.get("on"))
-    assert set(reusable_triggers) == {"workflow_call"}
-    assert reusable_wait["permissions"] == {"actions": "read", "contents": "read"}
-    wait_job = reusable_wait["jobs"]["wait"]
-    # The barrier job is a bounded check on forge-quick (RUN-004), never a
-    # long poll on a hosted slot (Auto-Release run 46289417856 deadlock).
-    assert wait_job["timeout-minutes"] <= 2
-    assert "fromJSON(vars.FORGE_QUICK_LABELS)" in wait_job["runs-on"]
-    assert wait_job["runs-on"].endswith("|| 'ubuntu-latest' }}")
-    assert all(
-        step.get("if")
-        == "github.event_name == 'push' && github.ref == 'refs/heads/main'"
-        for step in wait_job["steps"]
-    )
-    assert not any("uses" in step for step in wait_job["steps"])
-
     action = yaml.safe_load(
         (ROOT / ".github/actions/wait-cache-pre-prune/action.yml").read_text(
             encoding="utf-8"

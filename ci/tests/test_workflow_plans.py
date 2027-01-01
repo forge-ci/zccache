@@ -124,7 +124,7 @@ def test_ci_plan_decisions_and_cli(tmp_path: Path) -> None:
     for job in ("linux", "python-tests"):
         assert ".run_tests" in jobs[job]["if"]
 
-    assert ".run_full" in jobs["cache-pre-prune"]["if"]
+    assert "cache-pre-prune" not in jobs
     assert "select-pool" not in jobs
     assert jobs["linux"]["needs"] == jobs["python-tests"]["needs"] == ["ci-mode"]
 

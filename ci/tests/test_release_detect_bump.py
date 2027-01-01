@@ -61,7 +61,7 @@ def _detect_bump_script() -> str:
     start = next(i for i, line in enumerate(lines) if line.strip() == "run: |")
     body: list[str] = []
     for line in lines[start + 1 :]:
-        if line.strip() and NEXT_JOB_RE.match(line):
+        if line.startswith("      - ") or (line.strip() and NEXT_JOB_RE.match(line)):
             break
         body.append(line)
     script = textwrap.dedent("\n".join(body))

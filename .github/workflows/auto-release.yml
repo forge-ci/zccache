@@ -35,21 +35,14 @@ env:
   RUSTUP_HOME: ${{ github.workspace }}/.rustup
 
 jobs:
-  cache-pre-prune:
-    name: Cache pre-prune barrier
-    uses: ./.github/workflows/wait-cache-pre-prune.yml
-    with:
-      check-pool: true
-    permissions:
-      actions: read
-      contents: read
-
   detect-bump:
     name: Detect version bump
-    needs: cache-pre-prune
-    runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && needs.cache-pre-prune.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-latest' }}
+    # First job: it also probes the Dell dispatcher for the jobs after it.
+    runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-24.04' }}
+    timeout-minutes: 5
     outputs:
       should_release: ${{ steps.check.outputs.should_release }}
+      pool-unavailable: ${{ steps.signal.outputs.pool-unavailable }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -133,20 +126,30 @@ jobs:
           done
 
           echo "should_release=true" >> "$GITHUB_OUTPUT"
+      - name: Check Signal
+        id: signal
+        if: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) }}
+        env:
+          FLEET_ORG: ${{ github.repository_owner }}
+          FLEET_LABELS: ${{ vars.FORGE_POOL_LABELS }}
+        # Reuse soldr#4421. An unknown status keeps jobs queued on the pool.
+        shell: bash
+        run: |
+          curl --fail --silent --show-error --max-time 10 -o "$RUNNER_TEMP/fleet_route.py" \
+            https://raw.githubusercontent.com/forge-ci/soldr/ba0886d12539ce9f98cd41cbe4c9ed86366a187c/.github/scripts/fleet_route.py \
+            && python3 "$RUNNER_TEMP/fleet_route.py" \
+            || echo '::warning::Dell dispatcher status unknown; queueing on forge-pool'
 
   # ci-plan: .github/scripts/release_plan.py::ReleasePlan
   preflight:
     name: Preflight
-    runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && needs.cache-pre-prune.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-latest' }}
-    # Preflight writes no cache (cache and save-cache are both "false"). Its
-    # in-job pre-prune wait held a hosted slot for hours, so it now orders
-    # after the short forge-quick barrier job instead. !cancelled() keeps a
-    # lost barrier runner from skipping a release.
-    needs: [detect-bump, cache-pre-prune]
+    runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && needs.detect-bump.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-latest' }}
+    # Preflight writes no cache (cache and save-cache are both "false").
+    needs: [detect-bump]
     if: ${{ !cancelled() && needs.detect-bump.outputs.should_release == 'true' }}
     outputs:
       plan: ${{ steps.plan.outputs.plan }}
-      pool-unavailable: ${{ needs.cache-pre-prune.outputs.pool-unavailable }}
+      pool-unavailable: ${{ needs.detect-bump.outputs.pool-unavailable }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -243,8 +246,8 @@ jobs:
 
   build:
     name: Build (${{ matrix.target }})
-    runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && needs.cache-pre-prune.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-24.04' }}
-    needs: [preflight, bootstrap-zccache, cache-pre-prune]
+    runs-on: ${{ vars.FORGE_POOL_MODE != 'hosted' && vars.FORGE_POOL_LABELS != '' && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && needs.preflight.outputs.pool-unavailable != 'true' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-24.04' }}
+    needs: [preflight, bootstrap-zccache]
     # Job-level permissions replace the workflow block: keep its read scope
     # and add id-token for the Windows Authenticode OIDC login. Azure Artifact
     # Signing trusts this repo's subject for refs/heads/main, tags, and
@@ -391,7 +394,7 @@ jobs:
   # Intel pool is the one that never scheduled during 1.13.14 (#1535).
   macos-release-gate:
     name: macOS release gate
-    needs: [preflight, cache-pre-prune]
+    needs: [preflight]
     uses: ./.github/workflows/ci-check.yml
     secrets: inherit # SOLDR_S3_CACHE_* for setup-soldr's S3 build cache
     permissions:
@@ -407,7 +410,7 @@ jobs:
   # runs the MSVC cl.exe cache job.
   windows-release-gate:
     name: Windows release gate
-    needs: [preflight, cache-pre-prune]
+    needs: [preflight]
     uses: ./.github/workflows/ci-check.yml
     secrets: inherit # SOLDR_S3_CACHE_* for setup-soldr's S3 build cache
     permissions:
@@ -420,7 +423,7 @@ jobs:
 
   windows-arm-release-gate:
     name: Windows ARM release gate
-    needs: [preflight, cache-pre-prune]
+    needs: [preflight]
     uses: ./.github/workflows/ci-check.yml
     secrets: inherit # SOLDR_S3_CACHE_* for setup-soldr's S3 build cache
     permissions:

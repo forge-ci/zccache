@@ -203,7 +203,7 @@ def test_release_workflow_uses_bootstrap_zccache_for_cross_builds() -> None:
     assert "RUSTC_WRAPPER:" not in release_workflow
     assert "unset RUSTC_WRAPPER" not in release_workflow
     assert "name: bootstrap-zccache" in release_workflow
-    assert "needs: [preflight, bootstrap-zccache, cache-pre-prune]" in release_workflow
+    assert "needs: [preflight, bootstrap-zccache]" in release_workflow
     assert "SOLDR_RUSTC_WRAPPER=" in release_workflow
     assert "fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-24.04'" in release_workflow
 
