@@ -167,8 +167,7 @@ fn find_daemon_binary() -> Result<Option<NormalizedPath>, String> {
 
 #[cfg(feature = "cli")]
 fn is_multicall_host(exe: &Path) -> bool {
-    crate::platform::executable::stem_matches(exe.as_os_str(), "zccache")
-        || crate::platform::executable::stem_matches(exe.as_os_str(), "zccache-daemon")
+    crate::cli::multicall::is_multicall_image(exe)
 }
 
 #[cfg(feature = "cli")]

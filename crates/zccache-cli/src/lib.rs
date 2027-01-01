@@ -10,8 +10,11 @@ use zccache::cli::{
     build_download_request, client_download, client_download_exists, client_session_end,
     client_session_start, client_session_stats, client_start, client_status, client_stop,
     fingerprint_check, fingerprint_invalidate, fingerprint_mark_failure, fingerprint_mark_success,
-    run_ino_convert_cached, DownloadParams, DownloadSource, InoConvertOptions, WaitMode,
+    register_host_script_dirs, run_ino_convert_cached, DownloadParams, DownloadSource,
+    InoConvertOptions, WaitMode,
 };
+
+use zccache::core::NormalizedPath;
 
 mod exec_cached;
 
@@ -781,5 +784,20 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(default_endpoint, m)?)?;
     m.add_function(wrap_pyfunction!(check_running_daemon, m)?)?;
     exec_cached::register(m)?;
+    register_host_script_dirs(script_dirs(m.py())?);
     Ok(())
+}
+
+/// Where this interpreter's installer puts executables: the environment's
+/// script directory, then the per-user one (#2577).
+fn script_dirs(py: Python<'_>) -> PyResult<Vec<NormalizedPath>> {
+    let sysconfig = py.import("sysconfig")?;
+    let user_scheme = sysconfig.call_method1("get_preferred_scheme", ("user",))?;
+    let environment: String = sysconfig
+        .call_method1("get_path", ("scripts",))?
+        .extract()?;
+    let user: String = sysconfig
+        .call_method1("get_path", ("scripts", user_scheme))?
+        .extract()?;
+    Ok(vec![environment.into(), user.into()])
 }
