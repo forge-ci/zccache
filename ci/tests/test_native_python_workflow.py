@@ -63,7 +63,7 @@ def test_native_python_job_builds_every_extension_separately() -> None:
         in native
     )
     assert "forge-ci/setup-soldr@dev" in native
-    assert "toolchain: 1.100.1" in native
+    assert "toolchain: nightly-2026-11-13" in native
     expected_builds = (
         "soldr cargo build --release -p zccache --features zccache-bin --bin zccache",
         "soldr cargo build --release -p zccache-cli --features python --lib",

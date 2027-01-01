@@ -159,7 +159,7 @@ jobs:
 
       - uses: forge-ci/setup-soldr@dev # ci-lint: allow RUST-045 Track the Soldr dev channel uniformly during the cache rollout.
         with:
-          toolchain: 1.100.1
+          toolchain: nightly-2026-11-13
           job-status: ${{ job.status }}
           cache: "false"
           save-cache: "false"
@@ -216,7 +216,7 @@ jobs:
 
       - uses: forge-ci/setup-soldr@dev # ci-lint: allow RUST-045 Track the Soldr dev channel uniformly during the cache rollout.
         with:
-          toolchain: 1.100.1
+          toolchain: nightly-2026-11-13
           job-status: ${{ job.status }}
           cache: "false"
           save-cache: "false"
@@ -517,7 +517,7 @@ jobs:
       - uses: forge-ci/setup-soldr@dev # ci-lint: allow RUST-045 Track the Soldr dev channel uniformly during the cache rollout.
         # Read-only builds still wait for the common main-push cache barrier.
         with:
-          toolchain: 1.100.1
+          toolchain: nightly-2026-11-13
           job-status: ${{ job.status }}
           cache: "false"
           save-cache: "false"
@@ -865,7 +865,7 @@ jobs:
 
       - uses: forge-ci/setup-soldr@dev # ci-lint: allow RUST-045 Track the Soldr dev channel uniformly during the cache rollout.
         with:
-          toolchain: 1.100.1
+          toolchain: nightly-2026-11-13
           job-status: ${{ job.status }}
           cache: "false"
           save-cache: "false"
