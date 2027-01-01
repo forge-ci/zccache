@@ -126,13 +126,14 @@ pub(crate) enum MesonCommands {
     Configure {
         /// Project source directory containing the root `meson.build`.
         #[arg(long = "source-dir", value_name = "DIR")]
-        source_dir: NormalizedPath,
+        source_dir: std::ffi::OsString,
         /// Build directory meson will populate.
         #[arg(long = "build-dir", value_name = "DIR")]
-        build_dir: NormalizedPath,
+        build_dir: std::ffi::OsString,
         /// Path to the meson executable. Defaults to `meson` on PATH.
+        /// Kept as typed: `./meson` must not become a `PATH` lookup.
         #[arg(long = "meson-bin", value_name = "PATH")]
-        meson_bin: Option<NormalizedPath>,
+        meson_bin: Option<std::ffi::OsString>,
         /// Extra environment variable names whose values feed the cache
         /// key. The current process env is queried at request time.
         /// Repeatable. The variables meson reads (CC, CXX, CPPFLAGS, CFLAGS,

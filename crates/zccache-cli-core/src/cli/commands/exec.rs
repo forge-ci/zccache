@@ -244,7 +244,7 @@ fn resolve_tool_path(tool: &str) -> Option<NormalizedPath> {
         return Some(absolute_path(tool));
     }
     let path_env = zccache_core::config::EnvKey::Path.get_os()?;
-    for dir in split_env_paths(&path_env) {
+    for dir in NormalizedPath::split_search_path(&path_env) {
         let candidate = dir.join(tool);
         if candidate.is_file() {
             return Some(candidate);
@@ -261,13 +261,6 @@ fn resolve_tool_path(tool: &str) -> Option<NormalizedPath> {
         }
     }
     None
-}
-
-#[allow(unknown_lints, ban_std_pathbuf)]
-fn split_env_paths(path_env: &std::ffi::OsStr) -> Vec<NormalizedPath> {
-    std::env::split_paths(path_env)
-        .map(NormalizedPath::new)
-        .collect()
 }
 
 fn parse_hex_32(s: &str) -> Option<[u8; 32]> {

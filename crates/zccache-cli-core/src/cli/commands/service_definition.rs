@@ -116,30 +116,26 @@ pub(crate) fn zccache_service_definition(daemon_binary: &Path) -> io::Result<Ser
         .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err.to_string()))
 }
 
-#[allow(unknown_lints, ban_std_pathbuf)]
 fn default_service_definition_dir() -> NormalizedPath {
-    NormalizedPath::new(service_definition_directory())
+    NormalizedPath::from_call(service_definition_directory)
 }
 
-#[allow(unknown_lints, ban_std_pathbuf)]
 fn install_v1_definition_in(
     builder: ServiceDefinitionBuilder,
     service_root: &Path,
 ) -> io::Result<NormalizedPath> {
-    builder
-        .install_in(service_root)
+    NormalizedPath::from_call2(builder, service_root, ServiceDefinitionBuilder::install_in)
         .map_err(|err| io::Error::other(err.to_string()))
-        .and_then(normalize_installed_path)
+        .and_then(|path| installed_path(service_root, &path))
 }
 
-#[allow(unknown_lints, ban_std_pathbuf)]
 fn write_v2_definition_in(
     service_root: &Path,
     def: &registration_v2::ServiceDefinition,
 ) -> io::Result<NormalizedPath> {
-    registration_v2::write_service_definition(service_root, def)
+    NormalizedPath::from_call2(service_root, def, registration_v2::write_service_definition)
         .map_err(|err| io::Error::other(err.to_string()))
-        .and_then(normalize_installed_path)
+        .and_then(|path| installed_path(service_root, &path))
 }
 
 /// Install the service definition into the default running-process
@@ -211,15 +207,13 @@ pub(crate) fn install_service_definition_to_dir(
 /// Preserve the written file's identity when lexical normalization would
 /// collapse a parent component across a symlink. Ordinary paths retain their
 /// original spelling, including aliases such as macOS's `/var`.
-fn normalize_installed_path(path: impl AsRef<Path>) -> io::Result<NormalizedPath> {
-    let path = path.as_ref();
-    if path
+fn installed_path(service_root: &Path, written: &NormalizedPath) -> io::Result<NormalizedPath> {
+    let crosses_parent = service_root
         .components()
-        .any(|part| part == std::path::Component::ParentDir)
-    {
-        NormalizedPath::canonicalize(path)
-    } else {
-        Ok(NormalizedPath::new(path))
+        .any(|part| part == std::path::Component::ParentDir);
+    match written.file_name() {
+        Some(name) if crosses_parent => Ok(NormalizedPath::canonicalize(service_root)?.join(name)),
+        _ => Ok(written.clone()),
     }
 }
 

@@ -196,6 +196,78 @@ impl NormalizedPath {
         kernal_api::platform::fs::DirectoryWalk::new(root.as_ref().to_path_buf())
     }
 
+    /// Returns the system temporary directory as a [`NormalizedPath`].
+    #[must_use]
+    pub fn temp_dir() -> Self {
+        Self::new(std::env::temp_dir())
+    }
+
+    /// Splits a `PATH`-style list into normalized directories.
+    #[must_use]
+    pub fn split_search_path(list: &OsStr) -> Vec<Self> {
+        std::env::split_paths(list).map(Self::new).collect()
+    }
+
+    /// Splits a `PATH`-style list, keeping each entry's exact spelling so the
+    /// list can be joined again unchanged.
+    #[must_use]
+    pub fn split_search_path_exact(list: &OsStr) -> Vec<OsString> {
+        std::env::split_paths(list)
+            .map(PathBuf::into_os_string)
+            .collect()
+    }
+
+    /// Finds an executable on `PATH`.
+    #[must_use]
+    pub fn find_on_path(name: &OsStr) -> Option<Self> {
+        kernal_api::platform::executable::find_on_path(name).map(Self::new)
+    }
+
+    /// Calls a foreign function that returns raw paths and normalizes the
+    /// result, so the raw value never leaves this module. Pass the function
+    /// itself, not a closure around it.
+    pub fn from_call<R: ForeignPaths>(call: impl FnOnce() -> R) -> R::Normalized {
+        call().normalized()
+    }
+
+    /// [`Self::from_call`] for a function or method of one argument.
+    pub fn from_call1<A, R: ForeignPaths>(a: A, call: impl FnOnce(A) -> R) -> R::Normalized {
+        call(a).normalized()
+    }
+
+    /// [`Self::from_call`] for a function or method of two arguments.
+    pub fn from_call2<A, B, R: ForeignPaths>(
+        a: A,
+        b: B,
+        call: impl FnOnce(A, B) -> R,
+    ) -> R::Normalized {
+        call(a, b).normalized()
+    }
+
+    /// Normalizes `path` without changing which file it names.
+    ///
+    /// Lexical normalization turns `link/../file` into `file`, but the
+    /// filesystem resolves `..` from the link's *target*. When `path` has a
+    /// parent component its directory is therefore resolved on disk first. The
+    /// last component is never followed, so a proxy symlink keeps its name.
+    #[must_use]
+    pub fn naming_same_file(path: impl AsRef<Path>) -> Self {
+        let path = path.as_ref();
+        if path.components().any(|part| part == Component::ParentDir) {
+            if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
+                let parent = if parent.as_os_str().is_empty() {
+                    Path::new(".")
+                } else {
+                    parent
+                };
+                if let Ok(parent) = std::fs::canonicalize(parent) {
+                    return Self::new(strip_verbatim_prefix_raw(&parent)).join(name);
+                }
+            }
+        }
+        Self::new(path)
+    }
+
     /// Returns the underlying path.
     #[must_use]
     pub fn as_path(&self) -> &Path {
@@ -292,6 +364,80 @@ impl NormalizedPath {
     ) -> Result<&Path, std::path::StripPrefixError> {
         let base = Self::new(base);
         Path::new(self.key.as_ref()).strip_prefix(Path::new(base.key.as_ref()))
+    }
+}
+
+/// Results of foreign calls that carry raw paths; see
+/// [`NormalizedPath::from_call`].
+pub trait ForeignPaths {
+    /// The same result with every path normalized.
+    type Normalized;
+
+    /// Normalizes every path in the result.
+    fn normalized(self) -> Self::Normalized;
+}
+
+impl ForeignPaths for PathBuf {
+    type Normalized = NormalizedPath;
+
+    fn normalized(self) -> NormalizedPath {
+        NormalizedPath::new(self)
+    }
+}
+
+impl ForeignPaths for Option<PathBuf> {
+    type Normalized = Option<NormalizedPath>;
+
+    fn normalized(self) -> Self::Normalized {
+        self.map(NormalizedPath::new)
+    }
+}
+
+impl<E> ForeignPaths for Result<PathBuf, E> {
+    type Normalized = Result<NormalizedPath, E>;
+
+    fn normalized(self) -> Self::Normalized {
+        self.map(NormalizedPath::new)
+    }
+}
+
+impl ForeignPaths for &[PathBuf] {
+    type Normalized = Vec<NormalizedPath>;
+
+    fn normalized(self) -> Self::Normalized {
+        self.iter().map(NormalizedPath::new).collect()
+    }
+}
+
+/// Runs `read` on `path` resolved against `base`, spelled exactly as given.
+///
+/// [`NormalizedPath::join`] collapses `..` lexically, which names a different
+/// file when the component before it is a symlink, and respells separators on
+/// Windows. Use this wherever the compiler or the filesystem interprets the
+/// original spelling.
+pub fn with_exact_join<R>(
+    base: impl AsRef<Path>,
+    path: impl AsRef<Path>,
+    read: impl FnOnce(&Path) -> R,
+) -> R {
+    read(&base.as_ref().join(path))
+}
+
+/// The recorded and observed executables of a daemon identity mismatch, in
+/// their exact spelling.
+#[must_use]
+pub fn executable_path_mismatch(
+    error: &kernal_api::daemon_identity::DaemonVerifyError,
+) -> Option<(&Path, &Path)> {
+    if let kernal_api::daemon_identity::DaemonVerifyError::ExecutablePathMismatch {
+        expected,
+        actual,
+        ..
+    } = error
+    {
+        Some((expected, actual))
+    } else {
+        None
     }
 }
 

@@ -119,7 +119,6 @@ fn recorded_in_another_pid_namespace(endpoint: &str) -> bool {
 /// PID (#2035)? Deliberately excludes a digest change and a deleted executable:
 /// a live daemon whose binary was replaced in place still serves its clients.
 /// An unreadable fact proves nothing either.
-#[allow(unknown_lints, ban_std_pathbuf)]
 pub(crate) fn verify_error_proves_foreign(
     error: &kernal_api::daemon_identity::DaemonVerifyError,
 ) -> bool {
@@ -127,12 +126,11 @@ pub(crate) fn verify_error_proves_foreign(
     match error {
         E::StaleProcess { .. } => true,
         E::BootIdMismatch { actual, .. } => actual != "unavailable",
-        E::ExecutablePathMismatch {
-            expected, actual, ..
-        } => {
-            let deleted = format!("{} (deleted)", expected.display());
-            actual.as_os_str() != std::ffi::OsStr::new(&deleted)
-        }
+        E::ExecutablePathMismatch { .. } => zccache_core::path::executable_path_mismatch(error)
+            .is_some_and(|(expected, actual)| {
+                let deleted = format!("{} (deleted)", expected.display());
+                actual.as_os_str() != std::ffi::OsStr::new(&deleted)
+            }),
         E::InvalidPid(_)
         | E::NotFound { .. }
         | E::ExecutablePath { .. }

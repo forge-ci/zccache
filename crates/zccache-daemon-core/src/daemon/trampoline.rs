@@ -115,12 +115,7 @@ pub fn release_cwd() {
             return;
         }
     }
-    let _ = std::env::set_current_dir(fallback_temp_dir());
-}
-
-#[allow(unknown_lints, ban_std_pathbuf)]
-fn fallback_temp_dir() -> NormalizedPath {
-    NormalizedPath::new(std::env::temp_dir())
+    let _ = std::env::set_current_dir(NormalizedPath::temp_dir());
 }
 
 /// `~/.zccache/` resolved from `$HOME` (Unix) or `%USERPROFILE%`

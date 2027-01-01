@@ -48,9 +48,11 @@
 //!   cache entries don't collide with the new key layout.
 
 use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::path::Path;
 use std::process::ExitCode;
 
+use crate::core::path::with_exact_join;
 use crate::core::{config, NormalizedPath};
 
 /// Cache-key version. **v3 bump (issue #710)** invalidates v2 entries that
@@ -106,14 +108,16 @@ pub(crate) fn input_env_names(extra_input_env: &[String]) -> Vec<String> {
 const MESON_INPUT_FILENAMES: &[&str] = &["meson.build", "meson.options", "meson_options.txt"];
 
 pub(crate) fn cmd_configure(
-    source_dir: NormalizedPath,
-    build_dir: NormalizedPath,
-    meson_bin: Option<NormalizedPath>,
+    source_dir: OsString,
+    build_dir: OsString,
+    meson_bin: Option<OsString>,
     extra_input_env: Vec<String>,
     extra_input_file: Vec<String>,
     no_walk: bool,
     meson_args: Vec<String>,
 ) -> ExitCode {
+    let source_dir = Path::new(&source_dir);
+    let build_dir = Path::new(&build_dir);
     if !source_dir.exists() {
         eprintln!(
             "[zccache-meson] error: source dir {} does not exist",
@@ -123,11 +127,12 @@ pub(crate) fn cmd_configure(
     }
     // Absolutise without `canonicalize` — on Windows canonicalize injects
     // the `\\?\` UNC prefix that subprocesses generally don't like.
-    let source_abs = absolutise(&source_dir);
-    let build_abs = absolutise(&build_dir);
-    let meson_bin = meson_bin.unwrap_or_else(|| NormalizedPath::new("meson"));
+    let source_abs = absolutise(source_dir);
+    let build_abs = absolutise(build_dir);
+    let meson_bin = meson_bin.unwrap_or_else(|| OsString::from("meson"));
+    let meson_bin = Path::new(&meson_bin);
 
-    let meson_version = match capture_meson_version(&meson_bin) {
+    let meson_version = match capture_meson_version(meson_bin) {
         Ok(v) => v,
         Err(e) => {
             eprintln!("[zccache-meson] error: cannot read `meson --version`: {e}");
@@ -223,7 +228,7 @@ pub(crate) fn cmd_configure(
 
     // Miss: run real meson. The build dir is created by meson itself.
     let _ = std::fs::create_dir_all(&build_abs);
-    let mut command = std::process::Command::new(&meson_bin);
+    let mut command = std::process::Command::new(meson_bin);
     command.arg("setup").arg(&build_abs).arg(&source_abs);
     for arg in &meson_args {
         command.arg(arg);
@@ -287,11 +292,8 @@ pub(crate) fn cmd_configure(
 }
 
 fn absolutise(p: &Path) -> NormalizedPath {
-    if p.is_absolute() {
-        NormalizedPath::new(p)
-    } else {
-        NormalizedPath::current_dir().unwrap_or_default().join(p)
-    }
+    let cwd = NormalizedPath::current_dir().unwrap_or_default();
+    with_exact_join(cwd, p, NormalizedPath::naming_same_file)
 }
 
 fn capture_meson_version(meson_bin: &Path) -> std::io::Result<String> {
@@ -379,7 +381,9 @@ fn walk_meson_dir(
         if !MESON_INPUT_FILENAMES.contains(&name) {
             continue;
         }
+        // `NormalizedPath::strip_prefix` returns the case-folded key.
         let rel = path
+            .as_path()
             .strip_prefix(root)
             .unwrap_or(&path)
             .to_string_lossy()
@@ -524,7 +528,9 @@ fn archive_dir(
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
         let path = NormalizedPath::from_dir_entry(&entry);
+        // `NormalizedPath::strip_prefix` returns the case-folded key.
         let rel = path
+            .as_path()
             .strip_prefix(root)
             .unwrap_or(&path)
             .to_string_lossy()

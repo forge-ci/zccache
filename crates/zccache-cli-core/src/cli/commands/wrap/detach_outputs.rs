@@ -40,13 +40,13 @@ pub(super) fn parse(args: &[String]) -> RustcOutputs {
             }
         };
         if let Some(value) = value_of("--out-dir") {
-            parsed.out_dir = Some(NormalizedPath::new(value));
+            parsed.out_dir = Some(NormalizedPath::naming_same_file(value));
         } else if let Some(value) = value_of("--crate-name") {
             parsed.crate_name = Some(value);
         } else if arg == "-o" {
-            parsed.output_file = iter.next().map(NormalizedPath::new);
+            parsed.output_file = iter.next().map(NormalizedPath::naming_same_file);
         } else if let Some(rest) = arg.strip_prefix("-o").filter(|rest| !rest.starts_with('-')) {
-            parsed.output_file = Some(NormalizedPath::new(rest));
+            parsed.output_file = Some(NormalizedPath::naming_same_file(rest));
         } else if arg == "-C" || arg.starts_with("-C") {
             let codegen = if arg == "-C" {
                 iter.next().map(String::as_str).unwrap_or("")

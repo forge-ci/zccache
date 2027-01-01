@@ -43,6 +43,10 @@ fn closure_and_if_let(opt: Option<alias_mod::MyPath>) {
     let _ = std::env::current_dir().map(|dir| dir);
 }
 
+fn field_access(holder: &ExplicitHolder) -> bool {
+    holder.a.as_os_str().is_empty() || holder.c.is_some()
+}
+
 fn main() {
     let _path: PathBuf = PathBuf::from("src/foo.c");
 }

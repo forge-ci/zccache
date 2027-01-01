@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use zccache_core::NormalizedPath;
+use zccache_core::path::with_exact_join;
 
 use super::super::scanner::ScanResult;
 use super::canonicalize::canonicalize_path;
@@ -49,7 +49,7 @@ pub fn parse_depfile(content: &str, source: &Path, cwd: &Path) -> Result<ScanRes
         let abs_path = if dep_path.is_absolute() {
             canonicalize_path(dep_path, cwd)
         } else {
-            canonicalize_path(&NormalizedPath::new(cwd).join(dep_path), cwd)
+            with_exact_join(cwd, dep_path, |path| canonicalize_path(path, cwd))
         };
 
         // Exclude the source file itself.

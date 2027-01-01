@@ -109,28 +109,25 @@ pub fn publish_manifest_in(
     publish_manifest_builder_in(build_manifest_builder(cache_dir), registry_dir)
 }
 
-#[allow(unknown_lints, ban_std_pathbuf)]
 fn publish_manifest_builder(
     builder: CacheManifestBuilder,
 ) -> Result<NormalizedPath, DaemonRegistrationError> {
-    builder.publish().map(NormalizedPath::new)
+    NormalizedPath::from_call1(builder, CacheManifestBuilder::publish)
 }
 
-#[allow(unknown_lints, ban_std_pathbuf)]
 fn publish_manifest_builder_in(
     builder: CacheManifestBuilder,
     registry_dir: &Path,
 ) -> Result<NormalizedPath, DaemonRegistrationError> {
-    builder.publish_in(registry_dir).map(NormalizedPath::new)
+    NormalizedPath::from_call2(builder, registry_dir, CacheManifestBuilder::publish_in)
 }
 
-#[allow(unknown_lints, ban_std_pathbuf)]
 fn install_service_definition_in_default_dir(
     builder: kernal_api::daemon_registration::ServiceDefinitionBuilder,
 ) -> Result<NormalizedPath, DaemonRegistrationError> {
-    builder
-        .install_in(kernal_api::daemon_registration::service_definition_directory())
-        .map(NormalizedPath::new)
+    use kernal_api::daemon_registration::{service_definition_directory, ServiceDefinitionBuilder};
+    let root = NormalizedPath::from_call(service_definition_directory);
+    NormalizedPath::from_call2(builder, &root, ServiceDefinitionBuilder::install_in)
 }
 
 /// Install the zccache `ServiceDefinition` into the running-process service-

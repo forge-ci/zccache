@@ -60,16 +60,18 @@ pub(super) fn resolve_request_no_create(
 }
 
 fn normalize_target(path: &Path, create_parent: bool) -> Result<NormalizedPath, String> {
-    let absolute = if path.is_absolute() {
-        NormalizedPath::new(path)
+    let base = if path.is_absolute() {
+        NormalizedPath::default()
     } else {
-        NormalizedPath::current_dir()
-            .map_err(|e| e.to_string())?
-            .join(path)
+        NormalizedPath::current_dir().map_err(|e| e.to_string())?
     };
-    let file_name = absolute
-        .file_name()
-        .map(ToOwned::to_owned)
+    let (absolute, file_name) = crate::core::path::with_exact_join(base, path, |path| {
+        (
+            NormalizedPath::naming_same_file(path),
+            path.file_name().map(ToOwned::to_owned),
+        )
+    });
+    let file_name = file_name
         .ok_or_else(|| "path must include a terminal file or directory name".to_string())?;
     let parent = absolute.parent().unwrap_or_else(|| Path::new("."));
     let canonical_parent = if parent.exists() {

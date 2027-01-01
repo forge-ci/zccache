@@ -160,14 +160,9 @@ pub(super) async fn prepare_dylint_request(
         )
         .map_err(str::to_string)?
         .ok_or_else(|| "Dylint nested invocation was not recognized".to_string())?;
-        let inner_rustc = {
-            let path = Path::new(inner_rustc);
-            if path.is_absolute() {
-                NormalizedPath::new(path)
-            } else {
-                NormalizedPath::new(cwd).join(path)
-            }
-        };
+        let inner_rustc = crate::core::path::with_exact_join(cwd, inner_rustc, |path| {
+            NormalizedPath::naming_same_file(path)
+        });
         let driver_identity = state
             .compiler_hash_cache
             .get_or_hash_with_async(compiler_path, {

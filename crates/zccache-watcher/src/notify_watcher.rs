@@ -59,7 +59,8 @@ impl NotifyWatcher {
                 Ok(notification) => {
                     if let WatchNotification::RescanRequired(rescan) = &notification {
                         if rescan.watch_lost() {
-                            let lost_paths = rescan_paths(rescan);
+                            let lost_paths =
+                                NormalizedPath::from_call1(rescan, RescanRequired::paths);
                             tracing::warn!(
                                 paths = ?lost_paths,
                                 "watch was lost; paths must be re-watched after the rescan"
@@ -146,22 +147,8 @@ fn convert_notification(
 /// where notifications arrive. That also removes the failure mode the old
 /// comment warned about: there is no longer an event whose path loop yields
 /// nothing and silently swallows the overflow.
-/// Convert `kernal_api`'s `RescanRequired` paths to [`NormalizedPath`] at the
-/// external crate boundary.
-#[allow(unknown_lints, ban_std_pathbuf)]
-fn rescan_paths(rescan: &RescanRequired) -> Vec<NormalizedPath> {
-    rescan.paths().iter().map(NormalizedPath::new).collect()
-}
-
-/// Convert `kernal_api`'s `ChangeEvent` paths to [`NormalizedPath`] at the
-/// external crate boundary.
-#[allow(unknown_lints, ban_std_pathbuf)]
-fn change_event_paths(event: &ChangeEvent) -> Vec<NormalizedPath> {
-    event.paths().iter().map(NormalizedPath::new).collect()
-}
-
 fn convert_event(ignore: &IgnoreFilter, event: &ChangeEvent) -> Vec<WatchEvent> {
-    let paths = change_event_paths(event);
+    let paths = NormalizedPath::from_call1(event, ChangeEvent::paths);
 
     // Handle rename with both paths present.
     if matches!(event.kind(), ChangeKind::NameModified(RenameSide::Both)) && paths.len() >= 2 {

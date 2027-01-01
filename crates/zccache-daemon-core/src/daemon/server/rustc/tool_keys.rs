@@ -2,7 +2,7 @@
 
 use std::path::{Component, Path};
 
-use crate::core::NormalizedPath;
+use crate::core::path::with_exact_join;
 use crate::hash::StreamHasher;
 
 const MANAGED_REMAP_ROOTS: [&str; 3] = ["SOLDR_CACHE_DIR", "CARGO_HOME", "RUSTUP_HOME"];
@@ -67,11 +67,10 @@ pub(in crate::daemon::server) fn salt_request_with_tool_stamps(
     else {
         return;
     };
-    let cwd_norm = NormalizedPath::new(cwd);
-    hash_tool_stamp(hash, &cwd_norm.join(compiler));
+    with_exact_join(cwd, compiler, |path| hash_tool_stamp(hash, path));
     let args = match nested {
         Some((inner, args)) => {
-            hash_tool_stamp(hash, &cwd_norm.join(inner));
+            with_exact_join(cwd, inner, |path| hash_tool_stamp(hash, path));
             args
         }
         None => args,

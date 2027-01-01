@@ -185,8 +185,9 @@ pub(super) fn build_script_out_dir_root(
         return Some(out_dir.into());
     }
     let writes_into_out_dir = compiler_supports_ffile_prefix_map(compiler_path)
-        && cc_output_path(args)
-            .is_some_and(|output| NormalizedPath::new(cwd).join(output).starts_with(out_dir));
+        && cc_output_path(args).is_some_and(|output| {
+            crate::core::path::with_exact_join(cwd, output, |path| path.starts_with(out_dir))
+        });
     let out_dir_outside_root =
         worktree_root.is_none_or(|root| !out_dir.starts_with(root.as_path()));
     (writes_into_out_dir && out_dir_outside_root).then(|| out_dir.into())

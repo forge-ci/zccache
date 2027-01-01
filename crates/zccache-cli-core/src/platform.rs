@@ -18,9 +18,8 @@ pub(crate) mod executable {
         NormalizedPath::current_image()
     }
 
-    #[allow(unknown_lints, ban_std_pathbuf)]
     pub(crate) fn find_on_path(name: &OsStr) -> Option<NormalizedPath> {
-        kernal_api::platform::executable::find_on_path(name).map(NormalizedPath::new)
+        NormalizedPath::find_on_path(name)
     }
 }
 

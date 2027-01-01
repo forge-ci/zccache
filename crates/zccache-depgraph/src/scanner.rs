@@ -196,28 +196,17 @@ pub fn resolve_include(
     match &directive.kind {
         IncludeKind::Quoted => {
             // 1. Directory of the including file.
-            let candidate = NormalizedPath::new(including_file_dir).join(&directive.path);
-            if candidate.is_file() {
-                return Some(normalize(&candidate));
+            if let Some(found) = existing_include(including_file_dir, &directive.path) {
+                return Some(found);
             }
             // 2. Search paths for quoted includes.
-            for dir in search.quoted_search_dirs() {
-                let candidate = NormalizedPath::new(dir).join(&directive.path);
-                if candidate.is_file() {
-                    return Some(normalize(&candidate));
-                }
-            }
-            None
+            search
+                .quoted_search_dirs()
+                .find_map(|dir| existing_include(dir, &directive.path))
         }
-        IncludeKind::AngleBracket => {
-            for dir in search.angle_search_dirs() {
-                let candidate = NormalizedPath::new(dir).join(&directive.path);
-                if candidate.is_file() {
-                    return Some(normalize(&candidate));
-                }
-            }
-            None
-        }
+        IncludeKind::AngleBracket => search
+            .angle_search_dirs()
+            .find_map(|dir| existing_include(dir, &directive.path)),
         IncludeKind::QuotedNext => resolve_include_next(
             &directive.path,
             search.quoted_search_dirs(),
@@ -254,9 +243,16 @@ fn resolve_include_next<'a>(
         })
         .map(|(index, _)| index);
     let start = current_root.map_or(0, |index| index + 1);
-    dirs.into_iter().skip(start).find_map(|dir| {
-        let candidate = NormalizedPath::new(dir).join(path);
-        candidate.is_file().then(|| normalize(&candidate))
+    dirs.into_iter()
+        .skip(start)
+        .find_map(|dir| existing_include(dir, path))
+}
+
+/// `dir/path` if it is a file. The join keeps the exact spelling: the compiler
+/// resolves `link/../x.h` through the link, not lexically.
+fn existing_include(dir: &Path, path: &str) -> Option<NormalizedPath> {
+    zccache_core::path::with_exact_join(dir, path, |candidate| {
+        candidate.is_file().then(|| normalize(candidate))
     })
 }
 
@@ -733,6 +729,32 @@ mod tests {
         let result = resolve_include(&directive, &search, dir.path());
         assert!(result.is_some());
         assert_eq!(result.unwrap(), normalize(&header));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resolve_include_follows_a_symlink_before_its_parent() {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("real/deep")).unwrap();
+        std::os::unix::fs::symlink(root.join("real/deep"), root.join("link")).unwrap();
+        std::fs::write(root.join("shared.h"), "// lexical decoy").unwrap();
+        std::fs::write(root.join("real/shared.h"), "// header").unwrap();
+        let directive = |kind| IncludeDirective {
+            kind,
+            path: "../shared.h".to_string(),
+            line: 1,
+        };
+        let search = IncludeSearchPaths {
+            user: vec![root.join("link").into()],
+            ..Default::default()
+        };
+        let real = Some(normalize(&root.join("real/shared.h")));
+
+        let quoted = resolve_include(&directive(IncludeKind::Quoted), &search, &root.join("link"));
+        assert_eq!(quoted, real);
+        let angled = resolve_include(&directive(IncludeKind::AngleBracket), &search, root);
+        assert_eq!(angled, real);
     }
 
     #[test]

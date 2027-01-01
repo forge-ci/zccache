@@ -473,13 +473,6 @@ fn is_would_block(err: &io::Error) -> bool {
     false
 }
 
-#[allow(unknown_lints, ban_std_pathbuf)]
-fn zip_entry_enclosed_name(
-    entry: &zip::read::ZipFile<'_, io::Cursor<&[u8]>>,
-) -> Option<NormalizedPath> {
-    entry.enclosed_name().map(NormalizedPath::new)
-}
-
 /// Extract `.pdb` files from a zip into `prefix`. Strips the archive's
 /// top-level directory (`zccache-vX.Y.Z-<target>-debug/`) so files land
 /// directly next to the binaries. Each file is written via tempfile + rename
@@ -495,7 +488,8 @@ fn extract_zip(bytes: &[u8], prefix: &Path) -> Result<Vec<NormalizedPath>, Symbo
         if entry.is_dir() {
             continue;
         }
-        let Some(raw_name) = zip_entry_enclosed_name(&entry) else {
+        let Some(raw_name) = NormalizedPath::from_call1(&entry, zip::read::ZipFile::enclosed_name)
+        else {
             continue;
         };
         // Keep only the trailing path component for PDB sidecars; debuggers

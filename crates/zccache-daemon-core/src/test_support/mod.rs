@@ -15,18 +15,6 @@ use zccache_core::config::CommandEnvExt as _;
 
 pub mod miss_overhead;
 
-#[allow(unknown_lints, ban_std_pathbuf)]
-fn split_env_paths(value: &std::ffi::OsStr) -> Vec<NormalizedPath> {
-    std::env::split_paths(value)
-        .map(NormalizedPath::new)
-        .collect()
-}
-
-#[allow(unknown_lints, ban_std_pathbuf)]
-fn process_temp_dir() -> NormalizedPath {
-    NormalizedPath::new(std::env::temp_dir())
-}
-
 // ─── Tool discovery ─────────────────────────────────────────────────────────
 
 /// Ensure the clang-tool-chain bin directory is on PATH, then find a tool by name.
@@ -46,7 +34,7 @@ pub fn ensure_clang_tool_chain_on_path() {
                     .get_os()
                     .unwrap_or_default();
                 let mut paths = vec![bin_dir];
-                paths.extend(split_env_paths(&path_var));
+                paths.extend(NormalizedPath::split_search_path(&path_var));
                 let new_path = std::env::join_paths(paths).unwrap();
                 zccache_core::config::EnvKey::Path.set_var(&new_path);
             }
@@ -110,7 +98,7 @@ fn clang_tool_chain_bin_dir() -> Option<NormalizedPath> {
 /// binaries discoverable.
 pub fn find_on_path(name: &str) -> Option<NormalizedPath> {
     let path_var = zccache_core::config::EnvKey::Path.get_os()?;
-    for dir in split_env_paths(&path_var) {
+    for dir in NormalizedPath::split_search_path(&path_var) {
         let candidate = dir.join(name);
         if candidate.is_file() {
             return Some(candidate);
@@ -217,7 +205,7 @@ pub fn temp_cache_dir() -> std::io::Result<tempfile::TempDir> {
 }
 
 fn cleanup_stale_temp_dirs(prefix: &str, stale_after: Duration) {
-    let root = process_temp_dir();
+    let root = NormalizedPath::temp_dir();
     let Ok(entries) = std::fs::read_dir(&root) else {
         return;
     };

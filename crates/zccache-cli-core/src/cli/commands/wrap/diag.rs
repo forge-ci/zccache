@@ -22,16 +22,11 @@ pub(super) fn emit(args: &[String]) {
     let _ = emit_to(&mut std::io::stderr().lock(), args);
 }
 
-#[allow(unknown_lints, ban_std_pathbuf)]
-fn system_temp_dir() -> NormalizedPath {
-    NormalizedPath::new(std::env::temp_dir())
-}
-
 fn emit_to(writer: &mut dyn Write, args: &[String]) -> std::io::Result<()> {
     let pid = std::process::id();
     let cwd =
         NormalizedPath::current_dir().unwrap_or_else(|_| NormalizedPath::from("<unavailable>"));
-    let tmp = system_temp_dir();
+    let tmp = NormalizedPath::temp_dir();
     let argv0 = std::env::args_os().next().unwrap_or_default();
     let argv0_display = std::path::Path::new(&argv0).display().to_string();
 

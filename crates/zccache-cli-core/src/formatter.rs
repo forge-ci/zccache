@@ -169,17 +169,12 @@ where
     runner(&mut command)
 }
 
-#[allow(unknown_lints, ban_std_pathbuf)]
-fn system_temp_dir() -> NormalizedPath {
-    NormalizedPath::new(std::env::temp_dir())
-}
-
 /// Release the parent's build-directory handle while preserving the child's
 /// requested cwd. On Windows this prevents the host's cwd from blocking tree
 /// deletion after rustfmt returns (zccache#555).
 fn release_cwd_for_command(command: &mut std::process::Command, child_cwd: &Path) {
     command.current_dir(child_cwd);
-    let _ = std::env::set_current_dir(system_temp_dir());
+    let _ = std::env::set_current_dir(NormalizedPath::temp_dir());
 }
 
 fn exit_code_from_i32(code: i32) -> ExitCode {

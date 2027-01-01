@@ -533,7 +533,7 @@ fn sweep_directory_contents(
             continue;
         }
         let path = NormalizedPath::from_dir_entry(&entry);
-        if skip.iter().any(|kept| *kept == path) {
+        if skip.contains(&path) {
             continue;
         }
         let kind = match kernal_api::platform::fs::classify(&path) {

@@ -136,16 +136,9 @@ pub(in crate::daemon::server) async fn extend_overlay_aliases(
         let spelling = if Path::new(&token).is_absolute() {
             token
         } else {
-            let cwd_str = cwd.to_string_lossy();
-            if cwd_str.is_empty() {
-                token
-            } else if cwd_str.ends_with(std::path::MAIN_SEPARATOR)
-                || (crate::core::host::is_windows() && cwd_str.ends_with('/'))
-            {
-                format!("{cwd_str}{token}")
-            } else {
-                format!("{cwd_str}{}{token}", std::path::MAIN_SEPARATOR)
-            }
+            crate::core::path::with_exact_join(cwd, &token, |path| {
+                path.to_string_lossy().into_owned()
+            })
         };
         // A symlink followed by `..` has filesystem semantics that lexical
         // normalization changes. Keep compiler spellings intact for identity

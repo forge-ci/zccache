@@ -51,20 +51,14 @@ impl DirectoryInventory {
     }
 }
 
-fn traversable_dir_path(path: &Path) -> std::ffi::OsString {
-    if path.as_os_str().is_empty() {
-        return std::ffi::OsString::from(".");
-    }
-    let mut dot = path.as_os_str().to_os_string();
-    dot.push(std::path::MAIN_SEPARATOR_STR);
-    dot.push(".");
-    dot
+/// Stats `path/.`, which fails unless the directory can be traversed.
+fn stat_traversable(path: &Path) -> crate::core::Result<FileMetadata> {
+    crate::core::path::with_exact_join(path, ".", |path| MetadataCache::stat_file(path))
 }
 
 fn indexed_names(path: &NormalizedPath) -> Option<DirectoryInventory> {
     // Preserve direct lookup on directories that cannot be traversed.
-    let dot = traversable_dir_path(path.as_path());
-    let stamp = MetadataCache::stat_file(Path::new(&dot)).ok()?;
+    let stamp = stat_traversable(path.as_path()).ok()?;
     index_directory(path, stamp)
 }
 
@@ -87,8 +81,7 @@ fn index_directory(path: &NormalizedPath, stamp: FileMetadata) -> Option<Directo
 fn verify_directory_inventories(search: &[SearchDirectory]) -> Result<(), &'static str> {
     for (directory, inventory) in search {
         if let Some(inventory) = inventory {
-            let dot = traversable_dir_path(directory.as_path());
-            let fresh = MetadataCache::stat_file(Path::new(&dot))
+            let fresh = stat_traversable(directory.as_path())
                 .map_err(|_| "Rust search directory disappeared after inventory")?;
             if !inventory.is_current(directory, &fresh) {
                 return Err("Rust search directory changed after inventory");

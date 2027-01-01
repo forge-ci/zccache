@@ -263,6 +263,10 @@ pub(super) fn rehydrate_logical_depfile_scoped(
     Ok(())
 }
 
+fn joined_text(dir: &Path, name: &str) -> String {
+    crate::core::path::with_exact_join(dir, name, |path| path.to_string_lossy().into_owned())
+}
+
 /// Rebase the physical include path and env-dep in a cached rustc dep-info
 /// file after a certified path-only `OUT_DIR` hit (#1749). Cargo must see the
 /// *current* build-script output directory even though the compiled artifact
@@ -310,14 +314,9 @@ pub(in crate::daemon::server) fn rehydrate_rustc_out_dir_depfile(
     // directory with a trailing separator.
     let (old_generated, new_generated) = match generated_name {
         Some(name) => (
-            NormalizedPath::new(old_out_dir)
-                .join(name)
-                .to_string_lossy()
-                .into_owned(),
-            NormalizedPath::new(current_out_dir)
-                .join(name)
-                .to_string_lossy()
-                .into_owned(),
+            // Matched against rustc's dep-info text, so keep the spelling.
+            joined_text(Path::new(old_out_dir), name),
+            joined_text(current_out_dir, name),
         ),
         None => {
             let separator = std::path::MAIN_SEPARATOR;

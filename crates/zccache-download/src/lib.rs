@@ -631,12 +631,18 @@ pub fn stable_download_id(path: &Path) -> String {
 }
 
 pub fn canonical_destination(path: &Path) -> Result<NormalizedPath, std::io::Error> {
-    let absolute = if path.is_absolute() {
-        NormalizedPath::new(path)
+    let base = if path.is_absolute() {
+        NormalizedPath::default()
     } else {
-        NormalizedPath::current_dir()?.join(path)
+        NormalizedPath::current_dir()?
     };
-    let filename = absolute.file_name().map(ToOwned::to_owned).ok_or_else(|| {
+    let (absolute, filename) = zccache_core::path::with_exact_join(base, path, |path| {
+        (
+            NormalizedPath::naming_same_file(path),
+            path.file_name().map(ToOwned::to_owned),
+        )
+    });
+    let filename = filename.ok_or_else(|| {
         std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
             "destination must include a file name",

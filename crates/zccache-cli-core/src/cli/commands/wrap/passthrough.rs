@@ -20,17 +20,12 @@ pub(super) static CWD_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(()
 /// Windows the parent's CWD holds an implicit kernel handle on the
 /// build directory, blocking `shutil.rmtree` until the wrapper exits.
 /// This helper restores parity with the cached-path behavior.
-#[allow(unknown_lints, ban_std_pathbuf)]
-fn system_temp_dir() -> NormalizedPath {
-    NormalizedPath::new(std::env::temp_dir())
-}
-
 pub(super) fn release_cwd_for_command(cmd: &mut std::process::Command, child_cwd: &Path) {
     cmd.current_dir(child_cwd);
     // Release the wrapper's own CWD handle before spawning. The child inherits
     // `cmd.current_dir(...)` regardless of where the parent ends up, so
     // argv-relative paths still resolve from the caller-supplied directory.
-    let _ = std::env::set_current_dir(system_temp_dir());
+    let _ = std::env::set_current_dir(NormalizedPath::temp_dir());
 }
 
 /// Spawn `cmd` with the caller's original working directory as the child's

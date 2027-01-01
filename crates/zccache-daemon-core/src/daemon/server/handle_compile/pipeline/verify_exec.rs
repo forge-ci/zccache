@@ -23,11 +23,6 @@ struct Snapshot {
     files: Vec<(NormalizedPath, Option<NormalizedPath>)>,
 }
 
-#[allow(unknown_lints, ban_std_pathbuf)]
-fn keep_tempdir(dir: tempfile::TempDir) -> NormalizedPath {
-    NormalizedPath::new(dir.keep())
-}
-
 impl Snapshot {
     fn capture(
         root: &Path,
@@ -35,7 +30,7 @@ impl Snapshot {
         cleanup: &[NormalizedPath],
         retirer: crate::daemon::server::PrivateRootRetirer,
     ) -> io::Result<Self> {
-        let root = tempfile::Builder::new()
+        let mut root = tempfile::Builder::new()
             .prefix("executor-verification-")
             .tempdir_in(root)?;
         let mut files = Vec::with_capacity(outputs.len());
@@ -54,8 +49,10 @@ impl Snapshot {
         }
         // Never let a file left by the remote compile masquerade as local output.
         clear_outputs(cleanup)?;
+        // The retirer owns the directory from here on.
+        root.disable_cleanup(true);
         Ok(Self {
-            root: keep_tempdir(root),
+            root: NormalizedPath::new(root.path()),
             retirer,
             files,
         })

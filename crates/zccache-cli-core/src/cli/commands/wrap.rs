@@ -84,11 +84,6 @@ pub(crate) fn run_wrap(args: &[String], overrides: WrapperOverrides) -> ExitCode
     code
 }
 
-#[allow(unknown_lints, ban_std_pathbuf)]
-fn system_temp_dir() -> NormalizedPath {
-    NormalizedPath::new(std::env::temp_dir())
-}
-
 fn run_wrap_routed(args: &[String], overrides: WrapperOverrides) -> ExitCode {
     diag::emit(args);
 
@@ -131,7 +126,7 @@ fn run_wrap_routed(args: &[String], overrides: WrapperOverrides) -> ExitCode {
     // Release the CWD handle on the build directory. On Windows, a process's
     // CWD holds an implicit kernel handle that prevents the directory from
     // being deleted. We've captured everything we need into local variables.
-    let _ = std::env::set_current_dir(system_temp_dir());
+    let _ = std::env::set_current_dir(NormalizedPath::temp_dir());
 
     // Everything above is wrapper setup; everything below is the routed call.
     profile::mark_setup_done();

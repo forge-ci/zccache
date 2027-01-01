@@ -214,13 +214,6 @@ fn discover_libclang_path() -> Option<NormalizedPath> {
         .clone()
 }
 
-#[allow(unknown_lints, ban_std_pathbuf)]
-fn split_env_paths(paths: &std::ffi::OsStr) -> Vec<std::ffi::OsString> {
-    std::env::split_paths(paths)
-        .map(|p| p.into_os_string())
-        .collect()
-}
-
 fn ensure_libclang_env() -> Result<(), ArduinoError> {
     let path = libclang_path().ok_or(ArduinoError::MissingLibClang)?;
     if let Some(parent) = path.parent() {
@@ -234,7 +227,7 @@ fn ensure_libclang_env() -> Result<(), ArduinoError> {
             .get_os()
             .unwrap_or_default();
         let parent_os = parent.as_os_str();
-        let current_entries = split_env_paths(&current_path);
+        let current_entries = NormalizedPath::split_search_path_exact(&current_path);
         let needs_path = !current_entries
             .iter()
             .any(|entry| std::path::Path::new(entry) == parent);

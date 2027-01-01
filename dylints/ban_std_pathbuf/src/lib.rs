@@ -389,9 +389,6 @@ fn is_allowlisted(cx: &LateContext<'_>, span: Span) -> bool {
 
 fn path_is_allowlisted(path: &str) -> bool {
     let normalized = normalize_slashes(path);
-    if normalized == "build.rs" || normalized.ends_with("/build.rs") {
-        return true;
-    }
     ALLOWLIST
         .lines()
         .map(str::trim)
@@ -509,6 +506,7 @@ fn allowlist_matches_exact_boundary_only() {
     ));
     assert!(!path_is_allowlisted("crates/zccache-ipc/src/platform.rs"));
     assert!(!path_is_allowlisted("crates/zccache-cli/src/lib.rs"));
+    assert!(!path_is_allowlisted("crates/zccache/build.rs"));
 }
 
 #[cfg(test)]

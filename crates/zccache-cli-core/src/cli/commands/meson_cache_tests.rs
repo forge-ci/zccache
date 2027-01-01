@@ -1,11 +1,10 @@
 use super::*;
-use std::path::PathBuf;
 
 #[cfg(unix)]
-fn version_probe_fixture(body: &str) -> (tempfile::TempDir, PathBuf) {
+fn version_probe_fixture(body: &str) -> (tempfile::TempDir, NormalizedPath) {
     use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().expect("probe fixture directory");
-    let path = dir.path().join("meson fixture");
+    let path = NormalizedPath::new(dir.path()).join("meson fixture");
     std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).expect("fixture script");
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))
         .expect("fixture permissions");
@@ -249,6 +248,7 @@ fn archive_dir_only_captures_allowlisted_entries() {
     std::fs::write(root.join("meson-private/coredata.dat"), b"\0\0").unwrap();
     std::fs::create_dir_all(root.join("meson-logs")).unwrap();
     std::fs::write(root.join("meson-logs/meson-log.txt"), b"ok").unwrap();
+    std::fs::write(root.join("meson-info/Mixed-Case.json"), b"[]").unwrap();
 
     // Poison the dir with the actual #710 reproducer files — these
     // MUST be skipped:
@@ -293,6 +293,15 @@ fn archive_dir_only_captures_allowlisted_entries() {
         captured.push(rel);
     }
     captured.sort();
+
+    // Names are restored verbatim, so they must not carry the case-folded
+    // comparison key that Windows and macOS use.
+    assert!(
+        captured
+            .iter()
+            .any(|rel| rel == "meson-info/Mixed-Case.json"),
+        "{captured:?}"
+    );
 
     // Everything captured must be configure output.
     for rel in &captured {
@@ -367,4 +376,29 @@ fn configure_key_env_covers_meson_and_compiler_probe_variables() {
     sorted.sort_unstable();
     sorted.dedup();
     assert_eq!(names, sorted, "names must be sorted and unique");
+}
+
+#[test]
+fn meson_bin_keeps_its_exact_spelling() {
+    use clap::Parser as _;
+    let cli = super::super::args::Cli::try_parse_from([
+        "zccache",
+        "meson",
+        "configure",
+        "--source-dir",
+        "src",
+        "--build-dir",
+        "build",
+        "--meson-bin",
+        "./meson",
+    ])
+    .expect("valid arguments");
+    let Some(super::super::args::Commands::Meson {
+        command: super::super::args::MesonCommands::Configure { meson_bin, .. },
+    }) = cli.command
+    else {
+        panic!("expected meson configure");
+    };
+    // `meson` without the `./` would be looked up on PATH.
+    assert_eq!(meson_bin.as_deref(), Some(std::ffi::OsStr::new("./meson")));
 }
