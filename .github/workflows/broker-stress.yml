@@ -85,7 +85,7 @@ jobs:
           save-cache: auto
           save-cache-remote: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && env.ZCCACHE_CACHE_WRITES == 'true' && 'auto' || 'false' }}
           zccache-seed-strict: true
-          toolchain: 1.100.1
+          toolchain: nightly-2026-11-13
           cache: true
           linker: fast
           prebuild-deps: ${{ startsWith(matrix.os, 'ubuntu') && 'soldr-cook' || 'none' }}

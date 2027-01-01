@@ -280,7 +280,7 @@ jobs:
         uses: forge-ci/setup-soldr@dev # ci-lint: allow RUST-045 Track the Soldr dev channel uniformly during the cache rollout.
         env:
           # This job installs Rust components/targets after setup. Use writable Rustup.
-          RUSTUP_TOOLCHAIN: "1.100.1"
+          RUSTUP_TOOLCHAIN: "nightly-2026-11-13"
         with:
           s3-bucket: forge-ci-cache # setup-soldr#629 S3 remote build cache
           s3-endpoint: sfo3.digitaloceanspaces.com
@@ -289,7 +289,7 @@ jobs:
           save-cache: auto
           save-cache-remote: ${{ fromJSON(needs.ci-mode.outputs.plan || '{}').is_main_push && env.ZCCACHE_CACHE_WRITES == 'true' && 'auto' || 'false' }}
           zccache-seed-strict: true
-          toolchain: 1.100.1
+          toolchain: nightly-2026-11-13
           cache: true
           cargo-registry-cache: false
           # Distinct cache identity (#1677): retains the nightly Dylint driver/tool profile.
@@ -396,7 +396,7 @@ jobs:
         uses: forge-ci/setup-soldr@dev # ci-lint: allow RUST-045 Track the Soldr dev channel uniformly during the cache rollout.
         env:
           # This job installs Rust components after setup. Use writable Rustup.
-          RUSTUP_TOOLCHAIN: "1.100.1"
+          RUSTUP_TOOLCHAIN: "nightly-2026-11-13"
         with:
           s3-bucket: forge-ci-cache
           s3-endpoint: sfo3.digitaloceanspaces.com
@@ -404,7 +404,7 @@ jobs:
           cook-delta: false
           save-cache: auto
           save-cache-remote: ${{ fromJSON(needs.ci-mode.outputs.plan || '{}').is_main_push && env.ZCCACHE_CACHE_WRITES == 'true' && 'auto' || 'false' }}
-          toolchain: 1.100.1
+          toolchain: nightly-2026-11-13
           cache: true
           cargo-registry-cache: false
           cache-key-suffix: dylint
@@ -556,7 +556,7 @@ jobs:
           save-cache: auto
           save-cache-remote: ${{ fromJSON(needs.ci-mode.outputs.plan || '{}').is_main_push && env.ZCCACHE_CACHE_WRITES == 'true' && 'auto' || 'false' }}
           zccache-seed-strict: true
-          toolchain: 1.100.1
+          toolchain: nightly-2026-11-13
           cache: true
           linker: fast
           prebuild-deps: soldr-cook
