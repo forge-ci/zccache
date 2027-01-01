@@ -771,6 +771,9 @@ pub async fn ensure_daemon(endpoint: &str) -> Result<(), String> {
             super::recovery::clear_breaker(endpoint);
             Ok(())
         }
+        // #2577: a host without a deployable `zccache` says nothing about the
+        // daemon, so it must not open the breaker the CLI shares with it.
+        Err(reason) if daemon_source::daemon_source().is_err() => Err(reason),
         Err(reason) => unreachable::settle_failed_recovery(endpoint, reason).await,
     }
 }
@@ -847,8 +850,10 @@ async fn ensure_daemon_ladder(endpoint: &str) -> Result<(), String> {
     spawn_and_wait(endpoint, crate::core::lifecycle::REASON_INITIAL_START, None).await
 }
 
+mod daemon_source;
 mod deploy;
 mod unreachable;
+pub use daemon_source::register_host_script_dirs;
 #[allow(deprecated)]
 pub use deploy::gc_daemon_spawn_logs;
 pub use deploy::{

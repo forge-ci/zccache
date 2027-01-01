@@ -117,8 +117,8 @@ pub(crate) fn link_retry_budget() -> u32 {
 // gc_daemon_spawn_logs is deprecated but still re-exported for the public API.
 pub use runtime::{
     connect_client, deployed_daemon_path, ensure_daemon, gc_daemon_spawn_logs, gc_log_directory,
-    gc_log_directory_in, materialize_daemon_exe, materialize_daemon_exe_to, run_async,
-    spawn_daemon, wait_for_daemon_ready,
+    gc_log_directory_in, materialize_daemon_exe, materialize_daemon_exe_to,
+    register_host_script_dirs, run_async, spawn_daemon, wait_for_daemon_ready,
 };
 
 pub use crate::download_client::{

@@ -383,6 +383,12 @@ stable, version-rooted path using the daemon's own name:
 ~/.zccache/v<VERSION>/zccache-download-daemon[.exe]
 ```
 
+A process that hosts the library without being the multicall binary (the Python
+module) never copies itself. `runtime/daemon_source.rs` looks for `zccache` in
+the interpreter's script directories, beside the running executable, then on
+`PATH`. It accepts only a binary of the same version and otherwise returns an
+error, which does not open the recovery breaker (#2577).
+
 `materialize_daemon_exe` is **idempotent** (an existing dest whose size matches
 the source is reused — N concurrent same-version CLIs converge on one file, no
 repeated multi-MB copies) and **atomic** (temp-in-same-dir + `rename`; a

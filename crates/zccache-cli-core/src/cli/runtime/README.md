@@ -8,6 +8,9 @@ follows the question each half answers:
   spawn-slot single-flight. `ensure_daemon` is the only entry point; do not add
   a second implementation elsewhere — a duplicate in `commands/daemon.rs` is
   what let #1161's fixes miss the wrapper hot path entirely.
+- **`daemon_source.rs`** — *which file may become the daemon?* The CLI deploys
+  itself; a library host such as Python must find an installed `zccache` of the
+  same version (#2577).
 - **`deploy.rs`** — *where does the binary live and is it the one we think?*
   Version-rooted self-materialization, content verification before execution
   (#1172), the deploy directory's permissions, spawn-log allocation and GC, and

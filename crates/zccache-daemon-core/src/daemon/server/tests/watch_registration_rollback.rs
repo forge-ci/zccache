@@ -18,7 +18,7 @@ use super::super::*;
 /// The canonical form `watch_directories` stores in `watched_dirs`.
 fn canonical_of(raw: &NormalizedPath) -> NormalizedPath {
     let canonical = std::fs::canonicalize(raw.as_path()).expect("test fixture must canonicalize");
-    crate::platform::fs::path::strip_verbatim_prefix(&canonical).into()
+    crate::platform::fs::path::strip_verbatim_prefix(&canonical)
 }
 
 /// A failed registration must clear both reservation halves, so the next

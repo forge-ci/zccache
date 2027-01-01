@@ -283,8 +283,15 @@ def cpp_lint(
                     filtered = _filter_items(path_tuple, filter_out)
                     if filtered:
                         yield filtered
-            done = sum(1 for f in futures if f.done())
-            if done >= len(futures) and not ready_pool and not heap:
+            finished = [f for f in futures if f.done()]
+            failed = next((f for f in finished if f.exception() is not None), None)
+            if failed is not None:
+                # The failed sub-job never reported to its TU's barrier, so the
+                # results are incomplete (and ordered emission would wait for
+                # that TU forever). Drop the queued work and raise (#2578).
+                executor.shutdown(wait=False, cancel_futures=True)
+                failed.result()
+            if len(finished) >= len(futures) and not ready_pool and not heap:
                 break
             time.sleep(0.005)
     finally:

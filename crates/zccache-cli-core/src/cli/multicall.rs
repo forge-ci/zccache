@@ -37,6 +37,13 @@ pub fn invoked_as_download_daemon() -> bool {
         .is_some_and(|arg0| stem_matches(&arg0, DOWNLOAD_DAEMON_STEM))
 }
 
+/// True when `image` is the multicall binary, so a copy of it is a daemon.
+///
+/// Embedders such as the Python extension module are not (#1000, #2577).
+pub(crate) fn is_multicall_image(image: &std::path::Path) -> bool {
+    stem_matches(image.as_os_str(), "zccache") || stem_matches(image.as_os_str(), DAEMON_STEM)
+}
+
 /// Core, testable name check: does `arg0`'s file stem equal `target`?
 ///
 /// - The directory portion of a path is ignored (`/a/b/zccache-daemon` → yes).

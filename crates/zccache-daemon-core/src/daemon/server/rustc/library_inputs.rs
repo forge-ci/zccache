@@ -53,7 +53,7 @@ impl DirectoryInventory {
 
 /// Stats `path/.`, which fails unless the directory can be traversed.
 fn stat_traversable(path: &Path) -> crate::core::Result<FileMetadata> {
-    crate::core::path::with_exact_join(path, ".", |path| MetadataCache::stat_file(path))
+    crate::core::path::with_exact_join(path, ".", MetadataCache::stat_file)
 }
 
 fn indexed_names(path: &NormalizedPath) -> Option<DirectoryInventory> {

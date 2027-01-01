@@ -23,6 +23,7 @@ from zccache.cpp_lint import (
     Summary,
     cpp_lint,
 )
+from zccache.cpp_lint import _runner
 
 
 @dataclass(frozen=True, slots=True)
@@ -302,3 +303,44 @@ def test_summary_includes_resolved_tool_paths(
     assert "clang-query" in stream.summary.resolved_tool_paths
     assert stream.summary.resolved_tool_paths["clang-query"] == str(stub_clang_query.resolve())
     assert stream.summary.tools_fetched == ()
+
+
+@pytest.mark.parametrize("order", [False, True])
+def test_worker_exception_reaches_the_caller(
+    tmp_path: Path,
+    stub_clang_query: Path,
+    compile_commands_for,
+    write_tu,
+    monkeypatch: pytest.MonkeyPatch,
+    order: bool,
+) -> None:
+    """#2578: a lost exception passed the lint unordered and hung it ordered."""
+    real = _runner._run_ast_sub
+
+    def fail_first_tu(sub_job, *args):
+        if sub_job.tu.name == "a.cpp":
+            raise RuntimeError("worker bug")
+        return real(sub_job, *args)
+
+    monkeypatch.setattr(_runner, "_run_ast_sub", fail_first_tu)
+    li = LintInput(
+        compile_commands=compile_commands_for([write_tu("a.cpp"), write_tu("b.cpp")]),
+        ast_queries=(AstQuery(name="noexcept", matcher_body="match decl()"),),
+        default_scope=str(tmp_path / "**"),
+        clang_query_path=stub_clang_query,
+        cache_root=tmp_path / "cache",
+        order=order,
+    )
+    raised: list[BaseException] = []
+
+    def consume() -> None:
+        try:
+            _consume(cpp_lint(li))
+        except RuntimeError as error:
+            raised.append(error)
+
+    thread = threading.Thread(target=consume, daemon=True)
+    thread.start()
+    thread.join(timeout=30)
+    assert not thread.is_alive(), "cpp_lint never returned"
+    assert [str(error) for error in raised] == ["worker bug"]
