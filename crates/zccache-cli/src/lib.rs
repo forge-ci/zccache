@@ -15,8 +15,6 @@ use zccache::cli::{
 };
 use zccache::core::NormalizedPath;
 
-use zccache::core::NormalizedPath;
-
 mod exec_cached;
 
 fn runtime_to_py_err(message: String) -> PyErr {

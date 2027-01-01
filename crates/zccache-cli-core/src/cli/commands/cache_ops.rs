@@ -261,14 +261,8 @@ pub(crate) fn cmd_warm(target_dir: &Path, profile: &str) -> ExitCode {
             .map(|p| p.join("Cargo.lock"));
         if cwd.exists() {
             Some(cwd)
-        } else if let Some(p) = parent {
-            if p.exists() {
-                Some(p)
-            } else {
-                None
-            }
         } else {
-            None
+            parent.filter(|path| path.exists())
         }
     };
     match warm_target(
