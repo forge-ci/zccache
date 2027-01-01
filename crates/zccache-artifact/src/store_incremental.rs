@@ -52,7 +52,7 @@ impl ArtifactStore {
     pub fn needs_checkpoint(&self) -> bool {
         self.journal_state.needs_checkpoint()
     }
-    fn journal(&self) -> Journal<'_> {
+    pub(super) fn journal(&self) -> Journal<'_> {
         Journal::new(
             &self.path.with_extension("entries"),
             NAMESPACE,
@@ -144,9 +144,13 @@ impl ArtifactStore {
         self.flush_incremental_locked()?;
         let journal = self.journal();
         let view = journal.read()?;
-        let covered = view.covered.clone();
-        let rows = overlay_incremental_view(view, Vec::new())?;
-        journal.checkpoint(&encode_record(&rows)?, &covered)
+        // Keep deletions: the checkpoint underneath still has those keys.
+        let mut merged = BTreeMap::new();
+        for bytes in &view.records {
+            merged.extend(decode_delta_rows(bytes)?);
+        }
+        let rows: Vec<Row> = merged.into_iter().collect();
+        journal.fold(&view, &encode_record(&rows)?)
     }
     pub(super) fn load_committed_entries(&self) -> std::io::Result<bool> {
         if !self.path.with_extension("entries").exists() || !self.journal().has_checkpoint()? {
@@ -170,7 +174,7 @@ impl ArtifactStore {
     }
 }
 
-fn overlay_incremental_view(
+pub(super) fn overlay_incremental_view(
     view: crate::journal::JournalView,
     rows: Vec<(String, ArtifactIndex)>,
 ) -> std::io::Result<Vec<(String, ArtifactIndex)>> {
