@@ -350,8 +350,7 @@ pub(super) fn lookup_artifact_with_disk_fallback(
         // The index lives in the KV store when one is open; `index.bin` is
         // only its legacy form and is absent after a KV shutdown.
         let kv = state.kv_store_if_open();
-        if let Err(error) =
-            kv_checkpoint::load_artifact_store(kv.as_deref(), &state.artifact_store)
+        if let Err(error) = kv_checkpoint::load_artifact_store(kv.as_deref(), &state.artifact_store)
         {
             tracing::warn!(%error, "on-demand artifact index load failed");
         }
