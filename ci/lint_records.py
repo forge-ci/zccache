@@ -56,7 +56,6 @@ class LintStep:
 
     command: LintCommand
     target_dir: str | None = None
-    parallelism: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

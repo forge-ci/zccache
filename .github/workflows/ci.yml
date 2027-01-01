@@ -114,7 +114,7 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           REPO_URL: ${{ github.server_url }}/${{ github.repository }}.git
           VERIFIER_URL: https://github.com/forge-ci/ci.yml.git
-          VERIFIER_SHA: 67cde9f3d0ad120b6a2dc6f191821225577aee84
+          VERIFIER_SHA: e6f98059226188eb5f8f4773bb7c8c0d25891f6e
         run: |
           set -euo pipefail
           export GIT_TERMINAL_PROMPT=0
@@ -157,7 +157,7 @@ jobs:
         if: steps.pr-history.outcome == 'skipped'
         with:
           repository: forge-ci/ci.yml
-          ref: 67cde9f3d0ad120b6a2dc6f191821225577aee84
+          ref: e6f98059226188eb5f8f4773bb7c8c0d25891f6e
           path: .ci-lint
           persist-credentials: false
           sparse-checkout: ci_lint
@@ -682,7 +682,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           repository: forge-ci/ci.yml
-          ref: 67cde9f3d0ad120b6a2dc6f191821225577aee84
+          ref: e6f98059226188eb5f8f4773bb7c8c0d25891f6e
           path: .ci-lint
           persist-credentials: false
           sparse-checkout: ci_lint
