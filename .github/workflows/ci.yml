@@ -585,6 +585,11 @@ jobs:
     needs: [cache-pre-prune, ci-mode]
     runs-on: windows-latest
     timeout-minutes: 45
+    env:
+      # #2580: a build hung here until the job limit. soldr ends a stuck Cargo
+      # itself, so the failure step below still finds the daemon and its
+      # children. The slowest whole job so far took 31 minutes for three builds.
+      SOLDR_CARGO_WAIT_TIMEOUT_SECS: "1200"
     steps:
       - uses: actions/checkout@v6
       - name: Wait for current-main cache pre-prune
@@ -635,6 +640,19 @@ jobs:
         run: |
           soldr cargo test -p zccache --features test-support --test integration -- `
             msvc_cl_ --ignored --nocapture
+      - name: Record what a failed build left running (#2580)
+        if: failure()
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          Get-CimInstance Win32_Process |
+            Where-Object Name -Match 'soldr|cargo|rustc|zccache|link|cl\.exe|mspdbsrv' |
+            Format-List ProcessId, ParentProcessId, CreationDate, Name, CommandLine
+          Get-ChildItem $env:SOLDR_CACHE_DIR -Recurse -File -Include *.log, *.jsonl -ErrorAction SilentlyContinue |
+            Sort-Object LastWriteTime -Descending | Select-Object -First 8 | ForEach-Object {
+              "===== $($_.FullName) ($($_.Length) bytes)"
+              Get-Content $_.FullName -Tail 60
+            }
 
   # GEN-022 (forge-ci/ci.yml#405): every queue run and main push ends with the
   # ci-lint cache janitor. It runs after every other job, CI summary included,

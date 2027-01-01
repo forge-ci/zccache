@@ -4,6 +4,7 @@
 import json
 import re
 import sys
+from dataclasses import dataclass
 
 RUST_TOOLS = {
     "cargo",
@@ -382,6 +383,74 @@ def _split_heredocs(command):
     return "\n".join(kept), bodies
 
 
+def _closing_paren(text, start):
+    """Index of the `)` closing the `(` before `start`, or None."""
+    depth = 1
+    quote = None
+    for index in range(start, len(text)):
+        ch = text[index]
+        if quote is not None:
+            if ch == quote:
+                quote = None
+        elif ch in {"'", '"'}:
+            quote = ch
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return index
+    return None
+
+
+@dataclass(frozen=True)
+class SplitCommand:
+    """A command with its substitutions blanked, and what each one runs."""
+
+    outer: str
+    substitutions: list[str]
+
+
+def _split_substitutions(command):
+    """Separate the command substitutions of `command` from the rest.
+
+    The shell runs `$(...)` and backticks as commands of their own. Their words
+    must not be read as the outer command's: in `X=$(uv python find 3.13) make`
+    the program is `make`, not `python`. Single-quoted text is literal.
+    """
+    outer = []
+    bodies = []
+    quote = None
+    i = 0
+    while i < len(command):
+        ch = command[i]
+        if ch == "\\" and quote != "'":
+            outer.append(command[i : i + 2])
+            i += 2
+            continue
+        if quote != "'":
+            end = None
+            body_start = i + 1
+            if command.startswith("$(", i) and not command.startswith("$((", i):
+                body_start = i + 2
+                end = _closing_paren(command, body_start)
+            elif ch == "`":
+                end = command.find("`", body_start)
+                end = None if end == -1 else end
+            if end is not None:
+                bodies.append(command[body_start:end])
+                outer.append("$SUBSTITUTION")
+                i = end + 1
+                continue
+        if quote is None and ch in {"'", '"'}:
+            quote = ch
+        elif ch == quote:
+            quote = None
+        outer.append(ch)
+        i += 1
+    return SplitCommand("".join(outer), bodies)
+
+
 def check_command(command):
     """Return (tool, reason) if forbidden, otherwise None.
 
@@ -404,7 +473,13 @@ def check_command(command):
             if result:
                 return result
 
-    segments = _split_shell_segments(command)
+    split = _split_substitutions(command)
+    for body in split.substitutions:
+        result = check_command(body)
+        if result:
+            return result
+
+    segments = _split_shell_segments(split.outer)
 
     for seg in segments:
         seg = seg.strip()
