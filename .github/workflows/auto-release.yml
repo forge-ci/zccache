@@ -487,7 +487,7 @@ jobs:
         env:
           RUSTUP_PERMIT_COPY_RENAME: "1"
         run: |
-          env -u RUSTUP_TOOLCHAIN SOLDR_DYLINT_TOOLCHAIN=nightly-2026-11-13 soldr dylint prepare 2>&1 | tee "$RUNNER_TEMP/dylint-prepare.log"
+          env -u RUSTUP_TOOLCHAIN SOLDR_DYLINT_TOOLCHAIN=nightly-2026-11-13 soldr dylint prepare 2>&1 | tee "$RUNNER_TEMP/dylint-prepare.log" # ci-lint: allow GEN-039 installs the Dylint tools and lints nothing; the next step is soldr lint
           sed -n 's/^soldr: dylint prepare: tool bin dir //p' "$RUNNER_TEMP/dylint-prepare.log" >> "$GITHUB_PATH"
           soldr rustup component add rustfmt clippy
           soldr rustup toolchain install nightly-2026-11-13 \

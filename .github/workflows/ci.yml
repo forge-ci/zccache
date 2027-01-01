@@ -224,7 +224,7 @@ jobs:
   pool-lint:
     name: Select Lint runner
     needs: [ci-mode]
-    if: ${{ !cancelled() && (github.event_name == 'push' || fromJSON(needs.ci-mode.outputs.plan || '{}').run_lint) }}
+    if: ${{ !cancelled() && fromJSON(needs.ci-mode.outputs.plan || '{}').run_lint }}
     runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-24.04' }}
     # pool-select may wait 114 s for the leased runner; a 2 minute limit
     # cancelled the job before it could fall back (#2505).
