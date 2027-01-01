@@ -35,7 +35,13 @@ PUBLISH_GATES: dict[str, tuple[str, str, tuple[str, ...]]] = {
     "publish-release": (
         "pre-publish-gate",
         "allow_publish_release",
-        ("preflight", "build", "macos-release-gate"),
+        (
+            "preflight",
+            "build",
+            "macos-release-gate",
+            "windows-release-gate",
+            "windows-arm-release-gate",
+        ),
     ),
     "publish-pypi": (
         "publish-pypi-gate",
@@ -112,6 +118,8 @@ def test_every_publish_job_requires_its_upstreams_to_have_succeeded() -> None:
         "preflight": {"result": "success"},
         "build": {"result": "success"},
         "macos-release-gate": {"result": "success"},
+        "windows-release-gate": {"result": "success"},
+        "windows-arm-release-gate": {"result": "success"},
         "build-sdist": {"result": "success"},
         "publish-release": {"result": "success"},
         "build-wheels": {"result": "success"},
