@@ -12,6 +12,7 @@ from ci.publish_amalgamate import (
     INTERNAL_MODULES,
     AmalgamatedModule,
     drop_python_extension_bindings,
+    hoist_crate_root_limits,
     internal_manifest_dependencies,
     merge_internal_dependencies,
     prepare_zccache_crate_for_publish,
@@ -425,3 +426,74 @@ def test_real_tree_amalgamation_is_self_contained(tmp_path: Path) -> None:
         ignore=shutil.ignore_patterns("target", "__pycache__", "*.pyc"),
     )
     prepare_zccache_crate_for_publish(tmp_path)
+
+    # `recursion_limit` works only at the crate root; inside a module it is an
+    # error under `-D warnings` and the daemon's futures overflow.
+    source = repo / "crates" / "zccache-daemon-core" / "src" / "lib.rs"
+    limit = '#![recursion_limit = "256"]\n'
+    assert limit in source.read_text(encoding="utf-8")
+    published = tmp_path / "crates" / "zccache" / "src"
+    assert (published / "lib.rs").read_text(encoding="utf-8").count(limit) == 1
+    daemon = (published / "daemon_core" / "mod.rs").read_text(encoding="utf-8")
+    assert "recursion_limit" not in daemon
+    # Lint levels apply to a module too, so they stay with their crate.
+    assert "#![deny(clippy::disallowed_methods)]" in daemon
+
+
+def _crate_root(directory: Path, text: str) -> Path:
+    directory.mkdir()
+    root = directory / "root.rs"
+    root.write_text(text, encoding="utf-8")
+    return root
+
+
+def test_hoist_crate_root_limits_keeps_the_highest_of_each(tmp_path: Path) -> None:
+    low = _crate_root(tmp_path / "low", '#![recursion_limit = "256"]\nmod a;\n')
+    high = _crate_root(
+        tmp_path / "high",
+        (
+            "//! Docs.\n#![allow(dead_code)]\n"
+            '#![recursion_limit = "1024"] // deep futures\n'
+            '#![type_length_limit="2048"]\nmod b;\n'
+        ),
+    )
+    plain = _crate_root(tmp_path / "plain", "mod c;\n")
+
+    assert hoist_crate_root_limits([low, high, plain]) == [
+        '#![recursion_limit = "1024"]',
+        '#![type_length_limit = "2048"]',
+    ]
+    assert low.read_text(encoding="utf-8") == "mod a;\n"
+    assert high.read_text(encoding="utf-8") == (
+        "//! Docs.\n#![allow(dead_code)]\nmod b;\n"
+    )
+    assert plain.read_text(encoding="utf-8") == "mod c;\n"
+
+
+@pytest.mark.parametrize(
+    "attribute",
+    [
+        "#![no_std]",
+        "#![feature(test)]",
+        "#![cfg_attr(docsrs, feature(doc_cfg))]",
+        '#![cfg_attr(\n    test,\n    recursion_limit = "512"\n)]',
+    ],
+)
+def test_hoist_crate_root_limits_rejects_what_it_cannot_move(
+    tmp_path: Path, attribute: str
+) -> None:
+    root = _crate_root(tmp_path / "crate", f"{attribute}\nmod a;\n")
+    with pytest.raises(RuntimeError, match="crate root"):
+        hoist_crate_root_limits([root])
+
+
+def test_hoist_crate_root_limits_accepts_lint_attributes(tmp_path: Path) -> None:
+    text = (
+        "#![cfg_attr(\n    test,\n    allow(\n        dead_code,\n"
+        '        reason = "a feature (of tests)"\n    )\n)]\n'
+        '#![cfg_attr(feature = "python", allow(unused))]\n'
+        "#![deny(clippy::disallowed_methods)]\nmod a;\n"
+    )
+    root = _crate_root(tmp_path / "crate", text)
+    assert hoist_crate_root_limits([root]) == []
+    assert root.read_text(encoding="utf-8") == text
