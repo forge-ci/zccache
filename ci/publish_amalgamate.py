@@ -143,8 +143,14 @@ def prepare_zccache_crate_for_publish(
 
         rewrite_copied_module_sources(target_src, module, module_map)
 
+    root_attributes = hoist_crate_root_limits(
+        [
+            zccache_src / "lib.rs",
+            *(zccache_src / module.module / "mod.rs" for module in modules),
+        ]
+    )
     copy_protocol_schema(root)
-    write_publish_lib_rs(zccache_src, modules)
+    write_publish_lib_rs(zccache_src, modules, root_attributes)
     write_publish_build_rs(zccache_dir)
     rewrite_zccache_manifest(zccache_dir / "Cargo.toml", module_map)
     merge_internal_dependencies(zccache_dir / "Cargo.toml", root, modules)
@@ -191,17 +197,62 @@ def copy_protocol_schema(root: Path) -> None:
     shutil.copytree(source_proto, target_proto)
 
 
+# Numeric attributes that rustc honours only at the crate root.
+_CRATE_ROOT_LIMIT = re.compile(
+    r"^#!\[\s*(recursion_limit|type_length_limit)\s*=\s*"
+    r'"(\d+)"\s*\][ \t]*(?://[^\n]*)?\n',
+    re.MULTILINE,
+)
+_INNER_ATTRIBUTE = re.compile(
+    r"^#!\[(.*?)\][ \t]*(?://[^\n]*)?$", re.MULTILINE | re.DOTALL
+)
+_CRATE_ROOT_ONLY = re.compile(
+    r"\b(?:recursion_limit|type_length_limit|no_std|no_core|no_main"
+    r"|crate_name|crate_type|feature(?=\s*\())\b"
+)
+_RUST_STRING = re.compile(r'"(?:\\.|[^"\\])*"', re.DOTALL)
+
+
+def hoist_crate_root_limits(crate_roots: Iterable[Path]) -> list[str]:
+    """Remove crate-root-only limits from `crate_roots`; return them merged.
+
+    An inlined `lib.rs` becomes a module, where these attributes do nothing and
+    fail a `-D warnings` build. The caller puts the returned attributes, with
+    the highest value of each, in the generated crate root. Lint attributes
+    also work on a module and stay where they are. Any other attribute that
+    needs the crate root has no general merge rule, so it is an error.
+    """
+
+    limits: dict[str, int] = {}
+    for path in crate_roots:
+        text = path.read_text(encoding="utf-8")
+        for name, value in _CRATE_ROOT_LIMIT.findall(text):
+            limits[name] = max(limits.get(name, 0), int(value))
+        kept = _CRATE_ROOT_LIMIT.sub("", text)
+        for attribute in _INNER_ATTRIBUTE.finditer(kept):
+            if _CRATE_ROOT_ONLY.search(_RUST_STRING.sub('""', attribute[1])):
+                raise RuntimeError(
+                    f"{path}: {attribute[0]} works only at the crate root and "
+                    "amalgamation cannot move it there"
+                )
+        if kept != text:
+            path.write_text(kept, encoding="utf-8")
+    return [f'#![{name} = "{value}"]' for name, value in sorted(limits.items())]
+
+
 def write_publish_lib_rs(
     zccache_src: Path,
     modules: Sequence[AmalgamatedModule],
+    root_attributes: Sequence[str] = (),
 ) -> None:
+    attributes = "".join(f"{attribute}\n" for attribute in root_attributes)
     internal_declarations = "\n".join(module.declaration for module in modules)
     text = f"""//! Public zccache crate.
 //!
 //! Release packaging rewrites this facade into a self-contained crate so
 //! crates.io consumers only depend on `zccache`, while git and path consumers
 //! still get parallel compilation from the internal workspace crates.
-
+{attributes}
 {internal_declarations}
 #[cfg(feature = "mimalloc-allocator")]
 pub use mimalloc_pprof;
