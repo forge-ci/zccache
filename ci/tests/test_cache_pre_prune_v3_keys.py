@@ -228,3 +228,66 @@ def test_family_budgets_count_v3_entries() -> None:
     rows = _rows([(LIVE_V3[4][0], budget.FAMILY_BUDGETS["build-cache"] + 1)])
     errors = budget.evaluate_families(rows)
     assert errors and "family build-cache" in errors[0]
+
+
+def _generation(key: str, run_id: int) -> str:
+    return f"{key}-g{run_id}"
+
+
+BUILD = f"setup-soldr-buildcache-v3-linux-x64-92a3bf4d85c02848-{LOCK}-{SOLDR}"
+
+
+def test_generation_keys_forecast_instead_of_failing_closed() -> None:
+    """RED before the fix: `unknown build-cache key format: ...-g52587579268`.
+
+    Run 53077554633 (setup-soldr#682 keys) disabled main cache writes.
+    """
+    keys = [_generation(BUILD, 52587579268), f"{_generation(BUILD, 52587579268)}-2"]
+    for key in keys:
+        parts = _build(key)
+        assert parts is not None
+        assert (parts["lockHash"], parts["generation"]) == (LOCK, True)
+    bare = _build(BUILD)
+    assert bare is not None
+    assert bare["generation"] is False
+    plan = _plan([(keys[0], 1_000)])
+    assert plan["ok"], plan.get("reason")
+    assert _build(f"{BUILD}-gabc") is None
+
+
+def test_only_the_generation_a_restore_picks_survives() -> None:
+    other_lock = BUILD.replace(LOCK, OLD_LOCK)
+    plan = _plan(
+        [
+            (_generation(BUILD, 1), 100),
+            (_generation(BUILD, 2), 100),
+            # Newest by creation, but restore never reads it beside a generation.
+            (BUILD, 100),
+            # A lone bare key of another lockfile has no generation to lose to.
+            (
+                other_lock.replace(f"-{OLD_LOCK}", f"-check-linux-arm-musl-{OLD_LOCK}"),
+                100,
+            ),
+        ]
+    )
+    assert plan["ok"], plan.get("reason")
+    # `_rows` gives equal timestamps, so the higher id (2) is the newer one.
+    assert plan["retireFirstIds"] == [1, 3]
+    assert plan["deleteIds"] == [1, 3]
+
+
+def test_count_prune_retires_superseded_generations() -> None:
+    caches = _rows(
+        [(BUILD, 100), (_generation(BUILD, 1), 100), (_generation(BUILD, 2), 100)]
+    )
+    stale = _node(
+        "(p,i)=>({ids:p.planCountPrune(i).stale.map((c)=>c.id).sort()})", caches
+    )
+    assert stale["ids"] == [1, 2]
+
+
+def test_forecast_charges_the_generation_the_next_push_saves() -> None:
+    size = 1_000_000_000
+    alone = _plan([(BUILD, size)])
+    generations = _plan([(_generation(BUILD, 1), size)])
+    assert generations["projectedPeakBytes"] == alone["projectedPeakBytes"] + size

@@ -268,8 +268,10 @@ function setupSoldrBuildCacheKeyParts(key) {
   // 16-hex component is the Cargo.lock identity; unknown formats stay held.
   // setup-soldr#627 (v3) moved the soldr identity out of the toolchain digest
   // into a trailing `-s<digest>`, so the lock is the last component before it.
+  // setup-soldr#682 appends `-g<run_id>[-<attempt>]` to a v3 key when a warm
+  // run saves a newer store under it (see `supersededBuildGenerationIds`).
   const match =
-    /^setup-soldr-buildcache-(?:v2-(linux|macos|windows)-(x64|arm64)-([0-9a-f]{16})(?:-(.+?))?-([0-9a-f]{16})|v3-(linux|macos|windows)-(x64|arm64)-([0-9a-f]{16})(?:-(.+?))?-([0-9a-f]{16})-s[0-9a-f]{16})$/i.exec(
+    /^setup-soldr-buildcache-(?:v2-(linux|macos|windows)-(x64|arm64)-([0-9a-f]{16})(?:-(.+?))?-([0-9a-f]{16})|v3-(linux|macos|windows)-(x64|arm64)-([0-9a-f]{16})(?:-(.+?))?-([0-9a-f]{16})-s[0-9a-f]{16}(-g\d+(?:-\d+)?)?)$/i.exec(
       key,
     );
   if (!match) return null;
@@ -280,6 +282,7 @@ function setupSoldrBuildCacheKeyParts(key) {
     digest: match[at + 2].toLowerCase(),
     suffix: match[at + 3] || "",
     lockHash: match[at + 4].toLowerCase(),
+    generation: Boolean(match[11]),
   };
 }
 
@@ -289,6 +292,48 @@ function buildCacheShape(parts) {
 
 function buildCacheFamily(parts) {
   return `${parts.os}\u0000${parts.arch}\u0000${parts.suffix}`;
+}
+
+// Main build caches sharing one shape and lockfile, for those that have at
+// least one generation (setup-soldr#682). Each group is newest first, the
+// generations before the bare key: restore takes the newest `<exact>-g` entry
+// and reads the bare key only while none exists.
+function buildGenerationGroups(caches) {
+  const groups = new Map();
+  for (const cache of caches) {
+    if (cache.ref !== "refs/heads/main" || typeof cache.key !== "string") continue;
+    const parts = setupSoldrBuildCacheKeyParts(cache.key);
+    if (!parts) continue;
+    const id = `${buildCacheShape(parts)}\u0000${parts.lockHash}`;
+    const group = groups.get(id) || { parts, rows: [] };
+    group.rows.push({ cache, generation: parts.generation });
+    groups.set(id, group);
+  }
+  return [...groups.values()]
+    .filter((group) => group.rows.some((row) => row.generation))
+    .map((group) => ({
+      parts: group.parts,
+      caches: group.rows
+        .sort((a, b) =>
+          Number(b.generation) - Number(a.generation) || newestGenerationFirst(a.cache, b.cache))
+        .map((row) => row.cache),
+    }));
+}
+
+// Everything but the entry a restore would pick. Each is about a full store, so
+// keeping them would grow one shape by that much on every main push.
+function supersededBuildGenerationIds(caches) {
+  return new Set(
+    buildGenerationGroups(caches).flatMap((group) => group.caches.slice(1).map((cache) => cache.id)),
+  );
+}
+
+// The next warm main run saves one more generation beside the live one, before
+// any pruning sees it: charge that for every current-lock shape that has them.
+function nextGenerationBytes(caches, currentHashes) {
+  return buildGenerationGroups(caches)
+    .filter((group) => currentHashes.get(group.parts.os).has(group.parts.lockHash))
+    .reduce((sum, group) => sum + (Number(group.caches[0].size_in_bytes) || 0), 0);
 }
 
 function profileBytes(rows, parseParts, currentHashes, shapeFor, requiredProfiles = []) {
@@ -395,7 +440,7 @@ function supersededGenerationIds(caches) {
     group.push({ cache, version: mini ? mini[2] : null });
     groups.set(shape, group);
   }
-  const superseded = new Set();
+  const superseded = supersededBuildGenerationIds(caches);
   for (const group of groups.values()) {
     group.sort((a, b) =>
       a.version !== null
@@ -784,7 +829,7 @@ function planLockTransitionPrePruneOnce(
   const deletedBytes = deletedCaches
     .reduce((sum, cache) => sum + (Number(cache.size_in_bytes) || 0), 0);
   const newBytes = cookEstimate + registryEstimate + buildEstimate + nativePythonReserve +
-    reseeds.chargeBytes + integrationReserve;
+    reseeds.chargeBytes + integrationReserve + nextGenerationBytes(forecastBuildRows, currentHashes);
   const projectedPeakBytes = currentBytes - deletedBytes + newBytes;
   if (projectedPeakBytes > targetBytes) {
     return {
@@ -973,6 +1018,8 @@ function planCountPrune(caches, keepPerShape = 1, currentRootLockHashes = null) 
   stale.push(...[...supersededBuildCacheIds(caches, currentRootLockHashes)]
     .map((id) => caches.find((cache) => cache.id === id))
     .filter(Boolean));
+  const buildGenerations = supersededBuildGenerationIds(caches);
+  stale.push(...caches.filter((cache) => buildGenerations.has(cache.id)));
   const toolchainSuperseded = supersededToolchainGenerationIds(caches);
   stale.push(...caches.filter((cache) => toolchainSuperseded.has(cache.id)));
   for (const cache of caches) {
