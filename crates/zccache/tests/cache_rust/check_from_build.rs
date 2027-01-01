@@ -14,8 +14,9 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 use zccache_core::config::EnvKey;
 
-const STABLE: &str = "[toolchain]\nchannel = \"1.100.1\"\nprofile = \"minimal\"\n";
-const NIGHTLY: &str = include_str!("../../../../dylints/ban_std_pathbuf/rust-toolchain.toml");
+pub(super) const STABLE: &str = "[toolchain]\nchannel = \"1.100.1\"\nprofile = \"minimal\"\n";
+pub(super) const NIGHTLY: &str =
+    include_str!("../../../../dylints/ban_std_pathbuf/rust-toolchain.toml");
 
 const LOW: &str = "pub trait T { fn n(&self) -> u32; }\n\
     #[derive(Clone, Copy)]\npub struct G<X>(pub X);\n\
@@ -33,7 +34,7 @@ const TOP: &str = "use low::T;\n\
 
 type Row = (String, bool, String);
 
-fn channel(toolchain: &str) -> &str {
+pub(super) fn channel(toolchain: &str) -> &str {
     toolchain
         .split_once("channel = \"")
         .and_then(|(_, rest)| rest.split_once('"'))
@@ -347,4 +348,87 @@ fn check_after_build_stays_correct_on_nightly() {
 fn build_after_check_compiles_on_stable_and_nightly() {
     build_after_check_compiles(STABLE, "bs");
     build_after_check_compiles(NIGHTLY, "bn");
+}
+
+/// A linked unit reuses its result only while the dependency is unchanged. On
+/// the nightly it links `low`'s stub rlib beside the full `.rmeta`.
+fn dependent_tracks_its_dependency(toolchain: &str, tag: &str) {
+    const V1: &str = "#[inline]\npub fn inl() -> u32 { 1 }\n\
+        pub fn generic<T: From<u8>>() -> T { T::from(10) }\n\
+        pub fn plain() -> u32 { 100 }\n";
+    let fixture = Fixture::new(toolchain, tag);
+    let _daemon = Daemon {
+        envs: &fixture.envs,
+    };
+    let project = fixture.root.path().join("project");
+    let target = fixture.root.path().join("target");
+    write(
+        &project,
+        "Cargo.toml",
+        "[workspace]\nmembers=['low','top']\nresolver='2'\n",
+    );
+    std::fs::remove_file(project.join("top/src/lib.rs")).expect("library source");
+    write(
+        &project,
+        "top/Cargo.toml",
+        "[package]\nname='top'\nversion='0.0.0'\nedition='2021'\n\
+         [dependencies]\nlow={path='../low'}\n",
+    );
+    write(
+        &project,
+        "top/src/main.rs",
+        "fn main() { println!(\"{}\", low::inl() + low::generic::<u32>() + low::plain()); }\n",
+    );
+
+    let inline = V1.replace("{ 1 }", "{ 2 }");
+    let generic = V1.replace("from(10)", "from(20)");
+    let plain = V1.replace("{ 100 }", "{ 200 }");
+    // (dependency source, printed sum, expected outcome of both units)
+    let steps = [
+        (V1, "111", "miss"),
+        (V1, "111", "hit"),
+        (&inline, "112", "miss"),
+        (&generic, "121", "miss"),
+        (&plain, "211", "miss"),
+        (V1, "111", "hit"),
+    ];
+    let mut seen = 0;
+    for (step, (source, sum, expected)) in steps.into_iter().enumerate() {
+        fixture.edit("low", source);
+        // A fresh target at the same path, so that Cargo runs every unit.
+        if target.exists() {
+            std::fs::remove_dir_all(&target).expect("previous target");
+        }
+        let build = cargo(&project, "build", &target, &fixture.envs);
+        assert!(build.status.success(), "step {step}: {build:?}");
+        let mut rows = Vec::new();
+        journal(
+            &fixture.root.path().join("cache"),
+            &fixture.channel,
+            &mut rows,
+        );
+        let rows = rows.split_off(seen);
+        seen += rows.len();
+        eprintln!("{} step {step}: {rows:?}", fixture.channel);
+        let run = std::process::Command::new(
+            target.join(format!("debug/top{}", std::env::consts::EXE_SUFFIX)),
+        )
+        .output()
+        .expect("linked binary");
+        assert_eq!(
+            String::from_utf8_lossy(&run.stdout).trim(),
+            sum,
+            "step {step}"
+        );
+        for name in ["low", "top"] {
+            assert_eq!(outcome(&rows, name), expected, "step {step}: {rows:?}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "integration: real Soldr/Cargo through RUSTC_WRAPPER"]
+fn changed_dependency_is_never_served_to_its_dependent() {
+    dependent_tracks_its_dependency(STABLE, "ds");
+    dependent_tracks_its_dependency(NIGHTLY, "dn");
 }

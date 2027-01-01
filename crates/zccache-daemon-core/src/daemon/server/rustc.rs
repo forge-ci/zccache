@@ -6,6 +6,7 @@ mod codegen_backend;
 pub(super) mod library_inputs;
 mod library_inventory;
 pub(super) mod library_metadata;
+mod library_stub;
 mod link_key;
 mod native_inputs;
 mod tool_keys;
