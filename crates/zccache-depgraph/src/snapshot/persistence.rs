@@ -191,7 +191,13 @@ pub fn save_to_file_with(
                 "injected depgraph save failure",
             )));
         }
-        return graph.checkpoint_incremental_locked_with(path, opts);
+        // As for the artifact index: compacting rewrites the one base file, which
+        // drops a sibling root's contexts when two roots are stacked.
+        return if graph.needs_checkpoint() {
+            graph.checkpoint_incremental_locked_with(path, opts)
+        } else {
+            graph.persist_incremental_locked(path)
+        };
     }
     let pending: Vec<_> = graph
         .pending_contexts

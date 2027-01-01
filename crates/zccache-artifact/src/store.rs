@@ -440,8 +440,16 @@ impl ArtifactStore {
         // durable. Restored on failure, since nothing was actually persisted.
         self.dirty
             .store(false, std::sync::atomic::Ordering::Relaxed);
+        // A flush appends; it compacts only a long journal. The base is one file
+        // with a fixed name, so of two roots stacked over one another (jobs that
+        // started from the same snapshot) only one base survives, while their
+        // batches have distinct names and all survive.
         let result = if self.path.with_extension("entries").exists() {
-            self.checkpoint_incremental_locked()
+            if self.needs_checkpoint() {
+                self.checkpoint_incremental_locked()
+            } else {
+                self.flush_incremental_locked()
+            }
         } else {
             self.flush_locked()
         };
