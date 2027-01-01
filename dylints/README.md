@@ -2,7 +2,7 @@
 
 Custom Rust lints used by this workspace.
 
-- `ban_std_pathbuf`: bans new uses of `std::path::PathBuf` outside the explicit legacy allowlist.
+- `ban_std_pathbuf`: bans `std::path::PathBuf`, including inferred and aliased values, outside `zccache-core/src/path.rs`.
 - `ban_unrooted_tempdir`: bans tempdir/temp-file creation under `$TMPDIR` instead of `zccache_core::config::default_cache_dir()`.
 - `ban_raw_subprocess_in_daemon`: bans raw subprocess spawns in daemon code paths.
 - `ban_tmp_literal`: bans hardcoded `/tmp` path string literals — they only exist on POSIX (#828).

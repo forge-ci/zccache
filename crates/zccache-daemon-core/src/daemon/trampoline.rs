@@ -115,7 +115,7 @@ pub fn release_cwd() {
             return;
         }
     }
-    let _ = std::env::set_current_dir(NormalizedPath::temp_dir());
+    let _ = std::env::set_current_dir(NormalizedPath::from_call(std::env::temp_dir));
 }
 
 /// `~/.zccache/` resolved from `$HOME` (Unix) or `%USERPROFILE%`

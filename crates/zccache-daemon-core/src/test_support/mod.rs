@@ -205,7 +205,7 @@ pub fn temp_cache_dir() -> std::io::Result<tempfile::TempDir> {
 }
 
 fn cleanup_stale_temp_dirs(prefix: &str, stale_after: Duration) {
-    let root = NormalizedPath::temp_dir();
+    let root = NormalizedPath::from_call(std::env::temp_dir);
     let Ok(entries) = std::fs::read_dir(&root) else {
         return;
     };

@@ -10,19 +10,19 @@ use zccache_core::NormalizedPath;
 
 /// `root/link` points at `root/real/deep`, so on disk `link/../file` is
 /// `real/file`, while lexically it is `file`.
-fn linked_tree() -> (tempfile::TempDir, NormalizedPath) {
-    let temp = tempfile::tempdir().expect("fixture directory");
-    let root = NormalizedPath::canonicalize(temp.path()).expect("fixture root");
-    std::fs::create_dir_all(root.join("real/deep")).expect("link target");
-    std::os::unix::fs::symlink(root.join("real/deep"), root.join("link")).expect("link");
-    std::fs::write(root.join("file"), "lexical").expect("decoy");
-    std::fs::write(root.join("real/file"), "on disk").expect("real file");
-    (temp, root)
+fn linked_tree() -> std::io::Result<(tempfile::TempDir, NormalizedPath)> {
+    let temp = tempfile::tempdir()?;
+    let root = NormalizedPath::canonicalize(temp.path())?;
+    std::fs::create_dir_all(root.join("real/deep"))?;
+    std::os::unix::fs::symlink(root.join("real/deep"), root.join("link"))?;
+    std::fs::write(root.join("file"), "lexical")?;
+    std::fs::write(root.join("real/file"), "on disk")?;
+    Ok((temp, root))
 }
 
 #[test]
 fn exact_join_lets_the_filesystem_resolve_parent_components() {
-    let (_temp, root) = linked_tree();
+    let (_temp, root) = linked_tree().expect("fixture");
     let read = with_exact_join(&root, "link/../file", |path| std::fs::read_to_string(path));
     assert_eq!(read.expect("exact path exists"), "on disk");
     with_exact_join("/a", "./b/../c", |path| {
@@ -32,7 +32,7 @@ fn exact_join_lets_the_filesystem_resolve_parent_components() {
 
 #[test]
 fn naming_same_file_keeps_the_file_and_the_last_component() {
-    let (_temp, root) = linked_tree();
+    let (_temp, root) = linked_tree().expect("fixture");
     let named = with_exact_join(&root, "link/../file", |path| {
         NormalizedPath::naming_same_file(path)
     });

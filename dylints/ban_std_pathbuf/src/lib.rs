@@ -36,7 +36,8 @@ rustc_lint_defs::declare_lint! {
     /// `.with_extension()`, `.with_file_name()`, `DirEntry::path()`,
     /// `std::env::{current_dir,current_exe,temp_dir}()`,
     /// `std::fs::{canonicalize,read_link}()`, `NormalizedPath::into_path_buf()`,
-    /// `.into()`), and inferred bindings / closure parameters.
+    /// `.into()`), fields holding a `PathBuf`, and inferred bindings / closure
+    /// parameters. There is no exemption for build scripts.
     ///
     /// ### Why is this bad?
     ///
@@ -304,6 +305,14 @@ impl<'tcx> LateLintPass<'tcx> for BanStdPathbuf {
                     if !ty_contains_pathbuf(cx, recv_ty) {
                         self.emit(cx, expr.span);
                     }
+                }
+            }
+            // A foreign struct's field hands out a raw path without a call.
+            ExprKind::Field(base, _) => {
+                if ty_contains_pathbuf(cx, typeck.expr_ty(expr))
+                    && !ty_contains_pathbuf(cx, typeck.expr_ty(base))
+                {
+                    self.emit(cx, expr.span);
                 }
             }
             ExprKind::Call(callee, args) => {

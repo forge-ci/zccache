@@ -334,6 +334,25 @@ def parse_toolchain_errors(
     return errors
 
 
+PATHBUF_SUPPRESSION = re.compile(
+    r"\b(?:allow|expect|warn)\s*\([^)]*\bban_std_pathbuf\b"
+)
+
+
+def check_pathbuf_suppressions(root: Path) -> list[str]:
+    """`path.rs` owns every raw path conversion, so no source may opt out."""
+    errors: list[str] = []
+    for source in sorted((root / "crates").rglob("*.rs")):
+        text = source.read_text(encoding="utf-8")
+        for match in PATHBUF_SUPPRESSION.finditer(text):
+            line = text.count("\n", 0, match.start()) + 1
+            errors.append(
+                "ban_std_pathbuf may not be suppressed: "
+                f"{source.relative_to(root).as_posix()}:{line}"
+            )
+    return errors
+
+
 def check(root: Path = ROOT) -> list[str]:
     """Return wiring errors; kept pure so pytest can exercise fixtures."""
     expected = manifests(root)
@@ -415,6 +434,7 @@ def check(root: Path = ROOT) -> list[str]:
                     "ban_std_pathbuf allowlist may only contain "
                     f"crates/zccache-core/src/path.rs, found: {extra}"
                 )
+    errors.extend(check_pathbuf_suppressions(root))
     for baseline in (root / "dylints").glob("*/src/baseline.txt"):
         errors.extend(check_platform_baseline(root, baseline))
     errors.extend(check_cfg_coverage(root))

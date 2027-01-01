@@ -235,16 +235,28 @@ LL |     let _ = std::env::current_dir().map(|dir| dir);
    |                                          ^^^
 
 error: use zccache_core::path::NormalizedPath instead of std::path::PathBuf
-  --> $DIR/disallowed.rs:47:26
+  --> $DIR/disallowed.rs:47:5
+   |
+LL |     holder.a.as_os_str().is_empty() || holder.c.is_some()
+   |     ^^^^^^^^
+
+error: use zccache_core::path::NormalizedPath instead of std::path::PathBuf
+  --> $DIR/disallowed.rs:47:40
+   |
+LL |     holder.a.as_os_str().is_empty() || holder.c.is_some()
+   |                                        ^^^^^^^^
+
+error: use zccache_core::path::NormalizedPath instead of std::path::PathBuf
+  --> $DIR/disallowed.rs:51:26
    |
 LL |     let _path: PathBuf = PathBuf::from("src/foo.c");
    |                          ^^^^^^^
 
 error: use zccache_core::path::NormalizedPath instead of std::path::PathBuf
-  --> $DIR/disallowed.rs:47:16
+  --> $DIR/disallowed.rs:51:16
    |
 LL |     let _path: PathBuf = PathBuf::from("src/foo.c");
    |                ^^^^^^^
 
-error: aborting due to 41 previous errors
+error: aborting due to 43 previous errors
 

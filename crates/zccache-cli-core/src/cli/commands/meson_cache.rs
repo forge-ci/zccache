@@ -293,7 +293,7 @@ pub(crate) fn cmd_configure(
 
 fn absolutise(p: &Path) -> NormalizedPath {
     let cwd = NormalizedPath::current_dir().unwrap_or_default();
-    with_exact_join(cwd, p, NormalizedPath::naming_same_file)
+    with_exact_join(cwd, p, |path| NormalizedPath::naming_same_file(path))
 }
 
 fn capture_meson_version(meson_bin: &Path) -> std::io::Result<String> {

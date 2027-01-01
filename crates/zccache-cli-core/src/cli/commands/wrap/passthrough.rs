@@ -25,7 +25,7 @@ pub(super) fn release_cwd_for_command(cmd: &mut std::process::Command, child_cwd
     // Release the wrapper's own CWD handle before spawning. The child inherits
     // `cmd.current_dir(...)` regardless of where the parent ends up, so
     // argv-relative paths still resolve from the caller-supplied directory.
-    let _ = std::env::set_current_dir(NormalizedPath::temp_dir());
+    let _ = std::env::set_current_dir(NormalizedPath::from_call(std::env::temp_dir));
 }
 
 /// Spawn `cmd` with the caller's original working directory as the child's

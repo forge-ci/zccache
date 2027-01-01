@@ -196,12 +196,6 @@ impl NormalizedPath {
         kernal_api::platform::fs::DirectoryWalk::new(root.as_ref().to_path_buf())
     }
 
-    /// Returns the system temporary directory as a [`NormalizedPath`].
-    #[must_use]
-    pub fn temp_dir() -> Self {
-        Self::new(std::env::temp_dir())
-    }
-
     /// Splits a `PATH`-style list into normalized directories.
     #[must_use]
     pub fn split_search_path(list: &OsStr) -> Vec<Self> {
