@@ -2,6 +2,7 @@
 
 use super::*;
 
+mod clippy_conf;
 mod codegen_backend;
 pub(super) mod library_inputs;
 mod library_inventory;
@@ -11,6 +12,7 @@ mod link_key;
 mod native_inputs;
 mod tool_keys;
 
+pub(super) use clippy_conf::clippy_conf_identity;
 pub(super) use tool_keys::salt_request_with_tool_stamps;
 
 /// Fallback compiler-identity hash used only when `CompilerHashCache`
@@ -173,6 +175,13 @@ pub(super) fn build_rustc_compile_context(
         })
         .collect::<Vec<_>>();
     codegen_backend::key_by_content(&mut rustc_args, backends);
+    rustc_args
+        .codegen_flags
+        .extend(clippy_conf::clippy_conf_identity(
+            &compilation.compiler,
+            cwd,
+            client_env,
+        ));
     if let Some(product) = link_key::linked_product(&rustc_args) {
         let linker_hash = rustc_args.linker.as_ref().map(|linker| {
             compiler_hash_cache
@@ -236,6 +245,13 @@ pub(super) async fn build_rustc_compile_context_async(
         ));
     }
     codegen_backend::key_by_content(&mut rustc_args, backends);
+    rustc_args
+        .codegen_flags
+        .extend(clippy_conf::clippy_conf_identity(
+            &compilation.compiler,
+            cwd,
+            client_env,
+        ));
     if let Some(product) = link_key::linked_product(&rustc_args) {
         let linker_hash = match rustc_args.linker.as_ref() {
             Some(linker) => Some(

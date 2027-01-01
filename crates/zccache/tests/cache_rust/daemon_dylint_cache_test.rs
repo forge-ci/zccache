@@ -21,13 +21,13 @@ type ClientConn = zccache::ipc::IpcConnection;
 /// from the process-global environment on each request. Keep their temporary
 /// cache roots isolated even when the test harness runs them concurrently;
 /// the lock is shared with every other env-mutating module in this binary.
-struct CacheDirEnvGuard {
+pub(crate) struct CacheDirEnvGuard {
     previous: Option<std::ffi::OsString>,
     _lock: MutexGuard<'static, ()>,
 }
 
 impl CacheDirEnvGuard {
-    fn set(cache_dir: &std::path::Path) -> Self {
+    pub(crate) fn set(cache_dir: &std::path::Path) -> Self {
         let lock = crate::cache_env_lock()
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
