@@ -630,10 +630,9 @@ Issue: https://github.com/zackees/zccache/issues/1136
 
 ## Extra issues filed (user requests)
 - #975 internal multi-crate split for parallel compiles (single published crate)
-- soldr#1465 soldr build wedge (embedded zccache cache) — silent death; ZCCACHE_DISABLE=1 recovery
+- soldr#1465 soldr build wedge (embedded zccache cache) — silent death
 
 ## Key techniques learned (memory)
-- ZCCACHE_DISABLE=1 to bypass wedge-prone build cache locally
 - soldr cargo check --target <triple> to validate cfg(linux)/cfg(macos) arms locally
 - Always `cargo fmt --all` (auto-fix) + real exit check (no pipe mask) before commit
 - Kill orphan cargo.exe holding target/debug/.cargo-lock if builds "block"

@@ -284,8 +284,8 @@ fn ephemeral_pre_dispatch_failure_is_a_hard_error_with_the_infra_exit_code() {
         "stderr must carry the concrete daemon-failure reason: {stderr}"
     );
     assert!(
-        stderr.contains("ZCCACHE_DISABLE=1"),
-        "the refusal must name the sanctioned bypass: {stderr}"
+        stderr.contains("zccache status") && !stderr.contains("ZCCACHE_DISABLE"),
+        "the refusal must name a diagnosis command, not a cache bypass: {stderr}"
     );
     assert_one_refusal(
         cache_dir.path(),
