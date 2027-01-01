@@ -347,7 +347,14 @@ pub(super) fn lookup_artifact_with_disk_fallback(
         .artifact_store_loaded
         .load(std::sync::atomic::Ordering::Acquire)
     {
-        let _ = state.artifact_store.load_from_disk();
+        // The index lives in the KV store when one is open; `index.bin` is
+        // only its legacy form and is absent after a KV shutdown.
+        let kv = state.kv_store_if_open();
+        if let Err(error) =
+            kv_checkpoint::load_artifact_store(kv.as_deref(), &state.artifact_store)
+        {
+            tracing::warn!(%error, "on-demand artifact index load failed");
+        }
         state
             .artifact_store_loaded
             .store(true, std::sync::atomic::Ordering::Release);
