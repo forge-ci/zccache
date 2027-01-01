@@ -406,28 +406,28 @@ pub fn spawn_daemon(endpoint: &str) -> Result<(), String> {
     // `zccache clear`, #1005).
     gc_log_directory();
 
-    // #999: the daemon is a copy of THIS binary (the CLI, which contains the
-    // daemon via argv[0] dispatch) placed at the stable version-rooted path.
+    // #999: the daemon is a copy of the multicall `zccache` binary (THIS binary
+    // for the CLI, the installed one for a library host, #2577) placed at the stable version-rooted path.
     // Copying from the install path means the install path is never
     // file-locked by a running daemon (the daemon runs from the copy), so
     // `pip install --upgrade zccache` / `rm -rf <project>` still succeed
-    // (issue #134). Fall back to spawning the current exe in place if the
+    // (issue #134). Fall back to spawning the source in place if the
     // copy fails — the daemon's own `unlock_exe()` then handles the rename.
-    let self_exe = crate::platform::executable::current_image()
-        .map_err(|e| format!("cannot resolve current executable to deploy daemon: {e}"))?;
+    let source = super::daemon_source::daemon_source()?;
     let bin_owned: std::path::PathBuf;
     // `spawned_as_daemon` is true when we run the materialized copy, whose
     // argv[0] file stem is `zccache-daemon` so #998's dispatch routes it to
-    // the daemon. On the fallback we run THIS exe in place (argv[0] =
+    // the daemon. On the fallback we run the source in place (argv[0] =
     // `zccache`), which dispatches to the CLI — so we must enter the daemon
     // via the explicit `daemon-run` escape hatch instead.
-    let (spawn_bin, spawned_as_daemon): (&Path, bool) = match materialize_daemon_exe(&self_exe) {
-        Ok(p) => {
-            bin_owned = p;
-            (&bin_owned, true)
-        }
-        Err(_) => (self_exe.as_path(), false),
-    };
+    let (spawn_bin, spawned_as_daemon): (&Path, bool) =
+        match materialize_daemon_exe(source.as_path()) {
+            Ok(p) => {
+                bin_owned = p;
+                (&bin_owned, true)
+            }
+            Err(_) => (source.as_path(), false),
+        };
 
     // Allocate a per-spawn log file path. Passed to the daemon via
     // `--log-file`; the daemon reopens its own stdout + stderr onto that
