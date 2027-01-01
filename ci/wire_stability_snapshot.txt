@@ -113,11 +113,15 @@ FingerprintCheck	3	root	Path
 FingerprintCheck	4	extensions	string
 FingerprintCheck	5	include_globs	string
 FingerprintCheck	6	exclude	string
+FingerprintCheck	7	keys	string
 FingerprintCheckResult	1	decision	string
 FingerprintCheckResult	3	changed_files	string
+FingerprintCheckResult	4	keys_checked	bool
 FingerprintInvalidate	1	cache_file	Path
 FingerprintMarkFailure	1	cache_file	Path
+FingerprintMarkFailure	2	keys	string
 FingerprintMarkSuccess	1	cache_file	Path
+FingerprintMarkSuccess	2	keys	string
 Frame	1	protocol_version	uint32
 Frame	2	payload	bytes
 Frame	3	payload_type	string

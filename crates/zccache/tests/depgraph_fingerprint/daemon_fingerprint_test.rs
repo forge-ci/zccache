@@ -67,6 +67,7 @@ async fn test_fingerprint_check_miss_then_skip() {
                 extensions: vec![],
                 include_globs: vec![],
                 exclude: vec![],
+                keys: vec![],
             })
             .await
             .unwrap();
@@ -83,6 +84,7 @@ async fn test_fingerprint_check_miss_then_skip() {
         client
             .send(&Request::FingerprintMarkSuccess {
                 cache_file: cache_file.clone().into(),
+                keys: vec![],
             })
             .await
             .unwrap();
@@ -98,6 +100,7 @@ async fn test_fingerprint_check_miss_then_skip() {
                 extensions: vec![],
                 include_globs: vec![],
                 exclude: vec![],
+                keys: vec![],
             })
             .await
             .unwrap();
@@ -138,6 +141,7 @@ async fn test_fingerprint_mark_failure_forces_rerun() {
                 extensions: vec![],
                 include_globs: vec![],
                 exclude: vec![],
+                keys: vec![],
             })
             .await
             .unwrap();
@@ -146,6 +150,7 @@ async fn test_fingerprint_mark_failure_forces_rerun() {
         client
             .send(&Request::FingerprintMarkFailure {
                 cache_file: cache_file.clone().into(),
+                keys: vec![],
             })
             .await
             .unwrap();
@@ -161,6 +166,7 @@ async fn test_fingerprint_mark_failure_forces_rerun() {
                 extensions: vec![],
                 include_globs: vec![],
                 exclude: vec![],
+                keys: vec![],
             })
             .await
             .unwrap();
@@ -204,6 +210,7 @@ async fn test_fingerprint_invalidate() {
                 extensions: vec![],
                 include_globs: vec![],
                 exclude: vec![],
+                keys: vec![],
             })
             .await
             .unwrap();
@@ -212,6 +219,7 @@ async fn test_fingerprint_invalidate() {
         client
             .send(&Request::FingerprintMarkSuccess {
                 cache_file: cache_file.clone().into(),
+                keys: vec![],
             })
             .await
             .unwrap();
@@ -236,6 +244,7 @@ async fn test_fingerprint_invalidate() {
                 extensions: vec![],
                 include_globs: vec![],
                 exclude: vec![],
+                keys: vec![],
             })
             .await
             .unwrap();
@@ -277,6 +286,7 @@ async fn test_fingerprint_two_watches_independent() {
                 extensions: vec![],
                 include_globs: vec![],
                 exclude: vec![],
+                keys: vec![],
             })
             .await
             .unwrap();
@@ -284,6 +294,7 @@ async fn test_fingerprint_two_watches_independent() {
         client
             .send(&Request::FingerprintMarkSuccess {
                 cache_file: cache1.clone().into(),
+                keys: vec![],
             })
             .await
             .unwrap();
@@ -298,6 +309,7 @@ async fn test_fingerprint_two_watches_independent() {
                 extensions: vec![],
                 include_globs: vec![],
                 exclude: vec![],
+                keys: vec![],
             })
             .await
             .unwrap();
@@ -318,6 +330,7 @@ async fn test_fingerprint_two_watches_independent() {
                 extensions: vec![],
                 include_globs: vec![],
                 exclude: vec![],
+                keys: vec![],
             })
             .await
             .unwrap();
@@ -353,9 +366,11 @@ async fn warm_nested_addition_before_notification() {
                 extensions: vec!["py".into()],
                 include_globs: vec![],
                 exclude: vec![],
+                keys: vec![],
             };
             let success = Request::FingerprintMarkSuccess {
                 cache_file: cache_file.into(),
+                keys: vec![],
             };
             for (step, expected) in ["run", "skip", "run", "skip"].into_iter().enumerate() {
                 if step == 2 {

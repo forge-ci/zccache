@@ -35,6 +35,7 @@ fn first_check_returns_run() {
         &[],
         &[],
         &[],
+        &[],
     );
     assert_eq!(result.decision, "run");
     assert_eq!(result.reason.as_deref(), Some("no cache file"));
@@ -50,14 +51,14 @@ fn check_then_mark_success_then_check_returns_skip() {
     let mgr = FingerprintManager::new();
 
     // First check: run (no cache).
-    let result = mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[]);
+    let result = mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[], &[]);
     assert_eq!(result.decision, "run");
 
     // Mark success.
-    mgr.mark_success(&cache_file);
+    mgr.mark_success(&cache_file, &[]);
 
     // Second check: skip (clean).
-    let result = mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[]);
+    let result = mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[], &[]);
     assert_eq!(result.decision, "skip");
 }
 
@@ -70,8 +71,8 @@ fn on_batch_changed_sets_dirty() {
     let cache_file = cache_dir.path().join("fp.json");
     let mgr = FingerprintManager::new();
 
-    mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[]);
-    mgr.mark_success(&cache_file);
+    mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[], &[]);
+    mgr.mark_success(&cache_file, &[]);
 
     // Modify the file on disk.
     std::thread::sleep(std::time::Duration::from_millis(50));
@@ -81,7 +82,7 @@ fn on_batch_changed_sets_dirty() {
     mgr.on_batch(&[src.path().join("a.rs").into()], &[]);
 
     // Check should return run (dirty).
-    let result = mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[]);
+    let result = mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[], &[]);
     assert_eq!(result.decision, "run");
     assert_eq!(result.reason.as_deref(), Some("content changed"));
 }
@@ -137,6 +138,7 @@ fn on_batch_does_not_open_excluded_files_under_root() {
         &["rs".into()],
         &[],
         &[],
+        &[],
     );
     assert!(on_batch_returns_for_fifo(mgr, &src.path().join("lib.a")));
 }
@@ -151,15 +153,15 @@ fn on_batch_does_not_open_a_path_outside_every_watch() {
 
     let cache_file = cache_dir.path().join("fp.json");
     let mgr = std::sync::Arc::new(FingerprintManager::new());
-    mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[]);
-    mgr.mark_success(&cache_file);
+    mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[], &[]);
+    mgr.mark_success(&cache_file, &[]);
 
     assert!(on_batch_returns_for_fifo(
         std::sync::Arc::clone(&mgr),
         &build.path().join("lib.a")
     ));
 
-    let result = mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[]);
+    let result = mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[], &[]);
     assert_eq!(result.decision, "skip");
 }
 
@@ -173,13 +175,13 @@ fn on_batch_removed_sets_dirty() {
     let cache_file = cache_dir.path().join("fp.json");
     let mgr = FingerprintManager::new();
 
-    mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[]);
-    mgr.mark_success(&cache_file);
+    mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[], &[]);
+    mgr.mark_success(&cache_file, &[]);
 
     // Simulate watcher event for removed file.
     mgr.on_batch(&[], &[src.path().join("b.rs").into()]);
 
-    let result = mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[]);
+    let result = mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[], &[]);
     assert_eq!(result.decision, "run");
 }
 
@@ -192,8 +194,8 @@ fn smart_touch_does_not_set_dirty() {
     let cache_file = cache_dir.path().join("fp.json");
     let mgr = FingerprintManager::new();
 
-    mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[]);
-    mgr.mark_success(&cache_file);
+    mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[], &[]);
+    mgr.mark_success(&cache_file, &[]);
 
     // "Touch" the file (rewrite same content).
     std::thread::sleep(std::time::Duration::from_millis(50));
@@ -202,7 +204,7 @@ fn smart_touch_does_not_set_dirty() {
     // Simulate watcher event — content is the same, so dirty should NOT be set.
     mgr.on_batch(&[src.path().join("a.rs").into()], &[]);
 
-    let result = mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[]);
+    let result = mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[], &[]);
     assert_eq!(result.decision, "skip");
 }
 
@@ -215,10 +217,10 @@ fn mark_failure_forces_rerun() {
     let cache_file = cache_dir.path().join("fp.json");
     let mgr = FingerprintManager::new();
 
-    mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[]);
-    mgr.mark_failure(&cache_file);
+    mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[], &[]);
+    mgr.mark_failure(&cache_file, &[]);
 
-    let result = mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[]);
+    let result = mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[], &[]);
     assert_eq!(result.decision, "run");
     assert_eq!(result.reason.as_deref(), Some("previous failure"));
 }
@@ -232,15 +234,15 @@ fn invalidate_removes_watch() {
     let cache_file = cache_dir.path().join("fp.json");
     let mgr = FingerprintManager::new();
 
-    mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[]);
-    mgr.mark_success(&cache_file);
+    mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[], &[]);
+    mgr.mark_success(&cache_file, &[]);
     assert_eq!(mgr.watch_count(), 1);
 
     mgr.invalidate(&cache_file);
     assert_eq!(mgr.watch_count(), 0);
 
     // Next check should do a fresh scan.
-    let result = mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[]);
+    let result = mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[], &[]);
     assert_eq!(result.decision, "run");
     assert_eq!(result.reason.as_deref(), Some("no cache file"));
 }
@@ -254,13 +256,13 @@ fn unrelated_watcher_event_ignored() {
     let cache_file = cache_dir.path().join("fp.json");
     let mgr = FingerprintManager::new();
 
-    mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[]);
-    mgr.mark_success(&cache_file);
+    mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[], &[]);
+    mgr.mark_success(&cache_file, &[]);
 
     // Event for a file outside the watched root.
     mgr.on_batch(&[NormalizedPath::from("/some/other/path.rs")], &[]);
 
-    let result = mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[]);
+    let result = mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[], &[]);
     assert_eq!(result.decision, "skip");
 }
 
@@ -277,15 +279,15 @@ fn bug_a_changed_files_reported_when_dirty() {
     let cache_file = cache_dir.path().join("fp.json");
     let mgr = FingerprintManager::new();
 
-    mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[]);
-    mgr.mark_success(&cache_file);
+    mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[], &[]);
+    mgr.mark_success(&cache_file, &[]);
 
     // Modify only a.rs.
     std::thread::sleep(std::time::Duration::from_millis(50));
     create_file(src.path(), "a.rs", "modified");
     mgr.on_batch(&[src.path().join("a.rs").into()], &[]);
 
-    let result = mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[]);
+    let result = mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[], &[]);
     assert_eq!(result.decision, "run");
     // Bug: changed_files was always empty.
     assert!(
@@ -309,8 +311,8 @@ fn bug_b_mark_success_does_not_swallow_concurrent_events() {
     let cache_file = cache_dir.path().join("fp.json");
     let mgr = FingerprintManager::new();
 
-    mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[]);
-    mgr.mark_success(&cache_file);
+    mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[], &[]);
+    mgr.mark_success(&cache_file, &[]);
 
     // File changes → dirty.
     std::thread::sleep(std::time::Duration::from_millis(50));
@@ -318,7 +320,7 @@ fn bug_b_mark_success_does_not_swallow_concurrent_events() {
     mgr.on_batch(&[src.path().join("a.rs").into()], &[]);
 
     // check returns "run" (dirty).
-    let result = mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[]);
+    let result = mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[], &[]);
     assert_eq!(result.decision, "run");
 
     // ANOTHER file changes between check and mark_success.
@@ -327,11 +329,11 @@ fn bug_b_mark_success_does_not_swallow_concurrent_events() {
     mgr.on_batch(&[src.path().join("a.rs").into()], &[]);
 
     // User marks the operation as successful (based on v2 state).
-    mgr.mark_success(&cache_file);
+    mgr.mark_success(&cache_file, &[]);
 
     // Bug: mark_success cleared dirty unconditionally, so the v3 change is lost.
     // The next check MUST return "run" because v3 arrived after the check.
-    let result = mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[]);
+    let result = mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[], &[]);
     assert_eq!(
         result.decision, "run",
         "events arriving between check and mark_success must not be lost"
@@ -350,12 +352,12 @@ fn bug_c_pending_status_does_not_rescan() {
     let mgr = FingerprintManager::new();
 
     // Initial check → "run" (no cache file).
-    let result = mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[]);
+    let result = mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[], &[]);
     assert_eq!(result.decision, "run");
     assert_eq!(result.reason.as_deref(), Some("no cache file"));
 
     // Second check without marking → should still say "run" but NOT "no cache file".
-    let result = mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[]);
+    let result = mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[], &[]);
     assert_eq!(result.decision, "run");
     assert_ne!(
         result.reason.as_deref(),
@@ -379,8 +381,16 @@ fn bug_d_non_canonical_root_breaks_on_batch() {
 
     // Use non-canonical root: /tmp/xxx/sub/.. ≡ /tmp/xxx/
     let non_canonical_root = src.path().join("sub").join("..");
-    mgr.check(&cache_file, "two-layer", &non_canonical_root, &[], &[], &[]);
-    mgr.mark_success(&cache_file);
+    mgr.check(
+        &cache_file,
+        "two-layer",
+        &non_canonical_root,
+        &[],
+        &[],
+        &[],
+        &[],
+    );
+    mgr.mark_success(&cache_file, &[]);
 
     // Modify file on disk.
     std::thread::sleep(std::time::Duration::from_millis(50));
@@ -391,7 +401,15 @@ fn bug_d_non_canonical_root_breaks_on_batch() {
     mgr.on_batch(&[canonical_root.join("a.rs")], &[]);
 
     // Without fix: returns "skip" because on_batch couldn't strip the prefix.
-    let result = mgr.check(&cache_file, "two-layer", &non_canonical_root, &[], &[], &[]);
+    let result = mgr.check(
+        &cache_file,
+        "two-layer",
+        &non_canonical_root,
+        &[],
+        &[],
+        &[],
+        &[],
+    );
     assert_eq!(
         result.decision, "run",
         "on_batch with canonical paths must work even when root was non-canonical"
@@ -412,14 +430,30 @@ fn bug_e_non_canonical_cache_file_breaks_mark_success() {
 
     // check() with non-canonical cache_file.
     let non_canonical_cache = cache_dir.path().join("sub").join("..").join("fp.json");
-    mgr.check(&non_canonical_cache, "two-layer", src.path(), &[], &[], &[]);
+    mgr.check(
+        &non_canonical_cache,
+        "two-layer",
+        src.path(),
+        &[],
+        &[],
+        &[],
+        &[],
+    );
 
     // mark_success() with canonical cache_file.
     let canonical_cache = canon(cache_dir.path()).join("fp.json");
-    mgr.mark_success(&canonical_cache);
+    mgr.mark_success(&canonical_cache, &[]);
 
     // Without fix: mark_success couldn't find the watch, so status is still "pending".
-    let result = mgr.check(&non_canonical_cache, "two-layer", src.path(), &[], &[], &[]);
+    let result = mgr.check(
+        &non_canonical_cache,
+        "two-layer",
+        src.path(),
+        &[],
+        &[],
+        &[],
+        &[],
+    );
     assert_eq!(
         result.decision, "skip",
         "mark_success with canonical path must match watch created with non-canonical path"
@@ -437,15 +471,15 @@ fn verify_catches_missed_watcher_events() {
     let cache_file = cache_dir.path().join("fp.json");
     let mgr = FingerprintManager::new();
 
-    mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[]);
-    mgr.mark_success(&cache_file);
+    mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[], &[]);
+    mgr.mark_success(&cache_file, &[]);
 
     // Modify file WITHOUT calling on_batch (simulates missed watcher event).
     std::thread::sleep(std::time::Duration::from_millis(50));
     create_file(src.path(), "a.rs", "modified");
 
     // Must detect the change via filesystem verification.
-    let result = mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[]);
+    let result = mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[], &[]);
     assert_eq!(
         result.decision, "run",
         "must detect change without on_batch"
@@ -467,15 +501,15 @@ fn verify_smart_touch_still_skips() {
     let cache_file = cache_dir.path().join("fp.json");
     let mgr = FingerprintManager::new();
 
-    mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[]);
-    mgr.mark_success(&cache_file);
+    mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[], &[]);
+    mgr.mark_success(&cache_file, &[]);
 
     // Rewrite same content (mtime changes, content doesn't).
     std::thread::sleep(std::time::Duration::from_millis(50));
     create_file(src.path(), "a.rs", "stable");
 
     // Filesystem verify should detect mtime change, re-hash, find same content → skip.
-    let result = mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[]);
+    let result = mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[], &[]);
     assert_eq!(result.decision, "skip", "smart touch must not trigger run");
 }
 
@@ -495,8 +529,8 @@ fn replacement_preserving_mtime_is_detected() {
     let cache_file = cache_dir.path().join("fp.json");
     let mgr = FingerprintManager::new();
 
-    mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[]);
-    mgr.mark_success(&cache_file);
+    mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[], &[]);
+    mgr.mark_success(&cache_file, &[]);
 
     // Replace the object behind the path: same size, new file id. The
     // replacement is created *before* the unlink and renamed into place,
@@ -515,7 +549,7 @@ fn replacement_preserving_mtime_is_detected() {
         "test precondition: the file identity must change"
     );
 
-    let result = mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[]);
+    let result = mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[], &[]);
     assert_eq!(
         result.decision, "run",
         "a path replacement with a preserved mtime and size must not skip"
@@ -544,8 +578,8 @@ fn content_change_preserving_mtime_and_size_is_detected() {
     let cache_file = cache_dir.path().join("fp.json");
     let mgr = FingerprintManager::new();
 
-    mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[]);
-    mgr.mark_success(&cache_file);
+    mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[], &[]);
+    mgr.mark_success(&cache_file, &[]);
 
     std::thread::sleep(std::time::Duration::from_millis(50));
     // Truncate + write: same inode, same size, new bytes.
@@ -557,7 +591,7 @@ fn content_change_preserving_mtime_and_size_is_detected() {
         "test precondition: the inode must not change"
     );
 
-    let result = mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[]);
+    let result = mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[], &[]);
     assert_eq!(
         result.decision, "run",
         "an in-place edit with a restored mtime must not skip"
@@ -580,20 +614,20 @@ fn two_watches_independent() {
     let mgr = FingerprintManager::new();
 
     // Initialize both watches.
-    mgr.check(&cache1, "two-layer", src.path(), &[], &[], &[]);
-    mgr.mark_success(&cache1);
-    mgr.check(&cache2, "hash", src.path(), &[], &[], &[]);
-    mgr.mark_success(&cache2);
+    mgr.check(&cache1, "two-layer", src.path(), &[], &[], &[], &[]);
+    mgr.mark_success(&cache1, &[]);
+    mgr.check(&cache2, "hash", src.path(), &[], &[], &[], &[]);
+    mgr.mark_success(&cache2, &[]);
 
     // Invalidate only cache1.
     mgr.invalidate(&cache1);
 
     // cache2 should still be clean.
-    let r2 = mgr.check(&cache2, "hash", src.path(), &[], &[], &[]);
+    let r2 = mgr.check(&cache2, "hash", src.path(), &[], &[], &[], &[]);
     assert_eq!(r2.decision, "skip");
 
     // cache1 should need a fresh scan.
-    let r1 = mgr.check(&cache1, "two-layer", src.path(), &[], &[], &[]);
+    let r1 = mgr.check(&cache1, "two-layer", src.path(), &[], &[], &[], &[]);
     assert_eq!(r1.decision, "run");
 }
 
@@ -616,8 +650,8 @@ fn on_batch_many_watches_completes_quickly() {
         let root = TempDir::new().unwrap();
         create_file(root.path(), "src.cpp", "original");
         let cache_file = cache_dir.path().join(format!("fp{i}.json"));
-        mgr.check(&cache_file, "two-layer", root.path(), &[], &[], &[]);
-        mgr.mark_success(&cache_file);
+        mgr.check(&cache_file, "two-layer", root.path(), &[], &[], &[], &[]);
+        mgr.mark_success(&cache_file, &[]);
         cache_files.push(cache_file);
         roots.push(root);
     }
@@ -643,7 +677,7 @@ fn on_batch_many_watches_completes_quickly() {
 
     // Correctness: every watch must now be dirty.
     for (i, cache_file) in cache_files.iter().enumerate() {
-        let result = mgr.check(cache_file, "two-layer", roots[i].path(), &[], &[], &[]);
+        let result = mgr.check(cache_file, "two-layer", roots[i].path(), &[], &[], &[], &[]);
         assert_eq!(
             result.decision, "run",
             "watch {i} should be dirty after on_batch"
@@ -670,8 +704,8 @@ fn verify_does_not_hold_the_write_shard_while_hashing() {
     let other_cache_file = cache_dir.path().join("other.json");
     let mgr = FingerprintManager::new();
 
-    mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[]);
-    mgr.mark_success(&cache_file);
+    mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[], &[]);
+    mgr.mark_success(&cache_file, &[]);
 
     // Make the next check take the verification path (layer 1 fails: mtime/size).
     std::thread::sleep(Duration::from_millis(50));
@@ -700,7 +734,7 @@ fn verify_does_not_hold_the_write_shard_while_hashing() {
             // Arm on this thread so no other test's collect pass can consume
             // the hook.
             verify::arm_collect_hook();
-            mgr.check(&cache, "two-layer", &root, &[], &[], &[])
+            mgr.check(&cache, "two-layer", &root, &[], &[], &[], &[])
         });
 
         // The moment the old implementation is sitting on the shard with its
@@ -710,7 +744,7 @@ fn verify_does_not_hold_the_write_shard_while_hashing() {
             .expect("collect hook never fired");
 
         let t0 = Instant::now();
-        mgr.mark_success(&other_cache_file);
+        mgr.mark_success(&other_cache_file, &[]);
         elapsed = Some(t0.elapsed());
         create_file(src.path(), "batch.cpp", "concurrent edit");
         mgr.on_batch(&[src.path().join("batch.cpp").into()], &[]);
@@ -743,12 +777,12 @@ fn verify_collect_and_apply_preserve_semantics() {
     let cache_file = cache_dir.path().join("fp.json");
     let mgr = FingerprintManager::new();
 
-    mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[]);
-    mgr.mark_success(&cache_file);
+    mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[], &[]);
+    mgr.mark_success(&cache_file, &[]);
     std::thread::sleep(std::time::Duration::from_millis(50));
     create_file(src.path(), "a.rs", "modified");
 
-    let changed = mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[]);
+    let changed = mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[], &[]);
     assert_eq!(changed.decision, "run");
     assert!(
         changed.changed_files.iter().any(|f| f.contains("a.rs")),
@@ -762,9 +796,9 @@ fn verify_collect_and_apply_preserve_semantics() {
     // still holds the pre-change value, so layer 1 fails and layer 2 re-reports
     // a change that was already recorded.
     std::thread::sleep(std::time::Duration::from_millis(50));
-    mgr.mark_success(&cache_file);
+    mgr.mark_success(&cache_file, &[]);
     create_file(src.path(), "a.rs", "modified");
-    let touched = mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[]);
+    let touched = mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[], &[]);
     assert_eq!(
         touched.decision, "skip",
         "apply must persist the new hash_hex/mtime_ns, else every later check \
@@ -774,7 +808,7 @@ fn verify_collect_and_apply_preserve_semantics() {
     // (iii) A second check immediately after a genuine change still says "run".
     std::thread::sleep(std::time::Duration::from_millis(50));
     create_file(src.path(), "a.rs", "modified again");
-    let again = mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[]);
+    let again = mgr.check(&cache_file, "two-layer", src.path(), &[], &[], &[], &[]);
     assert_eq!(again.decision, "run");
     assert!(again.changed_files.iter().any(|f| f.contains("a.rs")));
 }
@@ -794,9 +828,9 @@ fn warm_membership_without_callbacks() {
             } else {
                 (vec!["py".into()], vec![], vec!["ignored".into()])
             };
-            let check = || mgr.check(&cache, mode, &root, &ext, &include, &exclude);
+            let check = || mgr.check(&cache, mode, &root, &ext, &include, &exclude, &[]);
             assert_eq!(check().decision, "run");
-            mgr.mark_success(&cache);
+            mgr.mark_success(&cache, &[]);
             assert_eq!(check().decision, "skip");
             create_file(&root, "ignored/test.py", "ignored");
             create_file(&root, "outside.txt", "rename");
@@ -805,7 +839,7 @@ fn warm_membership_without_callbacks() {
                 let result = check();
                 assert_eq!(result.decision, "run", "{mode} glob={glob} {path}");
                 assert_eq!(result.changed_files, [path]);
-                mgr.mark_success(&cache);
+                mgr.mark_success(&cache, &[]);
                 assert_eq!(check().decision, "skip", "{path}");
             };
             for path in [
@@ -839,11 +873,12 @@ fn warm_membership_filters_batches_and_merges_missed_changes() {
             &["py".into()],
             &[],
             &["ignored".into()],
+            &[],
         )
     };
     create_file(&root, "a.py", "a");
     check();
-    mgr.mark_success(&cache);
+    mgr.mark_success(&cache, &[]);
     create_file(&root, "ignored/b.py", "ignored");
     mgr.on_batch(&[root.join("ignored/b.py").into()], &[]);
     assert_eq!(check().decision, "skip");
@@ -853,16 +888,16 @@ fn warm_membership_filters_batches_and_merges_missed_changes() {
     let mut paths = check().changed_files;
     paths.sort();
     assert_eq!(paths, ["a.py", "child/b.py"]);
-    mgr.mark_failure(&cache);
+    mgr.mark_failure(&cache, &[]);
     assert_eq!(check().changed_files.len(), 2);
-    mgr.mark_success(&cache);
+    mgr.mark_success(&cache, &[]);
     assert_eq!(check().decision, "skip");
 
     fs::rename(&root, tmp.path().join("away")).unwrap();
     let failed = check();
     assert_eq!(failed.decision, "run");
     assert!(failed.reason.unwrap().contains("scan error"));
-    mgr.mark_success(&cache);
+    mgr.mark_success(&cache, &[]);
     assert_eq!(check().decision, "run");
 }
 
@@ -875,12 +910,43 @@ fn perf_warm_membership_2539() {
         create_file(&root, &format!("pkg{}/test_{i}.py", i % 50), "pass");
     }
     let mgr = FingerprintManager::new();
-    let check = || mgr.check(&cache, "two-layer", &root, &["py".into()], &[], &[]);
+    let check = || mgr.check(&cache, "two-layer", &root, &["py".into()], &[], &[], &[]);
     assert_eq!(check().decision, "run");
-    mgr.mark_success(&cache);
+    mgr.mark_success(&cache, &[]);
     let start = std::time::Instant::now();
     assert_eq!(check().decision, "skip");
     let elapsed = start.elapsed();
     eprintln!("warm membership (1000 files, 50 packages): {elapsed:?}");
     assert!(elapsed < std::time::Duration::from_secs(10));
+}
+
+#[test]
+fn each_key_list_has_its_own_record() {
+    let src = TempDir::new().unwrap();
+    let cache_dir = TempDir::new().unwrap();
+    create_file(src.path(), "a.rs", "fn main() {}");
+    let cache = cache_dir.path().join("fp.json");
+    let mgr = FingerprintManager::new();
+    let check = |keys: &[String]| {
+        mgr.check(&cache, "two-layer", src.path(), &[], &[], &[], keys)
+            .decision
+    };
+    let old = ["tool 1.0".to_string()];
+    let new = ["tool 1.1".to_string()];
+
+    check(&[]);
+    mgr.mark_success(&cache, &[]);
+    assert_eq!(check(&old), "run", "an unkeyed record must not match");
+    // Overlapping runs: the result of one must not pass the other.
+    assert_eq!(check(&new), "run");
+    mgr.mark_success(&cache, &new);
+    assert_eq!(check(&old), "run");
+    assert_eq!(check(&new), "skip");
+    assert_eq!(check(&[]), "skip");
+
+    create_file(src.path(), "a.rs", "fn main() { run(); }");
+    assert_eq!(check(&new), "run", "a content change still runs");
+
+    mgr.invalidate(&cache);
+    assert_eq!(mgr.watch_count(), 0, "invalidate drops every key");
 }

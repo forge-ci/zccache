@@ -116,6 +116,8 @@ mod cli_cli_crash_test;
 mod cli_daemon_start;
 #[path = "../cli/cli_defender_exclusions.rs"]
 mod cli_defender_exclusions;
+#[path = "../cli/cli_fp_key.rs"]
+mod cli_fp_key;
 #[path = "../cli/cli_ino_convert.rs"]
 mod cli_ino_convert;
 #[path = "../cli/cli_installers.rs"]

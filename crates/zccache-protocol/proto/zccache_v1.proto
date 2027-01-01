@@ -145,14 +145,17 @@ message FingerprintCheck {
   repeated string extensions = 4;
   repeated string include_globs = 5;
   repeated string exclude = 6;
+  repeated string keys = 7;
 }
 
 message FingerprintMarkSuccess {
   Path cache_file = 1;
+  repeated string keys = 2;
 }
 
 message FingerprintMarkFailure {
   Path cache_file = 1;
+  repeated string keys = 2;
 }
 
 message FingerprintInvalidate {
@@ -393,6 +396,9 @@ message FingerprintCheckResult {
   string decision = 1;
   optional string reason = 2;
   repeated string changed_files = 3;
+  // Set by a daemon that compared the request's keys. An older daemon skips the
+  // unknown request field, so a client must not trust its "skip" (#2585).
+  bool keys_checked = 4;
 }
 
 message RustArtifactInfo {

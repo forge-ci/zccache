@@ -80,10 +80,12 @@ pub fn response_to_prost(response: &crate::Response, request_id: &str) -> zccach
             decision,
             reason,
             changed_files,
+            keys_checked,
         } => Body::FingerprintCheckResult(zccache_v1::FingerprintCheckResult {
             decision: decision.clone(),
             reason: reason.clone(),
             changed_files: changed_files.clone(),
+            keys_checked: *keys_checked,
         }),
         crate::Response::FingerprintAck => Body::FingerprintAck(zccache_v1::Empty {}),
         crate::Response::RustArtifactList { artifacts } => {
@@ -215,6 +217,7 @@ pub fn response_from_prost(response: zccache_v1::Response) -> Result<crate::Resp
             decision: result.decision,
             reason: result.reason,
             changed_files: result.changed_files,
+            keys_checked: result.keys_checked,
         }),
         Some(Body::FingerprintAck(_)) => Ok(crate::Response::FingerprintAck),
         Some(Body::RustArtifactList(list)) => Ok(crate::Response::RustArtifactList {

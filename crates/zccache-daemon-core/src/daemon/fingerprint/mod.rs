@@ -25,6 +25,9 @@ pub(crate) struct WatchKey {
     pub root: NormalizedPath,
     /// Canonical path to the cache file.
     pub cache_file: NormalizedPath,
+    /// Caller-supplied identity (tool version, arguments). Part of the key, so
+    /// a record made under other keys, or under none, never matches (#2585).
+    pub keys: Vec<String>,
 }
 
 /// Per-file tracked entry within a watch.
@@ -150,6 +153,10 @@ impl FingerprintManager {
     }
 
     /// Check whether files have changed for the given watch.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "mirrors the fields of Request::FingerprintCheck"
+    )]
     pub fn check(
         &self,
         cache_file: &Path,
@@ -158,12 +165,14 @@ impl FingerprintManager {
         extensions: &[String],
         include_globs: &[String],
         exclude: &[String],
+        keys: &[String],
     ) -> FpCheckResult {
         let canon_root = canon(root);
         let canon_cf = canon_maybe_missing(cache_file);
         let key = WatchKey {
             root: canon_root.clone(),
             cache_file: canon_cf,
+            keys: keys.to_vec(),
         };
 
         // A batch can land between discovery and publication. Repeat once
@@ -257,10 +266,11 @@ impl FingerprintManager {
     /// Bug B fix: only clears dirty if no new events arrived since the last
     /// check (generation == checked_generation). If on_batch bumped the
     /// generation between check and mark_success, dirty stays set.
-    pub fn mark_success(&self, cache_file: &Path) {
+    /// Only the watch checked under the same `keys` is marked.
+    pub fn mark_success(&self, cache_file: &Path, keys: &[String]) {
         let canon_cf = canon_maybe_missing(cache_file);
         for mut entry in self.watches.iter_mut() {
-            if entry.key().cache_file == canon_cf {
+            if entry.key().cache_file == canon_cf && entry.key().keys == keys {
                 let w = entry.value_mut();
                 if w.generation == w.checked_generation {
                     w.dirty = false;
@@ -278,10 +288,10 @@ impl FingerprintManager {
     }
 
     /// Mark the watch as failed.
-    pub fn mark_failure(&self, cache_file: &Path) {
+    pub fn mark_failure(&self, cache_file: &Path, keys: &[String]) {
         let canon_cf = canon_maybe_missing(cache_file);
         for mut entry in self.watches.iter_mut() {
-            if entry.key().cache_file == canon_cf {
+            if entry.key().cache_file == canon_cf && entry.key().keys == keys {
                 entry.value_mut().status = RunStatus::Failure;
                 tracing::debug!("fingerprint mark-failure: {}", cache_file.display());
                 return;
@@ -289,7 +299,7 @@ impl FingerprintManager {
         }
     }
 
-    /// Invalidate (remove) a watch entirely.
+    /// Invalidate (remove) every watch of this cache file, whatever its keys.
     pub fn invalidate(&self, cache_file: &Path) {
         let canon_cf = canon_maybe_missing(cache_file);
         self.watches.retain(|key, _| key.cache_file != canon_cf);
