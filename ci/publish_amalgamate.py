@@ -199,16 +199,17 @@ def copy_protocol_schema(root: Path) -> None:
 
 # Numeric attributes that rustc honours only at the crate root.
 _CRATE_ROOT_LIMIT = re.compile(
-    r"^#!\[\s*(recursion_limit|type_length_limit)\s*=\s*"
-    r'"(\d+)"\s*\][ \t]*(?://[^\n]*)?\n',
-    re.MULTILINE,
+    r"""^\#!\[\s*(recursion_limit|type_length_limit)\s*=\s*"(\d+)"\s*\]
+        [ \t]*(?://[^\n]*)?\n""",
+    re.MULTILINE | re.VERBOSE,
 )
 _INNER_ATTRIBUTE = re.compile(
     r"^#!\[(.*?)\][ \t]*(?://[^\n]*)?$", re.MULTILINE | re.DOTALL
 )
 _CRATE_ROOT_ONLY = re.compile(
-    r"\b(?:recursion_limit|type_length_limit|no_std|no_core|no_main"
-    r"|crate_name|crate_type|feature(?=\s*\())\b"
+    r"""\b(?:recursion_limit|type_length_limit|no_std|no_core|no_main
+        |crate_name|crate_type|feature(?=\s*\())\b""",
+    re.VERBOSE,
 )
 _RUST_STRING = re.compile(r'"(?:\\.|[^"\\])*"', re.DOTALL)
 
@@ -232,8 +233,7 @@ def hoist_crate_root_limits(crate_roots: Iterable[Path]) -> list[str]:
         for attribute in _INNER_ATTRIBUTE.finditer(kept):
             if _CRATE_ROOT_ONLY.search(_RUST_STRING.sub('""', attribute[1])):
                 raise RuntimeError(
-                    f"{path}: {attribute[0]} works only at the crate root and "
-                    "amalgamation cannot move it there"
+                    f"{path}: amalgamation cannot move {attribute[0]} to the crate root"
                 )
         if kept != text:
             path.write_text(kept, encoding="utf-8")
