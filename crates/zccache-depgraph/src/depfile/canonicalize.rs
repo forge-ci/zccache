@@ -50,14 +50,14 @@ pub fn canonicalize_path(path: &Path, cwd: &Path) -> NormalizedPath {
     if let Some(cached) = cache.get(&key) {
         return cached.clone();
     }
-    let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| {
+    let canonical = NormalizedPath::canonicalize(path).unwrap_or_else(|_| {
         if path.is_absolute() {
-            path.to_path_buf()
+            NormalizedPath::new(path)
         } else {
-            cwd.join(path)
+            NormalizedPath::new(cwd).join(path)
         }
     });
-    let result = strip_win_prefix(canonical.into());
+    let result = strip_win_prefix(canonical);
     // Bounded insert — once the cache is saturated, new entries are
     // dropped (still served via uncached recomputation).
     if cache.len() < CANONICALIZE_CACHE_MAX_ENTRIES {
@@ -69,5 +69,5 @@ pub fn canonicalize_path(path: &Path, cwd: &Path) -> NormalizedPath {
 /// Strip the `\\?\` extended-length prefix on Windows.
 /// No-op on other platforms.
 pub fn strip_win_prefix(path: NormalizedPath) -> NormalizedPath {
-    NormalizedPath::new(zccache_core::path::strip_verbatim_prefix(&path))
+    zccache_core::path::strip_verbatim_prefix(&path)
 }

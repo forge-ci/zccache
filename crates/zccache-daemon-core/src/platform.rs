@@ -6,7 +6,11 @@
 //! direct kernal-api alias or delegation.
 
 pub(crate) mod executable {
-    pub(crate) use kernal_api::platform::executable::{current_image, unlock_for_replacement};
+    pub(crate) use kernal_api::platform::executable::unlock_for_replacement;
+
+    pub(crate) fn current_image() -> std::io::Result<crate::core::NormalizedPath> {
+        crate::core::NormalizedPath::current_image()
+    }
 }
 
 #[cfg(feature = "daemon-entry")]
@@ -97,7 +101,7 @@ pub(crate) mod fs {
                 // Staged digest generations can exceed MAX_PATH. Rust filesystem
                 // calls extend those paths internally; named ACL calls need the
                 // facade's native spelling explicitly (#1791).
-                let native = kernal_api::platform::fs::native_call_path(path)?;
+                let native = crate::core::NormalizedPath::native_call_path(path)?;
                 return kernal_api::platform::fs::deny_in_place_writes(&native);
             }
             let current = mode(&std::fs::metadata(path)?);
@@ -121,7 +125,7 @@ pub(crate) mod fs {
         /// [`seal_cache_blob`], or read-only in the ordinary sense.
         pub(crate) fn is_sealed(path: &std::path::Path) -> std::io::Result<bool> {
             if kernal_api::platform::host::target_is_windows() {
-                let native = kernal_api::platform::fs::native_call_path(path)?;
+                let native = crate::core::NormalizedPath::native_call_path(path)?;
                 return kernal_api::platform::fs::in_place_writes_denied(&native);
             }
             Ok(mode(&std::fs::metadata(path)?) & OWNER_WRITE == 0)
@@ -145,7 +149,7 @@ pub(crate) mod fs {
                 }
             }
             let result = if kernal_api::platform::host::target_is_windows() {
-                kernal_api::platform::fs::native_call_path(path)
+                crate::core::NormalizedPath::native_call_path(path)
                     .and_then(|native| kernal_api::platform::fs::allow_in_place_writes(&native))
             } else {
                 set_readonly(path, false)
@@ -322,7 +326,9 @@ pub(crate) mod process {
                     continue;
                 };
                 for task in tasks.flatten() {
-                    let Ok(children) = std::fs::read_to_string(task.path().join("children")) else {
+                    let Ok(children) = std::fs::read_to_string(
+                        crate::core::NormalizedPath::from_dir_entry(&task).join("children"),
+                    ) else {
                         continue;
                     };
                     for child in children

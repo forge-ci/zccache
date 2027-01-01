@@ -13,13 +13,15 @@
 //! hit path (no daemon, no IPC) and touches no file that is not read-only.
 
 use std::ffi::OsString;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+
+use crate::core::NormalizedPath;
 
 /// The output locations one rustc invocation names on its command line.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct RustcOutputs {
-    pub(super) out_dir: Option<PathBuf>,
-    pub(super) output_file: Option<PathBuf>,
+    pub(super) out_dir: Option<NormalizedPath>,
+    pub(super) output_file: Option<NormalizedPath>,
     pub(super) crate_name: Option<String>,
     pub(super) extra_filename: Option<String>,
 }
@@ -38,13 +40,13 @@ pub(super) fn parse(args: &[String]) -> RustcOutputs {
             }
         };
         if let Some(value) = value_of("--out-dir") {
-            parsed.out_dir = Some(PathBuf::from(value));
+            parsed.out_dir = Some(NormalizedPath::naming_same_file(value));
         } else if let Some(value) = value_of("--crate-name") {
             parsed.crate_name = Some(value);
         } else if arg == "-o" {
-            parsed.output_file = iter.next().map(PathBuf::from);
+            parsed.output_file = iter.next().map(NormalizedPath::naming_same_file);
         } else if let Some(rest) = arg.strip_prefix("-o").filter(|rest| !rest.starts_with('-')) {
-            parsed.output_file = Some(PathBuf::from(rest));
+            parsed.output_file = Some(NormalizedPath::naming_same_file(rest));
         } else if arg == "-C" || arg.starts_with("-C") {
             let codegen = if arg == "-C" {
                 iter.next().map(String::as_str).unwrap_or("")
@@ -76,7 +78,7 @@ fn is_readonly_file(path: &Path) -> bool {
 fn detach(path: &Path) -> std::io::Result<()> {
     let mut temp_name = OsString::from(".zccache-detach-");
     temp_name.push(path.file_name().unwrap_or_default());
-    let temp = path.with_file_name(temp_name);
+    let temp = NormalizedPath::new(path).with_file_name(temp_name);
     // Copy contents only: `std::fs::copy` would carry the READONLY attribute
     // over on Windows, defeating the point.
     let copied = std::fs::File::open(path).and_then(|mut source| {
@@ -132,7 +134,7 @@ pub(super) fn detach_readonly_rustc_outputs(tool_args: &[String]) {
                     (None, _) => true,
                 };
                 if matches {
-                    candidates.push(entry.path());
+                    candidates.push(NormalizedPath::from_dir_entry(&entry));
                 }
             }
         }

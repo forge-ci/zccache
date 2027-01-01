@@ -68,7 +68,7 @@ fn current_durable_kv() -> Option<Arc<crate::core::kv_store::FjallMetadataStore>
 /// thousands of loose `.ls` files in `rust-library-metadata-v1/`). Legacy `.ls`
 /// files are still read as a transparent fallback when present.
 pub(in crate::daemon::server) fn set_durable_dir(dir: &Path) {
-    let _ = DURABLE.set(NormalizedPath::new(dir.join("rust-library-metadata-v1")));
+    let _ = DURABLE.set(NormalizedPath::new(dir).join("rust-library-metadata-v1"));
 }
 
 /// Attach a weak reference to the daemon's shared [`FjallMetadataStore`] so
@@ -87,12 +87,9 @@ fn durable_key(key: (ContentHash, ContentHash)) -> String {
 }
 
 fn durable_path(key: (ContentHash, ContentHash)) -> Option<NormalizedPath> {
-    DURABLE.get().map(|dir| {
-        NormalizedPath::new(
-            dir.as_path()
-                .join(format!("{}-{}.ls", key.0.to_hex(), key.1.to_hex())),
-        )
-    })
+    DURABLE
+        .get()
+        .map(|dir| dir.join(format!("{}-{}.ls", key.0.to_hex(), key.1.to_hex())))
 }
 
 fn durable_read(key: (ContentHash, ContentHash)) -> Option<Metadata> {
@@ -229,8 +226,7 @@ fn snapshot(
 ) -> Result<(tempfile::TempDir, NormalizedPath), &'static str> {
     let snapshot_dir =
         tempfile::tempdir_in(probe_dir).map_err(|_| "metadata snapshot directory failed")?;
-    let snapshot = snapshot_dir
-        .path()
+    let snapshot = NormalizedPath::new(snapshot_dir.path())
         .join(library.file_name().ok_or("invalid library filename")?);
     {
         let mut source =
@@ -247,7 +243,7 @@ fn snapshot(
     if snapshot_digest.ok() != Some(digest) {
         return Err("Rust library changed while snapshotting metadata");
     }
-    Ok((snapshot_dir, snapshot.into()))
+    Ok((snapshot_dir, snapshot))
 }
 
 /// The format verdict belongs to the verified bytes, never a path/mtime alone.

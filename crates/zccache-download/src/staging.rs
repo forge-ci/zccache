@@ -56,11 +56,11 @@ impl StagingDir {
                 .duration_since(UNIX_EPOCH)
                 .map(|since| since.as_nanos())
                 .unwrap_or_default();
-            let path = NormalizedPath::new(parent.join(format!(
+            let path = NormalizedPath::new(parent).join(format!(
                 "{PREFIX}{}-{}-{nanos}",
                 std::process::id(),
                 SEQUENCE.fetch_add(1, Ordering::Relaxed)
-            )));
+            ));
             if let Err(error) = fs::create_dir(&path) {
                 last_error = error;
                 continue;
@@ -91,7 +91,7 @@ impl Drop for StagingDir {
 /// Create and lock the lock file of a folder this run just made. `None` when
 /// the file system cannot lock: the name alone is still private.
 fn adopt(dir: &Path, lock: LockFn) -> io::Result<Option<OwnedFileLock>> {
-    let path = dir.join(LOCK_FILE);
+    let path = NormalizedPath::new(dir).join(LOCK_FILE);
     let file = OpenOptions::new()
         .read(true)
         .write(true)
@@ -117,15 +117,16 @@ fn remove(dir: &Path, lock: Option<OwnedFileLock>) {
         if entry.file_name() == LOCK_FILE {
             continue;
         }
+        let entry_path = NormalizedPath::from_dir_entry(&entry);
         let removed = if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-            fs::remove_dir_all(entry.path())
+            fs::remove_dir_all(&entry_path)
         } else {
-            fs::remove_file(entry.path())
+            fs::remove_file(&entry_path)
         };
         emptied &= removed.is_ok();
     }
     if emptied {
-        let _ = fs::remove_file(dir.join(LOCK_FILE));
+        let _ = fs::remove_file(NormalizedPath::new(dir).join(LOCK_FILE));
     }
     // Windows keeps the folder until the lock handle closes.
     drop(lock);
@@ -143,7 +144,7 @@ fn reap_abandoned(parent: &Path) {
         {
             continue;
         }
-        let path = entry.path();
+        let path = NormalizedPath::from_dir_entry(&entry);
         let file = OpenOptions::new()
             .read(true)
             .write(true)

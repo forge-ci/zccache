@@ -137,19 +137,34 @@ def test_product_wait_lint_fails_from_the_single_capped_run(
 def test_json_findings_split_ratcheted_from_strict() -> None:
     out = "\n".join(
         [
-            _json_warning("crates/a/src/x.rs", "use NormalizedPath", "ban_std_pathbuf"),
-            _json_warning("crates/a/src/x.rs", "use NormalizedPath", "ban_std_pathbuf"),
             _json_warning(
-                "crates/a/src/x.rs", "use NormalizedPath", "ban_std_pathbuf", line=9
+                "crates/a/src/x.rs",
+                "host-platform cfg selection",
+                "enforce_platform_boundary",
+            ),
+            _json_warning(
+                "crates/a/src/x.rs",
+                "host-platform cfg selection",
+                "enforce_platform_boundary",
+            ),
+            _json_warning(
+                "crates/a/src/x.rs",
+                "host-platform cfg selection",
+                "enforce_platform_boundary",
+                line=9,
             ),
             _json_warning("crates/b/src/y.rs", "guard", "ban_guard_across_await"),
+            _json_warning("crates/c/src/z.rs", "use NormalizedPath", "ban_std_pathbuf"),
             "   Compiling a v0.1.0",
         ]
     )
     found = lint.parse_json_findings(out)
     assert found == ProductFindings(
-        Counter({FindingKey("crates/a/src/x.rs", "use NormalizedPath"): 2}),
-        ["crates/b/src/y.rs: guard (ban_guard_across_await)"],
+        Counter({FindingKey("crates/a/src/x.rs", "host-platform cfg selection"): 2}),
+        [
+            "crates/b/src/y.rs: guard (ban_guard_across_await)",
+            "crates/c/src/z.rs: use NormalizedPath (ban_std_pathbuf)",
+        ],
         seen=True,
     )
 

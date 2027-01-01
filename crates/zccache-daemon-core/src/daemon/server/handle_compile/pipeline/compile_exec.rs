@@ -708,7 +708,7 @@ where
 }
 
 fn header_trace_path(depfile: &NormalizedPath) -> NormalizedPath {
-    depfile.as_path().with_extension("headers").into()
+    depfile.with_extension("headers")
 }
 
 fn prepare_private_clang_header_trace(

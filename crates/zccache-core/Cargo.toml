@@ -12,7 +12,7 @@ publish = false
 
 [dependencies]
 tokio = { workspace = true }
-kernal-api = { workspace = true, features = ["crash", "fs"] }
+kernal-api = { workspace = true, features = ["crash", "daemon-identity", "fs"] }
 fjall = { workspace = true }
 bincode = { workspace = true }
 dashmap = { workspace = true }

@@ -13,7 +13,10 @@ impl ArtifactStore {
     /// Whether either supported persistence format is present at this path.
     #[must_use]
     pub fn has_persisted_index(path: &std::path::Path) -> bool {
-        path.exists() || path.with_extension("entries").exists()
+        path.exists()
+            || zccache_core::NormalizedPath::new(path)
+                .with_extension("entries")
+                .exists()
     }
 
     /// Strict disk-export loading: never downgrade a corrupt index to an empty one.
@@ -51,7 +54,7 @@ impl ArtifactStore {
     }
     fn journal(&self) -> Journal<'_> {
         Journal::new(
-            &self.path.as_path().with_extension("entries"),
+            &self.path.with_extension("entries"),
             NAMESPACE,
             &self.journal_state,
         )
@@ -146,9 +149,7 @@ impl ArtifactStore {
         journal.checkpoint(&encode_record(&rows)?, &covered)
     }
     pub(super) fn load_committed_entries(&self) -> std::io::Result<bool> {
-        if !self.path.as_path().with_extension("entries").exists()
-            || !self.journal().has_checkpoint()?
-        {
+        if !self.path.with_extension("entries").exists() || !self.journal().has_checkpoint()? {
             return Ok(false);
         }
         for (key, value) in self.overlay_incremental(Vec::new())? {

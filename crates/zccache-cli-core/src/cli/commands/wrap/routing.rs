@@ -146,13 +146,9 @@ fn is_probe_shape(tool_args: &[String], cwd: &std::path::Path) -> bool {
     // sources fall back to the cache path. A relative arg is resolved
     // against the caller-supplied `cwd` rather than the process cwd,
     // which the wrapper has already moved to the temp dir (#1909).
-    let source_path = std::path::Path::new(sources[0]);
-    let resolved = if source_path.is_absolute() {
-        source_path.to_path_buf()
-    } else {
-        cwd.join(source_path)
-    };
-    let size = match std::fs::metadata(resolved) {
+    let metadata =
+        crate::core::path::with_exact_join(cwd, sources[0], |path| std::fs::metadata(path));
+    let size = match metadata {
         Ok(metadata) if metadata.is_file() => metadata.len(),
         _ => return false,
     };

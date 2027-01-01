@@ -30,14 +30,14 @@ impl Snapshot {
         cleanup: &[NormalizedPath],
         retirer: crate::daemon::server::PrivateRootRetirer,
     ) -> io::Result<Self> {
-        let root = tempfile::Builder::new()
+        let mut root = tempfile::Builder::new()
             .prefix("executor-verification-")
             .tempdir_in(root)?;
         let mut files = Vec::with_capacity(outputs.len());
         for (index, path) in outputs.iter().enumerate() {
             let saved = match std::fs::symlink_metadata(path.as_path()) {
                 Ok(metadata) if metadata.is_file() => {
-                    let saved: NormalizedPath = root.path().join(index.to_string()).into();
+                    let saved = NormalizedPath::new(root.path()).join(index.to_string());
                     std::fs::copy(path.as_path(), saved.as_path())?;
                     Some(saved)
                 }
@@ -49,8 +49,10 @@ impl Snapshot {
         }
         // Never let a file left by the remote compile masquerade as local output.
         clear_outputs(cleanup)?;
+        // The retirer owns the directory from here on.
+        root.disable_cleanup(true);
         Ok(Self {
-            root: root.keep().into(),
+            root: NormalizedPath::new(root.path()),
             retirer,
             files,
         })

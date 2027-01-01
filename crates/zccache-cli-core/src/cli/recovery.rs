@@ -17,9 +17,9 @@
 //!   cool-down skip the ladder and hard-error immediately. Any successful
 //!   connect clears it.
 
-use std::path::PathBuf;
 use std::time::Duration;
 use zccache_core::config::EnvKey;
+use zccache_core::NormalizedPath;
 
 /// Total budget for one client's recovery ladder.
 pub(crate) const RECOVERY_BUDGET_ENV: EnvKey = EnvKey::ZccacheRecoveryBudgetMs;
@@ -69,9 +69,9 @@ where
 /// derived from the endpoint the caller resolved — a `ZCCACHE_ENDPOINT` client
 /// that opened a breaker against the default endpoint would have every build on
 /// the default daemon fast-fail for a cooldown it never caused.
-fn breaker_marker_path(endpoint: &str) -> PathBuf {
+fn breaker_marker_path(endpoint: &str) -> NormalizedPath {
     let lock = crate::ipc::lock_file_path_for(endpoint);
-    PathBuf::from(format!("{}{BREAKER_MARKER_SUFFIX}", lock.display()))
+    NormalizedPath::new(format!("{}{BREAKER_MARKER_SUFFIX}", lock.display()))
 }
 
 /// Persisted breaker state. Serialized as JSON so an operator can read why
@@ -192,7 +192,7 @@ pub(crate) fn clear_stale_daemon_state(endpoint: &str) {
     // endpoint's slot/identity while stopping a `ZCCACHE_ENDPOINT` daemon
     // destroys the ownership record of an unrelated, still-live instance.
     let lock = crate::ipc::lock_file_path_for(endpoint);
-    let spawn_slot = PathBuf::from(format!("{}.spawn", lock.display()));
+    let spawn_slot = NormalizedPath::new(format!("{}.spawn", lock.display()));
     let _ = std::fs::remove_file(spawn_slot);
     crate::ipc::remove_backend_identity_for(endpoint);
 }

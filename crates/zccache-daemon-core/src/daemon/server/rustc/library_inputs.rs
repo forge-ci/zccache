@@ -51,9 +51,14 @@ impl DirectoryInventory {
     }
 }
 
+/// Stats `path/.`, which fails unless the directory can be traversed.
+fn stat_traversable(path: &Path) -> crate::core::Result<FileMetadata> {
+    crate::core::path::with_exact_join(path, ".", MetadataCache::stat_file)
+}
+
 fn indexed_names(path: &NormalizedPath) -> Option<DirectoryInventory> {
     // Preserve direct lookup on directories that cannot be traversed.
-    let stamp = MetadataCache::stat_file(&path.as_path().join(".")).ok()?;
+    let stamp = stat_traversable(path.as_path()).ok()?;
     index_directory(path, stamp)
 }
 
@@ -76,7 +81,7 @@ fn index_directory(path: &NormalizedPath, stamp: FileMetadata) -> Option<Directo
 fn verify_directory_inventories(search: &[SearchDirectory]) -> Result<(), &'static str> {
     for (directory, inventory) in search {
         if let Some(inventory) = inventory {
-            let fresh = MetadataCache::stat_file(&directory.as_path().join("."))
+            let fresh = stat_traversable(directory.as_path())
                 .map_err(|_| "Rust search directory disappeared after inventory")?;
             if !inventory.is_current(directory, &fresh) {
                 return Err("Rust search directory changed after inventory");
@@ -487,16 +492,12 @@ fn sysroot_library(name: &str, sysroot: &NormalizedPath) -> Result<NormalizedPat
     for entry in std::fs::read_dir(sysroot.as_path())
         .map_err(|_| "unreadable default Rust target libraries")?
     {
-        let path = entry
-            .map_err(|_| "unreadable default Rust target libraries")?
-            .path();
+        let entry = entry.map_err(|_| "unreadable default Rust target libraries")?;
+        let path = NormalizedPath::from_dir_entry(&entry);
         let Some(file) = path.file_name().and_then(|file| file.to_str()) else {
             continue;
         };
-        if file.starts_with(&prefix)
-            && file.ends_with(".rlib")
-            && found.replace(NormalizedPath::new(&path)).is_some()
-        {
+        if file.starts_with(&prefix) && file.ends_with(".rlib") && found.replace(path).is_some() {
             return Err("ambiguous sysroot Rust library");
         }
     }
@@ -555,7 +556,7 @@ pub(in crate::daemon::server) async fn complete_context(
     library_metadata::set_durable_dir(state.cache_dir.as_path());
     let state = Arc::clone(state);
     let target = rustc_args.target.clone();
-    let probe_cwd = cwd.to_path_buf();
+    let probe_cwd = NormalizedPath::new(cwd);
     let probe_env = super::super::compiler_spawn::rustup_probe_env(client_env);
     let resolved = kernal_api::async_engine::launch_blocking(move || {
         let files = state.cache_system.metadata();

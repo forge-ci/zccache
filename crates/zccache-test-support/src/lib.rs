@@ -246,7 +246,7 @@ impl Drop for FsFixture {
             }
             #[cfg(windows)]
             Backing::WindowsVhd { temp, image } => {
-                let script = temp.path().join("detach.txt");
+                let script = NormalizedPath::new(temp.path()).join("detach.txt");
                 let body = format!(
                     "select vdisk file=\"{}\"\r\ndetach vdisk\r\n",
                     image.as_path().display()
@@ -271,7 +271,12 @@ impl Drop for FsFixture {
             }
             #[cfg(target_os = "linux")]
             Backing::LinuxLoop { temp, device } => {
-                let _ = run_privileged("umount", &[&temp.path().join("mount").to_string_lossy()]);
+                let _ = run_privileged(
+                    "umount",
+                    &[&NormalizedPath::new(temp.path())
+                        .join("mount")
+                        .to_string_lossy()],
+                );
                 let _ = run_privileged("losetup", &["-d", device]);
             }
             #[cfg(target_os = "macos")]
@@ -310,10 +315,11 @@ fn windows_vhd_sized(name: &'static str, filesystem: &str, maximum_mb: u32) -> F
         .prefix("zccache-vhdx-")
         .tempdir()
         .map_err(|error| skip(name, error.to_string()))?;
-    let image = temp.path().join(format!("{filesystem}.vhdx"));
-    let mount = temp.path().join("mount");
+    let temp_root = NormalizedPath::new(temp.path());
+    let image = temp_root.join(format!("{filesystem}.vhdx"));
+    let mount = temp_root.join("mount");
     std::fs::create_dir(&mount).map_err(|error| skip(name, error.to_string()))?;
-    let script = temp.path().join("create.txt");
+    let script = temp_root.join("create.txt");
     let body = format!(
         "create vdisk file=\"{}\" maximum={maximum_mb} type=expandable\r\nselect vdisk file=\"{}\"\r\nattach vdisk\r\ncreate partition primary\r\nformat fs={} quick label=zccache\r\nassign mount=\"{}\"\r\n",
         image.display(),
@@ -331,11 +337,8 @@ fn windows_vhd_sized(name: &'static str, filesystem: &str, maximum_mb: u32) -> F
     }
     Ok(FsFixture {
         name,
-        root: mount.into(),
-        backing: Backing::WindowsVhd {
-            temp,
-            image: image.into(),
-        },
+        root: mount,
+        backing: Backing::WindowsVhd { temp, image },
     })
 }
 
@@ -364,7 +367,8 @@ fn linux_loop(name: &'static str, filesystem: &str, mkfs: &str) -> FixtureResult
         .prefix("zccache-loop-")
         .tempdir()
         .map_err(|error| skip(name, error.to_string()))?;
-    let image = temp.path().join(format!("{filesystem}.img"));
+    let temp_root = NormalizedPath::new(temp.path());
+    let image = temp_root.join(format!("{filesystem}.img"));
     std::fs::File::create(&image)
         .and_then(|file| file.set_len(512 * 1024 * 1024))
         .map_err(|error| skip(name, error.to_string()))?;
@@ -382,7 +386,7 @@ fn linux_loop(name: &'static str, filesystem: &str, mkfs: &str) -> FixtureResult
         let _ = run_privileged("losetup", &["-d", &device]);
         return Err(skip(name, command_error(mkfs, &format_output)));
     }
-    let mount = temp.path().join("mount");
+    let mount = temp_root.join("mount");
     std::fs::create_dir(&mount).map_err(|error| skip(name, error.to_string()))?;
     let mount_str = mount.to_string_lossy().into_owned();
     // FAT-family filesystems (vfat) have no POSIX permission bits: every
@@ -411,7 +415,7 @@ fn linux_loop(name: &'static str, filesystem: &str, mkfs: &str) -> FixtureResult
     }
     Ok(FsFixture {
         name,
-        root: mount.into(),
+        root: mount,
         backing: Backing::LinuxLoop { temp, device },
     })
 }
@@ -427,7 +431,7 @@ fn mac_image(name: &'static str, filesystem: &str) -> FixtureResult {
         .prefix("zccache-hdi-")
         .tempdir()
         .map_err(|error| skip(name, error.to_string()))?;
-    let mount = temp.path().join("mount");
+    let mount = NormalizedPath::new(temp.path()).join("mount");
     std::fs::create_dir(&mount).map_err(|error| skip(name, error.to_string()))?;
     let image = create_macos_image(&temp, filesystem).map_err(|reason| skip(name, reason))?;
     let attach = Command::new("hdiutil")
@@ -444,11 +448,8 @@ fn mac_image(name: &'static str, filesystem: &str) -> FixtureResult {
     }
     Ok(FsFixture {
         name,
-        root: mount.as_path().into(),
-        backing: Backing::MacImage {
-            temp,
-            mount: mount.into(),
-        },
+        root: mount.clone(),
+        backing: Backing::MacImage { temp, mount },
     })
 }
 
@@ -481,7 +482,7 @@ fn create_macos_image(
         // A failed create can leave a partially registered image. Use a fresh
         // path on retry so DiskImages only needs to release its transient
         // resource, not reconcile that partial file.
-        let image = temp.path().join(format!("{filesystem}-{attempt}.dmg"));
+        let image = NormalizedPath::new(temp.path()).join(format!("{filesystem}-{attempt}.dmg"));
         let output = Command::new("hdiutil")
             .args([
                 "create",
@@ -496,7 +497,7 @@ fn create_macos_image(
             .output_for(zccache_core::wait::PROBE)
             .map_err(|error| error.to_string())?;
         if output.exit.raw_code() == 0 {
-            return Ok(image.into());
+            return Ok(image);
         }
         last_error = Some(command_error("hdiutil create", &output));
         if !hdiutil_resource_busy(&output) || attempt + 1 == MAC_HDIUTIL_ATTEMPTS {

@@ -18,9 +18,11 @@
 //! can stay identical across a content swap (a false *hit*, which is worse).
 //! Hashing the bytes ourselves is the only thing that resolves both.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
+
+use crate::core::NormalizedPath;
 
 use serde::{Deserialize, Serialize};
 use zccache_download::http;
@@ -86,20 +88,22 @@ impl FetchOutcome {
 /// `<root>/fetch/cas/<aa>/<bb>/<hex>` for a content digest.
 ///
 /// Pure so the layout is testable without touching a filesystem.
-pub(crate) fn cas_path_for(root: &Path, digest_hex: &str) -> PathBuf {
-    sharded(root.join(FETCH_DIR).join(CAS_DIR), digest_hex)
+pub(crate) fn cas_path_for(root: &Path, digest_hex: &str) -> NormalizedPath {
+    sharded(
+        NormalizedPath::new(root).join(FETCH_DIR).join(CAS_DIR),
+        digest_hex,
+    )
 }
 
 /// Shard `hex` under `base` as `<aa>/<bb>/<hex>`.
 ///
 /// Shared by the blob CAS and the tree cache so the two layouts cannot drift.
-fn sharded(base: PathBuf, hex: &str) -> PathBuf {
-    let mut path = base;
+fn sharded(mut path: NormalizedPath, hex: &str) -> NormalizedPath {
     for level in 0..SHARD_LEVELS {
         let start = level * SHARD_BYTES * 2;
         let end = start + SHARD_BYTES * 2;
         match hex.get(start..end) {
-            Some(part) => path.push(part),
+            Some(part) => path = path.join(part),
             // A digest too short to shard is a caller bug; keep it addressable
             // rather than panicking in a CLI path.
             None => break,
@@ -127,13 +131,13 @@ pub(crate) fn pin_matches(expected: &str, actual_hex: &str) -> Result<bool, Stri
     Ok(expected.eq_ignore_ascii_case(actual_hex))
 }
 
-fn fetch_root() -> PathBuf {
+fn fetch_root() -> NormalizedPath {
     let (root, _source) = crate::core::config::resolve_cache_root();
-    root.as_path().to_path_buf()
+    root
 }
 
 fn open_records(root: &Path) -> Result<zccache_artifact::kv::KvStore, String> {
-    zccache_artifact::kv::KvStore::open(root.join(FETCH_DIR).join(KV_DIR))
+    zccache_artifact::kv::KvStore::open(NormalizedPath::new(root).join(FETCH_DIR).join(KV_DIR))
         .map_err(|e| format!("cannot open fetch record store: {e}"))
 }
 
@@ -190,9 +194,9 @@ async fn fetch_into_cas(
     url: &str,
     expect: Option<&str>,
 ) -> Result<(crate::download::Downloaded, String, FetchOutcome), String> {
-    let staging = StagingDir::create(&root.join(FETCH_DIR).join(TMP_DIR))
+    let staging = StagingDir::create(&NormalizedPath::new(root).join(FETCH_DIR).join(TMP_DIR))
         .map_err(|e| format!("cannot create fetch staging dir: {e}"))?;
-    let staged = staging.path().join("payload");
+    let staged = NormalizedPath::new(staging.path()).join("payload");
     let progress: crate::download::ProgressCallback =
         Arc::new(|_downloaded, _total, _phase: DownloadPhase| {});
 
@@ -395,8 +399,11 @@ pub(crate) fn tree_key(archive_digest: &str, format: ArchiveFormat) -> String {
 }
 
 /// `<root>/fetch/trees/<aa>/<bb>/<hex>` for an extracted tree.
-pub(crate) fn tree_path_for(root: &Path, tree_key_hex: &str) -> PathBuf {
-    sharded(root.join(FETCH_DIR).join(TREES_DIR), tree_key_hex)
+pub(crate) fn tree_path_for(root: &Path, tree_key_hex: &str) -> NormalizedPath {
+    sharded(
+        NormalizedPath::new(root).join(FETCH_DIR).join(TREES_DIR),
+        tree_key_hex,
+    )
 }
 
 /// The archive file name implied by a URL, used only for format detection.
@@ -443,7 +450,7 @@ fn ensure_extracted(
     archive: &Path,
     digest: &str,
     format: ArchiveFormat,
-) -> Result<(PathBuf, ExtractOutcome), String> {
+) -> Result<(NormalizedPath, ExtractOutcome), String> {
     let key = tree_key(digest, format);
     let final_path = tree_path_for(root, &key);
     if final_path.is_dir() {
@@ -452,9 +459,9 @@ fn ensure_extracted(
 
     // Private to this run: a shared name let one run clear the tree another
     // was unpacking (zccache#2508). Dropping it removes whatever is left.
-    let staging_dir = StagingDir::create(&root.join(FETCH_DIR).join(TMP_DIR))
+    let staging_dir = StagingDir::create(&NormalizedPath::new(root).join(FETCH_DIR).join(TMP_DIR))
         .map_err(|e| format!("cannot create extraction staging dir: {e}"))?;
-    let staging = staging_dir.path().join("tree");
+    let staging = NormalizedPath::new(staging_dir.path()).join("tree");
 
     crate::download_client::artifact::archive::extract_archive_at(archive, format, &staging)
         .map_err(|e| format!("extraction failed: {e}"))?;

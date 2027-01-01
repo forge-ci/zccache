@@ -148,7 +148,7 @@ impl Candidate {
             .expect("shared bucket has a parent");
         fs::create_dir_all(parent)?;
         let scratch = tempfile::tempdir_in(parent)?;
-        let file = scratch.path().join("payload");
+        let file = NormalizedPath::new(scratch.path()).join("payload");
         clone_staged_payload(source, &file)?;
         fs::rename(file, self.entry.as_path())
     }

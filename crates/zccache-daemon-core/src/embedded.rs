@@ -744,9 +744,9 @@ impl ZccacheService {
             )],
         );
         let compile_future = self.daemon.compile(EmbeddedCompileRequest {
-            compiler: request.compiler.into_path_buf(),
+            compiler: request.compiler,
             args: request.args,
-            cwd: request.cwd.into_path_buf(),
+            cwd: request.cwd,
             env: Some(request.env),
             stdin: request.stdin,
             test_harness_admission: options.test_harness_admission,

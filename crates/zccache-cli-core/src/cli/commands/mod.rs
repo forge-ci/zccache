@@ -341,7 +341,7 @@ fn dispatch(command: Commands, global_overrides: wrap::WrapperOverrides) -> Exit
                 session::resolve_session_start_endpoint(endpoint.as_deref(), &private_options);
             let cwd = cwd
                 .map(NormalizedPath::from)
-                .unwrap_or_else(|| std::env::current_dir().unwrap_or_default().into());
+                .unwrap_or_else(|| NormalizedPath::current_dir().unwrap_or_default());
             let log = log.map(|p| absolute_path(&p));
             let journal = journal.map(|p| {
                 if !p.ends_with(".jsonl") {

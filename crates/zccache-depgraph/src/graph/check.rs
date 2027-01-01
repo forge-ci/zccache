@@ -28,9 +28,9 @@ fn rust_module_alternative_may_exist(path: &Path) -> bool {
         };
         let mut name = directory.file_name().unwrap_or_default().to_os_string();
         name.push(".rs");
-        directory.with_file_name(name)
+        NormalizedPath::new(directory).with_file_name(name)
     } else {
-        path.with_extension("").join("mod.rs")
+        NormalizedPath::new(path).with_extension("").join("mod.rs")
     };
     !matches!(
         std::fs::symlink_metadata(alternative),

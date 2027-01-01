@@ -15,7 +15,7 @@ pub fn default_endpoint() -> String {
 
 fn endpoint_for_cache_dir(cache_dir: &std::path::Path) -> String {
     let suffix = zccache_core::stable_path_id(cache_dir);
-    let mut file_path = cache_dir
+    let mut file_path = NormalizedPath::new(cache_dir)
         .join("download-daemon.sock")
         .to_string_lossy()
         .into_owned();

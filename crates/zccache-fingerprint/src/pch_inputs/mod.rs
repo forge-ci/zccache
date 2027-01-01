@@ -271,7 +271,10 @@ fn mtime_secs(meta: &std::fs::Metadata) -> i64 {
 }
 
 fn same_file(a: &Path, b: &Path) -> bool {
-    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+    match (
+        zccache_core::NormalizedPath::canonicalize(a),
+        zccache_core::NormalizedPath::canonicalize(b),
+    ) {
         (Ok(a), Ok(b)) => a == b,
         _ => false,
     }

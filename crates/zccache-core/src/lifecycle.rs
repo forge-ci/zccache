@@ -114,7 +114,7 @@
 //! authoritative `reason` / `cause` strings the schema commits to.
 
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::NormalizedPath;
@@ -485,7 +485,7 @@ pub fn emit_takeover_lifecycle_events(
 /// Typed `{client_version, client_binary_path}` for the binary writing an event.
 #[must_use]
 pub fn client_meta_typed(client_version: &str) -> ClientMeta {
-    let binary_path = kernal_api::platform::executable::current_image()
+    let binary_path = NormalizedPath::current_image()
         .ok()
         .and_then(|p| p.to_str().map(str::to_string))
         .unwrap_or_else(|| "<unknown>".to_string());
@@ -578,7 +578,9 @@ pub fn write_typed_event_in_cache_root<T: serde::Serialize>(
     event_name: &str,
     extra: &T,
 ) {
-    let log_path = cache_root.join("logs").join(live_log_filename());
+    let log_path = NormalizedPath::new(cache_root)
+        .join("logs")
+        .join(live_log_filename());
     if let Err(e) = try_write_typed_to_path(&log_path, event_name, std::process::id(), extra) {
         tracing::warn!(
             event = event_name,
@@ -634,7 +636,9 @@ pub fn write_event_to_named_log(file_name: &str, event_name: &str, extra: serde_
 /// entry point so cache-root audits inspect the same root that produced the
 /// artifact or failure.
 pub fn write_event_in_cache_root(cache_root: &Path, event_name: &str, extra: serde_json::Value) {
-    let log_path = cache_root.join("logs").join(live_log_filename());
+    let log_path = NormalizedPath::new(cache_root)
+        .join("logs")
+        .join(live_log_filename());
     if let Err(e) = try_write_to_path(&log_path, event_name, &extra) {
         tracing::warn!(
             event = event_name,
@@ -753,16 +757,8 @@ fn rotate_if_oversized(log_path: &std::path::Path) -> std::io::Result<()> {
     std::fs::rename(log_path, &archive)
 }
 
-fn archive_path(log_path: &std::path::Path) -> PathBuf {
-    let mut name = log_path
-        .file_name()
-        .map(|n| n.to_os_string())
-        .unwrap_or_default();
-    name.push(".1");
-    log_path
-        .parent()
-        .map(|p| p.join(&name))
-        .unwrap_or_else(|| PathBuf::from(name))
+fn archive_path(log_path: &std::path::Path) -> NormalizedPath {
+    NormalizedPath::new(log_path).with_appended_os_str(".1")
 }
 
 fn now_ms() -> u64 {

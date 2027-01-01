@@ -60,7 +60,7 @@ impl CacheRootWriterLock {
     pub fn acquire(cache_dir: &Path) -> std::io::Result<Self> {
         use std::io::Write;
 
-        let lock_path = cache_dir.join(CACHE_ROOT_WRITER_LOCK_FILE);
+        let lock_path = crate::NormalizedPath::new(cache_dir).join(CACHE_ROOT_WRITER_LOCK_FILE);
         let lock = Self::lock_current_file(cache_dir, &lock_path)?;
         // Best-effort provenance for whoever inspects the lock file; the lock
         // itself is what enforces exclusion, so a failed write is not fatal.

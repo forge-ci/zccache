@@ -115,13 +115,13 @@ pub(crate) struct FingerprintManager {
 /// Strip the `\\?\` extended-length prefix on Windows.
 /// No-op on other platforms.
 fn strip_win_prefix(path: NormalizedPath) -> NormalizedPath {
-    NormalizedPath::new(crate::platform::fs::path::strip_verbatim_prefix(&path))
+    crate::platform::fs::path::strip_verbatim_prefix(&path)
 }
 
 /// Canonicalize a path, stripping the `\\?\` prefix on Windows.
 fn canon(path: &Path) -> NormalizedPath {
-    match path.canonicalize() {
-        Ok(c) => strip_win_prefix(c.into()),
+    match NormalizedPath::canonicalize(path) {
+        Ok(c) => strip_win_prefix(c),
         Err(_) => path.into(),
     }
 }
@@ -131,12 +131,12 @@ fn canon(path: &Path) -> NormalizedPath {
 /// the parent directory and joining the filename. Used for cache file
 /// paths and for watcher event paths (removed files no longer exist).
 fn canon_maybe_missing(path: &Path) -> NormalizedPath {
-    if let Ok(c) = path.canonicalize() {
-        return strip_win_prefix(c.into());
+    if let Ok(c) = NormalizedPath::canonicalize(path) {
+        return strip_win_prefix(c);
     }
     if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
-        if let Ok(cp) = parent.canonicalize() {
-            return strip_win_prefix(cp.into()).join(name);
+        if let Ok(cp) = NormalizedPath::canonicalize(parent) {
+            return strip_win_prefix(cp).join(name);
         }
     }
     path.into()

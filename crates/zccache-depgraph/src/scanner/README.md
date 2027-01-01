@@ -8,3 +8,4 @@ Submodules of `scanner.rs`, the `#include` directive scanner.
 - `lex_tests.rs` — lexer tests, including a differential check against the
   previous multi-pass scanner (kept there as `legacy`) and a speed-ratio
   perf unit test.
+- `symlink_tests.rs` — include lookup through symlinked directories (Unix).

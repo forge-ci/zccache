@@ -368,7 +368,7 @@ fn dump_zccache_logs() {
     };
     let mut found = false;
     for entry in entries.flatten() {
-        let p = entry.path();
+        let p = NormalizedPath::from_dir_entry(&entry);
         if p.extension().and_then(|s| s.to_str()) == Some("log") {
             found = true;
             eprintln!("  --- tail of {} ---", p.display());

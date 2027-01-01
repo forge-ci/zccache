@@ -49,7 +49,7 @@ impl WatchSet {
         for path in paths {
             let path = path.as_ref();
             if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
-                dirs.entry(parent.to_path_buf().into())
+                dirs.entry(NormalizedPath::new(parent))
                     .or_default()
                     .insert(normalize_watch_filename(name));
             }
@@ -67,7 +67,7 @@ impl WatchSet {
     pub fn add_path(&mut self, path: &Path) {
         if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
             self.dirs
-                .entry(parent.to_path_buf().into())
+                .entry(NormalizedPath::new(parent))
                 .or_default()
                 .insert(normalize_watch_filename(name));
         }

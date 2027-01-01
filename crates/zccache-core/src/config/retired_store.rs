@@ -82,7 +82,7 @@ pub fn touch_store_activity_marker(store: &Path) -> io::Result<()> {
         .create(true)
         .write(true)
         .truncate(true)
-        .open(store.join(LAST_ACTIVE_MARKER_FILE))?;
+        .open(NormalizedPath::new(store).join(LAST_ACTIVE_MARKER_FILE))?;
     file.set_modified(SystemTime::now())
 }
 
@@ -368,16 +368,14 @@ fn only_markers_remain(store: &Path) -> bool {
         std::fs::read_dir(dir).is_ok_and(|entries| {
             entries.into_iter().all(|entry| {
                 entry.is_ok_and(|entry| {
-                    let path = entry.path();
+                    let path = NormalizedPath::from_dir_entry(&entry);
                     if roots.iter().any(|root| *root == *dir) && is_root_marker(&entry.file_name())
                     {
                         return true;
                     }
                     // Only the directories leading to another root may stay.
                     entry.file_type().is_ok_and(|kind| kind.is_dir())
-                        && roots
-                            .iter()
-                            .any(|root| root.starts_with(NormalizedPath::new(&path)))
+                        && roots.iter().any(|root| root.starts_with(&path))
                         && only_markers(&path, roots)
                 })
             })
@@ -395,8 +393,9 @@ fn sweep_fetch_cache(
     max_age: Duration,
     report: &mut RetiredStoreSweepReport,
 ) {
-    let fetch = root.join(FETCH_DIR_NAME);
-    let first_seen = root.join(FETCH_FIRST_SEEN_MARKER_FILE);
+    let root_norm = NormalizedPath::new(root);
+    let fetch = root_norm.join(FETCH_DIR_NAME);
+    let first_seen = root_norm.join(FETCH_FIRST_SEEN_MARKER_FILE);
     let marked = may_exist(&fetch.join(FETCH_LAST_USED_MARKER_FILE));
     if marked || !may_exist(&fetch) {
         // Stale once there is a marker or no cache: a later cache starts anew.
@@ -437,7 +436,7 @@ fn reclaim_cli_cache(
         None,
         |aside| {
             !marker_in_use(
-                &aside.join(FETCH_LAST_USED_MARKER_FILE),
+                &NormalizedPath::new(aside).join(FETCH_LAST_USED_MARKER_FILE),
                 now,
                 max_age,
                 marked,
@@ -491,7 +490,7 @@ pub fn sweep_retired_version_stores_in_with_mode(
             continue;
         }
         report.merge(&sweep_retired_version_store_with_mode(
-            &entry.path(),
+            &NormalizedPath::from_dir_entry(&entry),
             max_age,
             now,
             mode,
@@ -533,8 +532,8 @@ fn sweep_directory_contents(
         {
             continue;
         }
-        let path = entry.path();
-        if skip.iter().any(|kept| **kept == *path) {
+        let path = NormalizedPath::from_dir_entry(&entry);
+        if skip.contains(&path) {
             continue;
         }
         let kind = match kernal_api::platform::fs::classify(&path) {

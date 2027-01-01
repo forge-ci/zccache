@@ -305,7 +305,7 @@ fn parse_msvc_lib(tool: &str, args: &[String]) -> ParsedArchiveInvocation {
     // If no /OUT:, lib.exe defaults to first input file with .lib extension
     let output_file = output_file.unwrap_or_else(|| {
         let first = &input_files[0];
-        NormalizedPath::new(first.with_extension("lib"))
+        first.with_extension("lib")
     });
 
     ParsedArchiveInvocation::Cacheable(CacheableArchive {

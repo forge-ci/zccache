@@ -185,7 +185,7 @@ impl CachedRequestPath {
 
     pub(super) fn resolve(&self, key_root: Option<&Path>) -> NormalizedPath {
         match (self, key_root) {
-            (Self::RootRelative(relative), Some(root)) => root.join(relative).into(),
+            (Self::RootRelative(relative), Some(root)) => NormalizedPath::new(root).join(relative),
             (Self::RootRelative(relative), None) | (Self::Absolute(relative), _) => {
                 relative.clone()
             }

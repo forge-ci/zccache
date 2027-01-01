@@ -125,10 +125,11 @@ pub(super) fn import_shared_artifact(
         .and_then(|()| tempfile::tempdir_in(tmp_root.as_path()))
         .and_then(|scratch| {
             let mut sources = Vec::with_capacity(entry.payloads.len());
+            let scratch_root = NormalizedPath::new(scratch.path());
             for (index, bytes) in entry.payloads.iter().enumerate() {
-                let path = scratch.path().join(format!("shared-{index}"));
+                let path = scratch_root.join(format!("shared-{index}"));
                 std::fs::write(&path, bytes)?;
-                sources.push(NormalizedPath::from(path));
+                sources.push(path);
             }
             persist::persist_artifact_paths(
                 &state.artifact_dir,

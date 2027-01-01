@@ -18,7 +18,9 @@
 use std::env;
 use std::fs::{self, File, OpenOptions};
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+
+use crate::core::NormalizedPath;
 
 const PKG_VERSION: &str = env!("CARGO_PKG_VERSION");
 const BUILD_TARGET: &str = env!("ZCCACHE_BUILD_TARGET");
@@ -50,7 +52,7 @@ pub struct InstallOptions {
     pub target: Option<String>,
     /// Directory to drop sidecars into. Defaults to the directory containing
     /// the running zccache executable.
-    pub prefix: Option<PathBuf>,
+    pub prefix: Option<NormalizedPath>,
     /// Re-download even if matching sidecars are already present.
     pub force: bool,
     /// What to do when another zccache process is already mid-install.
@@ -59,8 +61,8 @@ pub struct InstallOptions {
 
 #[derive(Debug)]
 pub struct InstallReport {
-    pub prefix: PathBuf,
-    pub installed: Vec<PathBuf>,
+    pub prefix: NormalizedPath,
+    pub installed: Vec<NormalizedPath>,
     pub skipped_already_present: bool,
     /// Set when `LockBehavior::SkipIfBusy` and another process is currently
     /// holding the install lock. Caller can choose to retry later.
@@ -85,7 +87,7 @@ pub enum SymbolsError {
     HttpStatus { url: String, status: u16 },
     #[error("io error writing {path}: {source}")]
     Io {
-        path: PathBuf,
+        path: NormalizedPath,
         #[source]
         source: io::Error,
     },
@@ -164,15 +166,14 @@ fn asset_url(version: &str, asset: &str) -> String {
     format!("{RELEASE_BASE_URL}/{version}/{asset}")
 }
 
-fn resolved_prefix(opts_prefix: Option<&Path>) -> Result<PathBuf, SymbolsError> {
+fn resolved_prefix(opts_prefix: Option<&Path>) -> Result<NormalizedPath, SymbolsError> {
     if let Some(p) = opts_prefix {
-        return Ok(p.to_path_buf());
+        return Ok(NormalizedPath::new(p));
     }
     let exe = crate::platform::executable::current_image().map_err(SymbolsError::LocateExe)?;
     Ok(exe
-        .parent()
-        .map(Path::to_path_buf)
-        .unwrap_or_else(|| PathBuf::from(".")))
+        .parent_normalized()
+        .unwrap_or_else(|| NormalizedPath::new(".")))
 }
 
 fn build_url(version: &str, target: &str, kind: ArchiveKind) -> String {
@@ -180,6 +181,7 @@ fn build_url(version: &str, target: &str, kind: ArchiveKind) -> String {
 }
 
 fn all_sidecars_present(prefix: &Path, kind: ArchiveKind) -> bool {
+    let prefix = NormalizedPath::new(prefix);
     SHIPPED_BINARIES.iter().all(|binary| {
         kind.sidecar_names(binary)
             .iter()
@@ -314,7 +316,7 @@ pub async fn install_async(opts: InstallOptions) -> Result<InstallReport, Symbol
 
 /// Sidecars one install extracted, and where they came from.
 struct Fetched {
-    installed: Vec<PathBuf>,
+    installed: Vec<NormalizedPath>,
     /// The (first) archive URL, reported back to the caller.
     url: String,
     /// Every archive came from the on-disk cache.
@@ -409,10 +411,8 @@ async fn fetch_archive(
     Ok((bytes, false))
 }
 
-fn archive_cache_path(asset: &str) -> PathBuf {
-    crate::core::config::symbols_cache_dir()
-        .into_path_buf()
-        .join(asset)
+fn archive_cache_path(asset: &str) -> NormalizedPath {
+    crate::core::config::symbols_cache_dir().join(asset)
 }
 
 fn open_lockfile(path: &Path) -> Result<File, SymbolsError> {
@@ -423,7 +423,7 @@ fn open_lockfile(path: &Path) -> Result<File, SymbolsError> {
         .truncate(false)
         .open(path)
         .map_err(|e| SymbolsError::Io {
-            path: path.to_path_buf(),
+            path: NormalizedPath::new(path),
             source: e,
         })
 }
@@ -444,14 +444,14 @@ fn acquire_exclusive(
             Ok(guard) => Ok(Some(guard)),
             Err(err) if is_would_block(&err) => Ok(None),
             Err(err) => Err(SymbolsError::Io {
-                path: PathBuf::from(LOCK_FILENAME),
+                path: NormalizedPath::new(LOCK_FILENAME),
                 source: err,
             }),
         },
         LockBehavior::Wait => crate::core::wait::lock_exclusive_for(file, crate::core::wait::PROBE)
             .map(Some)
             .map_err(|err| SymbolsError::Io {
-                path: PathBuf::from(LOCK_FILENAME),
+                path: NormalizedPath::new(LOCK_FILENAME),
                 source: err,
             }),
     }
@@ -478,7 +478,8 @@ fn is_would_block(err: &io::Error) -> bool {
 /// directly next to the binaries. Each file is written via tempfile + rename
 /// so an interrupted install can't leave a partial PDB that subsequent
 /// `all_sidecars_present` checks would treat as complete.
-fn extract_zip(bytes: &[u8], prefix: &Path) -> Result<Vec<PathBuf>, SymbolsError> {
+fn extract_zip(bytes: &[u8], prefix: &Path) -> Result<Vec<NormalizedPath>, SymbolsError> {
+    let prefix = NormalizedPath::new(prefix);
     let cursor = io::Cursor::new(bytes);
     let mut archive = zip::ZipArchive::new(cursor)?;
     let mut installed = Vec::new();
@@ -487,14 +488,14 @@ fn extract_zip(bytes: &[u8], prefix: &Path) -> Result<Vec<PathBuf>, SymbolsError
         if entry.is_dir() {
             continue;
         }
-        let raw_name = match entry.enclosed_name() {
-            Some(p) => p.to_path_buf(),
-            None => continue,
+        let Some(raw_name) = NormalizedPath::from_call1(&entry, zip::read::ZipFile::enclosed_name)
+        else {
+            continue;
         };
         // Keep only the trailing path component for PDB sidecars; debuggers
         // search by basename in the binary's directory.
         let leaf = match raw_name.file_name() {
-            Some(n) => Path::new(n).to_path_buf(),
+            Some(n) => NormalizedPath::from(n),
             None => continue,
         };
         if !is_debug_sidecar(&leaf) {
@@ -513,48 +514,49 @@ fn extract_zip(bytes: &[u8], prefix: &Path) -> Result<Vec<PathBuf>, SymbolsError
 fn write_atomically(dest: &Path, src: &mut dyn io::Read) -> Result<(), SymbolsError> {
     let parent = dest.parent().unwrap_or(Path::new("."));
     let mut tmp = tempfile::NamedTempFile::new_in(parent).map_err(|e| SymbolsError::Io {
-        path: parent.to_path_buf(),
+        path: NormalizedPath::new(parent),
         source: e,
     })?;
     io::copy(src, tmp.as_file_mut()).map_err(|e| SymbolsError::Io {
-        path: tmp.path().to_path_buf(),
+        path: NormalizedPath::new(tmp.path()),
         source: e,
     })?;
     tmp.persist(dest).map_err(|e| SymbolsError::Io {
-        path: dest.to_path_buf(),
+        path: NormalizedPath::new(dest),
         source: e.error,
     })?;
     Ok(())
 }
 
 /// Extract `.dwp` files or `.dSYM` bundles from a gzip-compressed tarball.
-fn extract_targz(bytes: &[u8], prefix: &Path) -> Result<Vec<PathBuf>, SymbolsError> {
+fn extract_targz(bytes: &[u8], prefix: &Path) -> Result<Vec<NormalizedPath>, SymbolsError> {
     extract_tar(flate2::read::GzDecoder::new(io::Cursor::new(bytes)), prefix)
 }
 
 /// Extract a REL-009 `-symbols.tar.zst` archive.
-fn extract_tarzst(bytes: &[u8], prefix: &Path) -> Result<Vec<PathBuf>, SymbolsError> {
+fn extract_tarzst(bytes: &[u8], prefix: &Path) -> Result<Vec<NormalizedPath>, SymbolsError> {
     let decoder =
         ruzstd::StreamingDecoder::new(io::Cursor::new(bytes)).map_err(|e| SymbolsError::Io {
-            path: prefix.to_path_buf(),
+            path: NormalizedPath::new(prefix),
             source: io::Error::new(io::ErrorKind::InvalidData, e.to_string()),
         })?;
     extract_tar(decoder, prefix)
 }
 
-fn extract_tar<R: io::Read>(reader: R, prefix: &Path) -> Result<Vec<PathBuf>, SymbolsError> {
+fn extract_tar<R: io::Read>(reader: R, prefix: &Path) -> Result<Vec<NormalizedPath>, SymbolsError> {
+    let prefix = NormalizedPath::new(prefix);
     let mut archive = tar::Archive::new(reader);
     let mut installed = Vec::new();
     for entry in archive.entries().map_err(|e| SymbolsError::Io {
-        path: prefix.to_path_buf(),
+        path: prefix.clone(),
         source: e,
     })? {
         let mut entry = entry.map_err(|e| SymbolsError::Io {
-            path: prefix.to_path_buf(),
+            path: prefix.clone(),
             source: e,
         })?;
         let raw_path = match entry.path() {
-            Ok(p) => p.into_owned(),
+            Ok(p) => NormalizedPath::from(p),
             Err(_) => continue,
         };
         let components: Vec<_> = raw_path.components().collect();
@@ -563,15 +565,12 @@ fn extract_tar<R: io::Read>(reader: R, prefix: &Path) -> Result<Vec<PathBuf>, Sy
         if components.len() < 2 {
             continue;
         }
-        let inner: PathBuf = components[1..]
-            .iter()
-            .map(|c| c.as_os_str())
-            .collect::<PathBuf>();
+        let inner = NormalizedPath::from_components(components[1..].iter().copied());
         // Filter: top-level sidecar entry must look like a debug file or
         // dSYM bundle root. Children of dSYM bundles are copied verbatim
         // once the bundle root is allowed through.
         let first_inner = match inner.components().next() {
-            Some(c) => Path::new(c.as_os_str()).to_path_buf(),
+            Some(c) => NormalizedPath::from(c.as_os_str()),
             None => continue,
         };
         if !is_debug_sidecar(&first_inner) {
@@ -590,7 +589,7 @@ fn extract_tar<R: io::Read>(reader: R, prefix: &Path) -> Result<Vec<PathBuf>, Sy
         // `foo.dSYM/../../../evil` passed the filter and then escaped the
         // prefix. Reuse the same normalization the download-client extractor
         // has had all along rather than inventing a second policy.
-        let Some(dest) = safe_symbol_join(prefix, &inner) else {
+        let Some(dest) = safe_symbol_join(&prefix, &inner) else {
             continue;
         };
         // Record each top-level sidecar once. The release archives list a
@@ -609,7 +608,7 @@ fn extract_tar<R: io::Read>(reader: R, prefix: &Path) -> Result<Vec<PathBuf>, Sy
         }
         if let Some(parent) = dest.parent() {
             fs::create_dir_all(parent).map_err(|e| SymbolsError::Io {
-                path: parent.to_path_buf(),
+                path: NormalizedPath::new(parent),
                 source: e,
             })?;
         }
@@ -629,14 +628,14 @@ fn extract_tar<R: io::Read>(reader: R, prefix: &Path) -> Result<Vec<PathBuf>, Sy
 /// result is always inside `base`. Returns `None` rather than an error because
 /// symbol installation already skips entries it does not recognize — a hostile
 /// entry is dropped on the same path as an uninteresting one.
-fn safe_symbol_join(base: &Path, entry: &Path) -> Option<PathBuf> {
+fn safe_symbol_join(base: &Path, entry: &Path) -> Option<NormalizedPath> {
     if entry.is_absolute() {
         return None;
     }
-    let mut clean = PathBuf::new();
+    let mut parts = Vec::new();
     for component in entry.components() {
         match component {
-            std::path::Component::Normal(part) => clean.push(part),
+            std::path::Component::Normal(_) => parts.push(component),
             std::path::Component::CurDir => {}
             // ParentDir, RootDir, Prefix — all escape or re-root.
             std::path::Component::Prefix(_)
@@ -644,10 +643,10 @@ fn safe_symbol_join(base: &Path, entry: &Path) -> Option<PathBuf> {
             | std::path::Component::ParentDir => return None,
         }
     }
-    if clean.as_os_str().is_empty() {
+    if parts.is_empty() {
         return None;
     }
-    Some(base.join(clean))
+    Some(NormalizedPath::new(base).join(NormalizedPath::from_components(parts)))
 }
 
 fn is_debug_sidecar(leaf: &Path) -> bool {

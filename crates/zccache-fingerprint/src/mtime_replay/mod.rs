@@ -33,7 +33,7 @@
 
 use std::path::Path;
 
-use kernal_api::platform::fs::{DirectoryWalk, DirectoryWalkParallelism, FileTime};
+use kernal_api::platform::fs::{DirectoryWalkParallelism, FileTime};
 use rayon::prelude::*;
 use zccache_core::NormalizedPath;
 
@@ -124,23 +124,21 @@ impl ReplayReport {
 /// canonicalized `workspace`; entries that don't exist on disk are silently
 /// dropped (nothing to exclude).
 pub fn snapshot(workspace: &Path, excludes: &[&Path]) -> Result<MtimeManifest> {
-    let root = workspace
-        .canonicalize()
-        .map_err(|e| FingerprintError::Scan {
-            path: NormalizedPath::new(workspace),
-            message: format!("cannot canonicalize root: {e}"),
-        })?;
+    let root = NormalizedPath::canonicalize(workspace).map_err(|e| FingerprintError::Scan {
+        path: NormalizedPath::new(workspace),
+        message: format!("cannot canonicalize root: {e}"),
+    })?;
 
     let resolved_excludes: Vec<NormalizedPath> = excludes
         .iter()
         .copied()
         .filter_map(|exclude| {
             let candidate = if exclude.is_absolute() {
-                exclude.to_path_buf()
+                NormalizedPath::new(exclude)
             } else {
                 root.join(exclude)
             };
-            candidate.canonicalize().ok().map(NormalizedPath::new)
+            NormalizedPath::canonicalize(&candidate).ok()
         })
         .collect();
 
@@ -168,7 +166,7 @@ fn walk_candidates(
     // The facade offers each candidate directory (never the root itself) to
     // the prune predicate before reading it, which is the old `depth > 0`
     // rule for `.git` / `node_modules`.
-    let walker = DirectoryWalk::new(root.to_path_buf())
+    let walker = NormalizedPath::directory_walk(root)
         .follow_symbolic_links(false)
         .include_hidden_entries(true)
         // soldr#2760: a walk on the shared pool can be aborted by its busy
@@ -334,7 +332,7 @@ fn replay_one_with(
     if !is_safe_relative_path(&entry.path) {
         return ReplayOutcome::Missing;
     }
-    let target = workspace.join(&entry.path);
+    let target = NormalizedPath::new(workspace).join(&entry.path);
 
     let meta = match std::fs::symlink_metadata(&target) {
         Ok(meta) => meta,

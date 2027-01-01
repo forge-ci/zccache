@@ -104,7 +104,7 @@ where
             let absolute = if source.is_absolute() {
                 source.clone()
             } else {
-                cwd.join(source).into()
+                NormalizedPath::new(cwd).join(source)
             };
             let (is_hit, hash) = match crate::hash::hash_file(&absolute) {
                 Ok(content_hash) => {
@@ -174,7 +174,7 @@ where
 /// deletion after rustfmt returns (zccache#555).
 fn release_cwd_for_command(command: &mut std::process::Command, child_cwd: &Path) {
     command.current_dir(child_cwd);
-    let _ = std::env::set_current_dir(std::env::temp_dir());
+    let _ = std::env::set_current_dir(NormalizedPath::from_call(std::env::temp_dir));
 }
 
 fn exit_code_from_i32(code: i32) -> ExitCode {

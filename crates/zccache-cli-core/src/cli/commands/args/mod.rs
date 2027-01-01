@@ -6,8 +6,8 @@
 //! `cli::commands::args::<Name>` is unchanged for callers outside this
 //! module.
 
+use crate::core::NormalizedPath;
 use clap::{Parser, Subcommand};
-use std::path::PathBuf;
 
 mod subcommands;
 
@@ -382,7 +382,7 @@ pub(crate) enum Commands {
     SnapshotBytes {
         /// Directory to walk.
         #[arg(long)]
-        target: PathBuf,
+        target: NormalizedPath,
         /// Skip `incremental/` directories during the walk.
         #[arg(long)]
         prune_incremental: bool,
@@ -400,17 +400,17 @@ pub(crate) enum Commands {
     SnapshotFpRecord {
         /// Cargo target directory (default: ./target).
         #[arg(long, default_value = "target")]
-        target_dir: PathBuf,
+        target_dir: NormalizedPath,
         /// Workspace root (paths in the manifest are stored relative to this).
         /// Defaults to the current working directory.
         #[arg(long)]
-        workspace_root: Option<PathBuf>,
+        workspace_root: Option<NormalizedPath>,
         /// Build profile under target/ to walk (default: debug).
         #[arg(long, default_value = "debug")]
         profile: String,
         /// Manifest output path (default: `<target>/.zccache-fp-manifest.json`).
         #[arg(long)]
-        manifest_path: Option<PathBuf>,
+        manifest_path: Option<NormalizedPath>,
     },
     /// Post-restore: read the manifest and bump only the dep-info mtimes of
     /// crates whose every tracked source still matches its recorded hash.
@@ -419,13 +419,13 @@ pub(crate) enum Commands {
     #[command(name = "snapshot-fp-validate")]
     SnapshotFpValidate {
         #[arg(long, default_value = "target")]
-        target_dir: PathBuf,
+        target_dir: NormalizedPath,
         #[arg(long)]
-        workspace_root: Option<PathBuf>,
+        workspace_root: Option<NormalizedPath>,
         #[arg(long, default_value = "debug")]
         profile: String,
         #[arg(long)]
-        manifest_path: Option<PathBuf>,
+        manifest_path: Option<NormalizedPath>,
         /// How far in the future (seconds) to stamp clean crates' dep-info
         /// files. Default 60 matches the existing post-restore touch step
         /// in `action.yml` so output and fingerprint mtimes line up.
@@ -439,14 +439,14 @@ pub(crate) enum Commands {
     Snapshot {
         /// Workspace root to walk.
         #[arg(long)]
-        workspace: PathBuf,
+        workspace: NormalizedPath,
         /// Manifest output path (JSON).
         #[arg(long)]
-        out: PathBuf,
+        out: NormalizedPath,
         /// Build-output directory to exclude (repeatable). Matched by resolved
         /// path, not by name; relative paths resolve against --workspace.
         #[arg(long = "exclude", value_name = "PATH")]
-        exclude: Vec<PathBuf>,
+        exclude: Vec<NormalizedPath>,
     },
     /// Restore recorded mtimes only onto files whose size and BLAKE3 still
     /// match the manifest (#1595). Changed, missing or unverifiable files keep
@@ -455,10 +455,10 @@ pub(crate) enum Commands {
     Replay {
         /// Workspace root the manifest's relative paths resolve against.
         #[arg(long)]
-        workspace: PathBuf,
+        workspace: NormalizedPath,
         /// Manifest input path (JSON), written by `zccache snapshot`.
         #[arg(long)]
-        manifest: PathBuf,
+        manifest: NormalizedPath,
         /// Emit the counts as a JSON object on stdout.
         #[arg(long)]
         json: bool,
@@ -659,7 +659,7 @@ pub(crate) enum Commands {
     ReleaseHandles {
         /// Path under which all daemon-held session handles should be released.
         #[arg(long)]
-        path: PathBuf,
+        path: NormalizedPath,
         /// Emit a JSON summary instead of the plain text summary.
         #[arg(long)]
         json: bool,

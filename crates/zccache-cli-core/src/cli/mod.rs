@@ -2,6 +2,8 @@
 
 use std::path::Path;
 
+use crate::core::NormalizedPath;
+
 pub mod client;
 pub mod commands;
 pub mod defender;
@@ -155,8 +157,8 @@ pub struct InoConvertResult {
 #[derive(Debug, Clone)]
 pub struct DownloadParams {
     pub source: DownloadSource,
-    pub archive_path: Option<std::path::PathBuf>,
-    pub unarchive_path: Option<std::path::PathBuf>,
+    pub archive_path: Option<NormalizedPath>,
+    pub unarchive_path: Option<NormalizedPath>,
     pub expected_sha256: Option<String>,
     pub archive_format: ArchiveFormat,
     pub max_connections: Option<usize>,
@@ -292,13 +294,12 @@ pub fn resolve_endpoint(explicit: Option<&str>) -> String {
 pub fn infer_download_archive_path(
     source: &DownloadSource,
     archive_format: ArchiveFormat,
-) -> std::path::PathBuf {
+) -> NormalizedPath {
     let file_name = infer_download_file_name(source, archive_format);
     crate::core::config::daemon_state_dir()
         .join("downloads")
         .join("artifacts")
         .join(file_name)
-        .into_path_buf()
 }
 
 #[must_use]
@@ -307,7 +308,7 @@ pub fn build_download_request(params: DownloadParams) -> FetchRequest {
         .archive_path
         .unwrap_or_else(|| infer_download_archive_path(&params.source, params.archive_format));
     let mut request = FetchRequest::new(params.source, archive_path);
-    request.destination_path_expanded = params.unarchive_path.map(Into::into);
+    request.destination_path_expanded = params.unarchive_path;
     request.expected_sha256 = params.expected_sha256;
     request.archive_format = params.archive_format;
     request.wait_mode = params.wait_mode;

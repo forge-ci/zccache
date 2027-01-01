@@ -228,11 +228,7 @@ pub fn parse_cc1_system_include_output(output: &str) -> Vec<NormalizedPath> {
                 if let Some(path) = path.filter(|path| !path.is_empty()) {
                     let resolved = sysroot.map_or_else(
                         || NormalizedPath::new(path),
-                        |root| {
-                            NormalizedPath::new(
-                                Path::new(root).join(path.trim_start_matches(['/', '\\'])),
-                            )
-                        },
+                        |root| NormalizedPath::new(root).join(path.trim_start_matches(['/', '\\'])),
                     );
                     with_sysroot.push(resolved);
                 }
@@ -568,7 +564,8 @@ impl SystemIncludeCache {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| "system_includes.bin".into());
-        let tmp = path.with_file_name(format!(".{name}.tmp-{}", std::process::id()));
+        let tmp =
+            NormalizedPath::new(path).with_file_name(format!(".{name}.tmp-{}", std::process::id()));
 
         let result = write_atomic(&tmp, path, &bytes);
         if result.is_err() {

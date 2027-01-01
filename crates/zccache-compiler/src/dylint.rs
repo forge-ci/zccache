@@ -110,7 +110,7 @@ where
         let path = if library.as_path().is_absolute() {
             library
         } else {
-            NormalizedPath::from(cwd.join(library.as_path()))
+            NormalizedPath::new(cwd).join(library.as_path())
         };
         let library_name = path.as_path().file_name().ok_or_else(|| {
             format!(
@@ -150,7 +150,7 @@ fn resolve_input_path(input: &str, cwd: &Path) -> NormalizedPath {
     if path.is_absolute() {
         NormalizedPath::from(path)
     } else {
-        NormalizedPath::from(cwd.join(path))
+        NormalizedPath::new(cwd).join(path)
     }
 }
 

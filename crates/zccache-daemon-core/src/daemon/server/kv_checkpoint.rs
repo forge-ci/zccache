@@ -26,7 +26,7 @@ const SINGLETON_SNAPSHOT_KEY: &[u8] = b"snapshot";
 /// Logs a warning and returns `None` only if the directory cannot be created or
 /// opened (e.g. a read-only test fixture).
 pub(super) fn open_daemon_kv(cache_dir: &Path) -> Option<Arc<FjallMetadataStore>> {
-    let kv_dir = cache_dir.join("kv");
+    let kv_dir = crate::core::NormalizedPath::new(cache_dir).join("kv");
     #[cfg(any(test, feature = "test-support"))]
     let open_result = FjallMetadataStore::open(
         &kv_dir,

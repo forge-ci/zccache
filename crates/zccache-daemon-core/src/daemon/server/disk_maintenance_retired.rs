@@ -21,7 +21,7 @@ pub(super) fn versioned_top_level(cache_dir: &Path) -> Option<(NormalizedPath, S
     if !is_versioned_root {
         return None;
     }
-    let top_level = NormalizedPath::from(cache_dir.parent()?.to_path_buf());
+    let top_level = NormalizedPath::new(cache_dir.parent()?);
     Some((top_level, current))
 }
 
@@ -46,7 +46,7 @@ pub(super) fn retired_store_bytes(top_level: &Path, current: &str) -> u64 {
         if !retired_store && !crate::core::config::is_reclaim_leftover_name(&name) {
             continue;
         }
-        let tree = entry.path();
+        let tree = NormalizedPath::from_dir_entry(&entry);
         // What the sweep keeps must not push live entries out meanwhile.
         let kept = crate::core::config::retained_cache_dirs(
             &tree,
@@ -72,7 +72,7 @@ fn unshared_tree_bytes(root: &Path, kept: &[crate::core::NormalizedPath]) -> u64
     };
     let mut total = 0_u64;
     for entry in entries.flatten() {
-        let path = entry.path();
+        let path = NormalizedPath::from_dir_entry(&entry);
         let Ok(metadata) = std::fs::symlink_metadata(&path) else {
             continue;
         };

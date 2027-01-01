@@ -450,17 +450,14 @@ pub(super) fn start_watcher_tasks(
                             // codebase uses plain paths. Strip the prefix
                             // so journal/metadata lookups match.
                             let (changed, removed) = {
-                                let strip =
-                                    |paths: Vec<NormalizedPath>| -> Vec<NormalizedPath> {
-                                        paths
-                                            .into_iter()
-                                            .map(|p| {
-                                                NormalizedPath::new(
-                                            crate::platform::fs::path::strip_verbatim_prefix(&p),
-                                        )
-                                            })
-                                            .collect()
-                                    };
+                                let strip = |paths: Vec<NormalizedPath>| -> Vec<NormalizedPath> {
+                                    paths
+                                        .into_iter()
+                                        .map(|p| {
+                                            crate::platform::fs::path::strip_verbatim_prefix(&p)
+                                        })
+                                        .collect()
+                                };
                                 (strip(changed), strip(removed))
                             };
                             #[cfg(debug_assertions)]

@@ -34,7 +34,7 @@ pub(super) fn daemon_source() -> Result<NormalizedPath, String> {
     select_source(
         &host,
         HOST_SCRIPT_DIRS.get().map_or(&[], Vec::as_slice),
-        || crate::platform::executable::find_on_path(&name).map(Into::into),
+        || NormalizedPath::find_on_path(&name),
         &name,
         probe_version,
     )
@@ -55,7 +55,7 @@ fn select_source(
         .iter()
         .map(|dir| dir.as_path())
         .chain(host.parent())
-        .map(|dir| NormalizedPath::from(dir.join(name)))
+        .map(|dir| NormalizedPath::new(dir).join(name))
         .filter(|candidate| candidate.is_file());
     for candidate in installed.chain(std::iter::once_with(find_on_path).flatten()) {
         // The copy goes into this version's directory, so another version

@@ -62,7 +62,7 @@ pub(super) fn write_temp_response_file(
 ) -> std::io::Result<TempResponseFile> {
     let id = super::RSP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let path =
-        NormalizedPath::new(tmp_dir.join(format!("zccache_{}_{}.rsp", std::process::id(), id)));
+        NormalizedPath::new(tmp_dir).join(format!("zccache_{}_{}.rsp", std::process::id(), id));
     let file = TempResponseFile { path };
     std::fs::write(&file.path, content)?;
     Ok(file)

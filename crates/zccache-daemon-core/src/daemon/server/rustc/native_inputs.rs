@@ -230,7 +230,6 @@ fn add_link_arg_files(
                 continue;
             }
             require_self_contained_native(&path)?;
-            let path = NormalizedPath::new(path);
             if inputs.iter().any(|input| input.path == path) {
                 continue;
             }
@@ -357,9 +356,8 @@ fn add_transitive_archives(
         for entry in
             std::fs::read_dir(directory).map_err(|_| "unreadable native search directory")?
         {
-            let path = entry
-                .map_err(|_| "unreadable native directory entry")?
-                .path();
+            let entry = entry.map_err(|_| "unreadable native directory entry")?;
+            let path = NormalizedPath::from_dir_entry(&entry);
             if !path
                 .metadata()
                 .map_err(|_| "unreadable native archive")?
@@ -392,7 +390,7 @@ fn add_transitive_archives(
                     }
                 }
             }
-            paths.push(NormalizedPath::new(path));
+            paths.push(path);
         }
         if paths.len() > MAX_NATIVE_SEARCH_INPUTS {
             return Err("native search directory holds too many link inputs");
@@ -444,7 +442,7 @@ pub(super) async fn add_inputs_async(
         return true;
     }
     let raw = raw.to_vec();
-    let cwd = cwd.to_path_buf();
+    let cwd = NormalizedPath::new(cwd);
     match kernal_api::async_engine::launch_blocking(move || {
         let parsed = crate::depgraph::parse_rustc_args(&raw, &cwd);
         inputs(&parsed, &raw, &cwd)

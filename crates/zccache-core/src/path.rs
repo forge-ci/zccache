@@ -2,11 +2,14 @@
 //!
 //! Handles path normalization, case sensitivity, and platform differences.
 
+use std::borrow::Cow;
 use std::cmp::Ordering;
-use std::ffi::OsStr;
+use std::convert::Infallible;
+use std::ffi::{OsStr, OsString};
 use std::hash::{Hash, Hasher};
 use std::ops::Deref;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
+use std::str::FromStr;
 use std::sync::Arc;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -110,6 +113,20 @@ impl Ord for NormalizedPath {
     }
 }
 
+impl Default for NormalizedPath {
+    fn default() -> Self {
+        Self::new("")
+    }
+}
+
+impl FromStr for NormalizedPath {
+    type Err = Infallible;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Ok(Self::new(s))
+    }
+}
+
 impl NormalizedPath {
     /// Create a new normalized path.
     ///
@@ -120,10 +137,129 @@ impl NormalizedPath {
     /// Windows/macOS for case-folded comparison; the Hash/Ord/Eq impls
     /// ignored it and re-ran `normalize_for_key` unconditionally.
     pub fn new(path: impl AsRef<Path>) -> Self {
-        let path = normalize(path.as_ref());
+        let path = normalize_raw(path.as_ref());
         let key: Arc<str> = Arc::from(normalize_for_key(&path));
         let path: Arc<Path> = Arc::from(path);
         Self { path, key }
+    }
+
+    /// Construct a normalized path from path components without exposing a raw
+    /// `PathBuf` to callers.
+    #[must_use]
+    pub fn from_components<'a>(components: impl IntoIterator<Item = Component<'a>>) -> Self {
+        let mut buf = PathBuf::new();
+        for component in components {
+            buf.push(component.as_os_str());
+        }
+        Self::new(buf)
+    }
+
+    /// Returns the current working directory as a [`NormalizedPath`].
+    pub fn current_dir() -> std::io::Result<Self> {
+        std::env::current_dir().map(Self::new)
+    }
+
+    /// Returns the path of the current running executable as a [`NormalizedPath`].
+    pub fn current_exe() -> std::io::Result<Self> {
+        std::env::current_exe().map(Self::new)
+    }
+
+    /// Returns the current executable image path from `kernal-api` as a [`NormalizedPath`].
+    pub fn current_image() -> std::io::Result<Self> {
+        kernal_api::platform::executable::current_image().map(Self::new)
+    }
+
+    /// Canonicalizes `path` on the filesystem and returns a [`NormalizedPath`].
+    pub fn canonicalize(path: impl AsRef<Path>) -> std::io::Result<Self> {
+        std::fs::canonicalize(path).map(Self::new)
+    }
+
+    /// Reads the target of a symbolic link and returns it as a [`NormalizedPath`].
+    pub fn read_link(path: impl AsRef<Path>) -> std::io::Result<Self> {
+        std::fs::read_link(path).map(Self::new)
+    }
+
+    /// Converts a [`std::fs::DirEntry`] path into a [`NormalizedPath`].
+    #[must_use]
+    pub fn from_dir_entry(entry: &std::fs::DirEntry) -> Self {
+        Self::new(entry.path())
+    }
+
+    /// Converts a `kernal_api` native call path into a [`NormalizedPath`].
+    pub fn native_call_path(path: impl AsRef<Path>) -> std::io::Result<Self> {
+        kernal_api::platform::fs::native_call_path(path.as_ref()).map(Self::new)
+    }
+
+    /// Starts a `kernal_api` directory walk rooted at `root`.
+    #[must_use]
+    pub fn directory_walk(root: impl AsRef<Path>) -> kernal_api::platform::fs::DirectoryWalk {
+        kernal_api::platform::fs::DirectoryWalk::new(root.as_ref().to_path_buf())
+    }
+
+    /// Splits a `PATH`-style list into normalized directories.
+    #[must_use]
+    pub fn split_search_path(list: &OsStr) -> Vec<Self> {
+        std::env::split_paths(list).map(Self::new).collect()
+    }
+
+    /// Splits a `PATH`-style list, keeping each entry's exact spelling so the
+    /// list can be joined again unchanged.
+    #[must_use]
+    pub fn split_search_path_exact(list: &OsStr) -> Vec<OsString> {
+        std::env::split_paths(list)
+            .map(PathBuf::into_os_string)
+            .collect()
+    }
+
+    /// Finds an executable on `PATH`.
+    #[must_use]
+    pub fn find_on_path(name: &OsStr) -> Option<Self> {
+        kernal_api::platform::executable::find_on_path(name).map(Self::new)
+    }
+
+    /// Calls a foreign function that returns raw paths and normalizes the
+    /// result, so the raw value never leaves this module. Pass the function
+    /// itself, not a closure around it.
+    pub fn from_call<R: ForeignPaths>(call: impl FnOnce() -> R) -> R::Normalized {
+        call().normalized()
+    }
+
+    /// [`Self::from_call`] for a function or method of one argument.
+    pub fn from_call1<A, R: ForeignPaths>(a: A, call: impl FnOnce(A) -> R) -> R::Normalized {
+        call(a).normalized()
+    }
+
+    /// [`Self::from_call`] for a function or method of two arguments.
+    pub fn from_call2<A, B, R: ForeignPaths>(
+        a: A,
+        b: B,
+        call: impl FnOnce(A, B) -> R,
+    ) -> R::Normalized {
+        call(a, b).normalized()
+    }
+
+    /// Normalizes `path` without changing which file it names.
+    ///
+    /// Lexical normalization turns `link/../file` into `file`, but the
+    /// filesystem resolves `..` from the link's *target*. When `path` has a
+    /// parent component its directory is therefore resolved on disk first. The
+    /// last component is never followed, so a proxy symlink keeps its name.
+    #[must_use]
+    pub fn naming_same_file(path: impl AsRef<Path>) -> Self {
+        let path = path.as_ref();
+        if path.components().any(|part| part == Component::ParentDir) {
+            if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
+                let parent = if parent.as_os_str().is_empty() {
+                    Path::new(".")
+                } else {
+                    parent
+                };
+                if let Ok(parent) = std::fs::canonicalize(parent) {
+                    return Self::new(strip_verbatim_prefix_raw(&parent)).join(name);
+                }
+            }
+        }
+        Self::new(path)
     }
 
     /// Returns the underlying path.
@@ -156,6 +292,45 @@ impl NormalizedPath {
         Self::new(self.path.join(path))
     }
 
+    /// Return a new [`NormalizedPath`] with the file extension replaced.
+    ///
+    /// Inherent so callers never fall through `Deref<Target = Path>` into a
+    /// raw `PathBuf`.
+    #[must_use]
+    pub fn with_extension(&self, extension: impl AsRef<OsStr>) -> Self {
+        Self::new(self.path.with_extension(extension))
+    }
+
+    /// Return a new [`NormalizedPath`] with an additional extension appended.
+    #[must_use]
+    pub fn with_added_extension(&self, extension: impl AsRef<OsStr>) -> Self {
+        Self::new(self.path.with_added_extension(extension))
+    }
+
+    /// Return a new [`NormalizedPath`] with the final file name replaced.
+    ///
+    /// Inherent so callers never fall through `Deref<Target = Path>` into a
+    /// raw `PathBuf`.
+    #[must_use]
+    pub fn with_file_name(&self, file_name: impl AsRef<OsStr>) -> Self {
+        Self::new(self.path.with_file_name(file_name))
+    }
+
+    /// Return a new [`NormalizedPath`] with `suffix` appended directly to the
+    /// underlying OS string (e.g. `foo.log` -> `foo.log.1`).
+    #[must_use]
+    pub fn with_appended_os_str(&self, suffix: impl AsRef<OsStr>) -> Self {
+        let mut os = self.path.as_os_str().to_os_string();
+        os.push(suffix);
+        Self::new(os)
+    }
+
+    /// Return the parent directory as an owned [`NormalizedPath`], if any.
+    #[must_use]
+    pub fn parent_normalized(&self) -> Option<Self> {
+        self.path.parent().map(Self::new)
+    }
+
     /// Return whether this path is contained beneath `base`, using the same
     /// platform-aware representation as equality and hashing.
     ///
@@ -183,6 +358,80 @@ impl NormalizedPath {
     ) -> Result<&Path, std::path::StripPrefixError> {
         let base = Self::new(base);
         Path::new(self.key.as_ref()).strip_prefix(Path::new(base.key.as_ref()))
+    }
+}
+
+/// Results of foreign calls that carry raw paths; see
+/// [`NormalizedPath::from_call`].
+pub trait ForeignPaths {
+    /// The same result with every path normalized.
+    type Normalized;
+
+    /// Normalizes every path in the result.
+    fn normalized(self) -> Self::Normalized;
+}
+
+impl ForeignPaths for PathBuf {
+    type Normalized = NormalizedPath;
+
+    fn normalized(self) -> NormalizedPath {
+        NormalizedPath::new(self)
+    }
+}
+
+impl ForeignPaths for Option<PathBuf> {
+    type Normalized = Option<NormalizedPath>;
+
+    fn normalized(self) -> Self::Normalized {
+        self.map(NormalizedPath::new)
+    }
+}
+
+impl<E> ForeignPaths for Result<PathBuf, E> {
+    type Normalized = Result<NormalizedPath, E>;
+
+    fn normalized(self) -> Self::Normalized {
+        self.map(NormalizedPath::new)
+    }
+}
+
+impl ForeignPaths for &[PathBuf] {
+    type Normalized = Vec<NormalizedPath>;
+
+    fn normalized(self) -> Self::Normalized {
+        self.iter().map(NormalizedPath::new).collect()
+    }
+}
+
+/// Runs `read` on `path` resolved against `base`, spelled exactly as given.
+///
+/// [`NormalizedPath::join`] collapses `..` lexically, which names a different
+/// file when the component before it is a symlink, and respells separators on
+/// Windows. Use this wherever the compiler or the filesystem interprets the
+/// original spelling.
+pub fn with_exact_join<R>(
+    base: impl AsRef<Path>,
+    path: impl AsRef<Path>,
+    read: impl FnOnce(&Path) -> R,
+) -> R {
+    read(&base.as_ref().join(path))
+}
+
+/// The recorded and observed executables of a daemon identity mismatch, in
+/// their exact spelling.
+#[must_use]
+pub fn executable_path_mismatch(
+    error: &kernal_api::daemon_identity::DaemonVerifyError,
+) -> Option<(&Path, &Path)> {
+    if let kernal_api::daemon_identity::DaemonVerifyError::ExecutablePathMismatch {
+        expected,
+        actual,
+        ..
+    } = error
+    {
+        Some((expected, actual))
+    } else {
+        None
     }
 }
 
@@ -242,6 +491,36 @@ impl From<&String> for NormalizedPath {
     }
 }
 
+impl From<OsString> for NormalizedPath {
+    fn from(path: OsString) -> Self {
+        Self::new(path)
+    }
+}
+
+impl From<&OsStr> for NormalizedPath {
+    fn from(path: &OsStr) -> Self {
+        Self::new(path)
+    }
+}
+
+impl From<Cow<'_, Path>> for NormalizedPath {
+    fn from(path: Cow<'_, Path>) -> Self {
+        Self::new(path.as_ref())
+    }
+}
+
+impl From<Box<Path>> for NormalizedPath {
+    fn from(path: Box<Path>) -> Self {
+        Self::new(path.as_ref())
+    }
+}
+
+impl From<Arc<Path>> for NormalizedPath {
+    fn from(path: Arc<Path>) -> Self {
+        Self::new(path.as_ref())
+    }
+}
+
 impl Serialize for NormalizedPath {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
@@ -266,9 +545,11 @@ impl<'de> Deserialize<'de> for NormalizedPath {
 /// This is intentionally not `canonicalize()` --- we avoid filesystem
 /// access and symlink resolution for performance and determinism.
 #[must_use]
-pub fn normalize(path: &Path) -> PathBuf {
-    use std::path::Component;
+pub fn normalize(path: &Path) -> NormalizedPath {
+    NormalizedPath::new(path)
+}
 
+fn normalize_raw(path: &Path) -> PathBuf {
     let mut components = Vec::new();
     for component in path.components() {
         match component {
@@ -295,7 +576,7 @@ pub fn normalize(path: &Path) -> PathBuf {
 /// separators, and folds case on case-insensitive platforms.
 #[must_use]
 pub fn normalize_for_key(path: &Path) -> String {
-    let normalized = normalize(path);
+    let normalized = normalize_raw(path);
     if crate::host::is_linux() {
         // Issue #550: zero-copy `OsString::into_string()` when the path is
         // valid UTF-8 (always true for the C/C++ headers in the hot
@@ -308,7 +589,7 @@ pub fn normalize_for_key(path: &Path) -> String {
             .into_string()
             .unwrap_or_else(|os| os.to_string_lossy().into_owned())
     } else {
-        let stripped = strip_verbatim_prefix(&normalized);
+        let stripped = strip_verbatim_prefix_raw(&normalized);
         case_fold(&stripped).to_string_lossy().into_owned()
     }
 }
@@ -360,7 +641,12 @@ pub fn normalize_msys_path(path: &str) -> String {
 }
 
 /// Preserve zccache's Windows verbatim-prefix cache-key convention.
-pub fn strip_verbatim_prefix(path: &Path) -> PathBuf {
+#[must_use]
+pub fn strip_verbatim_prefix(path: &Path) -> NormalizedPath {
+    NormalizedPath::new(strip_verbatim_prefix_raw(path))
+}
+
+fn strip_verbatim_prefix_raw(path: &Path) -> PathBuf {
     if !crate::host::is_windows() {
         return path.to_path_buf();
     }
@@ -380,9 +666,9 @@ pub fn strip_verbatim_prefix(path: &Path) -> PathBuf {
 /// Resolve a compiler path whose leading native root separator was omitted.
 /// Windows drive-relative paths are deliberately ambiguous and return `None`.
 #[must_use]
-pub fn system_root_candidate(path: &Path) -> Option<PathBuf> {
+pub fn system_root_candidate(path: &Path) -> Option<NormalizedPath> {
     match kernal_api::platform::host::process_target().os {
-        "linux" | "macos" => Some(Path::new("/").join(path)),
+        "linux" | "macos" => Some(NormalizedPath::new("/").join(path)),
         _ => None,
     }
 }
@@ -648,9 +934,34 @@ mod tests {
         match kernal_api::platform::host::process_target().os {
             "linux" | "macos" => assert_eq!(
                 system_root_candidate(path),
-                Some(PathBuf::from("/").join(path))
+                Some(NormalizedPath::new("/").join(path))
             ),
             _ => assert_eq!(system_root_candidate(path), None),
         }
+    }
+
+    #[test]
+    fn normalized_path_ergonomics_return_normalized_path() {
+        let p: NormalizedPath = "/tmp/a/./foo.c".parse().expect("infallible FromStr");
+        assert_eq!(p, Path::new("/tmp/a/foo.c"));
+        assert_eq!(p.with_extension("o"), Path::new("/tmp/a/foo.o"));
+        assert_eq!(p.with_added_extension("d"), Path::new("/tmp/a/foo.c.d"));
+        assert_eq!(p.with_file_name("bar.c"), Path::new("/tmp/a/bar.c"));
+        assert_eq!(p.with_appended_os_str(".1"), Path::new("/tmp/a/foo.c.1"));
+        assert_eq!(p.parent_normalized(), Some(NormalizedPath::new("/tmp/a")));
+        assert_eq!(
+            NormalizedPath::from(OsString::from("/tmp/os")),
+            Path::new("/tmp/os")
+        );
+        assert_eq!(
+            NormalizedPath::from(OsStr::new("/tmp/os_ref")),
+            Path::new("/tmp/os_ref")
+        );
+        assert_eq!(
+            NormalizedPath::from(Cow::Borrowed(Path::new("/tmp/cow"))),
+            Path::new("/tmp/cow")
+        );
+        assert!(NormalizedPath::current_dir().is_ok());
+        assert!(NormalizedPath::current_exe().is_ok());
     }
 }

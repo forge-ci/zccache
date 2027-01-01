@@ -324,7 +324,7 @@ async fn download_via(
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
     let staging = StagingDir::create(destination_dir)?;
-    let temp_path = staging.path().join("payload");
+    let temp_path = NormalizedPath::new(staging.path()).join("payload");
 
     progress(0, total, DownloadPhase::Downloading);
 
@@ -508,7 +508,8 @@ async fn download_segmented(request: SegmentedDownload<'_>) -> Result<u64, Downl
     for (index, (start, end)) in segments.iter().copied().enumerate() {
         let client = client.clone();
         let url = url.to_string();
-        let segment_path = segments_dir.path().join(format!("segment-{index:03}.part"));
+        let segment_path =
+            NormalizedPath::new(segments_dir.path()).join(format!("segment-{index:03}.part"));
         let validator = validator.clone();
         let progress = Arc::clone(&progress);
         let progress_total = Arc::clone(&progress_total);
@@ -630,12 +631,18 @@ pub fn stable_download_id(path: &Path) -> String {
 }
 
 pub fn canonical_destination(path: &Path) -> Result<NormalizedPath, std::io::Error> {
-    let absolute = if path.is_absolute() {
-        path.to_path_buf()
+    let base = if path.is_absolute() {
+        NormalizedPath::default()
     } else {
-        std::env::current_dir()?.join(path)
+        NormalizedPath::current_dir()?
     };
-    let filename = absolute.file_name().map(ToOwned::to_owned).ok_or_else(|| {
+    let (absolute, filename) = zccache_core::path::with_exact_join(base, path, |path| {
+        (
+            NormalizedPath::naming_same_file(path),
+            path.file_name().map(ToOwned::to_owned),
+        )
+    });
+    let filename = filename.ok_or_else(|| {
         std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
             "destination must include a file name",
@@ -643,8 +650,8 @@ pub fn canonical_destination(path: &Path) -> Result<NormalizedPath, std::io::Err
     })?;
     let parent = absolute.parent().unwrap_or_else(|| Path::new("."));
     std::fs::create_dir_all(parent)?;
-    let canonical_parent = std::fs::canonicalize(parent)?;
-    Ok(NormalizedPath::new(canonical_parent.join(filename)))
+    let canonical_parent = NormalizedPath::canonicalize(parent)?;
+    Ok(canonical_parent.join(filename))
 }
 
 pub fn percentage(downloaded: u64, total: Option<u64>) -> Option<f32> {

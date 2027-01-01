@@ -10,6 +10,7 @@
 
 use std::path::Path;
 
+use zccache_core::NormalizedPath;
 use zccache_gha::{GhaCache, GhaError};
 
 use super::bundle_lock::{lock_bundle_for_read, lock_bundle_for_write};
@@ -101,7 +102,7 @@ pub async fn restore_rust_plan_gha(
         .map_err(gha_error)?
     else {
         let plan = plan.clone();
-        let cache_dir = cache_dir.to_path_buf();
+        let cache_dir = NormalizedPath::new(cache_dir);
         let mut summary = run_rust_plan_backend_blocking(move || {
             restore_rust_plan_local(&plan, &cache_dir).map_err(|err| err.to_string())
         })
@@ -112,7 +113,7 @@ pub async fn restore_rust_plan_gha(
     };
 
     let plan = plan.clone();
-    let cache_dir = cache_dir.to_path_buf();
+    let cache_dir = NormalizedPath::new(cache_dir);
     run_rust_plan_backend_blocking(move || {
         let bundle_dir = rust_plan_bundle_dir(&cache_dir, &cache_key);
         let writing = lock_bundle_for_write(&bundle_dir).map_err(|err| err.to_string())?;
@@ -143,7 +144,7 @@ pub async fn save_rust_plan_gha(
     cache_dir: &Path,
 ) -> Result<RustPlanSummary, RustPlanGhaError> {
     let plan = plan.clone();
-    let cache_dir = cache_dir.to_path_buf();
+    let cache_dir = NormalizedPath::new(cache_dir);
     let (summary, data) = run_rust_plan_backend_blocking(move || {
         let summary = save_rust_plan_local(&plan, &cache_dir).map_err(|err| err.to_string())?;
         let cache_key = summary.cache_key.clone();

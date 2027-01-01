@@ -36,19 +36,20 @@ fn project_root() -> NormalizedPath {
         clippy::expect_used,
         reason = "ci helper bootstrap: cannot perform any CI operation without a working directory; no useful recovery path"
     )]
-    let current = env::current_dir().expect("cannot determine working directory");
-    let mut dir = current.as_path();
+    let current = NormalizedPath::current_dir().expect("cannot determine working directory");
+    let mut dir = current.clone();
     loop {
-        if dir.join("Cargo.toml").exists() {
-            if let Ok(content) = fs::read_to_string(dir.join("Cargo.toml")) {
+        let cargo_toml = dir.join("Cargo.toml");
+        if cargo_toml.exists() {
+            if let Ok(content) = fs::read_to_string(&cargo_toml) {
                 if content.contains("[workspace]") {
-                    return dir.into();
+                    return dir;
                 }
             }
         }
-        dir = match dir.parent() {
+        dir = match dir.parent_normalized() {
             Some(p) => p,
-            None => return current.into(),
+            None => return current,
         };
     }
 }
@@ -77,7 +78,7 @@ struct SessionFingerprintFile {
     fingerprint: String,
 }
 
-fn session_fingerprint(root: &Path) -> Option<String> {
+fn session_fingerprint(root: &NormalizedPath) -> Option<String> {
     let path = root.join(".cache").join("session_fingerprint.json");
     let content = fs::read_to_string(path).ok()?;
     let parsed: SessionFingerprintFile = serde_json::from_str(&content).ok()?;
@@ -86,7 +87,7 @@ fn session_fingerprint(root: &Path) -> Option<String> {
 
 /// Returns `Skip` when repo is totally clean, `QuickCheck` when dirty files
 /// exist but haven't changed this session, or `Full` when new changes detected.
-fn check_level(root: &Path) -> CheckLevel {
+fn check_level(root: &NormalizedPath) -> CheckLevel {
     match current_fingerprint(root) {
         None => CheckLevel::Skip, // repo is clean
         Some(current) => match session_fingerprint(root) {
@@ -113,14 +114,13 @@ enum CheckLevel {
 
 /// Prefer the repo-local rustup installation so spawned cargo/rustc calls use
 /// the pinned workspace toolchain. Fall back to the user home for compatibility.
-fn activate_rustup_toolchain(root: &Path) {
+fn activate_rustup_toolchain(root: &NormalizedPath) {
     let project_cargo_home = root.join(".cargo");
     let project_rustup_home = root.join(".rustup");
     EnvKey::CargoHome.set_var(&project_cargo_home);
     EnvKey::RustupHome.set_var(&project_rustup_home);
 
-    let mut candidates: Vec<NormalizedPath> =
-        vec![NormalizedPath::new(project_cargo_home.join("bin"))];
+    let mut candidates: Vec<NormalizedPath> = vec![project_cargo_home.join("bin")];
     let host_os = zccache::core::host::TargetTriple::for_host().os;
     if let Some(home) = match host_os {
         zccache::core::host::TargetOs::Windows => EnvKey::Userprofile.var().ok(),
@@ -128,9 +128,7 @@ fn activate_rustup_toolchain(root: &Path) {
         | zccache::core::host::TargetOs::Linux
         | zccache::core::host::TargetOs::Other => EnvKey::Home.var().ok(),
     } {
-        candidates.push(NormalizedPath::new(
-            Path::new(&home).join(".cargo").join("bin"),
-        ));
+        candidates.push(NormalizedPath::new(&home).join(".cargo").join("bin"));
     }
 
     for cargo_bin in candidates {

@@ -849,10 +849,9 @@ fn rustc_compat_materialization_target(
     if requested.extension() == observed.extension() {
         return requested.clone();
     }
-    requested.parent().map_or_else(
-        || requested.clone(),
-        |parent| parent.join(observed_name).into(),
-    )
+    requested
+        .parent_normalized()
+        .map_or_else(|| requested.clone(), |parent| parent.join(observed_name))
 }
 
 fn is_optional_rustc_sidecar_path(path: &std::path::Path) -> bool {

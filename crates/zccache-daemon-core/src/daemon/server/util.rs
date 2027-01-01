@@ -112,7 +112,7 @@ pub(super) fn hash_file(
 }
 
 fn path_for_cache_lookup(path: &Path) -> NormalizedPath {
-    NormalizedPath::new(crate::platform::fs::path::strip_verbatim_prefix(path))
+    crate::platform::fs::path::strip_verbatim_prefix(path)
 }
 
 /// Watcher silence is evidence only for paths whose events are not filtered.

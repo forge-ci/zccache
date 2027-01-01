@@ -227,13 +227,14 @@ fn ensure_libclang_env() -> Result<(), ArduinoError> {
             .get_os()
             .unwrap_or_default();
         let parent_os = parent.as_os_str();
-        let needs_path = !std::env::split_paths(&current_path).any(|entry| entry == parent);
+        let current_entries = NormalizedPath::split_search_path_exact(&current_path);
+        let needs_path = !current_entries
+            .iter()
+            .any(|entry| std::path::Path::new(entry) == parent);
         if needs_path {
-            let joined = std::env::join_paths(
-                std::iter::once(parent_os.to_owned())
-                    .chain(std::env::split_paths(&current_path).map(|p| p.into_os_string())),
-            )
-            .map_err(|_| ArduinoError::MissingLibClang)?;
+            let joined =
+                std::env::join_paths(std::iter::once(parent_os.to_owned()).chain(current_entries))
+                    .map_err(|_| ArduinoError::MissingLibClang)?;
             zccache_core::config::EnvKey::Path.set_var(joined);
         }
     }

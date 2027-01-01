@@ -69,12 +69,12 @@ pub(super) fn resolve_worktree_root(
     if let Some(value) = client_env_value(client_env, WORKTREE_ROOT_ENV) {
         let configured = Path::new(value);
         let root = if configured.is_absolute() {
-            configured.to_path_buf()
+            NormalizedPath::new(configured)
         } else {
-            cwd.join(configured)
+            NormalizedPath::new(cwd).join(configured)
         };
         if root.is_dir() {
-            return Some(root.into());
+            return Some(root);
         }
     }
 
@@ -83,7 +83,7 @@ pub(super) fn resolve_worktree_root(
 
 pub(super) fn find_git_root(cwd: &Path) -> Option<NormalizedPath> {
     for candidate in cwd.ancestors() {
-        let dot_git = candidate.join(".git");
+        let dot_git = NormalizedPath::new(candidate).join(".git");
         if dot_git.is_dir() || dot_git.is_file() {
             return Some(candidate.into());
         }
@@ -185,7 +185,9 @@ pub(super) fn build_script_out_dir_root(
         return Some(out_dir.into());
     }
     let writes_into_out_dir = compiler_supports_ffile_prefix_map(compiler_path)
-        && cc_output_path(args).is_some_and(|output| cwd.join(output).starts_with(out_dir));
+        && cc_output_path(args).is_some_and(|output| {
+            crate::core::path::with_exact_join(cwd, output, |path| path.starts_with(out_dir))
+        });
     let out_dir_outside_root =
         worktree_root.is_none_or(|root| !out_dir.starts_with(root.as_path()));
     (writes_into_out_dir && out_dir_outside_root).then(|| out_dir.into())

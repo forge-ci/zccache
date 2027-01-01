@@ -20,7 +20,8 @@
 //! denied) surface as [`DefenderError`] and are never treated as fatal at
 //! call sites — a perf hint is not worth crashing the daemon.
 
-use std::path::{Path, PathBuf};
+use crate::NormalizedPath;
+use std::path::Path;
 
 /// Suppression env var for the daemon's first-run "not excluded" banner.
 ///
@@ -40,13 +41,14 @@ pub const QUIET_ENV: &str = "ZCCACHE_QUIET";
 /// Pure function — no I/O beyond `Path::exists()`. Stable ordering so the
 /// JSON output of `defender-exclusions check` is reproducible.
 #[must_use]
-pub fn compute_exclusion_paths(cache_root: &Path) -> Vec<PathBuf> {
-    let mut out: Vec<PathBuf> = Vec::with_capacity(2);
-    out.push(cache_root.to_path_buf());
+pub fn compute_exclusion_paths(cache_root: &Path) -> Vec<NormalizedPath> {
+    let root_norm = NormalizedPath::new(cache_root);
+    let mut out: Vec<NormalizedPath> = Vec::with_capacity(2);
+    out.push(root_norm.clone());
 
-    if let Some(parent) = cache_root.parent() {
+    if let Some(parent) = root_norm.parent_normalized() {
         let runtime = parent.join("runtime");
-        if runtime.exists() && runtime != cache_root {
+        if runtime.exists() && runtime != root_norm {
             out.push(runtime);
         }
     }
@@ -184,11 +186,11 @@ impl From<std::io::Error> for DefenderError {
 /// Status of a single path in Defender's exclusion list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExclusionStatus {
-    pub path: PathBuf,
+    pub path: NormalizedPath,
     pub excluded: bool,
 }
 
-pub fn query_excluded(paths: &[PathBuf]) -> Result<Vec<ExclusionStatus>, DefenderError> {
+pub fn query_excluded(paths: &[NormalizedPath]) -> Result<Vec<ExclusionStatus>, DefenderError> {
     let excluded = crate::host::defender_exclusions().map_err(map_native_error)?;
     Ok(paths
         .iter()
@@ -199,14 +201,14 @@ pub fn query_excluded(paths: &[PathBuf]) -> Result<Vec<ExclusionStatus>, Defende
         .collect())
 }
 
-pub fn add_exclusions(paths: &[PathBuf]) -> Result<(), DefenderError> {
+pub fn add_exclusions(paths: &[NormalizedPath]) -> Result<(), DefenderError> {
     for path in paths {
         crate::host::add_defender_exclusion(path).map_err(map_native_error)?;
     }
     Ok(())
 }
 
-pub fn remove_exclusions(paths: &[PathBuf]) -> Result<(), DefenderError> {
+pub fn remove_exclusions(paths: &[NormalizedPath]) -> Result<(), DefenderError> {
     for path in paths {
         crate::host::remove_defender_exclusion(path).map_err(map_native_error)?;
     }
@@ -344,7 +346,7 @@ mod tests {
         if crate::host::is_windows() {
             return;
         }
-        let err = query_excluded(&[PathBuf::from("/tmp/x")]).unwrap_err();
+        let err = query_excluded(&[NormalizedPath::new("/tmp/x")]).unwrap_err();
         assert!(matches!(err, DefenderError::Unsupported));
         assert_eq!(format!("{err}"), "Defender exclusion is Windows-only.");
     }

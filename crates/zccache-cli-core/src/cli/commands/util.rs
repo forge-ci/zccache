@@ -10,12 +10,9 @@ use zccache_core::config::EnvKey;
 pub(crate) fn absolute_path(path: &str) -> NormalizedPath {
     let path = Path::new(path);
     if path.is_absolute() {
-        path.into()
+        NormalizedPath::new(path)
     } else {
-        std::env::current_dir()
-            .unwrap_or_default()
-            .join(path)
-            .into()
+        NormalizedPath::current_dir().unwrap_or_default().join(path)
     }
 }
 

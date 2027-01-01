@@ -78,7 +78,7 @@ impl StagedDirectoryPlan {
         let requested: NormalizedPath = if requested.is_absolute() {
             requested.into()
         } else {
-            cwd.join(requested).into()
+            NormalizedPath::new(cwd).join(requested)
         };
         let Some(filename) = requested.file_name() else {
             return StagedPlanOutcome::Unsupported(StagedPlanReason::OutputMissingFilename);
@@ -139,6 +139,7 @@ impl StagedDirectoryPlan {
 }
 
 fn create_private_directory(parent: &Path) -> std::io::Result<NormalizedPath> {
+    let parent = NormalizedPath::new(parent);
     for _ in 0..1_024 {
         let path = parent.join(format!(
             ".zccache-directory-{}-{}",
@@ -146,7 +147,7 @@ fn create_private_directory(parent: &Path) -> std::io::Result<NormalizedPath> {
             DIRECTORY_COUNTER.fetch_add(1, Ordering::Relaxed)
         ));
         match std::fs::create_dir(&path) {
-            Ok(()) => return Ok(path.into()),
+            Ok(()) => return Ok(path),
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(error) => return Err(error),
         }
@@ -255,6 +256,7 @@ fn copy_dir_recursive(
     destination: &Path,
     entry_count: &mut usize,
 ) -> std::io::Result<u64> {
+    let destination = NormalizedPath::new(destination);
     let mut copied_bytes = 0u64;
     let mut subdirs = Vec::new();
     for child in std::fs::read_dir(source)? {
@@ -266,7 +268,7 @@ fn copy_dir_recursive(
                 "directory output exceeds bundle entry limit",
             ));
         }
-        let src_path = child.path();
+        let src_path = NormalizedPath::from_dir_entry(&child);
         let metadata = std::fs::symlink_metadata(&src_path)?;
         if crate::platform::fs::links::classify(&src_path)?
             != crate::platform::fs::links::LinkKind::Regular
@@ -340,7 +342,7 @@ pub(in crate::daemon::server) fn materialize_directory_payload(
     };
     let parent = requested.parent().unwrap_or_else(|| Path::new("."));
     std::fs::create_dir_all(parent).map_err(DirectoryUnpackFailure::before_unpack)?;
-    let temp = parent.join(format!(
+    let temp = NormalizedPath::new(parent).join(format!(
         ".zccache-directory-{}-{}",
         std::process::id(),
         DIRECTORY_COUNTER.fetch_add(1, Ordering::Relaxed)
@@ -350,7 +352,7 @@ pub(in crate::daemon::server) fn materialize_directory_payload(
         .map(|()| bytes.len() as u64)
         .map_err(|error| DirectoryUnpackFailure {
             error,
-            temp: Some(temp.into()),
+            temp: Some(temp),
         })
 }
 
@@ -394,7 +396,7 @@ fn collect_entries(
 ) -> std::io::Result<()> {
     for child in std::fs::read_dir(directory)? {
         let child = child?;
-        let path = child.path();
+        let path = NormalizedPath::from_dir_entry(&child);
         let metadata = std::fs::symlink_metadata(&path)?;
         // `classify` rejects Windows junctions/mount points too — a bundle
         // must not archive a tree that resolves elsewhere.
@@ -406,7 +408,7 @@ fn collect_entries(
                 format!("directory output contains symlink: {}", path.display()),
             ));
         }
-        let relative = path.strip_prefix(root).map_err(invalid_bundle)?;
+        let relative = path.as_path().strip_prefix(root).map_err(invalid_bundle)?;
         let relative = relative.to_str().ok_or_else(|| {
             std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
@@ -454,10 +456,11 @@ fn unpack_directory(bytes: &[u8], target: &Path) -> std::io::Result<()> {
             "directory bundle exceeds entry limit",
         ));
     }
+    let target_norm = NormalizedPath::new(target);
     std::fs::create_dir(target)?;
     for entry in &bundle.entries {
         let relative = validated_relative_path(&entry.path)?;
-        let path = target.join(relative);
+        let path = target_norm.join(relative);
         match entry.kind {
             EntryKind::Directory => std::fs::create_dir_all(&path)?,
             EntryKind::File => {
@@ -476,7 +479,7 @@ fn unpack_directory(bytes: &[u8], target: &Path) -> std::io::Result<()> {
         .rev()
         .filter(|entry| matches!(entry.kind, EntryKind::Directory))
     {
-        let path = target.join(validated_relative_path(&entry.path)?);
+        let path = target_norm.join(validated_relative_path(&entry.path)?);
         crate::platform::fs::permissions::apply_mode(&path, entry.mode)?;
         set_mtime(&path, entry)?;
     }

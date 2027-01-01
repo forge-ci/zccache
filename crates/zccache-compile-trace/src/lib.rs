@@ -52,10 +52,10 @@
 //! **must never** block, fail, or perturb the compile it's measuring.
 
 use std::io::Write;
-use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 use zccache_core::blocking_sync::Mutex;
+use zccache_core::NormalizedPath;
 
 static TRACE_FILE: OnceLock<Option<Mutex<std::fs::File>>> = OnceLock::new();
 
@@ -65,7 +65,7 @@ pub const ENV_VAR: &str = "ZCCACHE_INNER_TRACE";
 
 fn init() -> Option<Mutex<std::fs::File>> {
     let path = zccache_core::config::EnvKey::ZccacheInnerTrace.get_os()?;
-    let path = PathBuf::from(path);
+    let path = NormalizedPath::from(path);
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }

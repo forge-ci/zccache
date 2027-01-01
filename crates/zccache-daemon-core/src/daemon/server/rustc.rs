@@ -105,7 +105,7 @@ fn build_cc_compile_context(
     let source_path = if compilation.source_file.is_absolute() {
         compilation.source_file.clone()
     } else {
-        cwd.join(&compilation.source_file).into()
+        NormalizedPath::new(cwd).join(&compilation.source_file)
     };
     ctx.source_file = source_path;
 
@@ -493,16 +493,16 @@ pub(super) fn parse_rustc_depinfo(content: &str, source_path: &Path, cwd: &Path)
     let source_canonical: NormalizedPath = if source_path.is_absolute() {
         source_path.into()
     } else {
-        cwd.join(source_path).into()
+        NormalizedPath::new(cwd).join(source_path)
     };
 
     let mut resolved = Vec::new();
     for dep in &deps {
         let dep_path = Path::new(dep);
         let abs = if dep_path.is_absolute() {
-            dep_path.to_path_buf()
+            NormalizedPath::new(dep_path)
         } else {
-            cwd.join(dep_path)
+            NormalizedPath::new(cwd).join(dep_path)
         };
         // Exclude the source file itself
         if abs == source_canonical {
@@ -510,7 +510,7 @@ pub(super) fn parse_rustc_depinfo(content: &str, source_path: &Path, cwd: &Path)
         }
         // Only include files that exist (skip phantom deps)
         if abs.exists() {
-            resolved.push(abs.into());
+            resolved.push(abs);
         }
     }
     resolved.sort();
@@ -587,21 +587,19 @@ fn rustc_aux_output_path(
             false,
             syntax,
         ) {
-            crate::compiler::RustcOutputPlan::Explicit(path) => {
-                NormalizedPath::new(path).into_path_buf()
-            }
+            crate::compiler::RustcOutputPlan::Explicit(path) => NormalizedPath::new(path),
             crate::compiler::RustcOutputPlan::InDirectory {
                 directory,
                 filename,
-            } => Path::new(&directory).join(filename),
+            } => NormalizedPath::new(&directory).join(filename),
         }
     } else {
-        args.out_dir.as_deref().unwrap_or(cwd).join(filename)
+        NormalizedPath::new(args.out_dir.as_deref().unwrap_or(cwd)).join(filename)
     };
     Some(if path.is_absolute() {
-        path.into()
+        path
     } else {
-        cwd.join(path).into()
+        NormalizedPath::new(cwd).join(path)
     })
 }
 
@@ -918,7 +916,7 @@ fn dylint_library_sidecar_expectation(
         HostFamily::MacOs => format!("lib{crate_name}@{toolchain}.dylib"),
         HostFamily::Other => format!("lib{crate_name}@{toolchain}.so"),
     };
-    let sidecar_path: NormalizedPath = sidecar_dir.join(sidecar_name).into();
+    let sidecar_path = NormalizedPath::new(sidecar_dir).join(sidecar_name);
     if dylint_link_writes_toolchain_copy(env) {
         Some(DylintSidecarExpectation::Required(sidecar_path))
     } else {
@@ -964,9 +962,7 @@ pub(super) fn msvc_pdb_sidecar_output_path(primary_output_path: &Path) -> Option
     if !extension.eq_ignore_ascii_case("exe") && !extension.eq_ignore_ascii_case("dll") {
         return None;
     }
-    Some(NormalizedPath::new(
-        primary_output_path.with_extension("pdb"),
-    ))
+    Some(NormalizedPath::new(primary_output_path).with_extension("pdb"))
 }
 
 /// `<primary>.lib` + `<primary>.exp` import-library pair beside a linked
@@ -1031,10 +1027,8 @@ pub(super) fn msvc_dll_implib_sidecar_output_paths(
     if !extension.eq_ignore_ascii_case("dll") || !msvc_target_writes_pdb(rustc_args) {
         return None;
     }
-    let mut implib_name = primary_output_path.as_os_str().to_owned();
-    implib_name.push(".lib");
-    let implib_path = NormalizedPath::new(Path::new(&implib_name));
-    let exp_path = NormalizedPath::new(implib_path.with_extension("exp"));
+    let implib_path = NormalizedPath::new(primary_output_path).with_appended_os_str(".lib");
+    let exp_path = implib_path.with_extension("exp");
     Some([implib_path, exp_path])
 }
 

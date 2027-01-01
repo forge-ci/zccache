@@ -62,7 +62,7 @@ pub(super) fn parse_msvc_link(tool: &str, args: Vec<String>) -> ParsedLinkerInvo
         // MSVC also auto-generates a .exp alongside the .lib
         if upper.starts_with("/IMPLIB:") || upper.starts_with("-IMPLIB:") {
             let implib_path = NormalizedPath::new(&arg[8..]);
-            let exp_path = NormalizedPath::new(implib_path.with_extension("exp"));
+            let exp_path = implib_path.with_extension("exp");
             secondary_outputs.push(implib_path);
             secondary_outputs.push(exp_path);
             cache_relevant_flags.push(arg.clone());
@@ -205,7 +205,7 @@ pub(super) fn parse_msvc_link(tool: &str, args: Vec<String>) -> ParsedLinkerInvo
     let output_file = output_file.unwrap_or_else(|| {
         let first = &input_files[0];
         let ext = if is_dll { "dll" } else { "exe" };
-        NormalizedPath::new(first.with_extension(ext))
+        first.with_extension(ext)
     });
     if profile_generation && profile_use {
         return ParsedLinkerInvocation::NonCacheable {
@@ -222,7 +222,7 @@ pub(super) fn parse_msvc_link(tool: &str, args: Vec<String>) -> ParsedLinkerInvo
         input_files.push(if profile_input.extension().is_some() {
             profile_input.clone()
         } else {
-            NormalizedPath::new(profile_input.with_extension("pgd"))
+            profile_input.with_extension("pgd")
         });
     }
     if has_debug {
@@ -234,35 +234,29 @@ pub(super) fn parse_msvc_link(tool: &str, args: Vec<String>) -> ParsedLinkerInvo
         secondary_outputs.extend(incremental_outputs);
     }
     if has_debug && !explicit_pdb {
-        secondary_outputs.push(NormalizedPath::new(output_file.with_extension("pdb")));
+        secondary_outputs.push(output_file.with_extension("pdb"));
     }
     // /DEBUG changes LINK's default to incremental linking unless explicitly
     // disabled. Both /DEBUG's implicit case and explicit /INCREMENTAL create
     // an ILK whose default name follows the image output.
     if incremental_enabled && !explicit_ilk {
-        secondary_outputs.push(NormalizedPath::new(output_file.with_extension("ilk")));
+        secondary_outputs.push(output_file.with_extension("ilk"));
     }
     if implicit_map {
-        secondary_outputs.push(NormalizedPath::new(output_file.with_extension("map")));
+        secondary_outputs.push(output_file.with_extension("map"));
     }
     if ltcg_incremental {
-        secondary_outputs.push(
-            ltcg_output.unwrap_or_else(|| NormalizedPath::new(output_file.with_extension("iobj"))),
-        );
+        secondary_outputs.push(ltcg_output.unwrap_or_else(|| output_file.with_extension("iobj")));
     }
     if profile_generation {
-        secondary_outputs.push(
-            profile_output
-                .unwrap_or_else(|| NormalizedPath::new(output_file.with_extension("pgd"))),
-        );
+        secondary_outputs.push(profile_output.unwrap_or_else(|| output_file.with_extension("pgd")));
     }
     if winmd {
-        let output = winmd_output
-            .unwrap_or_else(|| NormalizedPath::new(output_file.with_extension("winmd")));
+        let output = winmd_output.unwrap_or_else(|| output_file.with_extension("winmd"));
         secondary_outputs.push(if output.extension().is_some() {
             output
         } else {
-            NormalizedPath::new(output.with_extension("winmd"))
+            output.with_extension("winmd")
         });
     }
     let mut seen_outputs = std::collections::HashSet::new();

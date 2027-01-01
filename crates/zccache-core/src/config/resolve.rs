@@ -204,7 +204,7 @@ pub fn effective_cache_root_for_scope(
     scope: Option<&str>,
 ) -> NormalizedPath {
     if let Some(id) = scope {
-        let scoped_suffix = std::path::Path::new(super::scope::SCOPES_DIR).join(id);
+        let scoped_suffix = NormalizedPath::new(super::scope::SCOPES_DIR).join(id);
         if cache_root.as_path().ends_with(&scoped_suffix) {
             return cache_root.clone();
         }
@@ -243,7 +243,7 @@ pub fn write_last_version_marker_in(top_level: &std::path::Path) -> std::io::Res
     // fresh install, so it decides that directory's mode for good.
     super::paths::create_dir_all_private(top_level)?;
     std::fs::write(
-        top_level.join(LAST_VERSION_MARKER),
+        NormalizedPath::new(top_level).join(LAST_VERSION_MARKER),
         format!("{}\n", crate::VERSION),
     )
 }
@@ -315,7 +315,7 @@ pub fn prune_stale_version_dirs_in(top_level: &std::path::Path, keep: &str) -> P
         if name == keep || !is_version_dir_name(&name) {
             continue;
         }
-        match remove_unused_store(top_level, &entry.path()) {
+        match remove_unused_store(top_level, &NormalizedPath::from_dir_entry(&entry)) {
             Removal::Removed => report.removed.push(name),
             Removal::InUse | Removal::Failed => report.skipped.push(name),
         }
@@ -334,7 +334,7 @@ pub(super) fn colocate_enabled() -> bool {
 /// Otherwise (same volume, or volume detection failed) return `None` and
 /// the caller uses the standard `~/.zccache` path.
 fn colocated_cache_dir(home: &NormalizedPath) -> Option<NormalizedPath> {
-    let cwd = std::env::current_dir().ok()?;
+    let cwd = NormalizedPath::current_dir().ok()?;
     let home_path: &Path = home.as_path();
     let home_vol = volume_root(home_path)?;
     let cwd_vol = volume_root(&cwd)?;
@@ -351,26 +351,26 @@ fn colocated_cache_dir(home: &NormalizedPath) -> Option<NormalizedPath> {
     } else {
         format!(".zccache-{}-{}", basename, home_dir_short_hash(home_path))
     };
-    Some(NormalizedPath::from(cwd_vol.join(stem)))
+    Some(cwd_vol.join(stem))
 }
 
 /// Walk `path` upward to find the volume root: drive-letter prefix on
 /// Windows (e.g. `C:\`), the first `/` on Unix where the parent stops
 /// existing (i.e. the filesystem root accessible from this path). Returns
 /// `None` only if the path has no anchored root.
-pub(super) fn volume_root(path: &Path) -> Option<std::path::PathBuf> {
+pub(super) fn volume_root(path: &Path) -> Option<NormalizedPath> {
     use std::path::Component;
-    let mut root = std::path::PathBuf::new();
+    let mut parts = Vec::new();
     // Eat any leading Prefix (Windows) + RootDir.
     let mut saw_anchor = false;
     for c in path.components() {
         match c {
-            Component::Prefix(p) => {
-                root.push(p.as_os_str());
+            Component::Prefix(_) => {
+                parts.push(c);
                 saw_anchor = true;
             }
             Component::RootDir => {
-                root.push(c);
+                parts.push(c);
                 saw_anchor = true;
                 break;
             }
@@ -378,7 +378,7 @@ pub(super) fn volume_root(path: &Path) -> Option<std::path::PathBuf> {
         }
     }
     if saw_anchor {
-        Some(root)
+        Some(NormalizedPath::from_components(parts))
     } else {
         None
     }
@@ -446,10 +446,7 @@ fn normalize_cache_dir_override(path: &std::path::Path) -> NormalizedPath {
     if path.is_absolute() {
         path.into()
     } else {
-        std::env::current_dir()
-            .unwrap_or_default()
-            .join(path)
-            .into()
+        NormalizedPath::current_dir().unwrap_or_default().join(path)
     }
 }
 

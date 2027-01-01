@@ -770,3 +770,19 @@ fn depfile_names_prerequisites_requires_a_rule_with_a_prerequisite() {
         assert!(!depfile_names_prerequisites(bad), "{bad:?}");
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn parent_after_symlink_names_the_header_the_compiler_opened() {
+    let dir = TempDir::new().unwrap();
+    let cwd = dir.path();
+    let source = touch(cwd, "foo.c");
+    touch(cwd, "shared.h");
+    let real = touch(cwd, "real/shared.h");
+    std::fs::create_dir(cwd.join("real/deep")).unwrap();
+    std::os::unix::fs::symlink(cwd.join("real/deep"), cwd.join("link")).unwrap();
+
+    let result = parse_depfile("foo.o: foo.c link/../shared.h", &source, cwd).unwrap();
+
+    assert_eq!(result.resolved, [canon(&real)]);
+}

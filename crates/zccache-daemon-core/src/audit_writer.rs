@@ -71,13 +71,14 @@
 //! `FailLossless` is the default per `AuditSinkPolicy::default()`.
 
 use std::io::{self, BufWriter, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use kernal_api::async_engine::{self, OneshotSender, RuntimeHandle, Sender, TrySendError};
 
 use crate::audit::{AuditConfig, AuditEvent, AuditLevel, AuditMode, AuditSinkPolicy};
+use crate::core::NormalizedPath;
 
 /// Bounded-channel capacity for the writer queue. Sized so a single
 /// 50-wide cargo wave can deposit one event per compile milestone
@@ -166,7 +167,7 @@ impl AuditSink {
             .output_root
             .as_deref()
             .ok_or(AuditSinkError::MissingOutputRoot)?;
-        let output_root = PathBuf::from(output_root);
+        let output_root = NormalizedPath::new(output_root);
         std::fs::create_dir_all(&output_root)?;
         let path = output_root.join(config.event_log.as_deref().unwrap_or("audit.jsonl"));
 
@@ -380,7 +381,7 @@ fn rotate_audit_log(path: &Path) -> Option<std::fs::File> {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let rotated = path.with_file_name(format!("{file_name}.{nanos:020}"));
+    let rotated = NormalizedPath::new(path).with_file_name(format!("{file_name}.{nanos:020}"));
     std::fs::rename(path, &rotated).ok()?;
 
     let fresh = std::fs::OpenOptions::new()
@@ -406,9 +407,9 @@ fn gc_audit_logs(path: &Path, file_name: &str) {
         return;
     };
 
-    let mut archives: Vec<PathBuf> = entries
+    let mut archives: Vec<NormalizedPath> = entries
         .flatten()
-        .map(|e| e.path())
+        .map(|e| NormalizedPath::from_dir_entry(&e))
         .filter(|p| {
             p.file_name()
                 .and_then(|n| n.to_str())

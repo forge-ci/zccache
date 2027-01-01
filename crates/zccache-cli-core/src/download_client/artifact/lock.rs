@@ -1,8 +1,10 @@
 use kernal_api::platform::fs::OwnedFileLock;
 use std::fs::{self, OpenOptions};
 use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
+
+use crate::core::NormalizedPath;
 
 use crate::download::stable_download_id;
 
@@ -68,7 +70,7 @@ fn acquire_lock_at(
     Ok(FetchLock { _lock: lock })
 }
 
-fn fetch_lock_path(request: &ResolvedFetchRequest) -> PathBuf {
+fn fetch_lock_path(request: &ResolvedFetchRequest) -> NormalizedPath {
     let mut key = crate::core::normalize_for_key(&request.cache_path);
     if let Some(expanded_path) = &request.expanded_path {
         key.push('\n');
@@ -79,7 +81,6 @@ fn fetch_lock_path(request: &ResolvedFetchRequest) -> PathBuf {
         .join("downloads")
         .join("locks")
         .join(format!("{hash}.lock"))
-        .into_path_buf()
 }
 
 #[cfg(test)]

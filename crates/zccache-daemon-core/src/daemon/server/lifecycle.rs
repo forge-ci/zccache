@@ -215,7 +215,7 @@ pub(super) fn new_shared_state(
             std::io::Error::other(format!("cannot open exec cache: {other}"))
         }
     })?;
-    let kv_store = if cache_dir.as_path().join("kv").exists() {
+    let kv_store = if cache_dir.join("kv").exists() {
         kv_checkpoint::open_daemon_kv(cache_dir.as_path())
     } else {
         None

@@ -167,6 +167,7 @@ def compare_feature_findings(
 # pass outright and never enters the baseline.
 STRICT_PRODUCT_LINTS = frozenset(
     {
+        "ban_std_pathbuf",
         "ban_unbounded_sync",
         "ban_guard_across_await",
         "ban_sweep_under_exclusion",

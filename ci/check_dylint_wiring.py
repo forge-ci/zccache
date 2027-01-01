@@ -334,6 +334,23 @@ def parse_toolchain_errors(
     return errors
 
 
+PATHBUF_SUPPRESSION = re.compile(
+    r"\b(?:allow|expect|warn)\s*\([^)]*\bban_std_pathbuf\b"
+)
+
+
+def check_pathbuf_suppressions(root: Path) -> list[str]:
+    """`path.rs` owns every raw path conversion, so no source may opt out."""
+    errors: list[str] = []
+    for source in sorted((root / "crates").rglob("*.rs")):
+        text = source.read_text(encoding="utf-8")
+        for match in PATHBUF_SUPPRESSION.finditer(text):
+            line = text.count("\n", 0, match.start()) + 1
+            where = f"{source.relative_to(root).as_posix()}:{line}"
+            errors.append(f"ban_std_pathbuf may not be suppressed: {where}")
+    return errors
+
+
 def check(root: Path = ROOT) -> list[str]:
     """Return wiring errors; kept pure so pytest can exercise fixtures."""
     expected = manifests(root)
@@ -390,14 +407,30 @@ def check(root: Path = ROOT) -> list[str]:
                         f"stale Dylint source prefix: {lint_dir.as_posix()}: {prefix}"
                     )
     for allowlist in (root / "dylints").glob("*/src/allowlist.txt"):
+        seen_entries: set[str] = set()
+        entries: list[str] = []
         for line in allowlist.read_text(encoding="utf-8").splitlines():
             entry = line.strip()
             if not entry or entry.startswith("#"):
                 continue
+            if entry in seen_entries:
+                errors.append(
+                    f"duplicate allowlist path: {allowlist.relative_to(root)}: {entry}"
+                )
+            seen_entries.add(entry)
+            entries.append(entry)
             if entry.startswith("crates/") and not (root / entry).exists():
                 errors.append(
                     f"stale allowlist path: {allowlist.relative_to(root)}: {entry}"
                 )
+        if allowlist.parent.parent.name == "ban_std_pathbuf":
+            owner = "crates/zccache-core/src/path.rs"
+            errors.extend(
+                f"ban_std_pathbuf allowlist may only contain {owner}, found: {extra}"
+                for extra in entries
+                if extra != owner
+            )
+    errors.extend(check_pathbuf_suppressions(root))
     for baseline in (root / "dylints").glob("*/src/baseline.txt"):
         errors.extend(check_platform_baseline(root, baseline))
     errors.extend(check_cfg_coverage(root))

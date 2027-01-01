@@ -1,11 +1,12 @@
 //! `zccache symbols` — install + symbolicate subcommands.
 
-use std::path::PathBuf;
 use std::process::ExitCode;
+
+use crate::core::NormalizedPath;
 
 use super::super::symbols::{self, InstallOptions as SymbolsInstallOptions};
 
-pub(crate) fn cmd_symbols_symbolicate(dumps: Vec<PathBuf>) -> ExitCode {
+pub(crate) fn cmd_symbols_symbolicate(dumps: Vec<NormalizedPath>) -> ExitCode {
     let marker = match crate::symbols::read_marker_from_current_exe() {
         Some(m) => m,
         None => {
@@ -23,14 +24,13 @@ pub(crate) fn cmd_symbols_symbolicate(dumps: Vec<PathBuf>) -> ExitCode {
     // sidecar — true dedup. The existing `symbols::install` is the
     // battle-tested fetch path; we just point its `--prefix` at our
     // shared dir.
-    let cache_root: PathBuf = crate::core::config::daemon_state_dir().into_path_buf();
+    let cache_root = crate::core::config::daemon_state_dir();
     let symbols_dir = crate::symbols::symbols_dir_for(&cache_root, &marker.version, &marker.triple);
-    let symbols_dir_path: PathBuf = symbols_dir.into_path_buf();
 
     let opts = SymbolsInstallOptions {
         version: Some(marker.version.clone()),
         target: Some(marker.triple.clone()),
-        prefix: Some(symbols_dir_path.clone()),
+        prefix: Some(symbols_dir.clone()),
         force: false,
         lock_behavior: super::super::symbols::LockBehavior::Wait,
     };
@@ -42,16 +42,16 @@ pub(crate) fn cmd_symbols_symbolicate(dumps: Vec<PathBuf>) -> ExitCode {
         }
     };
 
-    if let Err(e) = crate::symbols::mark_ready(&symbols_dir_path) {
+    if let Err(e) = crate::symbols::mark_ready(&symbols_dir) {
         eprintln!(
             "zccache symbolicate: warning — failed to write .ready sentinel in {}: {e}",
-            symbols_dir_path.display()
+            symbols_dir.display()
         );
     }
 
     println!(
         "zccache symbolicate: symbols at {} (version {} / {})",
-        symbols_dir_path.display(),
+        symbols_dir.display(),
         marker.version,
         marker.triple,
     );
@@ -70,7 +70,7 @@ pub(crate) fn cmd_symbols_symbolicate(dumps: Vec<PathBuf>) -> ExitCode {
 
     let mut had_error = false;
     for dump in dumps {
-        match crate::symbols::write_symref_sidecar(&dump, &symbols_dir_path) {
+        match crate::symbols::write_symref_sidecar(&dump, &symbols_dir) {
             Ok(sidecar) => println!("  wrote {}", sidecar.display()),
             Err(e) => {
                 eprintln!(
@@ -91,7 +91,7 @@ pub(crate) fn cmd_symbols_symbolicate(dumps: Vec<PathBuf>) -> ExitCode {
 pub(crate) fn cmd_symbols_install(
     version: Option<String>,
     target: Option<String>,
-    prefix: Option<PathBuf>,
+    prefix: Option<NormalizedPath>,
     force: bool,
 ) -> ExitCode {
     let opts = SymbolsInstallOptions {

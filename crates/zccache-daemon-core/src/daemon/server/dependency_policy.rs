@@ -163,7 +163,7 @@ impl DependencyDiscoveryMode {
             crate::depgraph::scanner::IncludeKind::Quoted
         ) && including_file
             .parent()
-            .is_some_and(|parent| NormalizedPath::from(parent.join(&directive.path)) == *path)
+            .is_some_and(|parent| NormalizedPath::new(parent).join(&directive.path) == *path)
         {
             return true;
         }

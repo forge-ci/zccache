@@ -29,14 +29,14 @@ pub struct ExecProbeResponse {
 pub fn client_exec_probe(
     endpoint: Option<&str>,
     name: &str,
-    input_files: &[std::path::PathBuf],
+    input_files: &[NormalizedPath],
     input_env: &[(String, String)],
     input_extra: &[u8],
 ) -> Result<ExecProbeResponse, String> {
     let endpoint = resolve_endpoint(endpoint);
     let request = crate::protocol::Request::ExecProbe {
         name: name.to_string(),
-        input_files: input_files.iter().map(NormalizedPath::from).collect(),
+        input_files: input_files.to_vec(),
         input_env: input_env.to_vec(),
         input_extra: Arc::new(input_extra.to_vec()),
     };
@@ -163,7 +163,7 @@ pub fn client_session_start(
     journal_path: Option<&Path>,
 ) -> Result<SessionStartResponse, String> {
     let endpoint = resolve_endpoint(endpoint);
-    let cwd = cwd.to_path_buf();
+    let cwd = NormalizedPath::new(cwd);
     let log_file = log_file.map(NormalizedPath::from);
     let journal_path = journal_path.map(NormalizedPath::from);
 
@@ -171,7 +171,7 @@ pub fn client_session_start(
         ensure_daemon(&endpoint).await?;
         let request = crate::protocol::Request::SessionStart {
             client_pid: std::process::id(),
-            working_dir: cwd.into(),
+            working_dir: cwd,
             log_file,
             track_stats,
             journal_path,
@@ -378,9 +378,9 @@ pub fn fingerprint_check(
     exclude: &[String],
 ) -> Result<FingerprintCheckResponse, String> {
     let endpoint = resolve_endpoint(endpoint);
-    let cache_file = cache_file.to_path_buf();
+    let cache_file = NormalizedPath::new(cache_file);
     let cache_type = cache_type.to_string();
-    let root = root.to_path_buf();
+    let root = NormalizedPath::new(root);
     let extensions = extensions.to_vec();
     let include_globs = include_globs.to_vec();
     let exclude = exclude.to_vec();
@@ -388,9 +388,9 @@ pub fn fingerprint_check(
     run_async(async move {
         ensure_daemon(&endpoint).await?;
         let request = crate::protocol::Request::FingerprintCheck {
-            cache_file: cache_file.into(),
+            cache_file,
             cache_type,
-            root: root.into(),
+            root,
             extensions,
             include_globs,
             exclude,
@@ -433,17 +433,13 @@ fn fingerprint_mark(
     success: bool,
 ) -> Result<(), String> {
     let endpoint = resolve_endpoint(endpoint);
-    let cache_file = cache_file.to_path_buf();
+    let cache_file = NormalizedPath::new(cache_file);
     run_async(async move {
         ensure_daemon(&endpoint).await?;
         let request = if success {
-            crate::protocol::Request::FingerprintMarkSuccess {
-                cache_file: cache_file.into(),
-            }
+            crate::protocol::Request::FingerprintMarkSuccess { cache_file }
         } else {
-            crate::protocol::Request::FingerprintMarkFailure {
-                cache_file: cache_file.into(),
-            }
+            crate::protocol::Request::FingerprintMarkFailure { cache_file }
         };
         match crate::ipc::full_family_roundtrip(
             &endpoint,
@@ -463,12 +459,10 @@ fn fingerprint_mark(
 
 pub fn fingerprint_invalidate(endpoint: Option<&str>, cache_file: &Path) -> Result<(), String> {
     let endpoint = resolve_endpoint(endpoint);
-    let cache_file = cache_file.to_path_buf();
+    let cache_file = NormalizedPath::new(cache_file);
     run_async(async move {
         ensure_daemon(&endpoint).await?;
-        let request = crate::protocol::Request::FingerprintInvalidate {
-            cache_file: cache_file.into(),
-        };
+        let request = crate::protocol::Request::FingerprintInvalidate { cache_file };
         match crate::ipc::full_family_roundtrip(
             &endpoint,
             &request,

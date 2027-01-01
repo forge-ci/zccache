@@ -254,7 +254,7 @@ fn remove_cache_inner(cache_path: &Path) {
 // ── Path helpers ─────────────────────────────────────────────────
 
 fn pending_path(cache_path: &Path) -> NormalizedPath {
-    cache_path.with_extension("pending").into()
+    NormalizedPath::new(cache_path).with_extension("pending")
 }
 
 fn tmp_path(path: &Path) -> NormalizedPath {

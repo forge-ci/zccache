@@ -98,7 +98,7 @@ pub(super) fn resolve<'a>(
             })
         }
         None => Err(cache_blob_missing(
-            &artifact_dir.join(key_hex),
+            &crate::core::NormalizedPath::new(artifact_dir).join(key_hex),
             std::io::Error::new(
                 std::io::ErrorKind::NotFound,
                 "cached artifact metadata or payload is unavailable",

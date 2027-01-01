@@ -77,9 +77,13 @@ pub(crate) mod host {
 
 pub(crate) mod process {
     pub(crate) mod inspect {
-        pub(crate) fn executable_path(pid: u32) -> Option<std::path::PathBuf> {
+        pub(crate) fn executable_path(pid: u32) -> Option<zccache_core::NormalizedPath> {
             let process = kernal_api::platform::process::ProcessLiveness::open(pid).ok()?;
-            kernal_api::platform::process::executable_path(&process).ok()
+            zccache_core::NormalizedPath::from_call1(
+                &process,
+                kernal_api::platform::process::executable_path,
+            )
+            .ok()
         }
     }
 }

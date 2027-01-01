@@ -98,7 +98,7 @@ fn run_wrap_routed(args: &[String], overrides: WrapperOverrides) -> ExitCode {
         profile::set_route("disabled");
         // Evaluated before any chdir, so this is the caller's cwd. The captured
         // `cwd` local does not exist yet on this path.
-        let cwd = NormalizedPath::from(std::env::current_dir().unwrap_or_default());
+        let cwd = NormalizedPath::current_dir().unwrap_or_default();
         return passthrough::run_passthrough(args, Some("ZCCACHE_DISABLE is set"), &cwd);
     }
 
@@ -119,14 +119,14 @@ fn run_wrap_routed(args: &[String], overrides: WrapperOverrides) -> ExitCode {
 
     let wrapped_tool = tool_resolution::resolve_compiler_path(&args[0]);
     let tool_args: Vec<String> = args.get(1..).unwrap_or(&[]).to_vec();
-    let cwd = NormalizedPath::from(std::env::current_dir().unwrap_or_default());
+    let cwd = NormalizedPath::current_dir().unwrap_or_default();
     let client_env = env::client_env(overrides);
     let endpoint = resolve_endpoint(None);
 
     // Release the CWD handle on the build directory. On Windows, a process's
     // CWD holds an implicit kernel handle that prevents the directory from
     // being deleted. We've captured everything we need into local variables.
-    let _ = std::env::set_current_dir(std::env::temp_dir());
+    let _ = std::env::set_current_dir(NormalizedPath::from_call(std::env::temp_dir));
 
     // Everything above is wrapper setup; everything below is the routed call.
     profile::mark_setup_done();

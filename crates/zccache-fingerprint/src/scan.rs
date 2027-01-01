@@ -28,8 +28,8 @@ pub fn walk_files(
     extensions: &[&str],
     exclude_dirs: &[&str],
 ) -> Result<Vec<ScannedFile>> {
-    let root = root.canonicalize().map_err(|e| FingerprintError::Scan {
-        path: root.to_path_buf().into(),
+    let root = NormalizedPath::canonicalize(root).map_err(|e| FingerprintError::Scan {
+        path: NormalizedPath::new(root),
         message: format!("cannot canonicalize root: {e}"),
     })?;
 
@@ -41,7 +41,7 @@ pub fn walk_files(
     // Prune excluded directories so they are never descended into. The facade
     // asks about each candidate directory itself rather than handing us its
     // parent's children, so the name test reads off the candidate directly.
-    let walker = kernal_api::platform::fs::DirectoryWalk::new(root.clone())
+    let walker = NormalizedPath::directory_walk(&root)
         .follow_symbolic_links(false)
         .include_hidden_entries(true)
         .sorted(true)
@@ -54,7 +54,7 @@ pub fn walk_files(
 
     for entry in zccache_core::scan_entry::walk_reporting_unreadable(walker) {
         let entry = entry.map_err(|e| FingerprintError::Scan {
-            path: root.clone().into(),
+            path: root.clone(),
             message: format!("directory walk error: {e}"),
         })?;
 
@@ -62,7 +62,7 @@ pub fn walk_files(
             continue;
         }
 
-        let abs = entry.path().to_path_buf();
+        let abs = entry.path();
 
         // Filter by extension.
         if !extensions.is_empty() {
@@ -76,16 +76,16 @@ pub fn walk_files(
         }
 
         let rel = abs
-            .strip_prefix(&root)
+            .strip_prefix(root.as_path())
             .map_err(|_| FingerprintError::Scan {
-                path: abs.clone().into(),
+                path: NormalizedPath::new(abs),
                 message: "path is not under root".to_string(),
             })?;
 
         let relative = normalize_slashes(rel);
 
         files.push(ScannedFile {
-            absolute: abs.into(),
+            absolute: NormalizedPath::new(abs),
             relative,
         });
     }
@@ -205,8 +205,8 @@ pub fn walk_files_glob(
     include: &[&str],
     exclude: &[&str],
 ) -> Result<Vec<ScannedFile>> {
-    let root = root.canonicalize().map_err(|e| FingerprintError::Scan {
-        path: root.to_path_buf().into(),
+    let root = NormalizedPath::canonicalize(root).map_err(|e| FingerprintError::Scan {
+        path: NormalizedPath::new(root),
         message: format!("cannot canonicalize root: {e}"),
     })?;
 
@@ -226,7 +226,7 @@ pub fn walk_files_glob(
     let prune_dir_exclude_set = dir_exclude_set.clone();
     let prune_include_prefixes = include_dir_prefixes;
 
-    let walker = kernal_api::platform::fs::DirectoryWalk::new(root.clone())
+    let walker = NormalizedPath::directory_walk(&root)
         .follow_symbolic_links(false)
         .include_hidden_entries(true)
         .sorted(true)
@@ -236,7 +236,7 @@ pub fn walk_files_glob(
             if !has_exclude && !has_include {
                 return true;
             }
-            let Ok(rel) = directory.strip_prefix(&prune_root) else {
+            let Ok(rel) = directory.strip_prefix(prune_root.as_path()) else {
                 return true;
             };
             if rel.components().next().is_none() {
@@ -256,7 +256,7 @@ pub fn walk_files_glob(
 
     for entry in zccache_core::scan_entry::walk_reporting_unreadable(walker) {
         let entry = entry.map_err(|e| FingerprintError::Scan {
-            path: root.clone().into(),
+            path: root.clone(),
             message: format!("directory walk error: {e}"),
         })?;
 
@@ -264,11 +264,11 @@ pub fn walk_files_glob(
             continue;
         }
 
-        let abs = entry.path().to_path_buf();
+        let abs = entry.path();
         let rel = abs
-            .strip_prefix(&root)
+            .strip_prefix(root.as_path())
             .map_err(|_| FingerprintError::Scan {
-                path: abs.clone().into(),
+                path: NormalizedPath::new(abs),
                 message: "path is not under root".to_string(),
             })?;
 
@@ -304,7 +304,7 @@ pub fn walk_files_glob(
         }
 
         files.push(ScannedFile {
-            absolute: abs.into(),
+            absolute: NormalizedPath::new(abs),
             relative,
         });
     }
