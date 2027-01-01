@@ -1408,6 +1408,19 @@ zccache fp --cache-file .cache/headers.json mark-failure
 zccache fp --cache-file .cache/headers.json invalidate
 ```
 
+File contents alone do not say that a tool's answer is still valid. Pass its
+version and arguments as `--key` (repeatable, before the subcommand), with the
+same keys on the check and on the mark:
+
+```bash
+keys=(--key "$(ruff --version)" --key "--select=ALL")
+zccache fp --cache-file .cache/lint.json "${keys[@]}" check --ext py
+zccache fp --cache-file .cache/lint.json "${keys[@]}" mark-success
+```
+
+Each list of keys has its own record. A pass under other keys, or without
+`--key`, never skips a keyed check.
+
 The fingerprint API is the best fit for shell scripts, CI jobs, and build
 steps that only need a yes/no change answer rather than a stream of file events.
 

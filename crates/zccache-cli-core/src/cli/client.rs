@@ -394,6 +394,7 @@ pub fn fingerprint_check(
             extensions,
             include_globs,
             exclude,
+            keys: Vec::new(),
         };
         match crate::ipc::full_family_roundtrip(
             &endpoint,
@@ -406,6 +407,7 @@ pub fn fingerprint_check(
                 decision,
                 reason,
                 changed_files,
+                ..
             })) => Ok(FingerprintCheckResponse {
                 decision,
                 reason,
@@ -437,9 +439,15 @@ fn fingerprint_mark(
     run_async(async move {
         ensure_daemon(&endpoint).await?;
         let request = if success {
-            crate::protocol::Request::FingerprintMarkSuccess { cache_file }
+            crate::protocol::Request::FingerprintMarkSuccess {
+                cache_file,
+                keys: Vec::new(),
+            }
         } else {
-            crate::protocol::Request::FingerprintMarkFailure { cache_file }
+            crate::protocol::Request::FingerprintMarkFailure {
+                cache_file,
+                keys: Vec::new(),
+            }
         };
         match crate::ipc::full_family_roundtrip(
             &endpoint,

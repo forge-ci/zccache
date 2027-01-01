@@ -121,6 +121,7 @@ pub fn request_to_prost(request: &crate::Request, request_id: &str) -> zccache_v
             extensions,
             include_globs,
             exclude,
+            keys,
         } => Body::FingerprintCheck(zccache_v1::FingerprintCheck {
             cache_file: Some(path_to_prost(cache_file)),
             cache_type: cache_type.clone(),
@@ -128,15 +129,18 @@ pub fn request_to_prost(request: &crate::Request, request_id: &str) -> zccache_v
             extensions: extensions.clone(),
             include_globs: include_globs.clone(),
             exclude: exclude.clone(),
+            keys: keys.clone(),
         }),
-        crate::Request::FingerprintMarkSuccess { cache_file } => {
+        crate::Request::FingerprintMarkSuccess { cache_file, keys } => {
             Body::FingerprintMarkSuccess(zccache_v1::FingerprintMarkSuccess {
                 cache_file: Some(path_to_prost(cache_file)),
+                keys: keys.clone(),
             })
         }
-        crate::Request::FingerprintMarkFailure { cache_file } => {
+        crate::Request::FingerprintMarkFailure { cache_file, keys } => {
             Body::FingerprintMarkFailure(zccache_v1::FingerprintMarkFailure {
                 cache_file: Some(path_to_prost(cache_file)),
+                keys: keys.clone(),
             })
         }
         crate::Request::FingerprintInvalidate { cache_file } => {
@@ -300,18 +304,21 @@ pub fn request_from_prost(request: zccache_v1::Request) -> Result<crate::Request
             extensions: check.extensions,
             include_globs: check.include_globs,
             exclude: check.exclude,
+            keys: check.keys,
         }),
         Some(Body::FingerprintMarkSuccess(mark)) => Ok(crate::Request::FingerprintMarkSuccess {
             cache_file: path_from_prost(required_prost_field(
                 mark.cache_file,
                 "FingerprintMarkSuccess.cache_file",
             )?),
+            keys: mark.keys,
         }),
         Some(Body::FingerprintMarkFailure(mark)) => Ok(crate::Request::FingerprintMarkFailure {
             cache_file: path_from_prost(required_prost_field(
                 mark.cache_file,
                 "FingerprintMarkFailure.cache_file",
             )?),
+            keys: mark.keys,
         }),
         Some(Body::FingerprintInvalidate(invalidate)) => {
             Ok(crate::Request::FingerprintInvalidate {

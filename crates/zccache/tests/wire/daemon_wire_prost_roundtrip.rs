@@ -380,12 +380,15 @@ mod full_family {
             extensions: vec!["rs".to_string()],
             include_globs: vec!["**/*.rs".to_string()],
             exclude: vec!["target".to_string()],
+            keys: vec!["soldr 0.9.71".to_string()],
         });
         roundtrip_request(Request::FingerprintMarkSuccess {
             cache_file: "/proj/.cache/lint.json".into(),
+            keys: vec!["soldr 0.9.71".to_string()],
         });
         roundtrip_request(Request::FingerprintMarkFailure {
             cache_file: "/proj/.cache/lint.json".into(),
+            keys: vec!["soldr 0.9.71".to_string()],
         });
         roundtrip_request(Request::FingerprintInvalidate {
             cache_file: "/proj/.cache/lint.json".into(),
@@ -537,6 +540,7 @@ mod full_family {
             decision: "run".to_string(),
             reason: Some("content changed".to_string()),
             changed_files: vec!["src/main.rs".to_string()],
+            keys_checked: true,
         });
         roundtrip_response(Response::FingerprintAck);
     }

@@ -280,6 +280,16 @@ pub(crate) enum Commands {
         #[arg(long, default_value = "two-layer")]
         cache_type: String,
 
+        /// Extra identity of the check: the tool version, its arguments, or
+        /// anything else that changes the result (repeatable, order matters).
+        ///
+        /// Each distinct list of keys has its own record, so a pass under
+        /// other keys, or under none, never skips this check. Give mark-success
+        /// and mark-failure the same keys as the check. invalidate drops the
+        /// records of every key.
+        #[arg(long = "key", value_name = "KEY", allow_hyphen_values = true)]
+        keys: Vec<String>,
+
         /// IPC endpoint (default: platform-specific).
         #[arg(long)]
         endpoint: Option<String>,

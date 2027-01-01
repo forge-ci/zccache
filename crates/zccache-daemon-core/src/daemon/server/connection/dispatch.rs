@@ -426,6 +426,7 @@ pub(super) async fn dispatch_request(
             extensions,
             include_globs,
             exclude,
+            keys,
         } => {
             // Register watcher BEFORE check so events arriving during
             // the scan are not lost.
@@ -437,22 +438,24 @@ pub(super) async fn dispatch_request(
                 &extensions,
                 &include_globs,
                 &exclude,
+                &keys,
             );
             (
                 Response::FingerprintCheckResult {
                     decision: result.decision,
                     reason: result.reason,
                     changed_files: result.changed_files,
+                    keys_checked: true,
                 },
                 None,
             )
         }
-        Request::FingerprintMarkSuccess { cache_file } => {
-            state.fingerprint.mark_success(&cache_file);
+        Request::FingerprintMarkSuccess { cache_file, keys } => {
+            state.fingerprint.mark_success(&cache_file, &keys);
             (Response::FingerprintAck, None)
         }
-        Request::FingerprintMarkFailure { cache_file } => {
-            state.fingerprint.mark_failure(&cache_file);
+        Request::FingerprintMarkFailure { cache_file, keys } => {
+            state.fingerprint.mark_failure(&cache_file, &keys);
             (Response::FingerprintAck, None)
         }
         Request::FingerprintInvalidate { cache_file } => {

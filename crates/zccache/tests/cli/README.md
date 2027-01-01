@@ -29,6 +29,7 @@ soldr cargo nextest run -p zccache --features zccache-bin,daemon-bin,test-suppor
 - `cli_kv`
 - `cli_materialization_mode`
 - `cli_meson_configure_cache`
+- `cli_fp_key`
 - `cli_no_spawn_guard`
 - `cli_rust_plan_lifecycle`
 - `cli_session_end`

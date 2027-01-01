@@ -165,16 +165,23 @@ pub enum Request {
         include_globs: Vec<String>,
         /// Patterns or directory names to exclude.
         exclude: Vec<String>,
+        /// Extra identity of the check, such as the tool version and its
+        /// arguments. Each distinct list has its own record; empty = none.
+        keys: Vec<String>,
     },
     /// Mark the previous fingerprint check as successful.
     FingerprintMarkSuccess {
         /// Path to the cache file.
         cache_file: NormalizedPath,
+        /// The keys given to the check being marked.
+        keys: Vec<String>,
     },
     /// Mark the previous fingerprint check as failed.
     FingerprintMarkFailure {
         /// Path to the cache file.
         cache_file: NormalizedPath,
+        /// The keys given to the check being marked.
+        keys: Vec<String>,
     },
     /// Invalidate a fingerprint cache (delete all state).
     FingerprintInvalidate {
@@ -379,6 +386,9 @@ pub enum Response {
         reason: Option<String>,
         /// Files that changed (if available).
         changed_files: Vec<String>,
+        /// The daemon compared the request's keys. False from a daemon that
+        /// predates them, whose "skip" says nothing about a keyed check.
+        keys_checked: bool,
     },
     /// Fingerprint mark/invalidate acknowledged.
     FingerprintAck,

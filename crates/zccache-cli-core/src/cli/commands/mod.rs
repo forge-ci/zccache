@@ -405,6 +405,7 @@ fn dispatch(command: Commands, global_overrides: wrap::WrapperOverrides) -> Exit
         Commands::Fp {
             cache_file,
             cache_type,
+            keys,
             endpoint,
             fp_command,
         } => {
@@ -426,14 +427,21 @@ fn dispatch(command: Commands, global_overrides: wrap::WrapperOverrides) -> Exit
                         &ext,
                         &include,
                         &exclude,
+                        &keys,
                     ))
                 }
-                FpCommands::MarkSuccess => {
-                    run_async(fp::cmd_fp_mark(&endpoint, cache_file.as_path(), true))
-                }
-                FpCommands::MarkFailure => {
-                    run_async(fp::cmd_fp_mark(&endpoint, cache_file.as_path(), false))
-                }
+                FpCommands::MarkSuccess => run_async(fp::cmd_fp_mark(
+                    &endpoint,
+                    cache_file.as_path(),
+                    &keys,
+                    true,
+                )),
+                FpCommands::MarkFailure => run_async(fp::cmd_fp_mark(
+                    &endpoint,
+                    cache_file.as_path(),
+                    &keys,
+                    false,
+                )),
                 FpCommands::Invalidate => {
                     run_async(fp::cmd_fp_invalidate(&endpoint, cache_file.as_path()))
                 }
