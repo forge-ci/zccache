@@ -316,6 +316,17 @@ impl ArtifactStore {
         self.mark_dirty();
     }
 
+    /// Insert entries read back from disk, keeping any live entry. Loaded
+    /// rows are already persisted, so nothing is marked for a flush.
+    pub fn fill_missing<I>(&self, entries: I)
+    where
+        I: IntoIterator<Item = (String, ArtifactIndex)>,
+    {
+        for (key, meta) in entries {
+            self.entries.entry(key).or_insert(meta);
+        }
+    }
+
     /// Insert or update many entries. In-memory only.
     pub fn insert_many<I, K>(&self, entries: I) -> usize
     where

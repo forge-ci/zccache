@@ -11,6 +11,7 @@ Split-out modules from the original `handle_compile.rs`. The compile pipeline is
 | `cached_hit.rs` | Shared materialization of a cached artifact onto the output path (hardlink + mtime preservation), stats bookkeeping |
 | `request.rs` | Decoded request shape consumed by `pipeline` |
 | `error_cache.rs` | Caching + materialization of cached compiler errors |
+| `input_race.rs` | Refuses to store a compile whose inputs changed while it ran |
 | `miss_profile.rs` | Opt-in detailed per-phase profile of a miss (gated by `ZCCACHE_PROFILE_RUST_MISS`) |
 | `miss_store.rs` | Post-exec artifact store path |
 | `rustc_index.rs` | Merge rules for shared rustc output metadata and verdict rows |

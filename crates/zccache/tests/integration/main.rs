@@ -72,6 +72,8 @@ mod cow_mediated_contracts;
 mod cow_readonly_cargo;
 #[path = "../cache_rust/daemon_dylint_cache_test.rs"]
 mod daemon_dylint_cache_test;
+#[path = "../cache_rust/daemon_lint_config_cache_test.rs"]
+mod daemon_lint_config_cache_test;
 #[path = "../cache_rust/daemon_rustc_adversarial_concurrency_test.rs"]
 mod daemon_rustc_adversarial_concurrency_test;
 #[path = "../cache_rust/daemon_rustc_adversarial_corner_cases_test.rs"]

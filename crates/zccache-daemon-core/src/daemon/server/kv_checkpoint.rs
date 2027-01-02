@@ -220,7 +220,8 @@ pub(super) fn load_artifact_store(
                 batch.push((key, meta));
             }
             let count = batch.len();
-            store.insert_many(batch);
+            // A load must not replace a row published since the daemon started.
+            store.fill_missing(batch);
             return Ok(count);
         }
     }

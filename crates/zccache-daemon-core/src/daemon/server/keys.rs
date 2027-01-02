@@ -670,6 +670,9 @@ pub(super) fn request_fingerprint(
     }
     if compiler_is_rustc_like(tool) {
         salt_request_with_tool_stamps(&mut h, tool, args, cwd);
+        if let Some(identity) = clippy_conf_identity(tool, cwd, client_env.unwrap_or_default()) {
+            h.update(identity.as_bytes());
+        }
     }
     h.finalize()
 }

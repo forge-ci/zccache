@@ -633,6 +633,34 @@ fn request_fingerprint_includes_internal_dylint_cache_salt() {
     assert_ne!(a, b);
 }
 
+/// The request shortcut skips context construction, so it must see
+/// `clippy.toml` by itself.
+#[test]
+fn request_fingerprint_follows_clippy_toml() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = NormalizedPath::new(tmp.path());
+    let env = vec![("CARGO_MANIFEST_DIR".to_string(), root.display().to_string())];
+    let args = vec!["src/lib.rs".to_string()];
+    let fingerprint = || {
+        request_fingerprint(
+            Path::new("/tmp/clippy-driver"),
+            &args,
+            root.as_path(),
+            None,
+            Some(&env),
+        )
+    };
+
+    let absent = fingerprint();
+    std::fs::write(root.join("clippy.toml").as_path(), "one").unwrap();
+    let added = fingerprint();
+    assert_ne!(absent, added);
+    std::fs::write(root.join("clippy.toml").as_path(), "two").unwrap();
+    assert_ne!(added, fingerprint());
+    std::fs::remove_file(root.join("clippy.toml").as_path()).unwrap();
+    assert_eq!(absent, fingerprint());
+}
+
 /// Dependency policy changes the effective C/C++ manifest and must therefore
 /// partition the request-level cache as well as the depgraph context key.
 #[test]

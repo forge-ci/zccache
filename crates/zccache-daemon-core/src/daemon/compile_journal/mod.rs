@@ -59,6 +59,7 @@ pub enum MissReason {
     UncacheableInput,
     DestinationWriteFailed,
     Unknown,
+    InputChangedDuringCompile,
 }
 
 impl MissReason {
@@ -71,6 +72,7 @@ impl MissReason {
         Self::UncacheableInput,
         Self::DestinationWriteFailed,
         Self::Unknown,
+        Self::InputChangedDuringCompile,
     ];
 
     /// Stable snake_case wire/journal representation.
@@ -84,6 +86,7 @@ impl MissReason {
             Self::UncacheableInput => "uncacheable_input",
             Self::DestinationWriteFailed => "destination_write_failed",
             Self::Unknown => "unknown",
+            Self::InputChangedDuringCompile => "input_changed_during_compile",
         }
     }
 
@@ -98,19 +101,22 @@ impl MissReason {
             "uncacheable_input" => Some(Self::UncacheableInput),
             "destination_write_failed" => Some(Self::DestinationWriteFailed),
             "unknown" => Some(Self::Unknown),
+            "input_changed_during_compile" => Some(Self::InputChangedDuringCompile),
             _ => None,
         }
     }
 
     const fn priority(self) -> u8 {
         match self {
-            Self::DestinationWriteFailed => 0,
-            Self::NoArtifactForKey => 1,
-            Self::VersionSkew => 2,
-            Self::InputFingerprintMismatch => 3,
-            Self::ContextNotFound => 4,
-            Self::UncacheableInput => 5,
-            Self::Unknown => 6,
+            // Says the next build misses too, whatever caused this miss.
+            Self::InputChangedDuringCompile => 0,
+            Self::DestinationWriteFailed => 1,
+            Self::NoArtifactForKey => 2,
+            Self::VersionSkew => 3,
+            Self::InputFingerprintMismatch => 4,
+            Self::ContextNotFound => 5,
+            Self::UncacheableInput => 6,
+            Self::Unknown => 7,
         }
     }
 }
@@ -139,6 +145,8 @@ pub mod miss_reason {
     pub const DESTINATION_WRITE_FAILED: &str = MissReason::DestinationWriteFailed.as_str();
     pub const UNKNOWN: &str = MissReason::Unknown.as_str();
 
+    pub const INPUT_CHANGED_DURING_COMPILE: &str = MissReason::InputChangedDuringCompile.as_str();
+
     /// Closed iteration over all documented buckets. Append-only.
     pub const ALL: &[&str] = &[
         CONTEXT_NOT_FOUND,
@@ -148,6 +156,7 @@ pub mod miss_reason {
         UNCACHEABLE_INPUT,
         DESTINATION_WRITE_FAILED,
         UNKNOWN,
+        INPUT_CHANGED_DURING_COMPILE,
     ];
 }
 

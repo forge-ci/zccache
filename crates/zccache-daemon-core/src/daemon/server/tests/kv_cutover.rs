@@ -279,3 +279,25 @@ fn perf_fjall_live_checkpoint_beats_legacy_monolith_rewrite() {
     );
     let _ = DepGraph::new();
 }
+
+/// A request can arrive before the startup loader finishes. Its on-demand
+/// load must read the KV index: after a KV shutdown there is no `index.bin`.
+#[tokio::test]
+async fn a_lookup_before_the_startup_load_finds_the_kv_index() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let cache_root = crate::core::NormalizedPath::new(temp.path());
+    let key = "a".repeat(64);
+    {
+        let kv = FjallMetadataStore::open_default(&cache_root.join("kv")).expect("open kv");
+        let meta = crate::artifact::ArtifactIndex::new(vec![], vec![], vec![], vec![], 0);
+        super::super::kv_checkpoint::put_artifact_delta_to_kv(&kv, &[(key.clone(), meta)])
+            .expect("seed the index");
+    }
+
+    let endpoint = crate::ipc::unique_test_endpoint();
+    let server = DaemonServer::bind_with_cache_dir(&endpoint, &cache_root).expect("bind");
+    assert!(
+        lookup_artifact_with_disk_fallback(&server.state, &key).is_some(),
+        "the first lookup after a restart must hit"
+    );
+}

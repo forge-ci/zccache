@@ -57,7 +57,7 @@ soldr cargo test -p zccache-daemon-core --test legacy_path_validation -- --ignor
 
 # ci.yml msrv "Verify nested Dylint cache contract".
 step "nested Dylint cache contract"
-soldr cargo test -p zccache --test integration daemon_dylint_cache_test:: -- --ignored
+soldr cargo test -p zccache --test integration -- daemon_dylint_cache_test:: daemon_lint_config_cache_test:: --ignored
 
 # ci.yml msrv "Verify ignored Cargo cache regressions (#2002/#2117)".
 step "ignored Cargo cache regressions"
