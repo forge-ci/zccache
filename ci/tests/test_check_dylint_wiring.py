@@ -24,8 +24,8 @@ def _scaffold(root: Path, *, excluded: bool = True, source: str = "") -> None:
         root,
         "dylints/example/Cargo.toml",
         (
-            '[dependencies]\ndylint_linting = "=6.6.0"\n'
-            '[dev-dependencies]\ndylint_testing = "=6.6.0"\n'
+            '[dependencies]\ndylint_linting = "=6.8.0"\n'
+            '[dev-dependencies]\ndylint_testing = "=6.8.0"\n'
         ),
     )
     _write(root, "dylints/example/README.md")

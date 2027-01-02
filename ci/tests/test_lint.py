@@ -99,8 +99,8 @@ def test_dylint_libraries_job_remains_in_ci_with_pinned_nightly():
     assert "dylint-toolchain: nightly-2026-11-13" in libs_job
     for manifest in (lint.SCRIPT_DIR / "dylints").glob("*/Cargo.toml"):
         text = manifest.read_text(encoding="utf-8")
-        assert 'dylint_linting = "=6.6.0"' in text
-        assert 'dylint_testing = "=6.6.0"' in text
+        assert 'dylint_linting = "=6.8.0"' in text
+        assert 'dylint_testing = "=6.8.0"' in text
     assert 'export PATH="${CARGO_HOME}/bin:${PATH}"' not in libs_job
     assert '$(dirname "${RUSTC}")' not in libs_job
 
