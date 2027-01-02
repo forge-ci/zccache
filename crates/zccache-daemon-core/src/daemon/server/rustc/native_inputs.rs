@@ -343,7 +343,26 @@ fn link_selectable_kind(path: &Path) -> LinkSelectable {
 /// archive in those explicit directories rather than guessing which extern
 /// introduced it. This deliberately does not search sysroots or implicit paths.
 /// Bound per-directory hashing; a broad system directory stays uncached.
-const MAX_NATIVE_SEARCH_INPUTS: usize = 256;
+///
+/// 256 was too low for build-script outputs such as aws-lc-sys, which emits
+/// ~395 relocatable objects plus an archive in one `-L native=` directory.
+/// Every accepted file is a self-contained object/archive whose bytes are
+/// hashed once into the daemon's metadata cache, so raising the bound to 1024
+/// keeps cold resolution bounded while making these units cacheable. System
+/// directories with thousands of inputs (e.g. /usr/lib/x86_64-linux-gnu) still
+/// exceed the cap and fail closed. Operators can tune up to 4096 via
+/// ZCCACHE_MAX_NATIVE_SEARCH_INPUTS.
+const DEFAULT_MAX_NATIVE_SEARCH_INPUTS: usize = 1024;
+const MAX_NATIVE_SEARCH_INPUTS_LIMIT: usize = 4096;
+pub(crate) const MAX_NATIVE_SEARCH_INPUTS_ENV: &str = "ZCCACHE_MAX_NATIVE_SEARCH_INPUTS";
+
+fn max_native_search_inputs() -> usize {
+    std::env::var(MAX_NATIVE_SEARCH_INPUTS_ENV)
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .map(|value| value.clamp(1, MAX_NATIVE_SEARCH_INPUTS_LIMIT))
+        .unwrap_or(DEFAULT_MAX_NATIVE_SEARCH_INPUTS)
+}
 
 fn add_transitive_archives(
     dirs: &[NormalizedPath],
@@ -354,7 +373,7 @@ fn add_transitive_archives(
         let directory = link_path_to_absolute(dir.as_path(), cwd);
         let mut paths = Vec::new();
         for entry in
-            std::fs::read_dir(directory).map_err(|_| "unreadable native search directory")?
+            std::fs::read_dir(&directory).map_err(|_| "unreadable native search directory")?
         {
             let entry = entry.map_err(|_| "unreadable native directory entry")?;
             let path = NormalizedPath::from_dir_entry(&entry);
@@ -392,7 +411,14 @@ fn add_transitive_archives(
             }
             paths.push(path);
         }
-        if paths.len() > MAX_NATIVE_SEARCH_INPUTS {
+        let max_inputs = max_native_search_inputs();
+        if paths.len() > max_inputs {
+            tracing::debug!(
+                count = paths.len(),
+                max = max_inputs,
+                dir = %directory.display(),
+                "native search directory holds too many link inputs"
+            );
             return Err("native search directory holds too many link inputs");
         }
         paths.sort();
