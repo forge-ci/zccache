@@ -53,7 +53,6 @@ def _scaffold(root: Path, *, excluded: bool = True, source: str = "") -> None:
         (
             "ci/check_dylint_wiring.py\nworking-directory: dylints/example\n"
             "dylint-toolchain: nightly-2026-11-13\n"
-            "cargo-dylint-version: 6.6.0\ndylint-link-version: 6.6.0\n"
         ),
     )
 
@@ -71,7 +70,7 @@ def test_check_accepts_dynamic_manifest_wiring(tmp_path: Path) -> None:
         (
             "ci/check_dylint_wiring.py\nci.lint --dylint-libraries-run\n"
             "dylint-toolchain: nightly-2026-11-13\n"
-            "cargo-dylint-version: 6.6.0\ndylint-link-version: 6.3.2\n"
+            "cargo-dylint-version: 6.6.0\ndylint-link-version: 6.6.0\n"
             "soldr rustup toolchain install stable\n"
         ),
     )
@@ -87,7 +86,8 @@ def test_check_accepts_dynamic_manifest_wiring(tmp_path: Path) -> None:
         "dylints/example/rust-toolchain.toml",
         "dylint_linting",
         "dylint_testing",
-        "dylint-link-version",
+        "cargo-dylint-version must follow Soldr",
+        "dylint-link-version must follow Soldr",
         "toolchain install",
         "clippy",
         "rustc",

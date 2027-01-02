@@ -313,8 +313,6 @@ def parse_toolchain_errors(
     # This guard runs under uv --no-project with the standard library only.
     pins = {
         "dylint-toolchain": channel,
-        "cargo-dylint-version": version,
-        "dylint-link-version": version,
         "CARGO_ENV_RUSTUP_TOOLCHAIN": channel,
         "SOLDR_DYLINT_TOOLCHAIN": channel,
         "soldr rustup toolchain install": channel,
@@ -328,9 +326,15 @@ def parse_toolchain_errors(
             counts[key] += 1
             if value != pins[key]:
                 errors.append(f"ci.yml:{line_number} {key} must use {pins[key]}")
-    for key in ("dylint-toolchain", "cargo-dylint-version", "dylint-link-version"):
-        if not counts[key] or counts[key] != counts["dylint-toolchain"]:
-            errors.append(f"ci.yml must set {key} on each Dylint setup")
+        # setup-soldr fails when these differ from what the installed Soldr
+        # ships, so a pin here breaks CI on every Soldr release that moves them.
+        for key in ("cargo-dylint-version", "dylint-link-version"):
+            if f"{key}:" in line.partition("#")[0]:
+                errors.append(
+                    f"ci.yml:{line_number} {key} must follow Soldr; remove it"
+                )
+    if not counts["dylint-toolchain"]:
+        errors.append("ci.yml must set dylint-toolchain on each Dylint setup")
     return errors
 
 

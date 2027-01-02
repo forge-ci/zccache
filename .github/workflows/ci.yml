@@ -304,8 +304,6 @@ jobs:
           dylint-cache: true
           solo-toolchain-cache: false # #1677 retires the standalone toolchain archive.
           dylint-toolchain: nightly-2026-11-13
-          cargo-dylint-version: 6.6.0
-          dylint-link-version: 6.6.0
       - name: Select forge node cache domain
         run: uv run --no-project python ci/node_cache_domain.py select --target x86_64-unknown-linux-gnu --runner-temp "${{ runner.temp }}"
       - name: Attach Dylint trees to the node cache slot
@@ -421,8 +419,6 @@ jobs:
           dylint-output-cache: false
           solo-toolchain-cache: false
           dylint-toolchain: nightly-2026-11-13
-          cargo-dylint-version: 6.6.0
-          dylint-link-version: 6.6.0
       - name: Select forge node cache domain
         run: uv run --no-project python ci/node_cache_domain.py select --target x86_64-unknown-linux-gnu --runner-temp "${{ runner.temp }}"
       - name: Attach Dylint trees to the node cache slot

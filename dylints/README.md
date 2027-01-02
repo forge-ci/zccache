@@ -24,9 +24,9 @@ Custom Rust lints used by this workspace.
 - `ban_db_open_in_loop`: bans opening a `fjall::Database` / `FjallMetadataStore` / `rusqlite::Connection` inside a loop or iterator closure; open once and reuse (#2443).
 - `ban_stringly_types`: bans strings for closed-set struct fields, target-triple checks and `std::env::consts` comparisons (#2561).
 
-All nineteen libraries run under `cargo-dylint` / `dylint-link` 6.6.0 on the
-pinned `nightly-2026-11-13` toolchain (with `dylint_linting` / `dylint_testing`
-`=6.6.0` to match the driver). Soldr downloads the
+All nineteen libraries run under the `cargo-dylint` / `dylint-link` that the
+installed Soldr ships, on the pinned `nightly-2026-11-13` toolchain (with
+`dylint_linting` / `dylint_testing` `=6.6.0`). Soldr downloads the
 published tools and driver. Each crate uses `dylint-link` to emit the
 toolchain-suffixed library Dylint expects.
 
