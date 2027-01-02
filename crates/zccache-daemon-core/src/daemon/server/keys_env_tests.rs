@@ -24,6 +24,27 @@ fn gnu_allowlisted_vars_change_key_flags() {
     }
 }
 
+/// The request fingerprint must split wherever the context key does, or its
+/// fast path returns the other shell's object.
+#[test]
+fn nix_wrapper_vars_change_key_flags_and_the_request_fingerprint() {
+    for name in ["NIX_CFLAGS_COMPILE_FOR_BUILD", "NIX_HARDENING_ENABLE"] {
+        let (a, b) = (env(&[(name, "1")]), env(&[(name, "2")]));
+        for family in [CompilerFamily::Gcc, CompilerFamily::Clang] {
+            assert_ne!(
+                cc_env_key_flags(family, &a),
+                cc_env_key_flags(family, &b),
+                "{name}"
+            );
+        }
+        assert_ne!(
+            fingerprint_vars(Some(&a), "gcc", &[]),
+            fingerprint_vars(Some(&b), "gcc", &[]),
+            "{name}"
+        );
+    }
+}
+
 #[test]
 fn msvc_allowlisted_vars_change_key_flags() {
     for (name, _) in MSVC_CC_ENV_KEYED {

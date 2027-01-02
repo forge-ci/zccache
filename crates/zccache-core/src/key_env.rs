@@ -51,6 +51,114 @@ pub const GNU_CC_ENV_KEYED: &[(&str, &str)] = &[
     ("SUNPRO_DEPENDENCIES", "changes the emitted depfile"),
 ];
 
+/// Variable families the nixpkgs compiler wrapper turns into compiler
+/// arguments, so they are in neither the argv nor the wrapper's bytes.
+///
+/// Derived from nixpkgs `pkgs/build-support/cc-wrapper` (`cc-wrapper.sh`,
+/// `add-flags.sh`, `add-hardening.sh`, `add-clang-cc-cflags-before.sh`) and
+/// `wrapper-common` (`utils.bash`, `darwin-sdk-setup.bash`). A name stands for
+/// itself and for every `<name>_*`: the wrapper reads the plain name, its
+/// `_FOR_BUILD` / `_FOR_TARGET` role variants, and `<name>_<suffixSalt>`
+/// (`_x86_64_unknown_linux_gnu`, `_avr`, ...), which an outer wrapper exports.
+///
+/// Not listed because only the linker sees them, and a `-c` compile drops
+/// them: `NIX_LDFLAGS*`, `NIX_CFLAGS_LINK*`, `NIX_CXXSTDLIB_LINK*`,
+/// `NIX_DYNAMIC_LINKER*`, `NIX_LINK_TYPE*`, `NIX_BINTOOLS_WRAPPER_*`.
+pub const NIX_CC_ENV_FAMILIES: &[(&str, &str)] = &[
+    (
+        "NIX_CFLAGS_COMPILE",
+        "extra compiler arguments; also the _BEFORE list",
+    ),
+    ("NIX_CXXSTDLIB_COMPILE", "C++ standard library include dirs"),
+    ("NIX_GNATFLAGS_COMPILE", "extra Ada compiler arguments"),
+    (
+        "NIX_FFLAGS_COMPILE",
+        "extra Fortran compiler arguments; also the _BEFORE list",
+    ),
+    (
+        "NIX_HARDENING_ENABLE",
+        "fortify, stack protector, PIC and other code generation flags",
+    ),
+    (
+        "NIX_ENFORCE_NO_NATIVE",
+        "drops -march=native / -mtune=native",
+    ),
+    (
+        "NIX_CC_WRAPPER",
+        "_TARGET_<role>_* picks the role variants that are read, _FLAGS_SET_* \
+         skips the wrapper's own flags, _SUPPRESS_* changes stderr",
+    ),
+    (
+        "DEVELOPER_DIR",
+        "the wrapper derives SDKROOT from it on Darwin",
+    ),
+];
+
+/// Variables with one exact name that the nixpkgs wrapper or nixpkgs' patched
+/// gcc reads (see [`NIX_CC_ENV_FAMILIES`]).
+pub const NIX_CC_ENV_KEYED: &[(&str, &str)] = &[
+    (
+        "NIX_STORE",
+        "patched cc1 rewrites store paths under it in __FILE__",
+    ),
+    (
+        "NIX_GCC_DONT_MANGLE_PREFIX_MAP",
+        "turns off the rewriting of prefix maps in patched cc1",
+    ),
+    (
+        "NIX_ENFORCE_PURITY",
+        "drops -I / -isystem outside the store",
+    ),
+    (
+        "NIX_CC_USE_RESPONSE_FILE",
+        "passes argv through a response file",
+    ),
+    ("NIX_DEBUG", "prints to stderr, which a hit replays"),
+];
+
+/// Directories `NIX_ENFORCE_PURITY=1` still accepts include paths in
+/// (`badPath` in `utils.bash`). Ignored otherwise: they differ per shell.
+const NIX_PURITY_DIRS: &[&str] = &["NIX_BUILD_TOP", "TMP", "TMPDIR", "TEMP", "TEMPDIR"];
+
+/// The variables in `env` that change what a nixpkgs-wrapped compiler does,
+/// sorted by name with last-wins values.
+///
+/// A compiler cannot be told apart from a launcher of a wrapped one, so these
+/// are keyed for every gcc/clang. That costs hits only between Nix shells that
+/// differ in them; nothing else sets them.
+#[must_use]
+pub fn keyed_nix_cc_env(env: &[(String, String)]) -> Vec<(&str, &str)> {
+    let pure = env
+        .iter()
+        .rev()
+        .find(|(name, _)| name == "NIX_ENFORCE_PURITY")
+        .is_some_and(|(_, value)| value == "1");
+    let mut seen = std::collections::BTreeMap::<&str, &str>::new();
+    for (name, value) in env {
+        let name = name.as_str();
+        if is_nix_cc_env(name) || (pure && NIX_PURITY_DIRS.contains(&name)) {
+            seen.insert(name, value.as_str());
+        }
+    }
+    seen.into_iter().collect()
+}
+
+fn is_nix_cc_env(name: &str) -> bool {
+    let variant_of = |base: &str| {
+        name.strip_prefix(base)
+            .is_some_and(|rest| rest.starts_with('_'))
+    };
+    NIX_CC_ENV_KEYED.iter().any(|(known, _)| *known == name)
+        || NIX_CC_ENV_FAMILIES
+            .iter()
+            .any(|(base, _)| *base == name || variant_of(base))
+        // `mangleVarSingle <darwinMinVersionVariable>`; the plain name is in
+        // `GNU_CC_ENV_KEYED`.
+        || APPLE_ENV_KEYED
+            .iter()
+            .any(|(base, _)| base.ends_with("_DEPLOYMENT_TARGET") && variant_of(base))
+}
+
 /// Variables `cl.exe` reads that change output or the include set.
 pub const MSVC_CC_ENV_KEYED: &[(&str, &str)] = &[
     ("CL", "extra arguments prepended to argv"),
@@ -411,12 +519,17 @@ fn scope_tables(scope: CcEnvScope) -> [&'static [(&'static str, &'static str)]; 
 
 /// Return the allowlisted C/C++ variables present in `env`, in allowlist
 /// order, each with its canonical name and the *last* matching value (mirrors
-/// `Command::env` replacement). MSVC names match case-insensitively.
+/// `Command::env` replacement). MSVC names match case-insensitively. Outside
+/// the MSVC scope [`keyed_nix_cc_env`] follows.
 #[must_use]
-pub fn keyed_cc_env(env: &[(String, String)], scope: CcEnvScope) -> Vec<(&'static str, &str)> {
+pub fn keyed_cc_env(env: &[(String, String)], scope: CcEnvScope) -> Vec<(&str, &str)> {
     let mut out = Vec::new();
     for table in scope_tables(scope) {
         collect(env, table, std::ptr::eq(table, MSVC_CC_ENV_KEYED), &mut out);
+    }
+    let mut out: Vec<(&str, &str)> = out;
+    if scope != CcEnvScope::Msvc {
+        out.extend(keyed_nix_cc_env(env));
     }
     out
 }
@@ -484,6 +597,63 @@ mod tests {
             assert_eq!(a, vec![(*name, "a")], "{name} must be keyed");
             assert_ne!(a, b, "{name} value must change the key input");
         }
+    }
+
+    #[test]
+    fn every_nix_wrapper_var_is_keyed_with_its_role_and_salt_variants() {
+        let mut names: Vec<String> = NIX_CC_ENV_KEYED
+            .iter()
+            .map(|(name, _)| (*name).to_string())
+            .collect();
+        for (base, _) in NIX_CC_ENV_FAMILIES {
+            for suffix in ["", "_FOR_BUILD", "_FOR_TARGET", "_x86_64_unknown_linux_gnu"] {
+                names.push(format!("{base}{suffix}"));
+            }
+        }
+        names.extend(
+            [
+                "NIX_CFLAGS_COMPILE_BEFORE",
+                "NIX_CC_WRAPPER_TARGET_HOST_x86_64_unknown_linux_gnu",
+                "NIX_CC_WRAPPER_FLAGS_SET_avr",
+                "MACOSX_DEPLOYMENT_TARGET_arm64_apple_darwin",
+            ]
+            .map(String::from),
+        );
+        for name in &names {
+            let e = env(&[(name, "a"), (name, "b")]);
+            let want = vec![(name.as_str(), "b")];
+            assert_eq!(keyed_cc_env(&e, CcEnvScope::Gnu), want, "{name}");
+            assert_eq!(keyed_cc_env(&e, CcEnvScope::Any), want, "{name}");
+            assert!(keyed_cc_env(&e, CcEnvScope::Msvc).is_empty(), "{name}");
+        }
+    }
+
+    /// Linker-only and per-shell variables must not cost a compile its hit.
+    #[test]
+    fn nix_shell_noise_is_not_keyed() {
+        let noise = env(&[
+            ("NIX_LDFLAGS", "-L/x"),
+            ("NIX_CFLAGS_LINK", "-L/x"),
+            ("NIX_BUILD_TOP", "/tmp/nix-shell.1"),
+            ("TMPDIR", "/tmp/nix-shell.1"),
+            ("NIX_BUILD_CORES", "8"),
+            ("NIX_STORE_DIR", "/nix/store"),
+            ("NIX_PATH", "nixpkgs=/x"),
+            ("IN_NIX_SHELL", "impure"),
+        ]);
+        assert!(keyed_cc_env(&noise, CcEnvScope::Gnu).is_empty());
+    }
+
+    #[test]
+    fn nix_purity_keys_the_directories_it_accepts() {
+        let dirs = |purity| {
+            let e = env(&[("TMPDIR", "/build"), ("NIX_ENFORCE_PURITY", purity)]);
+            keyed_nix_cc_env(&e)
+                .iter()
+                .any(|(name, _)| *name == "TMPDIR")
+        };
+        assert!(dirs("1"));
+        assert!(!dirs("0"));
     }
 
     #[test]
