@@ -749,6 +749,55 @@ fn warm_rust_tool_identity_reuses_distinct_probe_modes() {
     assert!(start.elapsed() < Duration::from_secs(2));
 }
 
+/// A cc driver script passes its own flags (`/MD`, SDK include paths), and
+/// `--version` shows none of them: two such drivers are two compilers.
+#[tokio::test]
+#[cfg(unix)]
+async fn cc_identity_covers_the_compiler_bytes_behind_one_version_text() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let temp = tempfile::tempdir().unwrap();
+    let driver = |name: &str, flag: &str| {
+        let path = temp.path().join(name);
+        let script = format!("#!/bin/sh\n# exec clang-cl {flag}\necho 'clang version 21.1.5'\n");
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    };
+    let dynamic = driver("dynamic", "/MD");
+    let same = driver("same", "/MD");
+    let fixed = driver("static", "/MT");
+    assert_ne!(hash_cc_identity(&dynamic), hash_cc_identity(&fixed));
+    assert_eq!(hash_cc_identity(&dynamic), hash_cc_identity(&same));
+    assert_eq!(
+        hash_cc_identity(&fixed),
+        hash_cc_identity_async(fixed.clone().into()).await
+    );
+}
+
+/// A snapshot written before the compiler bytes joined the C/C++ identity holds
+/// `--version`-only hashes. Its file stamps still match after an upgrade, so
+/// only the format version keeps those hashes, and the objects stored under
+/// them, out of reach.
+#[test]
+fn snapshot_with_version_only_cc_identities_is_refused() {
+    let temp = tempfile::tempdir().unwrap();
+    let tool = temp.path().join("gcc");
+    std::fs::write(&tool, b"compiler").unwrap();
+    let cache = CompilerHashCache::new();
+    cache
+        .get_or_hash_with(&tool, |_| Some(crate::hash::hash_bytes(b"gcc 13")))
+        .unwrap();
+    let snapshot = temp.path().join("compiler-hashes.bin");
+    cache.save_to_disk(&snapshot).unwrap();
+    assert!(CompilerHashCache::load_from_disk(&snapshot).is_ok());
+
+    let mut bytes = std::fs::read(&snapshot).unwrap();
+    bytes[..4].copy_from_slice(&3_u32.to_le_bytes());
+    std::fs::write(&snapshot, bytes).unwrap();
+    assert!(CompilerHashCache::load_from_disk(&snapshot).is_err());
+}
+
 #[cfg(target_os = "linux")]
 async fn compile_relocated_linker(
     state: &std::sync::Arc<SharedState>,
