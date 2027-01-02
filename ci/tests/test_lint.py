@@ -237,7 +237,9 @@ def test_split_dylint_passes_preserve_every_os_and_product_check(
     assert (active_add in calls) == (pass_name in ("all", "product"))
 
 
-@pytest.mark.parametrize("pass_name", ["all", "default", "product", "cross"])
+@pytest.mark.parametrize(
+    "pass_name", ["all", "default", "product", "cross", "combined"]
+)
 def test_dylint_cli_selects_the_requested_pass(monkeypatch, pass_name):
     monkeypatch.setattr(lint, "validate_release_metadata", lambda: None)
     monkeypatch.setattr(lint.check_kernal_api_baseline, "check", lambda: [])
@@ -543,13 +545,70 @@ def test_ci_extras_cannot_be_skipped_by_legacy_env(monkeypatch):
     for expected in (
         "ci.lint --static-checks",
         "ci.lint --docs",
-        "ci.lint --clippy-hosted --all-platforms",
-        "ci.lint --dylint-only --pass product",
+        "ci.lint --clippy-hosted --all-platforms --after-combined",
+        "ci.lint --dylint-only --pass combined",
         "ci.lint --dylint-fixture",
     ):
         assert any(expected in cmd for cmd in ran_cmds), expected
-    # Product Dylint runs one leg per OS; cfg gates are no finer than that.
-    assert not any("--pass product --all-platforms" in cmd for cmd in ran_cmds)
+    # The combined pass runs one leg per OS; cfg gates are no finer than that.
+    assert not any("--pass combined --all-platforms" in cmd for cmd in ran_cmds)
+
+
+def _record_lint_runs(monkeypatch, tmp_path, returncode=0):
+    runs = []
+    monkeypatch.setattr(lint, "which", lambda _: "/tools/soldr")
+    monkeypatch.setattr(lint, "cargo_command", lambda *args: ["soldr", "cargo", *args])
+    monkeypatch.setattr(
+        lint, "self_build_env", lambda: {"CARGO_TARGET_DIR": str(tmp_path)}
+    )
+
+    def fake_run(command, **kwargs):
+        runs.append((command, kwargs["env"]))
+        failed = returncode if "--with-clippy=lib,bins" in command else 0
+        return SimpleNamespace(returncode=failed, stdout="")
+
+    monkeypatch.setattr(lint.subprocess, "run", fake_run)
+    return runs
+
+
+def test_combined_pass_runs_both_lint_sets_once_per_os(monkeypatch, tmp_path):
+    runs = _record_lint_runs(monkeypatch, tmp_path)
+    assert lint.lint_dylint_only(DylintPass.COMBINED) == 0
+    combined = [(c, env) for c, env in runs if "--with-clippy=lib,bins" in c]
+    targets = [c[c.index("--target") + 1] for c, _ in combined]
+    assert sorted(targets) == sorted(lint.DYLINT_OS_TARGETS.values())
+    for command, env in combined:
+        assert {"--all", "--fail-on-no-libraries"} <= set(command)
+        assert {"--workspace", "--keep-going", "--all-targets"} <= set(command)
+        assert ",".join(lint.CLIPPY_HOSTED_FEATURES) in command
+        assert env["DYLINT_RUSTFLAGS"] == "-D warnings"
+    assert len({env["CARGO_TARGET_DIR"] for _, env in combined}) == len(combined)
+    # `--no-build` needs the libraries first.
+    commands = [c for c, _ in runs]
+    assert commands.index(["soldr", "dylint", "list", "--all"]) < commands.index(
+        combined[0][0]
+    )
+
+
+def test_combined_pass_fails_on_a_finding(monkeypatch, tmp_path):
+    _record_lint_runs(monkeypatch, tmp_path, returncode=101)
+    assert lint.lint_dylint_only(DylintPass.COMBINED) == 101
+
+
+def test_clippy_still_checks_every_target_the_combined_pass_skips(
+    monkeypatch, tmp_path
+):
+    runs = _record_lint_runs(monkeypatch, tmp_path)
+    assert lint.lint_clippy_hosted(all_platforms=True, after_combined=True) == 0
+    workspace, ownership = set(), set()
+    for command, _ in runs:
+        selected = workspace if "--workspace" in command else ownership
+        selected.add(command[command.index("--target") + 1])
+    assert workspace | set(lint.DYLINT_OS_TARGETS.values()) == set(
+        lint.release_targets()
+    )
+    assert not workspace & set(lint.DYLINT_OS_TARGETS.values())
+    assert ownership == set(lint.release_targets())
 
 
 def test_lint_workspace_zccache_fp_cache_hit_skips_soldr_lint(monkeypatch, tmp_path):

@@ -149,11 +149,11 @@ libraries = [{ path = "dylints/*" }]
 # disabled in favor of pinned `pyrighter` in `extra` (forge-ci/pyrighter#8/#14);
 # built-in default-feature `clippy` and host-only `dylint` are omitted because
 # `ci.lint --ci-extras` runs their strict additive supersets once each in
-# parallel: hosted+product Clippy (`--all-targets` + spawn ownership),
-# all-platform product-feature Dylint (Linux/Windows/macOS; additive superset of
-# default features since no product feature is negated by
-# `#[cfg(not(feature = ...))]`), per-OS Dylint fixture proof, rustdoc, and
-# static policy checks.
+# parallel: Clippy and Dylint combined in one compiler run per OS
+# (Linux/Windows/macOS, every feature, `--all-targets`), Clippy alone for the
+# other published targets and for spawn ownership, per-OS Dylint fixture proof,
+# rustdoc, and static policy checks. Code compiled only when a feature is off is
+# invisible to the combined run: use `cfg!` or keep the item compiled.
 [workspace.metadata.soldr.lint]
 steps = ["fmt", "python", "shell"]
 dylint_targets = ["lib", "bins"]
