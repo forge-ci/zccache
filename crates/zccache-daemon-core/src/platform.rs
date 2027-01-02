@@ -234,7 +234,7 @@ pub(crate) mod fs {
     /// equivalent in the stable `std::fs::Metadata` surface, so it reports `0` and
     /// callers fall back to file identity alone. This reads std `MetadataExt`, not a
     /// native API, so it needs no kernal-api delegation (precedent:
-    /// `crates/zccache/src/dev_daemon_identity.rs`).
+    /// `crates/zccache/src/platform.rs`).
     pub(crate) fn inode_change_ns(metadata: &std::fs::Metadata) -> u64 {
         #[cfg(unix)]
         let change_ns = {

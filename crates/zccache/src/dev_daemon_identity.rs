@@ -60,24 +60,7 @@ fn file_identity(path: &Path) -> Option<String> {
         .duration_since(std::time::UNIX_EPOCH)
         .ok()?
         .as_nanos();
-    #[cfg(unix)]
-    let platform = {
-        use std::os::unix::fs::MetadataExt;
-        format!(
-            "{} {} {}.{}",
-            metadata.dev(),
-            metadata.ino(),
-            metadata.ctime(),
-            metadata.ctime_nsec()
-        )
-    };
-    #[cfg(not(unix))]
-    let platform = metadata
-        .created()
-        .ok()
-        .and_then(|created| created.duration_since(std::time::UNIX_EPOCH).ok())
-        .map_or(0, |created| created.as_nanos())
-        .to_string();
+    let platform = crate::platform::file_change_identity(&metadata);
     Some(format!("{} {mtime_ns} {platform}", metadata.len()))
 }
 

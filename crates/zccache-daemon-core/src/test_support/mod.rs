@@ -11,9 +11,20 @@
 use crate::core::NormalizedPath;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
-use zccache_core::config::CommandEnvExt as _;
+use zccache_core::config::SpawnSpecEnvExt as _;
+use zccache_core::wait::BoundedCommand as _;
 
 pub mod miss_overhead;
+
+/// A non-compiler tool the fixtures run themselves (rustc's sysroot probe,
+/// meson, ninja). Run it with [`BUILD_TEST_TIMEOUT`].
+#[expect(
+    clippy::disallowed_methods,
+    reason = "#2027: fixtures probe and drive build tools, they do not compile through the daemon"
+)]
+fn tool_spec(program: &Path) -> kernal_api::SpawnSpec {
+    kernal_api::SpawnSpec::new(program)
+}
 
 // ─── Tool discovery ─────────────────────────────────────────────────────────
 
@@ -139,11 +150,13 @@ pub fn find_clang_cl() -> Option<NormalizedPath> {
 /// the PATH entry when the sysroot cannot be read.
 pub fn find_rustc() -> Option<NormalizedPath> {
     let dispatcher = find_on_path("rustc")?;
-    let real = std::process::Command::new(dispatcher.as_path())
+    // The build-sized budget, not `wait::PROBE`: a rustup proxy may install the
+    // toolchain first, and a timeout here silently falls back to the proxy.
+    let real = tool_spec(dispatcher.as_path())
         .args(["--print", "sysroot"])
-        .output()
+        .output_for(BUILD_TEST_TIMEOUT)
         .ok()
-        .filter(|output| output.status.success())
+        .filter(|output| output.exit.raw_code() == 0)
         .and_then(|output| String::from_utf8(output.stdout).ok())
         .map(|sysroot| {
             NormalizedPath::new(sysroot.trim())
@@ -675,12 +688,14 @@ fn path_with_ninja(ninja_bin: &Path) -> String {
 
 /// Apply extra environment variables + PATH to a command.
 fn apply_env(
-    cmd: &mut std::process::Command,
+    spec: kernal_api::SpawnSpec,
     path: &str,
     extra_env: &[(zccache_core::config::EnvKey, &str)],
-) {
-    cmd.env_key(zccache_core::config::EnvKey::Path, path);
-    cmd.env_keys(extra_env);
+) -> kernal_api::SpawnSpec {
+    extra_env.iter().fold(
+        spec.env_key(zccache_core::config::EnvKey::Path, path),
+        |spec, (key, value)| spec.env_key(*key, *value),
+    )
 }
 
 impl MesonProject {
@@ -775,20 +790,21 @@ endian = 'little'
 
         // meson setup
         let t0 = std::time::Instant::now();
-        let mut cmd = std::process::Command::new(meson_bin);
-        cmd.args([
-            "setup",
-            "--native-file",
-            &native_file.to_string_lossy(),
-            &build_dir.to_string_lossy(),
-        ]);
-        cmd.current_dir(&self.source_dir);
-        apply_env(&mut cmd, &path, extra_env);
-        let output = cmd.output().expect("failed to run meson setup");
+        let spec = tool_spec(meson_bin)
+            .args([
+                "setup",
+                "--native-file",
+                &native_file.to_string_lossy(),
+                &build_dir.to_string_lossy(),
+            ])
+            .current_dir(&self.source_dir);
+        let output = apply_env(spec, &path, extra_env)
+            .output_for(BUILD_TEST_TIMEOUT)
+            .expect("failed to run meson setup");
         let setup_ms = t0.elapsed().as_millis();
 
         assert!(
-            output.status.success(),
+            output.exit.raw_code() == 0,
             "meson setup failed:\nstdout: {}\nstderr: {}",
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr),
@@ -806,12 +822,12 @@ endian = 'little'
 
     /// Run `ninja -t clean` in the build directory (removes all build outputs).
     pub fn ninja_clean(ninja_bin: &Path, build_dir: &Path) {
-        let output = std::process::Command::new(ninja_bin)
+        let output = tool_spec(ninja_bin)
             .args(["-C", &build_dir.to_string_lossy(), "-t", "clean"])
-            .output()
+            .output_for(BUILD_TEST_TIMEOUT)
             .expect("failed to run ninja -t clean");
         assert!(
-            output.status.success(),
+            output.exit.raw_code() == 0,
             "ninja clean failed: {}",
             String::from_utf8_lossy(&output.stderr),
         );
@@ -835,14 +851,14 @@ endian = 'little'
         extra_env: &[(zccache_core::config::EnvKey, &str)],
     ) -> u128 {
         let t = std::time::Instant::now();
-        let mut cmd = std::process::Command::new(ninja_bin);
-        cmd.args(["-C", &build_dir.to_string_lossy()]);
-        apply_env(&mut cmd, path, extra_env);
-        let output = cmd.output().expect("failed to run ninja");
+        let spec = tool_spec(ninja_bin).args(["-C", &build_dir.to_string_lossy()]);
+        let output = apply_env(spec, path, extra_env)
+            .output_for(BUILD_TEST_TIMEOUT)
+            .expect("failed to run ninja");
         let ms = t.elapsed().as_millis();
 
         assert!(
-            output.status.success(),
+            output.exit.raw_code() == 0,
             "ninja failed:\nstdout: {}\nstderr: {}",
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr),
