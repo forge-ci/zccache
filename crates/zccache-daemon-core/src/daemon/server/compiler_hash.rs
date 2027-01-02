@@ -23,8 +23,10 @@ use std::io::Write as _;
 /// On-disk format version for the persisted compiler-hash cache.
 ///
 /// Bump on any layout change to the `Persisted*` types so the loader
-/// rejects older / newer snapshots instead of mis-decoding them.
-pub(super) const FORMAT_VERSION: u32 = 3;
+/// rejects older / newer snapshots instead of mis-decoding them. Bump it too
+/// when an identity is computed differently: a stored hash is reused for as
+/// long as the compiler file does not change.
+pub(super) const FORMAT_VERSION: u32 = 4;
 
 /// Default `<compiler> -vV` probe timeout (ms). The probe is a ~10 ms cold-path
 /// optimization; no legitimate `-vV` runs anywhere near this. A generous bound
@@ -935,16 +937,30 @@ pub(super) fn hash_rustc_identity(path: &Path) -> Option<ContentHash> {
     versioned_identity(path, "-vV").map(RustcIdentity::hash)
 }
 
+/// The identity of a C/C++ compiler whose `--version` succeeded.
+///
+/// The version text alone is not enough: a cc driver script with other baked-in
+/// flags (`/MD` or `/MT`, another SDK include path) reports the same text and
+/// writes another object. The result is memoized per file stamp, so the bytes
+/// are read once per compiler.
+fn cc_version_identity(path: &Path, version: &[u8]) -> Option<ContentHash> {
+    let binary = crate::hash::hash_file(path).ok()?;
+    let mut hash = crate::hash::StreamHasher::new();
+    hash.update(b"zccache-cc-identity-v1\0");
+    hash.update(binary.as_bytes());
+    hash.update(version);
+    Some(hash.finalize())
+}
+
 /// Compute a content hash that uniquely identifies a C/C++ compiler build
 /// (clang, gcc, MSVC `cl.exe`), mirroring [`hash_rustc_identity`] for issue
 /// #1166: the C/C++ compile cache key did not previously vary on compiler
 /// binary identity, so an in-place toolchain upgrade (same path, new
 /// binary content) could serve stale object files from cache.
 ///
-/// Prefers `<compiler> --version` output over a full blake3 over the
-/// binary, for the same cold-path cost reasons as the rustc `-vV` probe
-/// (issue #517). Falls back to the file-content hash on spawn failure,
-/// non-zero exit, or empty stdout so cache keys are still well-defined for
+/// Combines the `<compiler> --version` output with the file's content hash
+/// (see [`cc_version_identity`]). Uses the content hash alone on spawn
+/// failure, non-zero exit, or empty stdout so cache keys are still well-defined for
 /// stubbed binaries (unit tests) and broken toolchains, or for compilers
 /// (e.g. some `cl.exe` invocations) that only print version info to
 /// stderr — see the TODO below.
@@ -953,7 +969,7 @@ pub(super) fn hash_cc_identity(path: &Path) -> Option<ContentHash> {
     let timeout = rustc_probe_timeout();
     match output_within(path, cmd, timeout) {
         ProbeOutcome::Completed(output) if output.success && !output.stdout.is_empty() => {
-            Some(crate::hash::hash_bytes(&output.stdout))
+            cc_version_identity(path, &output.stdout)
         }
         ProbeOutcome::TimedOut => {
             warn_probe_timeout(path, timeout);
@@ -980,7 +996,7 @@ pub(super) async fn hash_cc_identity_async(path: NormalizedPath) -> Option<Conte
     let timeout = rustc_probe_timeout();
     match output_within_async(&path, cmd, timeout).await {
         ProbeOutcome::Completed(output) if output.success && !output.stdout.is_empty() => {
-            Some(crate::hash::hash_bytes(&output.stdout))
+            cc_version_identity(&path, &output.stdout)
         }
         ProbeOutcome::TimedOut => {
             warn_probe_timeout(&path, timeout);
