@@ -275,7 +275,7 @@ jobs:
       # setup-soldr can replace the runner's cache variables.
       - name: Acquire forge node cache slot
         # zccache#2433: override any older Dell fleet $GITHUB_ENV soldr pin
-        # so setup-soldr@8b802fd9 uses its built-in patched soldr (Dylint 6.6.0
+        # so setup-soldr@8b802fd9 uses its built-in patched soldr (Dylint 6.8.0
         # + catalogued nightly-2026-11-13 driver), and move RUSTUP_HOME off
         # the small /run tmpfs onto setup-soldr's persistent disk root.
         run: uv run --no-project python ci/node_cache_domain.py acquire --target x86_64-unknown-linux-gnu --runner-temp "${{ runner.temp }}" --workspace "$GITHUB_WORKSPACE" && printf 'SETUP_SOLDR_SOLDR_URL=\nSETUP_SOLDR_SOLDR_SHA256=\nSETUP_SOLDR_SOLDR_VERSION=\n' >> "$GITHUB_ENV" && { [[ "${RUSTUP_HOME:-}" != /run/* && -z "${FORGE_PERSISTENT_RUSTUP_HOME:-}" ]] || printf 'RUSTUP_HOME=\nSETUP_SOLDR_PUBLIC_RUSTUP_READ_ONLY=\nFORGE_PERSISTENT_RUSTUP_HOME=\n' >> "$GITHUB_ENV"; }

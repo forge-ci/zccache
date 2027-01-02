@@ -26,7 +26,7 @@ Custom Rust lints used by this workspace.
 
 All nineteen libraries run under the `cargo-dylint` / `dylint-link` that the
 installed Soldr ships, on the pinned `nightly-2026-11-13` toolchain (with
-`dylint_linting` / `dylint_testing` `=6.6.0`). Soldr downloads the
+`dylint_linting` / `dylint_testing` `=6.8.0`). Soldr downloads the
 published tools and driver. Each crate uses `dylint-link` to emit the
 toolchain-suffixed library Dylint expects.
 

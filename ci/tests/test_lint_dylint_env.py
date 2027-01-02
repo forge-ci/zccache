@@ -1,5 +1,6 @@
 import subprocess
 from collections import Counter
+from dataclasses import dataclass
 
 from ci import lint
 from ci.lint_records import FindingKey, ProductFindings
@@ -190,3 +191,43 @@ def test_clippy_only_entrypoint_runs_both_feature_selections(monkeypatch) -> Non
     )
     assert "--features" not in commands[0]
     assert ",".join(lint.CLIPPY_HOSTED_FEATURES) in commands[1]
+
+
+@dataclass(frozen=True)
+class _Run:
+    command: list[str]
+    driver_path: str | None
+    dylint_home: str | None
+
+
+def test_library_tests_use_soldrs_own_driver_directory(monkeypatch, tmp_path) -> None:
+    """Soldr never fills a caller's directory (soldr#6026), so an inherited one
+    must not reach `prepare`, and the tests must read soldr's."""
+    drivers = tmp_path / "dylint" / "drivers" / "v6.8.0"
+    runs: list[_Run] = []
+
+    def fake_run(command, **kwargs):
+        env = kwargs["env"]
+        runs.append(
+            _Run(command, env.get("DYLINT_DRIVER_PATH"), env.get("DYLINT_HOME"))
+        )
+        return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+
+    inherited = {
+        "SOLDR_CACHE_DIR": str(tmp_path),
+        "DYLINT_DRIVER_PATH": "/caller",
+        "DYLINT_HOME": "/caller",
+    }
+    monkeypatch.setattr(lint, "dylint_tool_env", lambda: dict(inherited))
+    monkeypatch.setattr(lint, "_dylint_cargo_shim", lambda _env: None)
+    monkeypatch.setattr(lint.subprocess, "run", fake_run)
+    assert lint.lint_dylint_libraries() == 1, "a missing driver must fail"
+    assert runs == [_Run(["soldr", "dylint", "prepare"], None, None)]
+
+    driver = drivers / lint.DYLINT_TOOLCHAIN / "dylint-driver"
+    driver.parent.mkdir(parents=True)
+    driver.touch()
+    assert lint.lint_dylint_libraries() == 0
+    tests = [run.driver_path for run in runs if run.command[-2:] == ["cargo", "test"]]
+    assert len(tests) == len(lint.dylint_manifests())
+    assert set(tests) == {str(drivers)}

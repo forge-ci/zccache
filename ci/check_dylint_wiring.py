@@ -289,7 +289,7 @@ def parse_toolchain_errors(
     errors = _check_lint_compilers(lint)
     if _lint_constant(root, "DYLINT_TOOLCHAIN") != channel:
         errors.append(f"ci/lint.py DYLINT_TOOLCHAIN must match {channel}")
-    version = "6.6.0"
+    version = "6.8.0"
     for name in sorted(expected):
         manifest = root / name
         toolchain = manifest.with_name("rust-toolchain.toml")
