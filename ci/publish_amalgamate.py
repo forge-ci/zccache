@@ -276,6 +276,8 @@ pub use cli_core::download_daemon;
 #[doc(hidden)]
 pub mod download_daemon_entry;
 pub use daemon_core::embedded;
+#[cfg(any(feature = "ci", feature = "symbols"))]
+pub(crate) mod platform;
 
 #[cfg(feature = "test-support")]
 pub use daemon_core::test_support;

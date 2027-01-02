@@ -197,16 +197,13 @@ mod self_deploy_contract_tests {
     #[test]
     fn multicall_cli_is_materialized_under_the_download_daemon_name() {
         let temp = tempfile::tempdir().expect("create temp dir");
-        let source = temp.path().join(if cfg!(windows) {
-            "zccache.exe"
-        } else {
-            "zccache"
-        });
-        let dest = temp.path().join("version").join(if cfg!(windows) {
-            "zccache-download-daemon.exe"
-        } else {
-            "zccache-download-daemon"
-        });
+        let source = temp
+            .path()
+            .join(format!("zccache{}", std::env::consts::EXE_SUFFIX));
+        let dest = temp.path().join("version").join(format!(
+            "zccache-download-daemon{}",
+            std::env::consts::EXE_SUFFIX
+        ));
         std::fs::write(&source, b"multicall-binary").expect("write source");
 
         let deployed = materialize_multicall_download_daemon(&source, &dest)
@@ -220,16 +217,13 @@ mod self_deploy_contract_tests {
     #[test]
     fn recognized_multicall_source_fails_closed_when_deployment_fails() {
         let temp = tempfile::tempdir().expect("create temp dir");
-        let missing_source = temp.path().join(if cfg!(windows) {
-            "zccache.exe"
-        } else {
-            "zccache"
-        });
-        let dest = temp.path().join("version").join(if cfg!(windows) {
-            "zccache-download-daemon.exe"
-        } else {
-            "zccache-download-daemon"
-        });
+        let missing_source = temp
+            .path()
+            .join(format!("zccache{}", std::env::consts::EXE_SUFFIX));
+        let dest = temp.path().join("version").join(format!(
+            "zccache-download-daemon{}",
+            std::env::consts::EXE_SUFFIX
+        ));
 
         assert!(materialize_multicall_download_daemon(&missing_source, &dest).is_err());
     }

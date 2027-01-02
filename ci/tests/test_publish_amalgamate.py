@@ -281,6 +281,9 @@ sha2 = { workspace = true, optional = true }
     assert "pub mod dev_daemon_identity;" in (zccache / "src" / "lib.rs").read_text(
         encoding="utf-8"
     )
+    assert "pub(crate) mod platform;" in (zccache / "src" / "lib.rs").read_text(
+        encoding="utf-8"
+    )
     assert '#[cfg(feature = "formatter")]' in (zccache / "src" / "lib.rs").read_text(
         encoding="utf-8"
     )

@@ -206,6 +206,11 @@ mode = "off"
 # (`allow-{unwrap,expect,panic}-in-tests = true`), so the deny lints below
 # apply only to non-test code paths. See #944.
 
+# `#[cfg_attr(dylint_lib = "...", expect(...))]` opts one site out of a
+# repository Dylint lint; only the Dylint driver sets the cfg.
+[workspace.lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(dylint_lib, values(any()))'] }
+
 [workspace.lints.clippy]
 unwrap_used        = "deny"
 unwrap_in_result   = "deny"

@@ -106,8 +106,9 @@ pub mod heap_profile {
 pub use zccache_hash as hash;
 pub use zccache_ipc as ipc;
 // Product-owned CI policy that must distinguish the Windows `taskkill` tree
-// fallback from kernal-api's Unix process-group capability.
-#[cfg(feature = "ci")]
+// fallback from kernal-api's Unix process-group capability, and the stat
+// identity behind the development daemon namespace.
+#[cfg(any(feature = "ci", feature = "symbols"))]
 pub(crate) mod platform;
 pub use zccache_protocol as protocol;
 #[cfg(feature = "symbols")]
