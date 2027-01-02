@@ -734,7 +734,10 @@ fn init_tracing(level: &str) {
         let bind = zccache_core::config::EnvKey::TokioConsoleBind
             .var()
             .unwrap_or_else(|_| TOKIO_CONSOLE_DEFAULT_BIND.to_string());
+        #[cfg(feature = "tokio-console")]
         init_tokio_console_tracing(filter, &bind);
+        #[cfg(not(feature = "tokio-console"))]
+        init_without_tokio_console(filter, &bind);
         return;
     }
 
@@ -819,8 +822,10 @@ fn init_tokio_console_tracing(filter: tracing_subscriber::EnvFilter, bind: &str)
     }
 }
 
-#[cfg(not(feature = "tokio-console"))]
-fn init_tokio_console_tracing(filter: tracing_subscriber::EnvFilter, bind: &str) {
+// Shipped builds use this one. It is compiled with the feature on too, because
+// the lint pass turns every feature on and would otherwise never check it.
+#[cfg_attr(feature = "tokio-console", allow(dead_code))]
+fn init_without_tokio_console(filter: tracing_subscriber::EnvFilter, bind: &str) {
     init_fmt_tracing(filter);
     tracing::warn!(
         bind,

@@ -358,8 +358,8 @@ def test_soldr_lint_covers_the_skipped_lint_jobs() -> None:
     config = metadata["soldr"]["lint"]
     # zccache#2433 / forge-ci/ci.yml#775: built-in `fmt`, `python`, and `shell`
     # run first; built-in default-feature `clippy` and host-only `dylint` are
-    # omitted so `soldr lint` does not duplicate `ci.lint --ci-extras`'s hosted
-    # Clippy and 3-OS product Dylint passes.
+    # omitted so `soldr lint` does not duplicate `ci.lint --ci-extras`'s
+    # combined Clippy + Dylint pass.
     assert config["steps"] == ["fmt", "python", "shell"]
     assert config["dylint_targets"] == ["lib", "bins"]
     extras = [" ".join(extra) for extra in config["extra"]]
@@ -370,7 +370,7 @@ def test_soldr_lint_covers_the_skipped_lint_jobs() -> None:
         "ci.lint --static-checks",
         "ci.lint --docs",
         "ci.lint --clippy-hosted",
-        "ci.lint --dylint-only --pass product",
+        "ci.lint --dylint-only --pass combined",
         "ci.lint --dylint-fixture",
     ):
         assert any(command in extra for extra in orchestrated), command

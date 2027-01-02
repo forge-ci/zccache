@@ -89,6 +89,7 @@ class DylintPass(Enum):
     DEFAULT = "default"
     PRODUCT = "product"
     CROSS = "cross"
+    COMBINED = "combined"
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,6 +100,7 @@ class DylintPassPlan:
     cross_default: bool
     warm_libraries: bool
     product_ratchet: bool
+    combined: bool = False
 
 
 def plan_dylint_pass(selected: DylintPass) -> DylintPassPlan:
@@ -124,6 +126,15 @@ def plan_dylint_pass(selected: DylintPass) -> DylintPassPlan:
                 cross_default=False,
                 warm_libraries=True,
                 product_ratchet=True,
+            )
+        case DylintPass.COMBINED:
+            # Clippy and Dylint in one compiler run per OS.
+            return DylintPassPlan(
+                host_default=False,
+                cross_default=False,
+                warm_libraries=True,
+                product_ratchet=False,
+                combined=True,
             )
         case DylintPass.CROSS:
             # `soldr lint`'s built-in Dylint step already ran the host pass.

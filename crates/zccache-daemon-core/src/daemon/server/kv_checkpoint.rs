@@ -12,7 +12,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crate::artifact::{ArtifactIndex, ArtifactStore};
-use crate::core::kv_store::{FjallMetadataStore, SingletonMetaKind};
+use crate::core::kv_store::{FjallMetadataStore, FjallStoreConfig, SingletonMetaKind};
 use crate::depgraph::{DepGraph, DepGraphLoadOutcome, SystemIncludeCache};
 use crate::fscache::MetadataCache;
 
@@ -27,18 +27,17 @@ const SINGLETON_SNAPSHOT_KEY: &[u8] = b"snapshot";
 /// opened (e.g. a read-only test fixture).
 pub(super) fn open_daemon_kv(cache_dir: &Path) -> Option<Arc<FjallMetadataStore>> {
     let kv_dir = crate::core::NormalizedPath::new(cache_dir).join("kv");
-    #[cfg(any(test, feature = "test-support"))]
-    let open_result = FjallMetadataStore::open(
-        &kv_dir,
-        crate::core::kv_store::FjallStoreConfig {
+    // `cfg!` keeps both arms compiled, so one lint pass checks the shipped one.
+    let config = if cfg!(any(test, feature = "test-support")) {
+        FjallStoreConfig {
             cache_size_bytes: 2 * 1024 * 1024,
             max_resident_bytes: 4 * 1024 * 1024,
-            ..crate::core::kv_store::FjallStoreConfig::default()
-        },
-    );
-    #[cfg(not(any(test, feature = "test-support")))]
-    let open_result = FjallMetadataStore::open_default(&kv_dir);
-    match open_result {
+            ..FjallStoreConfig::default()
+        }
+    } else {
+        FjallStoreConfig::default()
+    };
+    match FjallMetadataStore::open(&kv_dir, config) {
         Ok(store) => Some(Arc::new(store)),
         Err(error) => {
             tracing::warn!(

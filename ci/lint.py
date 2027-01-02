@@ -8,6 +8,7 @@ Usage:
     ./lint --dylint-only    # Dylint for the host and every other OS target
     ./lint --dylint-only --pass default  # CI default-feature shard
     ./lint --dylint-only --pass product  # CI shipped-feature shard
+    ./lint --dylint-only --pass combined  # Clippy + Dylint, one run per OS (CI)
     ./lint --clippy-only    # default and shipped-product clippy passes
 
 `soldr lint` (Cargo.toml [workspace.metadata.soldr.lint]) is the sole lint
@@ -443,6 +444,53 @@ def dylint_product_pass(
     return 1 if errors else 0
 
 
+def combined_lint_pass(env: dict[str, str]) -> int:
+    """Run Clippy and every workspace Dylint library in one compiler per OS.
+
+    `--with-clippy=lib,bins` (soldr 0.9.72) loads Clippy's lints beside the
+    Dylint libraries: Clippy checks every target, the project lints only the
+    library and binaries. Needs the libraries built already, so the targets can
+    run side by side under soldr's shared library lock.
+    """
+    command = [  # ci-lint: allow GEN-039 this is a `soldr lint` extra
+        "soldr",
+        "cargo",
+        "dylint",
+        "--with-clippy=lib,bins",
+        "--all",
+        "--fail-on-no-libraries",
+        "--no-build",
+        "--",
+        "--workspace",
+        # One crate's finding must not hide another crate's.
+        "--keep-going",
+        "--all-targets",
+        "--features",
+        ",".join(CLIPPY_HOSTED_FEATURES),
+    ]
+    strict = {**env, "DYLINT_RUSTFLAGS": "-D warnings"}
+
+    def run_target(target: str) -> CommandOutput:
+        return _run_to_output(
+            [*command, "--target", target],
+            cwd=SCRIPT_DIR,
+            env=_env.child_env(
+                _isolated_target_env(strict, f"dylint-product-{target}")
+            ),
+        )
+
+    targets = list(DYLINT_OS_TARGETS.values())
+    with ThreadPoolExecutor(resolve_lint_parallelism(len(targets))) as pool:
+        results = list(pool.map(run_target, targets))
+    failed = [
+        (target, result) for target, result in zip(targets, results) if result.rc != 0
+    ]
+    for target, result in failed:
+        print(result.output)
+        print(f"combined lint failed for {target}", file=sys.stderr)
+    return failed[0][1].rc if failed else 0
+
+
 def dylint_manifests() -> list[str]:
     """Return every standalone Dylint library manifest in stable order."""
     return [
@@ -639,7 +687,7 @@ def lint_dylint_only(
         )
         if result.returncode != 0:
             return result.returncode
-    if not plan.product_ratchet:
+    if not (plan.product_ratchet or plan.combined):
         return 0
     if cross_targets:
         # Pre-install cross targets on the workspace's active toolchain once
@@ -658,6 +706,8 @@ def lint_dylint_only(
         )
         if active_targets.returncode != 0:
             return active_targets.returncode
+    if plan.combined:
+        return combined_lint_pass(env)
     if plan.warm_libraries:
         return dylint_product_pass(
             env,
@@ -993,8 +1043,14 @@ def lint_clippy_only() -> int:
     return 0
 
 
-def lint_clippy_hosted(*, all_platforms: bool = False) -> int:
+def lint_clippy_hosted(
+    *, all_platforms: bool = False, after_combined: bool = False
+) -> int:
     """clippy.yml's Clippy job: hosted features, then spawn ownership.
+
+    With `after_combined`, the workspace pass skips the targets that
+    `combined_lint_pass` already checks. Spawn ownership still runs on every
+    target, because it denies a lint for one crate only.
 
     Runs independent passes concurrently with disjoint `CARGO_TARGET_DIR`s
     (soldr#4519) so the `--features test-support` spawn-ownership pass never
@@ -1039,6 +1095,13 @@ def lint_clippy_hosted(*, all_platforms: bool = False) -> int:
     jobs: list[LintCommand] = []
     for pass_name, args in passes:
         for target_args in targets:
+            if (
+                after_combined
+                and pass_name == "workspace"
+                and target_args
+                and target_args[1] in DYLINT_OS_TARGETS.values()
+            ):
+                continue
             suffix = f"{pass_name}-{target_args[1]}" if target_args else pass_name
             cmd = cargo_command(f"+{DYLINT_TOOLCHAIN}", "clippy", *target_args, *args)
             jobs.append(LintCommand(suffix, tuple(cmd)))
@@ -1106,7 +1169,7 @@ CI_EXTRAS: tuple[LintCommand, ...] = (
         ),
     ),
     LintCommand(
-        "Clippy (hosted + spawn ownership)",
+        "Clippy (remaining targets + spawn ownership)",
         (
             "uv",
             "run",
@@ -1116,13 +1179,14 @@ CI_EXTRAS: tuple[LintCommand, ...] = (
             "ci.lint",
             "--clippy-hosted",
             "--all-platforms",
+            "--after-combined",
         ),
     ),
     # One leg per OS, not per published triple: check_dylint_wiring.py rejects
     # a first-party cfg gate finer than the OS, so the other triples lint the
     # same source again.
     LintCommand(
-        "Dylint (product)",
+        "Clippy + Dylint (combined)",
         (
             "uv",
             "run",
@@ -1132,7 +1196,7 @@ CI_EXTRAS: tuple[LintCommand, ...] = (
             "ci.lint",
             "--dylint-only",
             "--pass",
-            "product",
+            "combined",
         ),
     ),
     LintCommand(
@@ -1145,8 +1209,8 @@ CI_EXTRAS: tuple[LintCommand, ...] = (
 def lint_ci_extras() -> int:
     """Run all `[workspace.metadata.soldr.lint]` repo extras concurrently (soldr#4519).
 
-    Independent tracks (static checks, rustdoc, hosted Clippy, and product
-    Dylint -> fixture) run in parallel with disjoint `CARGO_TARGET_DIR`s so a
+    Independent tracks (static checks, rustdoc, Clippy on the remaining targets,
+    and combined Clippy + Dylint -> fixture) run in parallel with disjoint `CARGO_TARGET_DIR`s so a
     13-CPU runner overlaps them instead of idling at ~1 CPU across a 40-minute
     serial chain.
     """
@@ -1174,7 +1238,7 @@ def lint_ci_extras() -> int:
     if prepared.returncode:
         return prepared.returncode
     base_root = _base_target_dir(base_env)
-    static_checks, docs, clippy, dylint_product, dylint_fixture = (
+    static_checks, docs, clippy, combined_lint, dylint_fixture = (
         extra.argv for extra in CI_EXTRAS
     )
     waves = [
@@ -1192,13 +1256,13 @@ def lint_ci_extras() -> int:
             (LintStep(LintCommand("Docs (rustdoc)", docs), target_dir="docs"),),
         ),
         LintWave(
-            "Clippy (hosted)",
-            (LintStep(LintCommand("Clippy (hosted)", clippy)),),
+            "Clippy (remaining targets)",
+            (LintStep(LintCommand("Clippy (remaining targets)", clippy)),),
         ),
         LintWave(
-            "Dylint (product + fixture)",
+            "Clippy + Dylint (combined + fixture)",
             (
-                LintStep(LintCommand("Dylint (product)", dylint_product)),
+                LintStep(LintCommand("Clippy + Dylint (combined)", combined_lint)),
                 LintStep(LintCommand("Dylint (fixture)", dylint_fixture)),
             ),
         ),
@@ -1435,6 +1499,8 @@ def main():
         return lint_clippy_only()
     if args == ["--clippy-hosted"]:
         return lint_clippy_hosted()
+    if args == ["--clippy-hosted", "--all-platforms", "--after-combined"]:
+        return lint_clippy_hosted(all_platforms=True, after_combined=True)
     if args == ["--clippy-hosted", "--all-platforms"]:
         return lint_clippy_hosted(all_platforms=True)
     if args == ["--dylint-libraries"]:
