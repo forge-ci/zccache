@@ -481,8 +481,6 @@ jobs:
           dylint-output-cache: false # publish no lock-keyed Dylint output (#1858)
           solo-toolchain-cache: false
           dylint-toolchain: nightly-2026-11-13
-          cargo-dylint-version: 6.6.0
-          dylint-link-version: 6.6.0
       - name: Prepare Dylint tools and Rust targets
         env:
           RUSTUP_PERMIT_COPY_RENAME: "1"
