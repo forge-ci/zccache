@@ -11,7 +11,7 @@
 # count -- over-stating the budget for every small shape.
 schema  = 3
 profile = "rust-cli"
-linter  = "forge-ci/ci.yml@2986ca4e4eec04d8d3a698856c963c20b8e2fc9f"
+linter  = "forge-ci/ci.yml@4150bd3d6d9f07c3aa31f0a545c7f945c381b31e"
 
 # ── Platforms ─────────────────────────────────────────────────────────────────
 # The set is exactly the (runs-on, target) pairs the workflows actually build.
