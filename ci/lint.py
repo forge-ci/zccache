@@ -680,6 +680,25 @@ def dylint_tool_env() -> dict[str, str]:
     return env
 
 
+def parse_dylint_version(manifest: str) -> str:
+    """The exact Dylint version a lint library's Cargo.toml pins."""
+    pin = tomllib.loads(manifest)["dev-dependencies"]["dylint_testing"]
+    return str(pin).removeprefix("=")
+
+
+def soldr_dylint_drivers(env: dict[str, str]) -> Path:
+    """Soldr's driver directory for the Dylint version the libraries pin.
+
+    Soldr documents it as `<soldr root>/dylint/drivers/v<cargo-dylint version>`.
+    """
+    version = parse_dylint_version(
+        (SCRIPT_DIR / dylint_manifests()[0]).read_text(encoding="utf-8")
+    )
+    configured = env.get("SOLDR_CACHE_DIR")
+    root = Path(configured) if configured else Path.home() / ".soldr"
+    return root / "dylint" / "drivers" / f"v{version}"
+
+
 def _run_dylint_fixture_target(
     base: list[str],
     target: str,
@@ -855,12 +874,10 @@ def lint_dylint_libraries(*, compile_only: bool = False) -> int:
         return 1
     env = dylint_tool_env()
     env.pop("SOLDR_DYLINT_TOOLCHAIN", None)
-    # dylint_testing looks the driver up by the bare nightly name under
-    # DYLINT_DRIVER_PATH and otherwise builds dylint_driver from a git
-    # checkout. `soldr dylint prepare` fills this lane-owned root.
-    drivers = SCRIPT_DIR / "target" / "dylint-drivers"
-    drivers.mkdir(parents=True, exist_ok=True)
-    env["DYLINT_DRIVER_PATH"] = str(drivers)
+    # Soldr never writes to a caller's driver directory (soldr#6026), so let
+    # `soldr dylint prepare` fill its own and read the driver from there.
+    env.pop("DYLINT_DRIVER_PATH", None)
+    env.pop("DYLINT_HOME", None)
     prepare = subprocess.run(
         ["soldr", "dylint", "prepare"],
         text=True,
@@ -876,6 +893,14 @@ def lint_dylint_libraries(*, compile_only: bool = False) -> int:
     if prepare.returncode != 0:
         print(prepare.stdout)
         return prepare.returncode
+    # dylint_testing looks the driver up by the bare nightly name here, and
+    # otherwise tries to build dylint_driver from source.
+    drivers = soldr_dylint_drivers(env)
+    if not (drivers / DYLINT_TOOLCHAIN / "dylint-driver").is_file():
+        print(f"no prebuilt Dylint driver in {drivers}", file=sys.stderr)
+        print(prepare.stdout)
+        return 1
+    env["DYLINT_DRIVER_PATH"] = str(drivers)
     marker = "soldr: dylint prepare: tool bin dir "
     tool_dirs = [
         line.split(marker, 1)[1].strip()
